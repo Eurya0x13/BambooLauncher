@@ -315,6 +315,24 @@ impl Gallery {
             ("启动失败", StatusTone::Danger),
         ];
 
+        let colors = palette(cx);
+        let tag = |label: &'static str, selected: bool| {
+            let (background, foreground) = if selected {
+                (colors.accent_pressed, colors.on_accent)
+            } else {
+                (colors.surface_selected, colors.on_selected)
+            };
+
+            TEXT_CAPTION.apply(
+                div()
+                    .px(SPACE_S2)
+                    .bg(background)
+                    .g2(Curve::Chip)
+                    .text_color(foreground)
+                    .child(label),
+            )
+        };
+
         self.section(IconName::Activity, "状态与反馈", cx)
             .child(
                 row()
@@ -323,9 +341,9 @@ impl Gallery {
             )
             .child(
                 row()
-                    .child(tag("Fabric", None::<Div>, false, cx))
-                    .child(tag("轻量", None::<Div>, self.checked, cx))
-                    .child(tag("多人", None::<Div>, self.checked, cx)),
+                    .child(tag("Fabric", false))
+                    .child(tag("轻量", self.checked))
+                    .child(tag("多人", self.checked)),
             )
             .child(
                 row()

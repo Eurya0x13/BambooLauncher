@@ -16,15 +16,12 @@ use gpui_kit::{
 use crate::design_system::{
     Button, IconName, inline_icon, palette, scrollable, spring_phase,
     tokens::{
-        ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
-        DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
-        OVERVIEW_SPLIT_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER,
-        TEXT_CAPTION, TEXT_H1, TEXT_H2, TEXT_H3, ui_length,
+        BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH, DESKTOP_PAGE_TOP_PADDING,
+        MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE, OVERVIEW_SPLIT_WIDTH, SPACE_S1,
+        SPACE_S2, SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, TEXT_H2, TEXT_H3,
+        ui_length,
     },
 };
-
-/// Space between a page body and its inspector.
-pub const PANE_GAP: Pixels = SPACE_S6;
 
 // Side insets are outside the workspace, so subtract each only once.
 #[derive(Clone, Copy)]
@@ -55,10 +52,6 @@ impl WorkspaceLayout {
     pub fn stack_overview(self, scale: f32) -> bool {
         self.compact && self.width < OVERVIEW_SPLIT_WIDTH * scale
     }
-
-    pub fn stack_account(self, scale: f32) -> bool {
-        self.width < ACCOUNT_INLINE_WIDTH * scale
-    }
 }
 
 #[derive(IntoElement)]
@@ -82,7 +75,6 @@ pub struct PageScaffold {
     actions: Option<AnyElement>,
     toolbar: Option<AnyElement>,
     footer: Option<PageFooter>,
-    inspector: Option<AnyElement>,
     body_header: Option<AnyElement>,
     body: Vec<AnyElement>,
     motion: Option<PageMotion>,
@@ -238,7 +230,6 @@ impl PageScaffold {
             actions: None,
             toolbar: None,
             footer: None,
-            inspector: None,
             body_header: None,
             body: Vec::new(),
             motion: None,
@@ -324,11 +315,6 @@ impl PageScaffold {
         self
     }
 
-    pub fn optional_toolbar(mut self, toolbar: Option<AnyElement>) -> Self {
-        self.toolbar = toolbar;
-        self
-    }
-
     pub fn toolbar(mut self, toolbar: impl IntoElement) -> Self {
         self.toolbar = Some(toolbar.into_any_element());
         self
@@ -360,11 +346,6 @@ impl PageScaffold {
             min_content_height,
             padding,
         });
-        self
-    }
-
-    pub fn inspector(mut self, inspector: impl IntoElement) -> Self {
-        self.inspector = Some(inspector.into_any_element());
         self
     }
 
@@ -489,22 +470,17 @@ impl RenderOnce for PageScaffold {
         .child(heading)
         .children(self.toolbar);
 
-        // An inspector sits beside the body, inside the page gutter.
-        let edge = self.inspector.as_ref().map(|_| ui_length(PANE_GAP));
         let body_header = self.body_header.map(|content| {
             frame(div().flex_shrink_0(), self.padding, self.frame_width)
-                .when_some(edge, |header, edge| header.pr(edge))
                 .when(self.separated, |header| header.pt(section_gap))
                 .pb(SPACE_S2)
                 .child(content)
         });
         let bottom_inset = self.bottom_inset;
 
-        // Reserve the inset outside the scroll viewport. A footer already
-        // owns this space, otherwise both the body and inspector need it.
+        // A footer already reserves the bottom inset outside the scroll viewport.
         let reserve = bottom_inset > Pixels::ZERO && self.footer.is_none();
         let frame_body = frame(div(), self.padding, self.frame_width)
-            .when_some(edge, |body, edge| body.pr(edge))
             .when(self.separated && body_header.is_none(), |body| {
                 body.pt(section_gap)
             })
@@ -578,18 +554,7 @@ impl RenderOnce for PageScaffold {
             .min_h_0()
             .min_w_0()
             .when(reserve, |area| area.pb(bottom_inset))
-            .child(body)
-            .children(self.inspector.map(|inspector| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .min_h_0()
-                    .pt(section_gap)
-                    .pb(section_gap)
-                    .pr(ui_length(self.padding))
-                    .child(inspector)
-            }));
+            .child(body);
         let entry = self.motion.and_then(|motion| {
             // Parent and child use distinct page IDs but share one route viewport.
             let shared = matches!(

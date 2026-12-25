@@ -8,7 +8,6 @@ publish = false
 anyhow = { workspace = true }
 bamboo-account = { workspace = true }
 bamboo-design = { workspace = true }
-bamboo-i18n = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
 chrono = { workspace = true }
 gpui-kit = { workspace = true }

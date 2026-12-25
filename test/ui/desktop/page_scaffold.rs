@@ -90,20 +90,17 @@ fn landscape_reserves_the_cutout_once_on_either_edge() {
     assert_eq!(left.width, px(772.));
     assert_eq!(right.width, left.width);
     assert!(!left.stack_overview(1.));
-    assert!(!left.stack_account(1.));
     assert!(left.stack_overview(1.3));
-    assert!(left.stack_account(1.4));
 }
 
 #[test]
 fn small_landscape_can_stack_independently_of_header_height() {
     use gpui_kit::px;
     let phone = WorkspaceLayout::new(px(540.), px(360.), px(0.), px(0.), true);
-    assert!(phone.stack_overview(1.) && phone.stack_account(1.));
+    assert!(phone.stack_overview(1.));
     let split = WorkspaceLayout::new(px(590.), px(440.), px(0.), px(0.), true);
     assert!(split.compact && !split.short);
     assert!(split.stack_overview(1.));
-    assert!(!split.stack_account(1.));
     let tablet = WorkspaceLayout::new(px(840.), px(420.), px(0.), px(0.), true);
     assert!(!tablet.compact && !tablet.short);
     assert_eq!(tablet.width, px(840.));

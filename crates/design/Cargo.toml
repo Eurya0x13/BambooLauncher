@@ -8,16 +8,15 @@ publish = false
 anyhow = { workspace = true }
 bamboo-i18n = { workspace = true }
 gpui-kit = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 mlua = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 async-channel = { workspace = true }
-log = { workspace = true }
 
 [build-dependencies]
 # Keep Lua 5.5.1 pinned in the separate Android Cargo workspace as well.

@@ -671,7 +671,6 @@ dependencies = [
  "async-channel",
  "bamboo-i18n",
  "gpui-kit",
- "log",
  "lua-src",
  "mlua",
  "serde",
@@ -909,11 +908,9 @@ dependencies = [
  "serde_json",
  "svgtypes 0.16.2",
  "tempfile",
- "url",
  "uuid",
  "windows-sys 0.101.0",
  "x11rb",
- "zip",
 ]
 
 [[package]]
@@ -1124,7 +1121,6 @@ dependencies = [
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-ui-types",
- "bamboo-ui-widgets",
  "gpui-kit",
  "uuid",
 ]
@@ -1310,7 +1306,6 @@ dependencies = [
  "anyhow",
  "bamboo-account",
  "bamboo-design",
- "bamboo-i18n",
  "bamboo-ui-widgets",
  "chrono",
  "gpui-kit",

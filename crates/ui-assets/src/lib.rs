@@ -104,10 +104,6 @@ pub fn decode_thumbnail(
     )))
 }
 
-pub fn decode_render_thumbnail(bytes: &[u8], width: u32, height: u32) -> Option<Arc<RenderImage>> {
-    Some(render_icon(images::thumbnail_rgba(bytes, width, height)?))
-}
-
 fn render_icon(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);

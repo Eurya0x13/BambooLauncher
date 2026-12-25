@@ -9,6 +9,5 @@ bamboo-account = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-ui-types = { workspace = true }
-bamboo-ui-widgets = { workspace = true }
 gpui-kit = { workspace = true }
 uuid = { workspace = true }

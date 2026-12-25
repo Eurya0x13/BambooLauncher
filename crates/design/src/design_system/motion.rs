@@ -6,8 +6,8 @@ use std::{
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, IntoElement, ParentElement as _,
-    Pixels, RenderOnce, Styled, Window, div,
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled,
+    Window, div,
 };
 
 use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S1};
@@ -216,17 +216,6 @@ impl RenderOnce for DisclosureBody {
                     .on_prepaint(move |bounds, _, cx| state.read(cx).height.set(bounds.size.height))
             }))
     }
-}
-
-pub fn menu_open_up(
-    id: impl Into<ElementId>,
-    menu: impl IntoElement + Styled + 'static,
-) -> impl IntoElement {
-    menu.with_animation(
-        id,
-        Animation::new(MOTION_FAST).with_easing(spring_progress),
-        popup_entry,
-    )
 }
 
 pub fn popup_entry<T: Styled>(panel: T, amount: f32) -> T {

@@ -877,33 +877,6 @@ pub fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div
     )
 }
 
-pub fn tag(
-    label: impl Into<SharedString>,
-    glyph: Option<impl IntoElement>,
-    parent_selected: bool,
-    cx: &App,
-) -> Div {
-    let colors = palette(cx);
-    let (background, foreground) = if parent_selected {
-        (colors.accent_pressed, colors.on_accent)
-    } else {
-        (colors.surface_selected, colors.on_selected)
-    };
-
-    TEXT_CAPTION.apply(
-        div()
-            .flex()
-            .items_center()
-            .gap(SPACE_S1)
-            .px(SPACE_S2)
-            .bg(background)
-            .g2(Curve::Chip)
-            .text_color(foreground)
-            .children(glyph)
-            .child(label.into()),
-    )
-}
-
 pub fn scrollable(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,

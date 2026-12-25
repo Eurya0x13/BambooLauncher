@@ -177,11 +177,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["height"],
         ),
         ("SLIDER", &spec["components"]["slider"], &["thumb_size"]),
-        (
-            "RADIO_GROUP",
-            &spec["components"]["radio_group"],
-            &["minimum_button_width"],
-        ),
         ("SETTINGS", &spec["layout"]["settings"], &["menu_width"]),
         ("LIST", &spec["controls"], &["action_padding"]),
         (
@@ -195,11 +190,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["record_min_height", "directory_size_width"],
         ),
         ("LAYOUT", &spec["layout"], &["dialog_width"]),
-        (
-            "RESOURCE_FILTER",
-            &spec["layout"]["resource_toolbar"],
-            &["min_column_width"],
-        ),
         ("HOME", &spec["layout"]["home"], &["recent_tile_min_height"]),
         (
             "FOOTER_ACTION",
@@ -214,12 +204,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (
             "MODS",
             &spec["layout"]["instance_mods"],
-            &["row_min_height", "name_min_width", "state_column_width"],
+            &["row_min_height"],
         ),
         (
             "INSTALL",
             &spec["layout"]["install"],
-            &["desktop_max_width", "task_row_height", "tile_meter_height"],
+            &["desktop_max_width", "task_row_height"],
         ),
         ("DESKTOP", desktop, &["inspector_width"]),
         (
@@ -257,7 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pub const STROKE_FIELD: Pixels = {field_stroke};"
     )?;
 
-    for key in ["news_limit", "recent_min_slots", "recent_tile_limit"] {
+    for key in ["recent_min_slots", "recent_tile_limit"] {
         let value = spec["layout"]["home"][key]
             .as_integer()
             .and_then(|limit| usize::try_from(limit).ok())
@@ -328,7 +318,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| format!("invalid length token desktop.{key}"))
     };
     let main_padding = desktop_padding("main_padding")?;
-    let inspector_padding = desktop_padding("inspector_padding")?;
     let top_padding = desktop_padding("page_padding_top")?;
 
     for (name, desktop_value, android_key) in [(
@@ -361,12 +350,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_integer()
         .ok_or("invalid Android topbar icon target width")?;
 
-    let topbar_padding = if is_android {
-        compact_padding
-    } else {
-        main_padding
-    };
-
     let compact_header_width = android["compact_header_below_width_dp"]
         .as_integer()
         .ok_or("invalid Android compact header width")?;
@@ -374,10 +357,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_integer()
         .ok_or("invalid Android compact header height")?;
 
-    for (name, key) in [
-        ("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp"),
-        ("ACCOUNT_INLINE_WIDTH", "account_inline_workspace_dp"),
-    ] {
+    for (name, key) in [("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp")] {
         let value = android[key]
             .as_integer()
             .filter(|n| *n > 0)
@@ -385,27 +365,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(generated, "pub const {name}: Pixels = px({value}f32);")?;
     }
 
-    let compact_height = android["compact_resources_height_dp"]
-        .as_integer()
-        .ok_or("invalid compact resource height")?;
-    let compact_lines = android["compact_resources_result_text_lines"]
-        .as_integer()
-        .ok_or("invalid compact resource line limit")?;
-    let compact_fraction = android["compact_resources_inspector_max_fraction"]
-        .as_float()
-        .ok_or("invalid compact resource inspector fraction")?;
-
     writeln!(
         generated,
-        "pub const SHELL_TOPBAR_PADDING: Pixels = px({topbar_padding}f32);\n\
-        pub const SHELL_TOPBAR_BUTTON: Pixels = px({topbar_button}f32);\n\
+        "pub const SHELL_TOPBAR_BUTTON: Pixels = px({topbar_button}f32);\n\
         pub const SHELL_TOPBAR_ICON_TARGET_WIDTH: Pixels = \
                px({topbar_icon_target_width}f32);\n\
         pub const COMPACT_HEADER_WIDTH: Pixels = px({compact_header_width}f32);\n\
-        pub const COMPACT_HEADER_HEIGHT: Pixels = px({compact_header_height}f32);\n\
-        pub const COMPACT_RESOURCES_HEIGHT: Pixels = px({compact_height}f32);\n\
-        pub const COMPACT_RESOURCES_LINES: usize = {compact_lines};\n\
-        pub const COMPACT_RESOURCES_INSPECTOR_FRACTION: f32 = {compact_fraction}f32;"
+        pub const COMPACT_HEADER_HEIGHT: Pixels = px({compact_header_height}f32);"
     )?;
     let required_width = desktop_length("inspector_width")?
         + desktop_length("inspector_main_min_width")?
@@ -424,11 +390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pub const DESKTOP_MIN_CLIENT: Size<Pixels> = size(px({width}f32), px({height}f32));"
     )?;
 
-    for (name, padding) in [
-        ("MAIN", main_padding),
-        ("INSPECTOR", inspector_padding),
-        ("PAGE_TOP", top_padding),
-    ] {
+    for (name, padding) in [("MAIN", main_padding), ("PAGE_TOP", top_padding)] {
         let padding = if is_android { compact_padding } else { padding };
 
         writeln!(

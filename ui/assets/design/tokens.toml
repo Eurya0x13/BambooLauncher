@@ -252,7 +252,6 @@ account_badge = 26
 account_tile = 62
 account_row = 56
 account_name = 104
-account_current = 124
 tooltip_max = 360
 option_max = 284
 option_narrow = 176
@@ -300,8 +299,6 @@ placeholder_line = 8
 placeholder_empty = 120
 shortcut_width = 36
 quick_shadow = 16
-quick_row = 48
-quick_title = 34
 brand = 32
 recent_title = 40
 recent_art_min = 40
@@ -422,7 +419,6 @@ radius = "control"
 [components.radio_group]
 two_choice_presentation = "outlined_buttons"
 desktop_height = "small"
-minimum_button_width = 84
 gap = "s2"
 selected_surface = "surface_selected"
 selected_border = "accent"
@@ -457,7 +453,6 @@ recent_min_slots = 4
 recent_tile_limit = 5
 recent_tile_min_height = 60
 selected_marker = "stroke.selection"
-news_limit = 4
 
 [layout.filter_reset]
 routes = ["instances", "resources"]
@@ -503,39 +498,16 @@ preserve_manual_value = true
 allocation_overflow = "clamp_segment_show_excess"
 slider_step_mib = 512
 
-[layout.resource_header]
-title_alignment = "left"
-category_buttons_alignment = "right"
-category_buttons_single_row = true
-category_button_height = "small"
-category_button_gap = "s2"
-context_return_position = "beside_title"
-
 [layout.resource_toolbar]
 filter_fields = ["source", "game_version", "category", "sort"]
-min_column_width = 150
-field_label_position = "above"
 control_height = "medium"
-column_gap = "s4"
-group_gap = "s2"
-wrap = "shared_grid_4_2_1"
 reset_preserves = ["source", "resource_type", "target_instance", "filters_expanded"]
-
-[layout.resource_toolbar.primary_fields_by_type]
-pack = ["search", "target_loader"]
-mod = ["search", "target_loader", "target_instance"]
-texture = ["search", "target_instance"]
-shader = ["search", "target_instance"]
-data = ["search", "target_instance"]
-world = ["search", "target_instance", "world_import_actions"]
 
 [layout.resource_results]
 thumbnail_size = 42
-selected_marker = "stroke.selection"
 
 [layout.instance_icon]
 auto_icon_priority = ["modpack_icon", "loader_logo", "minecraft_version_icon", "placeholder"]
-auto_cover_priority = ["modpack_icon", "instance_cover", "loader_logo", "minecraft_version_icon", "placeholder"]
 picker_entries = ["create_confirmation", "instance_settings"]
 choices = ["auto", "bamboo", "release", "legacy", "snapshot", "april", "custom"]
 custom_mime_types = ["image/png", "image/jpeg", "image/webp"]
@@ -593,7 +565,6 @@ reset_updates = "draft"
 desktop_max_width = 1180
 task_row_height = 46
 meter_track = "components.linear_track"
-tile_meter_height = 3
 new_instance_result = "instance_detail"
 auto_open_result_only_while_viewing_task = true
 
@@ -615,8 +586,6 @@ delete_action = "more_menu"
 [layout.instance_mods]
 width = "available"
 row_min_height = 48
-name_min_width = 150
-state_column_width = 96
 columns = ["selection", "name", "current_version", "available_update", "state"]
 filters = ["all", "enabled", "disabled", "updates"]
 select_all_scope = "visible_results"
@@ -638,9 +607,10 @@ world_actions = ["import", "rename", "view_data_packs"]
 
 [layout.accounts]
 width = "available"
-selection = "row"
-avatar_size = "s12"
-active_marker = "beside_name"
+presentation = "character_and_wardrobe"
+selection = "strip_or_list"
+avatar_size = "component_size.tile_art"
+active_marker = "inline_check"
 separate_remove_action = true
 add_flow = "dialog"
 login_methods = ["microsoft", "offline", "external"]
@@ -657,7 +627,6 @@ section_padding = "s4"
 detail_header_gap = "s3"
 instance_details = "page"
 inspector_width = 304
-inspector_padding = "s6"
 inspector_main_min_width = 640
 
 [android]
@@ -670,7 +639,6 @@ portrait_fallback_status = "pending_validation"
 fallback_below_width_dp = 600
 layout_uses_safe_viewport = true
 overview_split_workspace_dp = 600
-account_inline_workspace_dp = 552
 field_stroke_dp = 1.5
 topbar_min_height_dp = 38
 topbar_button_dp = 28
@@ -681,13 +649,6 @@ padding = { compact = "s3", regular = "s4", wide = "s6" }
 clear_filters_position = "before_theme_toggle"
 clear_filters_visibility = "active_filters_only"
 clear_filters_icon = "funnel-x"
-compact_resources_height_dp = 420
-compact_resources_layout = "split"
-compact_resources_filter_fields = ["source", "game_version", "category", "sort"]
-compact_resources_filters_default = "collapsed"
-compact_resources_filter_icon = "funnel"
-compact_resources_result_text_lines = 2
-compact_resources_inspector_max_fraction = 0.52
 release_checks = [
   "locked_host_and_gpu_surface_recovery",
   "landscape_resize_split_screen_and_narrow_fallback",

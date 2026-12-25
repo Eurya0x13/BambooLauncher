@@ -380,20 +380,6 @@ impl Button {
         self
     }
 
-    pub fn forward_link(id: &'static str, label: &'static str) -> Self {
-        let content = div()
-            .flex()
-            .items_center()
-            .gap(SPACE_S2)
-            .child(TEXT_LABEL.centered_label(div(), label, 1.0))
-            .child(inline_icon(IconName::ArrowRight));
-
-        Self::with_content(id, label, content)
-            .tile()
-            .size(ControlSize::Small)
-            .variant(ButtonVariant::AccentGhost)
-    }
-
     pub fn back(id: &'static str, destination: &'static str) -> Self {
         let label = tr_format!("返回{}", destination);
         let content = div()

@@ -15,7 +15,7 @@ use super::motion::selection_amount;
 use super::tokens::{
     BUTTON_DESKTOP_PADDING, BUTTON_LARGE, BUTTON_MEDIUM, ICON_INLINE, ICON_SMALL, RADIUS_CONTROL,
     RADIUS_NONE, SPACE_MICRO, SPACE_S1, SPACE_S3, SPACE_TIGHT, STROKE_FIELD, STROKE_FOCUS,
-    TEXT_ACTION, TEXT_BODY, TEXT_H3, TEXT_LABEL, TEXT_MONO, TOOLBAR_FIELD_HEIGHT, ui_length,
+    TEXT_ACTION, TEXT_BODY, TEXT_LABEL, TEXT_MONO, TOOLBAR_FIELD_HEIGHT, ui_length,
 };
 use super::{Continuous, Curve};
 use super::{IconName, StatusTone, control_glyph, palette, status};
@@ -378,30 +378,6 @@ pub struct SheetFields {
 }
 
 impl SheetFields {
-    pub fn inline_text(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        state: &Entity<InputState>,
-        invalid: bool,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
-        let height = if cfg!(target_os = "android") {
-            px(44.)
-        } else {
-            BUTTON_LARGE
-        };
-        let input = standard_input(id, label.into(), state, cx)
-            .text_size(ui_length(TEXT_H3.size))
-            .h(ui_length(height))
-            .min_h(ui_length(height))
-            .when(cfg!(target_os = "android"), |input| {
-                input.px(ui_length(SPACE_S3))
-            });
-
-        FieldFrame::new(id, Some(self.background), input, state, invalid, cx).illustrated()
-    }
-
     fn frame(
         &self,
         id: &'static str,

@@ -24,7 +24,7 @@ pub use button::{
 pub use controls::{
     Divider, StatusTone, checkbox, checkbox_mark, choice_mark, labeled_checkbox, list_scrollbar,
     loading_indicator, loading_spinner, progress, progress_fill, scrollable, skeleton_pulse,
-    status, status_text, tabs, tag, toggle,
+    status, status_text, tabs, toggle,
 };
 pub use curve::{Continuous, Curve};
 #[cfg(not(target_os = "android"))]
@@ -40,8 +40,8 @@ pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub use gpui_kit::component::select::SelectEvent;
 pub use icon_motion::action_glyph;
 pub use motion::{
-    Slide, disclosure_body, menu_open_up, motion_progress, popup_entry, selection_amount,
-    settle_offset, state_feedback,
+    Slide, disclosure_body, motion_progress, popup_entry, selection_amount, settle_offset,
+    state_feedback,
 };
 pub use navigation::NavigationMarker;
 pub use press::{ButtonMotion, motion_zone};
