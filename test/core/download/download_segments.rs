@@ -18,6 +18,8 @@ type Bounds = (u64, u64);
 #[derive(Clone, Copy)]
 enum Behavior {
     Ranges,
+    Redirect,
+    ExpiredRedirect,
     Ignore,
     Malformed,
     Interrupt,
@@ -35,6 +37,7 @@ enum Behavior {
 
 struct Requests {
     behavior: Behavior,
+    redirects: AtomicUsize,
     ranges: Mutex<Vec<Option<Bounds>>>,
     active: AtomicUsize,
     bandwidth: Mutex<()>,
@@ -57,6 +60,7 @@ impl Fixture {
             .clone();
         let records = Arc::new(Requests {
             behavior,
+            redirects: 0.into(),
             ranges: Mutex::default(),
             active: 0.into(),
             bandwidth: Mutex::default(),
@@ -179,6 +183,28 @@ impl Requests {
             validator |= line.starts_with("if-range: ");
         }
 
+        if matches!(
+            self.behavior,
+            Behavior::Redirect | Behavior::ExpiredRedirect
+        ) && request.starts_with("GET /archive ")
+        {
+            let id = self.redirects.fetch_add(1, SeqCst);
+            return write!(
+                socket,
+                "HTTP/1.1 302 Found\r\nLocation: /node/{id}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+        }
+
+        if matches!(self.behavior, Behavior::ExpiredRedirect)
+            && request.starts_with("GET /node/0 ")
+            && validator
+        {
+            return socket.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+
         self.ranges.lock().unwrap().push(range);
         self.conditions.lock().unwrap().push(validator);
         let current = self.active.fetch_add(1, SeqCst) + 1;
@@ -265,6 +291,26 @@ impl Requests {
         self.active.fetch_sub(1, SeqCst);
         result
     }
+}
+
+#[test]
+fn redirected_ranges_reuse_the_node_until_it_expires() -> Result<()> {
+    for behavior in [Behavior::Redirect, Behavior::ExpiredRedirect] {
+        let fixture = Fixture::new(behavior);
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("archive.part");
+        let (_, bytes, _) = fixture.with_peer(&path, None)?;
+        let redirects = fixture.records.redirects.load(SeqCst);
+
+        assert_eq!(bytes, LENGTH as u64);
+        assert_eq!(redirects == 1, matches!(behavior, Behavior::Redirect));
+        let ranges = fixture.records.ranges.lock().unwrap();
+        assert_eq!(ranges[0], Some((0, PROBE - 1)));
+        assert!(ranges.len() > 2);
+        assert!(ranges.iter().all(Option::is_some));
+    }
+
+    Ok(())
 }
 
 #[test]

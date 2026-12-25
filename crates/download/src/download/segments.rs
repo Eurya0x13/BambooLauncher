@@ -1,5 +1,6 @@
 //! Parallel archive ranges. The journal records only writes synchronized to disk.
 use std::{
+    cell::Cell,
     collections::VecDeque,
     io,
     ops::Range,
@@ -46,7 +47,7 @@ pub(super) enum Outcome {
 enum RangeBody {
     Full(Body),
     Changed,
-    Probe(Vec<u8>, Option<header::HeaderValue>, String),
+    Probe(Vec<u8>, Option<header::HeaderValue>, Option<String>),
     Data(Vec<u8>),
 }
 
@@ -90,15 +91,32 @@ fn validator_changed(expected: &header::HeaderValue, headers: &header::HeaderMap
     headers.get(name).is_some_and(|actual| actual != expected)
 }
 
+enum Start {
+    Resume,
+    Probe(Option<String>),
+}
+
 enum Condition<'a> {
     Probe,
-    Primary(&'a header::HeaderValue),
+    Primary {
+        tag: &'a header::HeaderValue,
+        node: &'a Cell<Option<&'a str>>,
+    },
     // Do not send an opaque validator to another origin until that origin
     // has independently supplied it. Require an explicit match on every 206.
     Peer {
         expected: &'a header::HeaderValue,
         confirmed: bool,
     },
+}
+
+fn expired_redirect(error: &anyhow::Error) -> bool {
+    matches!(
+        error
+            .downcast_ref::<reqwest::Error>()
+            .and_then(reqwest::Error::status),
+        Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::GONE)
+    )
 }
 
 async fn range(
@@ -113,12 +131,26 @@ async fn range(
         | Condition::Peer {
             confirmed: false, ..
         } => None,
-        Condition::Primary(tag) | Condition::Peer { expected: tag, .. } => Some(tag),
+        Condition::Primary { tag, .. } | Condition::Peer { expected: tag, .. } => Some(tag),
     };
     let start = Instant::now();
-    let mut body = endpoint
-        .get(Some((range.start, Some(range.end - 1))), tag, control)
-        .await?;
+    let bounds = Some((range.start, Some(range.end - 1)));
+    let mut body = if let Condition::Primary { node, .. } = condition
+        && let Some(url) = node.get()
+    {
+        match endpoint.get_from(url, bounds, tag, control).await {
+            Err(error) if expired_redirect(&error) => {
+                // All lanes share this short-lived redirect. Reissue only the
+                // missing range via the original URL, retaining If-Range.
+                node.set(None);
+                control.check_cancelled()?;
+                endpoint.get(bounds, tag, control).await?
+            }
+            result => result?,
+        }
+    } else {
+        endpoint.get(bounds, tag, control).await?
+    };
     let headers = start.elapsed();
 
     if body.response.status() == StatusCode::OK {
@@ -135,7 +167,7 @@ async fn range(
         || total.is_some_and(|total| total != length)
         || match condition {
             Condition::Probe => false,
-            Condition::Primary(expected) => validator_changed(expected, body.response.headers()),
+            Condition::Primary { tag, .. } => validator_changed(tag, body.response.headers()),
             Condition::Peer { expected, .. } => {
                 validator(body.response.headers()) != Some(expected)
             }
@@ -144,11 +176,6 @@ async fn range(
         return Ok((RangeBody::Changed, headers, Duration::ZERO, 0));
     }
 
-    let probe = matches!(condition, Condition::Probe);
-    let received_tag = probe
-        .then(|| validator(body.response.headers()).cloned())
-        .flatten();
-    let resolved_url = probe.then(|| body.response.url().as_str().to_owned());
     let size = (last - first + 1) as usize;
     let start = Instant::now();
     let mut data = Vec::with_capacity(size);
@@ -166,9 +193,14 @@ async fn range(
     }
 
     // A probe needs the origin's validator. A resumed range already carries it.
-    if probe {
+    if matches!(condition, Condition::Probe) {
+        let tag = validator(body.response.headers()).cloned();
+        let url = body.response.url();
+        let node = (url.as_str() != endpoint.url && endpoint.policy.allows(url, false))
+            .then(|| url.as_str().to_owned());
+
         return Ok((
-            RangeBody::Probe(data, received_tag, resolved_url.unwrap_or_default()),
+            RangeBody::Probe(data, tag, node),
             headers,
             start.elapsed(),
             length,
@@ -272,7 +304,15 @@ impl Object<'_> {
             range_state::State::load(path, self.digest, endpoint.url, self.size, self.limit).await?
         {
             return self
-                .download_holes(sources, path, state, true, control, progress, verifying)
+                .download_holes(
+                    sources,
+                    path,
+                    state,
+                    Start::Resume,
+                    control,
+                    progress,
+                    verifying,
+                )
                 .await;
         }
 
@@ -287,7 +327,7 @@ impl Object<'_> {
             control,
         )
         .await?;
-        let (data, tag, resolved_url) = match probe {
+        let (data, tag, node) = match probe {
             RangeBody::Full(body) => return Ok(Outcome::Single(Some(body))),
             RangeBody::Changed => return Ok(Outcome::Single(None)),
             RangeBody::Probe(data, tag, url) => (data, tag, url),
@@ -320,50 +360,16 @@ impl Object<'_> {
             let state = range_state::State::new(self.digest, endpoint.url, total, &tag, next)?;
             drop(file);
 
-            // Pin subsequent range lanes to the resolved redirect node when the
-            // policy permits it directly (e.g. OpenBMCLAPI edge nodes), avoiding
-            // cross-node ETag mismatches and repeated redirect hops per chunk.
-            let can_pin = !resolved_url.is_empty()
-                && resolved_url != endpoint.url
-                && url::Url::parse(&resolved_url)
-                    .is_ok_and(|url| endpoint.policy.allows(&url, false));
-            if can_pin {
-                let pinned = Endpoint {
-                    url: &resolved_url,
-                    policy: endpoint.policy,
-                    sample: super::Sample {
-                        file: endpoint.sample.file,
-                        ..Default::default()
-                    },
-                };
-                let pinned_sources = Sources {
-                    primary: &pinned,
-                    peer: sources.peer,
-                };
-                let outcome = self
-                    .download_holes(
-                        pinned_sources,
-                        path,
-                        state,
-                        false,
-                        control,
-                        progress,
-                        verifying,
-                    )
-                    .await;
-                endpoint
-                    .sample
-                    .bytes
-                    .set(endpoint.sample.bytes.get() + pinned.sample.bytes.get());
-                endpoint
-                    .sample
-                    .elapsed
-                    .set(endpoint.sample.elapsed.get() + pinned.sample.elapsed.get());
-                outcome
-            } else {
-                self.download_holes(sources, path, state, false, control, progress, verifying)
-                    .await
-            }
+            self.download_holes(
+                sources,
+                path,
+                state,
+                Start::Probe(node),
+                control,
+                progress,
+                verifying,
+            )
+            .await
         } else {
             Ok(Outcome::Tail(next, hash))
         }
@@ -374,7 +380,7 @@ impl Object<'_> {
         sources: Sources<'_>,
         path: &Path,
         mut state: range_state::State,
-        mut confirm_validator: bool,
+        start: Start,
         control: &Control,
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
@@ -382,6 +388,12 @@ impl Object<'_> {
         let endpoint = sources.primary;
         let total = state.total;
         let tag = state.validator();
+        let mut confirm_validator = matches!(start, Start::Resume);
+        // Only the canonical URL belongs in the persistent range journal.
+        let node = Cell::new(match &start {
+            Start::Resume => None,
+            Start::Probe(url) => url.as_deref(),
+        });
 
         // The journal remains pinned to the primary. Dates and weak tags
         // cannot authorize mixing. Only the manifest digest permits publication.
@@ -424,7 +436,7 @@ impl Object<'_> {
                         confirmed,
                     },
                 ),
-                None => (endpoint, Condition::Primary(tag)),
+                None => (endpoint, Condition::Primary { tag, node: &node }),
             };
             let read = range(source, span.clone(), Some(total), condition, control).await;
 

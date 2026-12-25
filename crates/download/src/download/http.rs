@@ -202,7 +202,18 @@ impl Endpoint<'_> {
         validator: Option<&header::HeaderValue>,
         control: &Control,
     ) -> Result<Body> {
+        self.get_from(self.url, range, validator, control).await
+    }
+
+    pub(super) async fn get_from(
+        &self,
+        url: &str,
+        range: Option<(u64, Option<u64>)>,
+        validator: Option<&header::HeaderValue>,
+        control: &Control,
+    ) -> Result<Body> {
         self.open(
+            url,
             range,
             validator,
             control,
@@ -216,13 +227,14 @@ impl Endpoint<'_> {
 
     async fn open(
         &self,
+        url: &str,
         range: Option<(u64, Option<u64>)>,
         validator: Option<&header::HeaderValue>,
         control: &Control,
         kind: Request<'_>,
     ) -> Result<Body> {
         let fast = matches!(kind, Request::Get { fast: true, .. });
-        let mut url = Url::parse(self.url)?;
+        let mut url = Url::parse(url)?;
 
         for hop in 0..=6 {
             ensure!(
@@ -508,7 +520,7 @@ pub async fn query(
         sample: Sample::default(),
     };
     let body = endpoint
-        .open(None, None, control, Request::Query(payload))
+        .open(url, None, None, control, Request::Query(payload))
         .await?;
     let status = body.response.status();
     let headers = body.response.headers().clone();
@@ -587,7 +599,7 @@ pub async fn tracked_metadata(
         control.ready().await?;
         let result: Result<_> = async {
             let body = endpoint
-                .open(None, None, control, Request::Get { fast, activity })
+                .open(url, None, None, control, Request::Get { fast, activity })
                 .await?;
             ensure!(
                 body.response.status().is_success(),
