@@ -5,7 +5,7 @@ use crate::desktop::staging::{stage_action, units};
 use bamboo_ui_accounts::head;
 use gpui_kit::{Div, FontWeight};
 
-const PAD: f32 = 22.;
+const PAD: f32 = logical::SPACE_S5;
 
 impl Form {
     fn changed(&self) -> bool {
@@ -134,16 +134,20 @@ impl AppShell {
         let heading = |hint: &'static str| {
             row()
                 .justify_between()
-                .h(units(30.))
+                .h(ui_length(BUTTON_SMALL))
                 .child(
                     div()
-                        .text_size(units(20.))
+                        .text_size(ui_length(TEXT_H2.size))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr!("衣柜")),
                 )
                 .child(TEXT_CAPTION.apply(muted(hint, cx)))
         };
-        let panel = panel.flex().flex_col().p(units(PAD)).gap(units(12.));
+        let panel = panel
+            .flex()
+            .flex_col()
+            .p(units(PAD))
+            .gap(ui_length(SPACE_S3));
         let Some(form) = &self.accounts.appearance else {
             let message = if self.stage_account().is_some() {
                 tr!("外置账户的皮肤和披风由对应的皮肤站管理。")
@@ -211,12 +215,12 @@ impl AppShell {
 
         row()
             .flex_shrink_0()
-            .gap(units(10.))
+            .gap(ui_length(SPACE_COMPACT))
             .children(undo.map(|(label, reset)| {
                 Button::new("undo-look", label)
                     .tile()
                     .variant(ButtonVariant::Outline)
-                    .fill_height(px(50.))
+                    .fill_height(METRIC_MENU_ROW)
                     .state(ButtonState::disabled_if(reset && locked || form.busy))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if reset {

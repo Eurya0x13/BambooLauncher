@@ -2,14 +2,15 @@
 //! A strip below switches quickly. The side panel manages the rest.
 use super::*;
 use crate::design_system::{Continuous as _, Curve, search_field_on, sized_icon};
+use crate::desktop::staging::stage_hover;
 use crate::desktop::staging::{BOTTOM, TOP, chip, face, fit_title, stage_panel, units};
 use crate::desktop::{home::Wings, widgets::empty, widgets::menu};
 use bamboo_ui_home::layout::Layout;
 use gpui_kit::{Div, FontWeight, MouseButton, px};
 
-const STRIP: f32 = 90.;
-const SLOT: f32 = 166.;
-const PAD: f32 = 22.;
+const STRIP: f32 = MEASURE_ACCOUNT_STRIP;
+const SLOT: f32 = MEASURE_ACCOUNT_SLOT;
+const PAD: f32 = logical::SPACE_S5;
 
 /// The first slots of the strip. The current account always takes one.
 fn quick(accounts: &[Account], active: Option<ItemId>, room: usize) -> Vec<&Account> {
@@ -65,10 +66,17 @@ impl AppShell {
                     .w(units(open))
                     .h(units(STRIP)),
             );
+        let (slide, fade) = crate::desktop::page_scaffold::PageTurn::section(
+            "accounts-section",
+            self.accounts.listing,
+            window,
+            cx,
+        );
         let right = div().absolute().inset_0().child(
             panel
                 .absolute()
-                .right(px(wings.inset))
+                .opacity(1. - 0.28 * fade)
+                .right(px(wings.inset - 14. * scale * slide))
                 .top(units(TOP))
                 .w(px(wings.right))
                 .h(units(room)),
@@ -90,9 +98,9 @@ impl AppShell {
         let active = self.library.active_account == Some(id);
         let session = self.accounts.sessions.get(&id).copied();
         let eyebrow = row()
-            .gap(units(7.))
-            .h(units(26.))
-            .text_size(units(14.))
+            .gap(ui_length(SPACE_S2))
+            .h(ui_length(METRIC_ACCOUNT_BADGE))
+            .text_size(ui_length(TEXT_BODY.size))
             .text_color(if active { c.accent } else { c.text_muted })
             .child(sized_icon(
                 if active {
@@ -120,8 +128,8 @@ impl AppShell {
                 move |_, _, _| {
                     row()
                         .justify_center()
-                        .gap(units(8.))
-                        .text_size(units(14.))
+                        .gap(ui_length(SPACE_S2))
+                        .text_size(ui_length(TEXT_BODY.size))
                         .font_weight(FontWeight::MEDIUM)
                         .child(sized_icon(glyph, ICON_SMALL))
                         .child(label)
@@ -165,8 +173,8 @@ impl AppShell {
             .child(
                 row()
                     .flex_wrap()
-                    .gap(units(8.))
-                    .pt(units(8.))
+                    .gap(ui_length(SPACE_S2))
+                    .pt(ui_length(SPACE_S2))
                     .children(labels.map(|label| chip(cx).child(label)))
                     .children(session.map(|state| {
                         let (label, tone) = state.label();
@@ -176,8 +184,8 @@ impl AppShell {
             .child(
                 row()
                     .flex_wrap()
-                    .gap(units(8.))
-                    .pt(units(18.))
+                    .gap(ui_length(SPACE_S2))
+                    .pt(ui_length(SPACE_S4))
                     .children(select)
                     .children(login)
                     .children(retry)
@@ -216,10 +224,14 @@ impl AppShell {
                         .relative()
                         .top(px(f.depth))
                         .w(units(SLOT))
-                        .h(units(62.))
-                        .px(units(12.))
-                        .gap(units(11.))
-                        .bg(rest.blend(c.surface_pressed.opacity(f.hover)))
+                        .h(ui_length(METRIC_ACCOUNT_TILE))
+                        .px(ui_length(SPACE_S3))
+                        .gap(ui_length(SPACE_S3))
+                        .bg(if active && !cfg!(target_os = "android") {
+                            rest
+                        } else {
+                            rest.blend(stage_hover(c, f.hover))
+                        })
                         .g2(Curve::Panel)
                         .child(div().flex_shrink_0().child(avatar))
                         .child(
@@ -230,16 +242,16 @@ impl AppShell {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(units(14.))
-                                        .line_height(units(19.))
+                                        .text_size(ui_length(TEXT_BODY.size))
+                                        .line_height(ui_length(TEXT_BODY.line_height))
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(name),
                                 )
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(units(12.))
-                                        .line_height(units(17.))
+                                        .text_size(ui_length(TEXT_CAPTION.size))
+                                        .line_height(ui_length(TEXT_CAPTION.line_height))
                                         .text_color(c.text_muted)
                                         .child(kind),
                                 ),
@@ -266,8 +278,8 @@ impl AppShell {
             move |_, _, _| {
                 row()
                     .justify_center()
-                    .gap(units(8.))
-                    .text_size(units(14.))
+                    .gap(ui_length(SPACE_S2))
+                    .text_size(ui_length(TEXT_BODY.size))
                     .font_weight(FontWeight::MEDIUM)
                     .child(sized_icon(IconName::User, ICON_SMALL))
                     .child(everyone)
@@ -297,8 +309,8 @@ impl AppShell {
         stage_panel(cx)
             .flex()
             .items_center()
-            .px(units(13.))
-            .gap(units(9.))
+            .px(ui_length(SPACE_S3))
+            .gap(ui_length(SPACE_S2))
             .children(picks)
             .child(div().flex_1())
             .child(all)
@@ -321,10 +333,10 @@ impl AppShell {
             .track_focus(&self.accounts.add_focus)
             .on_click(dispatch.click(Action::Add));
         let heading = row()
-            .gap(units(10.))
+            .gap(ui_length(SPACE_COMPACT))
             .child(
                 div()
-                    .text_size(units(20.))
+                    .text_size(ui_length(TEXT_H2.size))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("账户")),
             )
@@ -365,17 +377,17 @@ impl AppShell {
                 let fill = if active {
                     c.text
                 } else {
-                    c.surface_raised.blend(c.surface_pressed.opacity(f.hover))
+                    c.surface_raised.blend(stage_hover(c, f.hover))
                 };
 
                 row()
                     .relative()
                     .top(px(f.depth))
-                    .h(units(34.))
-                    .px(units(12.))
+                    .h(ui_length(BUTTON_SMALL))
+                    .px(ui_length(SPACE_S3))
                     .bg(fill)
                     .g2(Curve::Control)
-                    .text_size(units(14.))
+                    .text_size(ui_length(TEXT_BODY.size))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if active { c.canvas } else { c.text })
                     .child(text)
@@ -411,16 +423,16 @@ impl AppShell {
         panel
             .flex()
             .flex_col()
-            .gap(units(12.))
+            .gap(ui_length(SPACE_S3))
             .pt(units(PAD))
             .child(
                 column()
                     .flex_shrink_0()
-                    .gap(units(12.))
+                    .gap(ui_length(SPACE_S3))
                     .px(units(PAD))
                     .child(heading)
                     .child(search)
-                    .child(row().gap(units(8.)).children(filters)),
+                    .child(row().gap(ui_length(SPACE_S2)).children(filters)),
             )
             .child(
                 column()
@@ -431,8 +443,8 @@ impl AppShell {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(units(12.))
-                    .pb(units(12.))
+                    .px(ui_length(SPACE_S3))
+                    .pb(ui_length(SPACE_S3))
                     .children(blank)
                     .children(rows),
             )
@@ -463,10 +475,14 @@ impl AppShell {
 
             row()
                 .w_full()
-                .h(units(55.))
-                .px(units(10.))
-                .pr(units(if current { 124. } else { 48. }))
-                .gap(units(13.))
+                .h(ui_length(METRIC_ACCOUNT_ROW))
+                .px(ui_length(SPACE_COMPACT))
+                .pr(ui_length(if current {
+                    METRIC_ACCOUNT_CURRENT
+                } else {
+                    SPACE_S12
+                }))
+                .gap(ui_length(SPACE_S3))
                 .bg(fill)
                 .g2(Curve::Control)
                 .child(div().flex_shrink_0().child(avatar))
@@ -478,16 +494,16 @@ impl AppShell {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(units(14.))
-                                .line_height(units(20.))
+                                .text_size(ui_length(TEXT_BODY.size))
+                                .line_height(ui_length(TEXT_BODY.line_height))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(name),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_size(units(12.))
-                                .line_height(units(17.))
+                                .text_size(ui_length(TEXT_CAPTION.size))
+                                .line_height(ui_length(TEXT_CAPTION.line_height))
                                 .text_color(tone)
                                 .child(detail),
                         ),
@@ -506,8 +522,8 @@ impl AppShell {
         });
         let used = (current && renew.is_none()).then(|| {
             row()
-                .gap(units(6.))
-                .text_size(units(13.))
+                .gap(ui_length(SPACE_TIGHT))
+                .text_size(ui_length(TEXT_LABEL.size))
                 .text_color(c.accent)
                 .child(sized_icon(IconName::Check, ICON_INLINE))
                 .child(tr!("使用中"))
@@ -566,7 +582,7 @@ impl AppShell {
         div()
             .relative()
             .flex_shrink_0()
-            .py(units(1.))
+            .py(ui_length(SPACE_MICRO))
             .child(choose)
             .child(
                 row()
@@ -574,11 +590,11 @@ impl AppShell {
                     .right(units(8.))
                     .top_0()
                     .h_full()
-                    .gap(units(8.))
+                    .gap(ui_length(SPACE_S2))
                     .children(used)
                     .child(
                         row()
-                            .gap(units(8.))
+                            .gap(ui_length(SPACE_S2))
                             .block_mouse_except_scroll()
                             .children(renew)
                             .child(more),

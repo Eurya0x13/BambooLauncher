@@ -30,11 +30,16 @@ impl Grid {
                     .gap(ui_length(SPACE_S2))
                     .child(
                         div()
-                            .w(ui_length(px(24.)))
+                            .w(ui_length(SPACE_S6))
                             .h(ui_length(px(self.image_height() * 0.8)))
                             .bg(fill),
                     )
-                    .child(div().w(ui_length(px(48.))).h(ui_length(px(8.))).bg(fill))
+                    .child(
+                        div()
+                            .w(ui_length(METRIC_PLACEHOLDER_VALUE))
+                            .h(ui_length(METRIC_PLACEHOLDER_LINE))
+                            .bg(fill),
+                    )
             }))
     }
 
@@ -243,7 +248,11 @@ fn more(item: Item, form: &Form, cx: &Context<AppShell>) -> AnyElement {
         Item::Skin(_) => "skin-more",
         Item::Cape(_) => "cape-more",
     };
-    let trigger = Button::with_content(id, tr!("素材操作"), icon(IconName::Ellipsis))
+    #[cfg(not(target_os = "android"))]
+    let trigger = Button::icon_only(id, tr!("素材操作"), IconName::Ellipsis);
+    #[cfg(target_os = "android")]
+    let trigger = Button::with_content(id, tr!("素材操作"), icon(IconName::Ellipsis));
+    let trigger = trigger
         .size(ControlSize::Small)
         .padding(SPACE_S2, SPACE_S1)
         .min_width(BUTTON_SMALL)
@@ -496,7 +505,7 @@ impl AppShell {
         };
         let heading = |glyph, title| {
             if staged {
-                return row().justify_between().h(ui_length(px(36.))).child(
+                return row().justify_between().h(ui_length(BUTTON_MEDIUM)).child(
                     TEXT_LABEL
                         .apply(div().child(title))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD),

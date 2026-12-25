@@ -6,8 +6,8 @@ pub use avatar::{head, invalidate};
 
 use bamboo_design::{
     design_system::{
-        Button, ButtonVariant, ControlSize, IconName, StatusTone, palette, panel_selection_fill,
-        selection_amount, status, status_text, tokens::*,
+        Button, ButtonVariant, Continuous as _, ControlSize, Curve, IconName, StatusTone, palette,
+        panel_selection_fill, selection_amount, status, status_text, tokens::*,
     },
     page_scaffold::{PageScaffold, WorkspaceLayout},
 };
@@ -146,6 +146,7 @@ impl AccountList<'_> {
             .track_focus(&self.row_focus[&id])
             .on_click(self.actions.click(Action::Select(id)));
 
+            let fill = selected_fill.opacity(selected);
             row()
                 .id(("account-row", id))
                 .role(Role::ListItem)
@@ -156,8 +157,12 @@ impl AccountList<'_> {
                     item.border_t(STROKE_DIVIDER).border_color(colors.border)
                 })
                 .when(compact, |item| item.flex_col().items_end())
-                .rounded(RADIUS_CONTROL)
-                .bg(selected_fill.opacity(selected))
+                .when_else(
+                    cfg!(target_os = "android"),
+                    // The divider stays a native top border, so the fill has its own layer.
+                    |item| item.child(div().absolute().inset_0().bg(fill).g2(Curve::Control)),
+                    |item| item.rounded(RADIUS_CONTROL).bg(fill),
+                )
                 .when(current, |item| {
                     item.child(
                         div()
@@ -214,7 +219,7 @@ impl AccountList<'_> {
                 .variant(ButtonVariant::Ghost)
                 .padding(SPACE_S2, SPACE_S1)
                 .min_width(if compact || key == "remove-account" {
-                    gpui_kit::px(0.)
+                    SPACE_S0
                 } else {
                     BUTTON_MEDIUM * 3.
                 })

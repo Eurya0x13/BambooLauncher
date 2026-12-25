@@ -1160,7 +1160,7 @@ impl AppShell {
                     .children(preview.map(|_| {
                         div()
                             .w_full()
-                            .max_w(ui_length(px(284.)))
+                            .max_w(ui_length(METRIC_OPTION_MAX))
                             .child(form.player.clone())
                     }))
                     .when(preview.is_none(), |d| {
