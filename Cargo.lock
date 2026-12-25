@@ -605,12 +605,12 @@ dependencies = [
  "hex",
  "image",
  "md-5 0.11.0",
+ "reqwest",
  "serde",
  "serde_json",
  "sha1",
  "sha2 0.11.3",
  "tempfile",
- "ureq",
  "url",
  "uuid",
 ]
@@ -717,7 +717,6 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
- "ureq",
  "url",
  "webpki-roots",
 ]
@@ -866,7 +865,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows-sys 0.101.0",
- "x11rb 0.14.0",
+ "x11rb",
  "xz2",
  "zip",
 ]
@@ -913,7 +912,7 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.101.0",
- "x11rb 0.14.0",
+ "x11rb",
  "zip",
 ]
 
@@ -1053,16 +1052,17 @@ name = "bamboo-multiplayer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bamboo-download",
  "bamboo-platform",
  "flate2",
  "hex",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tar",
  "tempfile",
- "ureq",
  "url",
  "windows-sys 0.101.0",
 ]
@@ -1429,6 +1429,7 @@ dependencies = [
  "bamboo-platform",
  "flate2",
  "hex",
+ "reqwest",
  "semver",
  "serde",
  "serde_json",
@@ -1436,7 +1437,6 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
- "ureq",
  "url",
  "zip",
 ]
@@ -1519,15 +1519,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7eff00be299a18769011411c9def0d827e8f2d7bf0c3dbf53633147a8867fd1f"
 dependencies = [
  "no_std_io2",
-]
-
-[[package]]
-name = "blake2"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
-dependencies = [
- "digest 0.10.7",
 ]
 
 [[package]]
@@ -3286,7 +3277,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "x11rb 0.13.2",
+ "x11rb",
  "xkbcommon",
  "zed-scap",
  "zed-xim",
@@ -3705,7 +3696,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "x11rb 0.13.2",
+ "x11rb",
  "xkbcommon",
  "zed-scap",
  "zed-xim",
@@ -7135,7 +7126,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -7688,11 +7678,9 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "599b506ccc4aff8cf7844bc42cf783009a434c1e26c964432560fb6d6ad02d82"
 dependencies = [
- "blake2",
  "chacha20poly1305",
  "curve25519-dalek",
  "getrandom 0.3.4",
- "ring",
  "rustc_version",
  "sha2 0.10.9",
  "subtle",
@@ -8554,34 +8542,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
-name = "ureq"
-version = "3.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
-dependencies = [
- "base64 0.23.1",
- "log",
- "percent-encoding",
- "rustls",
- "rustls-pki-types",
- "ureq-proto",
- "utf8-zero",
- "webpki-roots",
-]
-
-[[package]]
-name = "ureq-proto"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
-dependencies = [
- "base64 0.23.1",
- "http",
- "httparse",
- "log",
-]
-
-[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8652,12 +8612,6 @@ name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
-
-[[package]]
-name = "utf8-zero"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"
@@ -9914,19 +9868,8 @@ dependencies = [
  "gethostname",
  "libc",
  "rustix",
- "x11rb-protocol 0.13.2",
+ "x11rb-protocol",
  "xcursor",
-]
-
-[[package]]
-name = "x11rb"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
-dependencies = [
- "gethostname",
- "rustix",
- "x11rb-protocol 0.14.0",
 ]
 
 [[package]]
@@ -9934,12 +9877,6 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
-
-[[package]]
-name = "x11rb-protocol"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xcb"
@@ -10296,7 +10233,7 @@ dependencies = [
  "ahash",
  "hashbrown 0.14.5",
  "log",
- "x11rb 0.13.2",
+ "x11rb",
  "xim-ctext",
  "xim-parser",
 ]

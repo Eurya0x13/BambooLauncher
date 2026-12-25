@@ -10,13 +10,13 @@ bamboo-download = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-platform = { workspace = true }
 hex = { workspace = true }
+reqwest = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
-ureq = { workspace = true }
 url = { workspace = true }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]

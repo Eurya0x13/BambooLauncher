@@ -80,15 +80,16 @@ fn online_changes_target_the_correct_resource_with_private_authorization() -> Re
         ),
     ] {
         let request = change_request("fixture", change)?;
+        let body = request.body().and_then(|b| b.as_bytes()).unwrap_or(&[]);
         assert_eq!(request.method(), method);
-        assert_eq!(request.uri().to_string(), format!("{PROFILE}{path}"));
+        assert_eq!(request.url().as_str(), format!("{PROFILE}{path}"));
         assert!(request.headers()["Authorization"].is_sensitive());
         assert_eq!(request.headers()["Authorization"], "Bearer fixture");
 
         match method {
-            "DELETE" => assert!(request.body().is_empty()),
+            "DELETE" => assert!(body.is_empty()),
             "PUT" => assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(request.body())?,
+                serde_json::from_slice::<serde_json::Value>(body)?,
                 serde_json::json!({"capeId":cape})
             ),
             _ => {
@@ -96,16 +97,8 @@ fn online_changes_target_the_correct_resource_with_private_authorization() -> Re
                     .to_str()?
                     .strip_prefix("multipart/form-data; boundary=")
                     .unwrap();
-                assert!(
-                    request
-                        .body()
-                        .starts_with(format!("--{boundary}\r\n").as_bytes())
-                );
-                assert!(
-                    request
-                        .body()
-                        .ends_with(format!("--{boundary}--\r\n").as_bytes())
-                );
+                assert!(body.starts_with(format!("--{boundary}\r\n").as_bytes()));
+                assert!(body.ends_with(format!("--{boundary}--\r\n").as_bytes()));
             }
         }
     }

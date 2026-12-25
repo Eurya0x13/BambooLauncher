@@ -18,8 +18,8 @@ pub mod trace;
 pub use admission::{Admission, Candidate, FileAdmission};
 pub use backoff::{retry, retry_after};
 pub use http::{
-    Endpoint, JobHosts, MetadataActivity, Policy, Sample, SourcePolicy, metadata, query,
-    tracked_metadata,
+    Endpoint, JobHosts, MetadataActivity, Policy, Sample, SourcePolicy, http_client, metadata,
+    query, read_limited, tracked_metadata,
 };
 
 use anyhow::{Result, ensure};

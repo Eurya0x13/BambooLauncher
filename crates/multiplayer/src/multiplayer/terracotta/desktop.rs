@@ -72,7 +72,7 @@ pub struct Room {
     #[cfg(windows)]
     job: std::os::windows::io::OwnedHandle,
     directory: TempDir,
-    agent: ureq::Agent,
+    agent: reqwest::Client,
     base: Option<Url>,
     peer_cli: Option<(PathBuf, u16)>,
     public_nodes: PublicNodes,
@@ -151,12 +151,7 @@ impl Room {
             .context("启动陶瓦联机进程")?;
         #[cfg(windows)]
         let (child, job) = job::own(child)?;
-        let agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(2)))
-            .build()
-            .into();
+        let agent = bamboo_download::http_client(false, true, 0, Duration::from_secs(2))?;
         let mut session = Self {
             child,
             #[cfg(windows)]
@@ -192,11 +187,12 @@ impl Room {
                 }
             }
         }
-        session
-            .agent
-            .get(url.as_str())
-            .call()
-            .context("启动陶瓦房间")?;
+        bamboo_download::run(async {
+            let response = session.agent.get(url.as_str()).send().await?;
+            ensure!(response.status().is_success(), "HTTP {}", response.status());
+            Ok(())
+        })
+        .context("启动陶瓦房间")?;
 
         Ok(session)
     }
@@ -270,14 +266,13 @@ impl Room {
     }
 
     fn json<T: serde::de::DeserializeOwned>(&self, url: &Url) -> Result<T> {
-        let mut response = self.agent.get(url.as_str()).call()?;
-        let mut body = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(65537)
-            .read_to_end(&mut body)?;
-        ensure!(body.len() <= 65536, "陶瓦控制接口响应过大");
+        let body = bamboo_download::run(async {
+            let response = self.agent.get(url.as_str()).send().await?;
+            ensure!(response.status().is_success(), "HTTP {}", response.status());
+            bamboo_download::read_limited(response, 65536)
+                .await
+                .map_err(|_| anyhow::anyhow!("陶瓦控制接口响应过大"))
+        })?;
 
         Ok(serde_json::from_slice(&body)?)
     }
@@ -288,7 +283,10 @@ impl Drop for Room {
         if let Some(base) = &self.base
             && let Ok(url) = base.join("state/ide")
         {
-            let _ = self.agent.get(url.as_str()).call();
+            let _ = bamboo_download::run(async {
+                let _ = self.agent.get(url.as_str()).send().await;
+                Ok(())
+            });
         }
 
         if matches!(self.child.try_wait(), Ok(None)) {
@@ -401,22 +399,17 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
         .file_name()
         .and_then(|name| name.to_str())
         .context("陶瓦下载名称无效")?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(4)
-        .timeout_global(Some(Duration::from_secs(90)))
-        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
-
-    agent
-        .get(format!("{RELEASE}/{name}"))
-        .call()
-        .context("下载陶瓦联机组件")?
-        .body_mut()
-        .as_reader()
-        .take(length + 1)
-        .read_to_end(&mut bytes)?;
+    let client = bamboo_download::http_client(true, false, 4, Duration::from_secs(90))?;
+    let url = format!("{RELEASE}/{name}");
+    bytes = bamboo_download::run(async {
+        let response = client.get(&url).send().await.context("下载陶瓦联机组件")?;
+        ensure!(
+            response.status().is_success(),
+            "下载陶瓦联机组件（HTTP {}）",
+            response.status().as_u16()
+        );
+        bamboo_download::read_limited(response, length as usize).await
+    })?;
     ensure!(verified(&bytes), "陶瓦联机组件校验失败");
     let mut staged = NamedTempFile::new_in(parent)?;
     io::Write::write_all(&mut staged, &bytes)?;

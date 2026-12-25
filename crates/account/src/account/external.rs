@@ -113,16 +113,13 @@ pub(super) fn root(input: &str) -> Result<String> {
 }
 
 fn metadata(server: &str) -> Result<Vec<u8>> {
-    let response = microsoft::send(
-        microsoft::agent().get(root(server)?).call(),
+    let response = microsoft::send_limited(
+        microsoft::client()?.get(root(server)?),
         tr!("外置验证服务"),
-    )?;
-    let bytes = microsoft::require(response, tr!("外置验证服务"))?
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024)
-        .read_to_vec()
-        .map_err(|_| anyhow::anyhow!(tr!("验证服务元数据无效。")))?;
+        64 * 1024,
+    )
+    .map_err(|_| anyhow::anyhow!(tr!("验证服务元数据无效。")))?;
+    let bytes = microsoft::require(response, tr!("外置验证服务"))?.body;
     let data: Value =
         serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!(tr!("验证服务元数据无效。")))?;
 
@@ -137,16 +134,16 @@ fn metadata(server: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-type Reply = Result<ureq::http::Response<ureq::Body>>;
+type Reply = Result<microsoft::HttpReply>;
 
 fn post(server: &str, method: &str, body: &Value) -> Reply {
     let url = format!("{}authserver/{method}", root(server)?);
 
     microsoft::send(
-        microsoft::agent()
+        microsoft::client()?
             .post(url)
             .header("Content-Type", "application/json")
-            .send(serde_json::to_vec(body)?.as_slice()),
+            .body(serde_json::to_vec(body)?),
         tr!("外置验证服务"),
     )
 }
@@ -205,7 +202,7 @@ pub fn login(server: &str, user: &str, password: &str) -> Result<Login> {
         "username":user.trim(),"password":password,"clientToken":client,"requestUser":true}),
     )?;
 
-    if response.status().as_u16() == 403 {
+    if response.status() == 403 {
         bail!(tr!("外置登录失败，请检查账户和密码。"));
     }
 
@@ -230,7 +227,7 @@ fn refresh(
     }
 
     let response = send(&account.server, "refresh", &data)?;
-    if response.status().as_u16() == 403 {
+    if response.status() == 403 {
         return Err(ReauthorizationRequired.into());
     }
 
@@ -257,7 +254,7 @@ fn validate(
     mut send: impl FnMut(&str, &str, &Value) -> Reply,
 ) -> Result<Account> {
     let response = send(&account.server, "validate", &tokens(account))?;
-    match response.status().as_u16() {
+    match response.status() {
         204 => Ok(account.clone()),
         403 => refresh(account, false, send),
         _ => bail!(tr!("外置登录验证失败，请稍后重试。")),

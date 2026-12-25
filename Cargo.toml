@@ -94,7 +94,6 @@ sha1 = "0.11"
 sha2 = "0.11"
 shlex = "2"
 snow = { version = "0.10", default-features = false, features = [
-    "std",
     "use-chacha20poly1305",
     "use-sha2",
     "use-getrandom",
@@ -106,7 +105,6 @@ tar = { version = "0.4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 webpki-roots = "1"

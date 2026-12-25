@@ -1,4 +1,4 @@
-use std::{io::Read, sync::LazyLock, time::Duration};
+use std::{sync::LazyLock, time::Duration};
 
 use anyhow::{Context as _, Result, ensure};
 use semver::Version;
@@ -46,34 +46,34 @@ struct Asset {
     digest: Option<String>,
 }
 
-static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(12)))
-        .max_idle_connections_per_host(2)
-        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-});
+static CLIENT: LazyLock<Result<reqwest::Client>> =
+    LazyLock::new(|| bamboo_download::http_client(true, false, 0, Duration::from_secs(12)));
 
 pub fn check() -> Result<Option<Update>> {
-    let mut response = match AGENT
-        .get(API)
-        .header("accept", "application/vnd.github+json")
-        .call()
-    {
-        Ok(response) => response,
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(error) => return Err(error.into()),
+    let client = CLIENT
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let bytes = bamboo_download::run(async {
+        let response = client
+            .get(API)
+            .header("accept", "application/vnd.github+json")
+            .send()
+            .await?;
+        let status = response.status();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+
+        ensure!(status.is_success(), "HTTP {}", status.as_u16());
+        let bytes = bamboo_download::read_limited(response, 1_048_576)
+            .await
+            .map_err(|_| anyhow::anyhow!("版本信息太大"))?;
+
+        Ok(Some(bytes))
+    })?;
+    let Some(bytes) = bytes else {
+        return Ok(None);
     };
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(1_048_577)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1_048_576, "版本信息太大");
 
     select(&bytes, current_version(), platform_package())
 }

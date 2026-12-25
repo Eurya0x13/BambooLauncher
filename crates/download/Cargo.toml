@@ -24,7 +24,6 @@ webpki-roots = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }
-ureq = { workspace = true }
 
 [features]
 test-support = []

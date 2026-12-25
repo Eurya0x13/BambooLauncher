@@ -56,6 +56,61 @@ fn client(local: bool, fast_connect: bool) -> Result<Client> {
     Ok(builder.build()?)
 }
 
+pub fn http_client(
+    https_only: bool,
+    local: bool,
+    max_redirects: usize,
+    timeout: Duration,
+) -> Result<Client> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    let roots = proxy_tests::test_roots(roots)?;
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let redirect = if max_redirects == 0 {
+        reqwest::redirect::Policy::none()
+    } else {
+        reqwest::redirect::Policy::limited(max_redirects)
+    };
+    let mut builder = Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(https_only)
+        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
+        .redirect(redirect)
+        .retry(reqwest::retry::never())
+        .pool_max_idle_per_host(4)
+        .timeout(timeout);
+
+    if local {
+        builder = builder.no_proxy();
+    }
+
+    Ok(builder.build()?)
+}
+
+pub async fn read_limited(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    if let Some(len) = response.content_length() {
+        ensure!(len <= limit as u64, "响应体过大");
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(
+            bytes.len().saturating_add(chunk.len()) <= limit,
+            "响应体过大"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(bytes)
+}
+
 static CLIENT: LazyLock<Result<Client>> = LazyLock::new(|| client(false, false));
 static FAST: LazyLock<Result<Client>> = LazyLock::new(|| client(false, true));
 static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true, false));

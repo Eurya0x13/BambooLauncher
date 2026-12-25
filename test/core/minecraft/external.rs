@@ -82,9 +82,10 @@ fn different_sites_can_use_the_same_profile_and_stale_refreshes_cannot_overwrite
 #[test]
 fn expired_sessions_refresh_only_once_and_never_switch_role() -> Result<()> {
     fn fixture(status: u16, data: Value) -> Reply {
-        Ok(ureq::http::Response::builder()
-            .status(status)
-            .body(ureq::Body::builder().data(serde_json::to_vec(&data)?))?)
+        Ok(microsoft::HttpReply {
+            status,
+            body: serde_json::to_vec(&data)?,
+        })
     }
 
     let mut data = reply(Uuid::from_u128(777));

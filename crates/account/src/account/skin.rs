@@ -257,12 +257,9 @@ fn multipart(skin: &Skin, boundary: &str) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-fn checked(
-    uuid: Uuid,
-    result: Result<ureq::http::Response<ureq::Body>>,
-) -> Result<ureq::http::Response<ureq::Body>> {
+fn checked(uuid: Uuid, result: Result<microsoft::HttpReply>) -> Result<microsoft::HttpReply> {
     let response = result?;
-    if response.status().as_u16() == 401 {
+    if response.status() == 401 {
         store::forget_microsoft_session(uuid);
         bail!(tr!("微软登录已过期，请重试或重新登录。"));
     }
@@ -333,13 +330,12 @@ impl Wardrobe {
 
 pub fn wardrobe(uuid: Uuid) -> Result<Wardrobe> {
     let session = store::minecraft_session(uuid)?;
-    let response = microsoft::agent()
+    let request = microsoft::client()?
         .get(PROFILE)
-        .header("Authorization", format!("Bearer {}", session.token))
-        .call();
+        .header("Authorization", format!("Bearer {}", session.token));
     let profile: Wardrobe = microsoft::json_body(checked(
         uuid,
-        microsoft::send(response, tr!("Minecraft 玩家资料")),
+        microsoft::send(request, tr!("Minecraft 玩家资料")),
     )?)?;
 
     ensure!(profile.id == uuid, tr!("玩家资料与当前账户不匹配。"));
@@ -385,44 +381,41 @@ pub fn change(uuid: Uuid, action: Change) -> Result<()> {
 fn send_change(uuid: Uuid, action: Change) -> Result<()> {
     let session = store::minecraft_session(uuid)?;
     let request = change_request(&session.token, action)?;
-    let response = microsoft::agent().run(request);
+    let response = microsoft::execute(request, tr!("Minecraft 玩家资料"));
 
-    checked(uuid, microsoft::send(response, tr!("Minecraft 玩家资料")))?;
+    checked(uuid, response)?;
 
     Ok(())
 }
 
-fn change_request(token: &str, action: Change) -> Result<ureq::http::Request<Vec<u8>>> {
-    use ureq::http::{Request, header};
+fn change_request(token: &str, action: Change) -> Result<reqwest::Request> {
+    use reqwest::{Method, header};
+    let client = microsoft::client()?;
     let mut bearer = header::HeaderValue::from_str(&format!("Bearer {token}"))?;
     bearer.set_sensitive(true);
-    let request = Request::builder().header(header::AUTHORIZATION, bearer);
+    let build = |method, url| {
+        client
+            .request(method, url)
+            .header(header::AUTHORIZATION, bearer)
+    };
 
     Ok(match action {
-        Change::Reset => request
-            .method("DELETE")
-            .uri(format!("{PROFILE}/skins/active"))
-            .body(Vec::new())?,
-        Change::Hide => request
-            .method("DELETE")
-            .uri(format!("{PROFILE}/capes/active"))
-            .body(Vec::new())?,
-        Change::Wear(id) => request
-            .method("PUT")
-            .uri(format!("{PROFILE}/capes/active"))
+        Change::Reset => build(Method::DELETE, format!("{PROFILE}/skins/active")).build()?,
+        Change::Hide => build(Method::DELETE, format!("{PROFILE}/capes/active")).build()?,
+        Change::Wear(id) => build(Method::PUT, format!("{PROFILE}/capes/active"))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(&serde_json::json!({"capeId":id}))?)?,
+            .body(serde_json::to_vec(&serde_json::json!({"capeId":id}))?)
+            .build()?,
         Change::Upload(skin) => {
             let boundary = Uuid::new_v4().simple().to_string();
 
-            request
-                .method("POST")
-                .uri(format!("{PROFILE}/skins"))
+            build(Method::POST, format!("{PROFILE}/skins"))
                 .header(
                     header::CONTENT_TYPE,
                     format!("multipart/form-data; boundary={boundary}"),
                 )
-                .body(multipart(&skin, &boundary)?)?
+                .body(multipart(&skin, &boundary)?)
+                .build()?
         }
     })
 }

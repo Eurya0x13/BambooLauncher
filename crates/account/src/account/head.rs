@@ -282,7 +282,7 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
     };
 
     // Profile lookups use only the public player UUID, never a session token.
-    let client = microsoft::agent();
+    let client = microsoft::client().ok()?;
 
     let prefix = if server == MOJANG {
         ""
@@ -290,13 +290,14 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
         "sessionserver/"
     };
 
-    let response = client
-        .get(format!(
+    let response = microsoft::send(
+        client.get(format!(
             "{server}{prefix}session/minecraft/profile/{}",
             id.simple()
-        ))
-        .call()
-        .ok()?;
+        )),
+        tr!("Minecraft 玩家资料"),
+    )
+    .ok()?;
 
     if response.status() != 200 {
         return None;
@@ -392,17 +393,14 @@ fn cached_texture<T>(
 }
 
 fn download_texture(url: Url) -> Option<Vec<u8>> {
-    let mut response = microsoft::agent().get(url.as_str()).call().ok()?;
-    if response.status() != 200 {
-        return None;
-    }
-
-    response
-        .body_mut()
-        .with_config()
-        .limit(super::skin::MAX)
-        .read_to_vec()
-        .ok()
+    let client = microsoft::client().ok()?;
+    let response = microsoft::send_limited(
+        client.get(url.as_str()),
+        tr!("皮肤纹理"),
+        super::skin::MAX as usize,
+    )
+    .ok()?;
+    (response.status() == 200).then_some(response.body)
 }
 
 #[cfg(test)]

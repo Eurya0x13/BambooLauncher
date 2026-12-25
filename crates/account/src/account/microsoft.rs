@@ -9,8 +9,7 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use ureq::{Body, http::Response};
-use url::Url;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 const DEVICE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -144,49 +143,88 @@ fn client_id() -> Result<Uuid> {
     id.trim().parse().context(tr!("微软登录的应用 ID 无效。"))
 }
 
-static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(15)))
-        .max_idle_connections_per_host(4)
-        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-});
-
-pub(super) fn agent() -> ureq::Agent {
-    AGENT.clone()
+pub(super) struct HttpReply {
+    pub(super) status: u16,
+    pub(super) body: Vec<u8>,
 }
 
-pub(super) fn json_body<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T> {
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(1024 * 1024)
-        .read_to_vec()
-        .map_err(|_| anyhow::anyhow!(tr!("无法读取登录服务响应。")))?;
-    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!(tr!("登录服务返回了无效数据。")))
+impl HttpReply {
+    pub(super) fn status(&self) -> u16 {
+        self.status
+    }
+
+    pub(super) fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
 }
 
-pub(super) fn send(
-    request: std::result::Result<Response<Body>, ureq::Error>,
+static CLIENT: LazyLock<Result<reqwest::Client>> =
+    LazyLock::new(|| bamboo_download::http_client(true, false, 0, Duration::from_secs(15)));
+
+pub(super) fn client() -> Result<&'static reqwest::Client> {
+    CLIENT.as_ref().map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+pub(super) fn json_body<T: DeserializeOwned>(response: HttpReply) -> Result<T> {
+    serde_json::from_slice(&response.body)
+        .map_err(|_| anyhow::anyhow!(tr!("登录服务返回了无效数据。")))
+}
+
+pub(super) fn send(request: reqwest::RequestBuilder, stage: &'static str) -> Result<HttpReply> {
+    send_limited(request, stage, 1024 * 1024)
+}
+
+pub(super) fn send_limited(
+    request: reqwest::RequestBuilder,
     stage: &'static str,
-) -> Result<Response<Body>> {
-    request.map_err(|_| anyhow::anyhow!(tr_format!("无法连接{stage}。", stage = stage)))
+    limit: usize,
+) -> Result<HttpReply> {
+    let request = request
+        .build()
+        .map_err(|_| anyhow::anyhow!(tr_format!("无法连接{stage}。", stage = stage)))?;
+    execute_limited(request, stage, limit)
 }
 
-pub(super) fn require(response: Response<Body>, stage: &'static str) -> Result<Response<Body>> {
-    if response.status().is_success() {
+pub(super) fn execute(request: reqwest::Request, stage: &'static str) -> Result<HttpReply> {
+    execute_limited(request, stage, 1024 * 1024)
+}
+
+pub(super) fn execute_limited(
+    request: reqwest::Request,
+    stage: &'static str,
+    limit: usize,
+) -> Result<HttpReply> {
+    let client = client()?;
+    bamboo_download::run(async move {
+        let response = client
+            .execute(request)
+            .await
+            .map_err(|_| anyhow::anyhow!(tr_format!("无法连接{stage}。", stage = stage)))?;
+        let status = response.status().as_u16();
+        let body = bamboo_download::read_limited(response, limit)
+            .await
+            .map_err(|_| anyhow::anyhow!(tr!("无法读取登录服务响应。")))?;
+
+        Ok(HttpReply { status, body })
+    })
+}
+
+pub(super) fn require(response: HttpReply, stage: &'static str) -> Result<HttpReply> {
+    if response.is_success() {
         Ok(response)
     } else {
         bail!(tr_format!(
             "{stage}请求失败（HTTP {status}）。",
             stage = stage,
-            status = response.status().as_u16()
+            status = response.status()
         ))
     }
+}
+
+fn encode_form(pairs: &[(&str, &str)]) -> String {
+    let mut form = form_urlencoded::Serializer::new(String::new());
+    form.extend_pairs(pairs.iter().copied());
+    form.finish()
 }
 
 fn verification_uri(uri: &str) -> Option<Url> {
@@ -213,14 +251,18 @@ pub fn sign_in(
     mut progress: impl FnMut(SignInProgress) -> Result<()>,
 ) -> Result<Account> {
     let id = client_id()?;
-    let client = id.to_string();
-    let agent = agent();
+    let client_id_text = id.to_string();
+    let client = client()?;
     let microsoft = tr!("微软授权");
     let started = Instant::now();
     let response = send(
-        agent
+        client
             .post(DEVICE)
-            .send_form([("client_id", client.as_str()), ("scope", SCOPE)]),
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(encode_form(&[
+                ("client_id", client_id_text.as_str()),
+                ("scope", SCOPE),
+            ])),
         microsoft,
     )?;
     let code: DeviceCode = json_body(require(response, microsoft)?)?;
@@ -258,19 +300,22 @@ pub fn sign_in(
         }
 
         let response = send(
-            agent.post(TOKEN).send_form([
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", client.as_str()),
-                ("device_code", code.device_code.as_str()),
-            ]),
+            client
+                .post(TOKEN)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(encode_form(&[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("client_id", client_id_text.as_str()),
+                    ("device_code", code.device_code.as_str()),
+                ])),
             microsoft,
         )?;
 
-        if response.status().is_success() {
+        if response.is_success() {
             break json_body::<MicrosoftToken>(response)?;
         }
 
-        let status = response.status().as_u16();
+        let status = response.status();
         let error = json_body::<ServiceError>(response).unwrap_or_default();
 
         match error.error.as_deref() {
@@ -293,7 +338,7 @@ pub fn sign_in(
         .context(tr!("微软未返回用于保持登录的令牌。"))?;
 
     progress(SignInProgress::CheckingXbox)?;
-    let (profile, _) = exchange(&agent, &tokens.access_token, id, || {
+    let (profile, _) = exchange(client, &tokens.access_token, id, || {
         progress(SignInProgress::CheckingMinecraft)
     })?;
 
@@ -308,18 +353,21 @@ pub fn sign_in(
 impl Account {
     pub(crate) fn refresh(&self) -> Result<(Self, Session)> {
         let microsoft = tr!("微软授权");
-        let agent = agent();
-        let client = self.client_id.to_string();
+        let client = client()?;
+        let client_id_text = self.client_id.to_string();
         let response = send(
-            agent.post(TOKEN).send_form([
-                ("grant_type", "refresh_token"),
-                ("client_id", client.as_str()),
-                ("refresh_token", self.refresh_token.as_str()),
-                ("scope", SCOPE),
-            ]),
+            client
+                .post(TOKEN)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(encode_form(&[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", client_id_text.as_str()),
+                    ("refresh_token", self.refresh_token.as_str()),
+                    ("scope", SCOPE),
+                ])),
             microsoft,
         )?;
-        let status = response.status().as_u16();
+        let status = response.status();
 
         if status == 400 || status == 401 {
             let error = json_body::<ServiceError>(response).unwrap_or_default();
@@ -343,7 +391,7 @@ impl Account {
         }
 
         let tokens: MicrosoftToken = json_body(require(response, microsoft)?)?;
-        let (profile, session) = exchange(&agent, &tokens.access_token, self.client_id, || Ok(()))?;
+        let (profile, session) = exchange(client, &tokens.access_token, self.client_id, || Ok(()))?;
         ensure!(
             profile.id == self.uuid,
             tr!("微软登录返回了不同的游戏账户。")
@@ -363,24 +411,24 @@ impl Account {
 }
 
 fn post_json(
-    agent: &ureq::Agent,
+    client: &reqwest::Client,
     url: &str,
     data: serde_json::Value,
     stage: &'static str,
-) -> Result<Response<Body>> {
+) -> Result<HttpReply> {
     send(
-        agent
+        client
             .post(url)
             .header("content-type", "application/json")
             .header("accept", "application/json")
             .header("x-xbl-contract-version", "1")
-            .send(data.to_string().as_bytes()),
+            .body(data.to_string()),
         stage,
     )
 }
 
 fn exchange(
-    agent: &ureq::Agent,
+    client: &reqwest::Client,
     access: &str,
     client_id: Uuid,
     checking_minecraft: impl FnOnce() -> Result<()>,
@@ -388,7 +436,7 @@ fn exchange(
     let xbox = tr!("Xbox 登录");
     let user: XboxToken = json_body(require(
         post_json(
-            agent,
+            client,
             USER_AUTH,
             json!({
                 "Properties": {
@@ -405,7 +453,7 @@ fn exchange(
     )?)?;
 
     let xsts = post_json(
-        agent,
+        client,
         XSTS,
         json!({
             "Properties": {"SandboxId": "RETAIL", "UserTokens": [user.token]},
@@ -415,7 +463,7 @@ fn exchange(
         xbox,
     )?;
 
-    if xsts.status().as_u16() == 401 {
+    if xsts.status() == 401 {
         match json_body::<ServiceError>(xsts).unwrap_or_default().xbox {
             Some(2148916233) => bail!(tr!("请先为此微软账户创建 Xbox 档案。")),
             Some(2148916235) => bail!(tr!("此账户所在地区无法使用 Xbox 服务。")),
@@ -445,7 +493,7 @@ fn exchange(
     checking_minecraft()?;
     let minecraft = tr!("Minecraft 登录");
     let response = post_json(
-        agent,
+        client,
         LOGIN,
         json!({
             "identityToken": format!("XBL3.0 x={};{}", claim.uhs, xsts.token)
@@ -453,7 +501,7 @@ fn exchange(
         minecraft,
     )?;
 
-    if response.status().as_u16() == 403 {
+    if response.status() == 403 {
         bail!(tr!(
             "Minecraft 拒绝了此应用的登录请求，请确认应用 ID 已通过 Minecraft API 审核。"
         ));
@@ -464,10 +512,9 @@ fn exchange(
     let license = tr!("Minecraft Java 版许可查询");
     let get = |url, stage| {
         send(
-            agent
+            client
                 .get(url)
-                .header("authorization", format!("Bearer {}", token.access_token))
-                .call(),
+                .header("authorization", format!("Bearer {}", token.access_token)),
             stage,
         )
     };
@@ -479,7 +526,7 @@ fn exchange(
     let profile_stage = tr!("Minecraft 玩家资料");
     let profile = get(PROFILE, profile_stage)?;
 
-    if profile.status().as_u16() == 404 {
+    if profile.status() == 404 {
         let entitlements: Entitlements = json_body(require(get(LICENSE, license)?, license)?)?;
         ensure!(
             entitlements
