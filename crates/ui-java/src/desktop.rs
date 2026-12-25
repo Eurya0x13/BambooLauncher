@@ -1,14 +1,13 @@
 use bamboo_design::design_system::{
-    Button, ButtonState, ButtonVariant, ControlSize, StatusTone, palette, status, tokens::*,
+    Button, ButtonState, ButtonVariant, IconName, StatusTone, status, toggle, tokens::*,
 };
 use bamboo_java::java::{Release, RuntimeEntry, RuntimeOrigin};
 use bamboo_ui_types::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, muted, row};
 use gpui_kit::{
-    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div,
+    App, Div, InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _, component::tooltip::Tooltip, div,
 };
-use gpui_kit::{component::tooltip::Tooltip, px};
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone)]
@@ -16,10 +15,11 @@ pub enum Action {
     Install(Release),
     Toggle(RuntimeEntry),
     Remove(RuntimeEntry),
+    Copy(String),
 }
+
 pub struct Panel<'a> {
     pub runtimes: &'a [RuntimeEntry],
-    pub scanned: bool,
     pub downloads: Vec<(ItemId, &'a Release, &'static str, StatusTone)>,
     pub busy: bool,
     pub error: Option<&'a String>,
@@ -27,222 +27,227 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    pub fn render(&self, panel: Div, heading_section: Div, cx: &App) -> Div {
-        let settings = self;
-        let colors = palette(cx);
-        let available = settings
-            .runtimes
-            .iter()
-            .filter(|entry| entry.available())
-            .count();
-        let queued = self.downloads.iter().copied().count();
-        let count = settings.runtimes.len() + queued;
-        let heading = java_columns(
-            TEXT_LABEL.apply(muted(tr!("运行时"), cx)),
-            TEXT_LABEL.apply(muted(tr!("发行版与路径"), cx)),
-            TEXT_LABEL.apply(muted(tr!("状态"), cx)),
-            TEXT_LABEL.apply(muted(tr!("操作"), cx)),
-        )
-        .id("java-columns")
-        .role(Role::Row)
-        .min_h(BUTTON_SMALL);
-        let jobs = self
+    pub fn render(&self, panel: Div, heading: Div, actions: Div, cx: &App) -> Div {
+        // A download replaces its managed entry. Count the same rows that we display.
+        let installing: Vec<_> = self
             .downloads
             .iter()
-            .copied()
-            .map(|(id, release, label, tone)| {
-                let package = release.clone();
+            .map(|(_, release, _, _)| release.installation())
+            .collect();
+        let mut available = 0;
+        let mut count = installing.len();
+        let mut rows =
+            column()
+                .w_full()
+                .gap(ui_length(SPACE_S4))
+                .children(self.downloads.iter().map(|&(id, release, label, tone)| {
+                    row()
+                        .id(("java-job", id))
+                        .role(Role::Row)
+                        .w_full()
+                        .child(
+                            column()
+                                .flex_1()
+                                .gap(SPACE_S1)
+                                .child(
+                                    TEXT_H3.apply(div().child(format!("Java {}", release.major))),
+                                )
+                                .child(detail("java-download-label", release.label(), cx))
+                                .child(status(label, tone, cx)),
+                        )
+                        .child(
+                            Button::new("java-job-progress", tr!("查看进度"))
+                                .tile()
+                                .variant(ButtonVariant::Outline)
+                                .on_click(self.actions.click(Action::Install(release.clone()))),
+                        )
+                }));
 
-                java_columns(
-                    div().child(format!("Java {}", release.major)),
-                    TEXT_BODY.apply(div().min_w_0().child(release.label())),
-                    status(label, tone, cx),
-                    Button::new("java-job-progress", tr!("查看进度"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .on_click(self.actions.click(Action::Install(package))),
-                )
-                .id(("java-job", id))
-                .role(Role::Row)
-                .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-                .border_t(STROKE_DIVIDER)
-                .border_color(colors.border)
-            });
+        for (identity, entry) in runtime_rows(self.runtimes, &installing) {
+            available += usize::from(entry.available());
+            count += 1;
+            rows = rows.child(self.runtime_row(identity, entry, cx));
+        }
 
-        let summary = if settings.scanned || count > 0 {
-            tr_format!(
+        let heading = heading.children((count > 0).then(|| {
+            let summary = tr_format!(
                 "{available} 个可用 / {count} 条记录",
                 available = available,
                 count = count
-            )
-        } else {
-            String::new()
-        };
-
-        let counter = TEXT_CAPTION
-            .apply(muted(summary, cx))
-            .id("java-status")
-            .role(Role::Status)
-            .min_h(ui_length(TEXT_CAPTION.line_height));
+            );
+            TEXT_DETAIL
+                .apply(muted(summary, cx))
+                .id("java-status")
+                .role(Role::Status)
+        }));
 
         panel
-            .gap_0()
-            .child(heading_section.child(counter))
-            .children(settings.error.map(|error| {
+            .gap(ui_length(SPACE_S4))
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_between()
+                    .child(heading)
+                    .child(actions),
+            )
+            .children(self.error.map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")
                     .role(Role::Alert)
             }))
-            .child(
-                column()
-                    .id("java-runtimes")
+            .children((count > 0).then(|| {
+                rows.id("java-runtimes")
                     .role(Role::Table)
                     .aria_label(tr!("Java 运行时列表"))
-                    .gap_0()
-                    .child(heading)
-                    .children(
-                        settings
-                            .runtimes
-                            .iter()
-                            .filter(|entry| {
-                                !matches!(
-                                    &entry.origin,
-                                    RuntimeOrigin::Managed(key) if self.downloads.iter().copied()
-                                        .any(|(_, release, _, _)| release.installation() == *key)
-                                )
-                            })
-                            .map(|entry| self.java_runtime_row(entry, cx)),
-                    )
-                    .children(jobs)
-                    .children(
-                        (count == 0 && !settings.busy && settings.error.is_none()).then(|| {
-                            TEXT_BODY
-                                .apply(muted(
-                                    tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
-                                    cx,
-                                ))
-                                .py(SPACE_S4)
-                                .border_t(STROKE_DIVIDER)
-                                .border_color(colors.border)
-                        }),
-                    ),
-            )
+            }))
+            .children((count == 0 && !self.busy && self.error.is_none()).then(|| {
+                TEXT_BODY.apply(muted(
+                    tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
+                    cx,
+                ))
+            }))
     }
 
-    fn java_runtime_row(&self, entry: &RuntimeEntry, cx: &App) -> impl IntoElement {
-        let path = entry.executable.display().to_string();
-        let tooltip = path.clone();
-        let toggle_entry = entry.clone();
-        let enabled = entry.enabled;
+    fn runtime_row(
+        &self,
+        identity: Arc<Path>,
+        entry: &RuntimeEntry,
+        cx: &App,
+    ) -> impl gpui_kit::IntoElement {
         let label = entry.label();
-        let busy = self.busy;
-
-        let (state, tone) = if !enabled {
+        let path = entry.executable.display().to_string();
+        let (state, tone) = if !entry.enabled {
             (tr!("已禁用"), StatusTone::Neutral)
         } else if entry.available() {
             (tr!("可用"), StatusTone::Success)
         } else {
             (tr!("不可用"), StatusTone::Warning)
         };
-
-        let toggle = if enabled {
+        let remove = match entry.origin {
+            RuntimeOrigin::Managed(_) => Some((tr!("删除运行时"), IconName::Trash)),
+            RuntimeOrigin::Custom => Some((tr!("移除路径"), IconName::X)),
+            RuntimeOrigin::System => None,
+        };
+        let verb = if entry.enabled {
             tr!("禁用")
         } else {
             tr!("启用")
         };
-
-        let toggle_button = Button::with_content(
-            "toggle-java-runtime",
-            format!("{toggle} {label}"),
-            div().child(toggle),
-        )
-        .tile()
-        .size(ControlSize::Small)
-        .variant(ButtonVariant::Outline)
-        .state(ButtonState::disabled_if(busy))
-        .on_click(self.actions.click(Action::Toggle(toggle_entry)));
-        let remove = match entry.origin {
-            RuntimeOrigin::Managed(_) => Some(tr!("删除")),
-            RuntimeOrigin::Custom => Some(tr!("移除")),
-            RuntimeOrigin::System => None,
-        };
-        let remove_button = remove.map(|verb| {
-            let entry = entry.clone();
-
-            Button::with_content(
-                "remove-java-runtime",
-                format!("{verb} {label}"),
-                div().child(verb),
+        let target = entry.clone();
+        let controls = row()
+            .flex_shrink_0()
+            .gap(SPACE_S1)
+            .child(
+                Button::icon_only("copy-java-path", tr!("复制路径"), IconName::Copy)
+                    .tile()
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(self.actions.click(Action::Copy(path.clone()))),
             )
-            .tile()
-            .size(ControlSize::Small)
-            .variant(ButtonVariant::DangerOutline)
-            .state(ButtonState::disabled_if(busy))
-            .on_click(self.actions.click(Action::Remove(entry)))
-        });
-        let identity: Arc<Path> = entry.executable.as_path().into();
+            .children(remove.map(|(verb, icon)| {
+                Button::icon_only("remove-java-runtime", format!("{verb} - {label}"), icon)
+                    .tile()
+                    .variant(ButtonVariant::Ghost)
+                    .state(ButtonState::disabled_if(self.busy))
+                    .on_click(self.actions.click(Action::Remove(entry.clone())))
+            }))
+            .child(toggle(
+                "toggle-java-runtime",
+                format!("{verb} {label}"),
+                entry.enabled,
+                self.busy,
+                self.actions.change(move |_| Action::Toggle(target.clone())),
+            ));
 
-        java_columns(
-            div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(
-                entry
-                    .major()
-                    .map_or_else(|| tr!("未识别").into(), |major| format!("Java {major}")),
-            ),
-            column()
-                .gap_0()
-                .child(
-                    row()
-                        .gap(SPACE_S2)
-                        .child(div().min_w_0().text_ellipsis().child(label))
-                        .child(
-                            TEXT_CAPTION
-                                .apply(muted(entry.origin.label(), cx))
-                                .flex_shrink_0(),
-                        )
-                        .children(entry.runtime.as_ref().map(|runtime| {
-                            TEXT_CAPTION
-                                .apply(muted(runtime.arch.clone(), cx))
-                                .flex_shrink_0()
-                        })),
-                )
-                .child(
-                    TEXT_MONO
-                        .apply(muted(path, cx))
-                        .text_ellipsis()
-                        .id("java-runtime-path")
-                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-                ),
-            status(state, tone, cx),
-            row()
-                .gap(SPACE_S2)
-                .child(toggle_button)
-                .children(remove_button),
-        )
-        .id(identity)
-        .role(Role::Row)
-        .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-        .py(SPACE_S1)
-        .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        let major = entry
+            .major()
+            .map_or_else(|| tr!("未识别").into(), |major| format!("Java {major}"));
+        let source = entry.origin.label();
+        let description = match &entry.runtime {
+            Some(runtime) => format!("{label} - {} - {source}", runtime.arch),
+            None => format!("{label} - {source}"),
+        };
+        column()
+            .id(identity)
+            .role(Role::Row)
+            .w_full()
+            .gap(SPACE_S1)
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .child(
+                        row()
+                            .min_w_0()
+                            .flex_wrap()
+                            .gap(SPACE_S2)
+                            .child(TEXT_H3.apply(div().child(major)))
+                            .child(status(state, tone, cx)),
+                    )
+                    .child(controls),
+            )
+            .child(detail("java-runtime-label", description, cx))
+            .child(detail("java-runtime-path", path, cx).text_ellipsis_start())
     }
 }
-fn java_columns(
-    major: impl IntoElement,
-    details: impl IntoElement,
-    state: impl IntoElement,
-    actions: impl IntoElement,
-) -> Div {
-    row()
-        .gap(SPACE_S4)
-        .child(div().w(px(84.)).flex_shrink_0().child(major))
-        .child(div().flex_1().min_w_0().child(details))
-        .child(div().w(px(84.)).flex_shrink_0().child(state))
-        .child(
-            row()
-                .w(px(136.))
-                .flex_shrink_0()
-                .justify_end()
-                .child(actions),
-        )
+
+fn detail(id: &'static str, text: String, cx: &App) -> gpui_kit::Stateful<Div> {
+    TEXT_DETAIL
+        .apply(muted(text.clone(), cx))
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .tooltip(move |window, cx| {
+            Tooltip::new(text.clone())
+                .max_w(ui_length(METRIC_NAME_HINT))
+                .build(window, cx)
+        })
+}
+
+// Display names can coincide across vendors, system paths and managed installations.
+// Match jobs by installation key and keep each remaining control keyed by its exact path.
+fn runtime_rows<'a>(
+    entries: &'a [RuntimeEntry],
+    installing: &'a [String],
+) -> impl Iterator<Item = (Arc<Path>, &'a RuntimeEntry)> {
+    entries.iter().filter_map(|entry| match &entry.origin {
+        RuntimeOrigin::Managed(key) if installing.contains(key) => None,
+        _ => Some((entry.executable.as_path().into(), entry)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_runtime_labels_keep_distinct_full_paths_during_reinstallation() {
+        let tail = "a-long-installation-directory/".repeat(10);
+        let key = "java-21-zulu-21.0.6";
+        let entries = [
+            RuntimeOrigin::Custom,
+            RuntimeOrigin::System,
+            RuntimeOrigin::Managed(key.into()),
+            RuntimeOrigin::Managed("java-17-zulu-17.0.8".into()),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, origin)| RuntimeEntry {
+            executable: format!("jdk-{index}/{tail}bin/java").into(),
+            origin,
+            enabled: true,
+            runtime: None,
+        })
+        .collect::<Vec<_>>();
+
+        assert_eq!(entries[0].label(), entries[1].label());
+        let jobs = [String::from(key)];
+        let rows: Vec<_> = runtime_rows(&entries, &jobs).collect();
+        assert_eq!(rows.len(), 3);
+        for ((identity, target), index) in rows.into_iter().zip([0, 1, 3]) {
+            assert_eq!(identity.as_ref(), entries[index].executable.as_path());
+            assert!(std::ptr::eq(target, &entries[index]));
+        }
+        assert_eq!(runtime_rows(&entries, &[]).count(), 4);
+    }
 }

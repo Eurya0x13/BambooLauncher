@@ -10,12 +10,39 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, SelectEvent,
-    SelectFieldState, icon, new_select, palette, segmented, square_slider, tabs, toggle, tokens::*,
+    SelectFieldState, icon, new_select, palette, segmented, square_slider, toggle, tokens::*,
 };
 use crate::desktop::app_shell::AppShell;
 use crate::desktop::widgets::{column, muted, row};
 
-use super::game::{menu, setting_group, setting_row};
+#[cfg(target_os = "android")]
+use super::game::menu;
+#[cfg(not(target_os = "android"))]
+use super::{cards, menus};
+
+pub(super) fn setting_row(
+    title: &'static str,
+    description: &str,
+    control: impl IntoElement,
+    cx: &App,
+) -> gpui_kit::Div {
+    super::game::setting_row(title, description, control, cx)
+        .border_t(px(0.))
+        .when(cfg!(target_os = "android"), |el| {
+            el.gap(ui_length(SPACE_S2))
+        })
+}
+
+fn setting_group(
+    title: &'static str,
+    description: &str,
+    controls: gpui_kit::Div,
+    cx: &App,
+) -> gpui_kit::Div {
+    super::game::setting_group(title, description, controls, cx)
+        .border_t(px(0.))
+        .py(ui_length(SPACE_S1))
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ControlSubTab {
@@ -74,6 +101,16 @@ fn profile_choices(store: &TouchControlsStore) -> Vec<Choice<String>> {
 }
 
 impl ControlSettings {
+    #[cfg(target_os = "android")]
+    pub(super) fn section(&self) -> usize {
+        self.sub_tab as usize
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn layout_name(&self) -> &str {
+        &self.store.active().name
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let store = load_store(controls_file_path().as_deref(), current_language());
         let active = store.active();
@@ -267,6 +304,54 @@ impl AppShell {
         );
     }
 
+    fn reset_touch_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut updated = self.controls.store.clone();
+        updated.reset_active_to_preset(current_language());
+        let active = self.controls.store.active();
+        if updated.active() == active {
+            self.notify_message(tr!("当前方案已是默认设置。"), cx);
+            return;
+        }
+
+        let mut details = Vec::new();
+        if active.preset == PresetKind::Custom {
+            details.push(tr!("自定义方案将恢复为经典二指。").to_owned());
+        }
+
+        self.confirm(
+            tr!("重置当前方案"),
+            tr_format!(
+                "重置「{}」？当前方案的按键和灵敏度更改将丢失。",
+                active.name
+            ),
+            details,
+            tr!("重置当前方案"),
+            ButtonVariant::Danger,
+            window,
+            cx,
+            move |view, window, cx| {
+                if view.controls.store.active_profile_id != updated.active_profile_id {
+                    return;
+                }
+
+                let result = controls_file_path()
+                    .ok_or_else(|| anyhow::anyhow!(tr!("保存目录无效")))
+                    .and_then(|path| save_store(&path, &updated));
+                if let Err(error) = result {
+                    view.notify_error(
+                        tr_format!("保存触控布局失败 - {error:#}", error = error),
+                        cx,
+                    );
+                    return;
+                }
+
+                view.controls.store = updated;
+                view.controls.sync_profiles(window, cx);
+                cx.notify();
+            },
+        );
+    }
+
     fn open_touch_layout_editor(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
         {
@@ -296,14 +381,30 @@ impl AppShell {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(super) fn controls_actions(&self, cx: &Context<Self>) -> impl IntoElement {
+        Button::labeled_icon("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .on_click(cx.listener(|view, _, window, cx| view.reload_touch_controls(window, cx)))
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn controls_actions(&self, width: f32, cx: &Context<Self>) -> impl IntoElement {
+        let short = width < 340. || crate::i18n::Locale::current() == crate::i18n::Locale::English;
+        let refresh = if short {
+            Button::icon_only("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
+        } else {
+            Button::labeled_icon("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
+        };
+
         row()
-            .gap(SPACE_S2)
+            .gap(ui_length(SPACE_S2))
+            .flex_none()
             .child(
-                Button::new("controls-refresh", tr!("重新加载"))
-                    .variant(ButtonVariant::Outline)
-                    .tile()
-                    .size(ControlSize::Small)
+                refresh
+                    .variant(ButtonVariant::Ghost)
+                    .fill_height(BUTTON_MEDIUM)
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.reload_touch_controls(window, cx);
                     })),
@@ -311,55 +412,136 @@ impl AppShell {
             .child(
                 Button::new("controls-open-editor-top", tr!("自定义按键布局"))
                     .variant(ButtonVariant::Primary)
-                    .tile()
-                    .size(ControlSize::Small)
+                    .min_width(METRIC_SETTINGS_ACTION)
+                    .fill_height(BUTTON_MEDIUM)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.open_touch_layout_editor(cx);
                     })),
             )
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn controls_selector(&self, width: f32, cx: &Context<Self>) -> gpui_kit::Div {
+        use crate::design_system::{Continuous as _, Curve};
+        use crate::desktop::staging::face;
+        use gpui_kit::{InteractiveElement as _, Role, StatefulInteractiveElement as _};
+
+        let english = crate::i18n::Locale::current() == crate::i18n::Locale::English;
+        let slots = if english {
+            [88., 102., 136.]
+        } else {
+            [76., 88., 88.]
+        };
+        let available = (width - 6.).max(1.);
+        // Fill the pane so the tabs line up with the card below them.
+        let fit = (available / slots.iter().sum::<f32>()).min(1.5);
+        let items = [
+            (ControlSubTab::Mode, tr!("操作模式")),
+            (ControlSubTab::Sensitivity, tr!("视角灵敏度")),
+            (ControlSubTab::Interaction, tr!("按键与交互")),
+        ];
+
+        // A single line of measured targets stays outside the vertical scroll view.
+        let strip = row()
+            .id("controls-sub-tabs")
+            .role(Role::Group)
+            .aria_label(tr!("操作与布局"))
+            .gap_0()
+            .p(ui_length(SPACE_S1))
+            .bg(self.appearance.workspace_surface(cx))
+            .g2(Curve::Panel)
+            .children(items.into_iter().enumerate().map(|(index, (tab, label))| {
+                let size = (slots[index] * fit, 36.);
+                let active = tab == self.controls.sub_tab;
+                face(
+                    ("controls-sub-tab", index),
+                    label,
+                    size,
+                    active,
+                    cx,
+                    move |_, _, _| {
+                        row()
+                            .justify_center()
+                            .text_center()
+                            .whitespace_normal()
+                            .text_size(ui_length(TEXT_CAPTION.size))
+                            .line_height(ui_length(TEXT_CAPTION.line_height))
+                            .child(label)
+                    },
+                )
+                .size(ControlSize::Small)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.controls.sub_tab != tab {
+                        view.controls.sub_tab = tab;
+                        crate::desktop::widgets::reset_scroll(&view.settings_scroll);
+                        cx.notify();
+                    }
+                }))
+            }));
+
+        row().flex_none().w_full().child(strip)
+    }
+
     pub(super) fn controls_page(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
-        let narrow = width < px(440.) * self.appearance.ui_scale();
+        let width = f32::from(width) / self.appearance.ui_scale();
+        #[cfg(not(target_os = "android"))]
         let sub_tabs = [
             (ControlSubTab::Mode, tr!("操作模式")),
             (ControlSubTab::Sensitivity, tr!("视角灵敏度")),
             (ControlSubTab::Interaction, tr!("按键与交互")),
         ];
+        #[cfg(not(target_os = "android"))]
         let active_sub = sub_tabs
             .iter()
             .position(|(tab, _)| *tab == self.controls.sub_tab)
             .unwrap_or(0);
 
-        column()
-            .gap(if cfg!(target_os = "android") {
-                SPACE_S2
-            } else {
-                SPACE_S4
-            })
-            .child(tabs(
-                "controls-sub-tabs",
-                &sub_tabs.map(|(_, label)| label),
-                active_sub,
-                self.appearance.workspace_surface_opacity(),
-                cx.listener(move |view, index: &usize, _, cx| {
-                    view.controls.sub_tab = sub_tabs[*index].0;
-                    cx.notify();
-                }),
-                cx,
-            ))
-            .when(self.controls.sub_tab == ControlSubTab::Mode, |col| {
-                col.child(self.controls_mode_section(narrow, cx))
-            })
-            .when(self.controls.sub_tab == ControlSubTab::Sensitivity, |col| {
-                col.child(self.controls_sensitivity_section(cx))
-            })
-            .when(self.controls.sub_tab == ControlSubTab::Interaction, |col| {
-                col.child(self.controls_interaction_section(cx))
-            })
+        #[cfg(not(target_os = "android"))]
+        let selector = crate::design_system::tabs(
+            "controls-sub-tabs",
+            &sub_tabs.map(|(_, label)| label),
+            active_sub,
+            self.appearance.workspace_surface_opacity(),
+            cx.listener(move |view, index: &usize, _, cx| {
+                view.controls.sub_tab = sub_tabs[*index].0;
+                crate::desktop::widgets::reset_scroll(&view.settings_scroll);
+                cx.notify();
+            }),
+            cx,
+        )
+        .into_any_element();
+        #[cfg(target_os = "android")]
+        let page = column().w_full().flex_none();
+        #[cfg(not(target_os = "android"))]
+        let page = cards::stack().child(cards::panel(cx).py(ui_length(SPACE_S1)).child(selector));
+
+        page.when(self.controls.sub_tab == ControlSubTab::Mode, |col| {
+            col.child(self.controls_mode_section(width, cx))
+        })
+        .when(self.controls.sub_tab == ControlSubTab::Sensitivity, |col| {
+            col.child(self.controls_sensitivity_section(cx))
+        })
+        .when(self.controls.sub_tab == ControlSubTab::Interaction, |col| {
+            col.child(self.controls_interaction_section(cx))
+        })
     }
 
-    fn controls_mode_section(&self, narrow: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn controls_panel(&self, glyph: IconName, title: &'static str, cx: &App) -> gpui_kit::Div {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (glyph, title);
+            self.settings_panel(cx).gap(ui_length(SPACE_TIGHT))
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            // The selected tab already names the section.
+            let _ = (glyph, title);
+            cards::panel(cx).gap(ui_length(SPACE_TIGHT))
+        }
+    }
+
+    fn controls_mode_section(&self, width: f32, cx: &Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
         let active = self.controls.store.active();
         let presets = [
@@ -380,139 +562,199 @@ impl AppShell {
             ),
         ];
 
-        let modes = self
-            .settings_group(IconName::Hand, tr!("操作模式"), cx)
-            .children(
-                presets
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (kind, title, desc))| {
-                        let selected = active.preset == kind;
-                        let id = match kind {
-                            PresetKind::TwoFinger => "preset-two-finger",
-                            PresetKind::FourFinger => "preset-four-finger",
-                            PresetKind::ClassicDpad => "preset-classic-dpad",
-                            PresetKind::Custom => "preset-custom",
-                        };
-                        let content = row()
-                            .w_full()
-                            .when(!narrow, |r| {
-                                r.child(
-                                    div()
-                                        .w(px(96.))
-                                        .flex_shrink_0()
-                                        .child(preset_schematic(kind, selected, cx)),
-                                )
-                            })
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .gap(SPACE_S1)
-                                    .child(TEXT_LABEL.apply(div().child(title)))
-                                    .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
-                            )
-                            .child(
-                                div()
-                                    .w(SPACE_S4)
-                                    .flex_shrink_0()
-                                    .text_color(colors.accent)
-                                    .children(selected.then(|| icon(IconName::Check))),
-                            );
+        let scale = self.appearance.ui_scale();
+        let cards = cfg!(target_os = "android") && width >= 308.;
+        let container = if cards {
+            use crate::design_system::{Continuous as _, Curve};
+            row()
+                .w_full()
+                .items_stretch()
+                .gap(ui_length(SPACE_S1))
+                .p(ui_length(SPACE_TIGHT))
+                .bg(self.appearance.workspace_surface(cx))
+                .g2(Curve::Floating)
+        } else {
+            self.controls_panel(IconName::Hand, tr!("操作模式"), cx)
+        };
 
-                        div()
-                            .when(index > 0, |d| {
-                                d.border_t(STROKE_DIVIDER)
-                                    .border_color(self.appearance.workspace_divider(cx))
-                            })
-                            .child(
-                                Button::with_content(id, format!("{title} - {desc}"), content)
-                                    .tile()
-                                    .full_width()
-                                    .variant(ButtonVariant::Ghost)
-                                    .padding(SPACE_S2, SPACE_S2)
-                                    .selected_row(selected)
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        if view.controls.store.active().preset != kind {
-                                            view.controls
-                                                .store
-                                                .select_preset(kind, current_language());
-                                            view.controls.sync_profiles(window, cx);
-                                            view.save_touch_controls(cx);
-                                        }
-                                    })),
-                            )
-                    }),
-            );
-
-        let profile_actions = row()
-            .child(
-                Button::new("controls-duplicate", tr!("复制当前方案"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        match view.controls.store.duplicate_active(current_language()) {
-                            Ok(_) => {
-                                view.controls.sync_profiles(window, cx);
-                                view.save_touch_controls(cx);
-                            }
-                            Err(error) => view.notify_error(error.to_string(), cx),
-                        }
-                    })),
-            )
-            .child(
-                Button::new("controls-share", tr!("分享方案"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, _, cx| view.share_touch_profile(cx))),
-            )
-            .child(
-                Button::new("controls-reset", tr!("重置当前方案"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::DangerOutline)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.controls
-                            .store
-                            .reset_active_to_preset(current_language());
+        let modes = container.children(presets.into_iter().enumerate().map(
+            |(index, (kind, title, desc))| {
+                let selected = active.preset == kind;
+                let id = match kind {
+                    PresetKind::TwoFinger => "preset-two-finger",
+                    PresetKind::FourFinger => "preset-four-finger",
+                    PresetKind::ClassicDpad => "preset-classic-dpad",
+                    PresetKind::Custom => "preset-custom",
+                };
+                let select = cx.listener(move |view, _, window, cx| {
+                    if view.controls.store.active().preset != kind {
+                        view.controls.store.select_preset(kind, current_language());
                         view.controls.sync_profiles(window, cx);
                         view.save_touch_controls(cx);
-                    })),
-            )
-            .child(
-                Button::new("controls-delete", tr!("删除方案"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::DangerOutline)
-                    .state(ButtonState::disabled_if(
-                        !self.controls.store.can_delete_active(),
-                    ))
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.delete_touch_profile(window, cx)),
-                    ),
-            );
+                    }
+                });
+
+                if cards {
+                    let content = preset_tile(kind, title, selected, scale, cx);
+                    let choice = Button::with_content(id, format!("{title} - {desc}"), content)
+                        .tile()
+                        .full_width()
+                        .variant(ButtonVariant::Ghost)
+                        .padding(SPACE_S0, SPACE_S0)
+                        .selected_in_content(selected)
+                        .on_click(select);
+                    return div().flex_1().min_w_0().flex().child(choice);
+                }
+
+                let content = row()
+                    .w_full()
+                    .when(width >= 440., |r| {
+                        r.child(
+                            div()
+                                .w(METRIC_PRESET_PREVIEW * scale)
+                                .flex_shrink_0()
+                                .child(preset_schematic(kind, selected, scale, cx)),
+                        )
+                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap(SPACE_S1)
+                            .child(TEXT_LABEL.apply(div().child(title)))
+                            .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
+                    )
+                    .child(
+                        div()
+                            .w(SPACE_S4)
+                            .flex_shrink_0()
+                            .text_color(colors.accent)
+                            .children(selected.then(|| icon(IconName::Check))),
+                    );
+
+                div()
+                    .when(index > 0, |d| {
+                        d.border_t(STROKE_DIVIDER)
+                            .border_color(self.appearance.workspace_divider(cx))
+                    })
+                    .child(
+                        Button::with_content(id, format!("{title} - {desc}"), content)
+                            .tile()
+                            .full_width()
+                            .variant(ButtonVariant::Ghost)
+                            .padding(SPACE_S2, SPACE_S2)
+                            .selected_row(selected)
+                            .on_click(select),
+                    )
+            },
+        ));
+
+        let action_size = ControlSize::Medium;
+        let profile_actions = [
+            Button::new("controls-duplicate", tr!("复制当前方案"))
+                .tile()
+                .size(action_size)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    match view.controls.store.duplicate_active(current_language()) {
+                        Ok(_) => {
+                            view.controls.sync_profiles(window, cx);
+                            view.save_touch_controls(cx);
+                        }
+                        Err(error) => view.notify_error(error.to_string(), cx),
+                    }
+                })),
+            Button::new("controls-share", tr!("分享方案"))
+                .tile()
+                .size(action_size)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|view, _, _, cx| view.share_touch_profile(cx))),
+            Button::new("controls-reset", tr!("重置当前方案"))
+                .tile()
+                .size(action_size)
+                .variant(ButtonVariant::DangerOutline)
+                .on_click(cx.listener(|view, _, window, cx| view.reset_touch_profile(window, cx))),
+            Button::new("controls-delete", tr!("删除方案"))
+                .tile()
+                .size(action_size)
+                .variant(ButtonVariant::DangerOutline)
+                .state(ButtonState::disabled_if(
+                    !self.controls.store.can_delete_active(),
+                ))
+                .on_click(cx.listener(|view, _, window, cx| view.delete_touch_profile(window, cx))),
+        ];
 
         let widget_summary = tr_format!(
             "当前包含 {count} 个自定义控件。游戏内点击齿轮，在「触控」中编辑布局。",
             count = active.widgets.len()
         );
 
-        column().gap(SPACE_S4).child(modes).child(
-            self.settings_group(IconName::Layers2, tr!("布局方案"), cx)
+        #[cfg(not(target_os = "android"))]
+        {
+            // When the row wraps, keep the two destructive actions together.
+            let [duplicate, share, reset, delete] = profile_actions;
+            let pair = |first, second| row().gap(ui_length(SPACE_S2)).child(first).child(second);
+            let profile_actions = row()
+                .w_full()
+                .gap(ui_length(SPACE_S2))
+                .flex_wrap()
+                .child(pair(duplicate, share))
+                .child(pair(reset, delete));
+
+            let customize = Button::new("controls-open-editor", tr!("自定义按键布局"))
+                .tile()
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|view, _, _, cx| view.open_touch_layout_editor(cx)));
+            let profiles = cards::panel(cx)
+                .gap(ui_length(SPACE_S3))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .flex_wrap()
+                        .child(cards::heading(tr!("布局方案"), cx))
+                        .child(customize),
+                )
                 .child(setting_row(
                     tr!("当前"),
                     &widget_summary,
-                    menu(
+                    menus::selection(
                         "controls-profile",
                         tr!("布局方案"),
                         &self.controls.profile,
+                        profile_choices(&self.controls.store),
                         cx,
                     ),
                     cx,
                 ))
-                .child(setting_group(tr!("方案管理"), "", profile_actions, cx)),
-        )
+                .child(profile_actions);
+
+            cards::stack().child(modes).child(profiles)
+        }
+        #[cfg(target_os = "android")]
+        {
+            // Equal targets keep the safe pair above the two destructive actions.
+            let profile_actions = div()
+                .grid()
+                .grid_cols(2)
+                .w_full()
+                .gap(ui_length(SPACE_S2))
+                .children(profile_actions.map(|button| div().min_w_0().child(button.full_width())));
+            column().gap(SPACE_S4).child(modes).child(
+                self.settings_group(tr!("布局方案"), cx)
+                    .child(setting_row(
+                        tr!("当前"),
+                        &widget_summary,
+                        menu(
+                            "controls-profile",
+                            tr!("布局方案"),
+                            &self.controls.profile,
+                            cx,
+                        ),
+                        cx,
+                    ))
+                    .child(setting_group(tr!("方案管理"), "", profile_actions, cx)),
+            )
+        }
     }
 
     fn controls_sensitivity_section(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -537,7 +779,7 @@ impl AppShell {
             cx,
         ));
 
-        self.settings_group(IconName::Eye, tr!("视角灵敏度"), cx)
+        self.controls_panel(IconName::Eye, tr!("视角灵敏度"), cx)
             .child(setting_row(
                 tr!("水平灵敏度（X 轴）"),
                 tr!("按屏幕物理 dp 归一化，换不同分辨率设备手感保持一致。"),
@@ -630,7 +872,7 @@ impl AppShell {
             .iter()
             .any(|w| w.kind == WidgetKind::Button && w.drag_look);
 
-        let mut panel = self.settings_group(IconName::Hand, tr!("按键与交互"), cx);
+        let mut panel = self.controls_panel(IconName::Hand, tr!("按键与交互"), cx);
 
         if let Some(joy) = joystick {
             let floating = joy.floating;
@@ -746,22 +988,96 @@ fn slider_with_value(
         .items_center()
         .child(
             div()
-                .w(px(164.))
+                .w(ui_length(METRIC_SLIDER_TRACK))
+                .when(!cfg!(target_os = "android"), |track| {
+                    track.w(ui_length(METRIC_SLIDER_TRACK_WIDE))
+                })
                 .child(square_slider(&field.state, &field.focus, label)),
         )
-        .child(div().w(px(54.)).text_right().child(value))
+        .child(
+            div()
+                .w(ui_length(METRIC_SLIDER_READOUT))
+                .whitespace_nowrap()
+                .when(!cfg!(target_os = "android"), |number| {
+                    number
+                        .w(ui_length(METRIC_SLIDER_READOUT_WIDE))
+                        .whitespace_nowrap()
+                })
+                .text_right()
+                .child(value),
+        )
+}
+
+fn preset_tile(
+    kind: PresetKind,
+    title: &'static str,
+    selected: bool,
+    scale: f32,
+    cx: &App,
+) -> gpui_kit::Div {
+    use crate::design_system::{Continuous as _, Curve, sized_icon};
+
+    let colors = palette(cx);
+    let description = match kind {
+        PresetKind::TwoFinger => tr!("左手移动，右手拖动视角。上推摇杆即可疾跑。"),
+        PresetKind::FourFinger => tr!("左上挖掘、放置，右上跳跃、潜行，右下专心瞄准。"),
+        PresetKind::ClassicDpad => tr!("传统 WASD 方向键，单指滑动即可切换方向。"),
+        PresetKind::Custom => "",
+    };
+    let ink = if selected { colors.accent } else { colors.text };
+    column()
+        .w_full()
+        .min_w_0()
+        .min_h(ui_length(METRIC_PRESET_TILE))
+        .p(ui_length(SPACE_TIGHT))
+        .gap(ui_length(SPACE_TIGHT))
+        .when(selected, |el| el.bg(colors.surface_selected))
+        .g2(Curve::Control)
+        .child(preset_schematic(kind, selected, scale * 1.42, cx))
+        .child(
+            row()
+                .gap(ui_length(SPACE_MICRO))
+                .text_color(ink)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_size(ui_length(TEXT_CAPTION.size))
+                        .line_height(ui_length(TEXT_CAPTION.line_height))
+                        .child(title),
+                )
+                .children(selected.then(|| {
+                    row()
+                        .size(ui_length(ICON_COMPACT))
+                        .justify_center()
+                        .bg(colors.accent)
+                        .text_color(colors.on_accent)
+                        .g2(Curve::Chip)
+                        .child(sized_icon(IconName::Check, ICON_TINY))
+                })),
+        )
+        .child(
+            muted(description, cx)
+                .whitespace_normal()
+                .text_size(ui_length(TEXT_MICRO.size))
+                .line_height(ui_length(TEXT_CAPTION.line_height)),
+        )
 }
 
 /// Miniature FPS schematic preview for each control preset card.
-fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElement {
+fn preset_schematic(kind: PresetKind, selected: bool, scale: f32, cx: &App) -> impl IntoElement {
+    use crate::design_system::{Continuous as _, Curve};
+
     let colors = palette(cx);
     let accent = if selected {
         colors.accent
     } else {
-        colors.border
+        colors.text_muted
     };
 
-    let unit = |value: f32| px(value * 0.48);
+    let unit = |value: f32| px(value * 0.48 * scale);
     let dot = |size: f32, circle: bool| {
         div()
             .w(unit(size))
@@ -769,14 +1085,27 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
             .border(STROKE_DIVIDER)
             .border_color(accent)
             .when(circle, |d| d.rounded_full())
+            .when(cfg!(target_os = "android") && size >= 32., |d| {
+                d.flex().items_center().justify_center().child(
+                    div()
+                        .size(unit(11.))
+                        .rounded_full()
+                        .border(STROKE_DIVIDER)
+                        .border_color(accent),
+                )
+            })
     };
 
     div()
         .relative()
         .w_full()
         .h(unit(86.))
-        .border(STROKE_DIVIDER)
-        .border_color(colors.border)
+        .bg(if selected {
+            colors.surface
+        } else {
+            colors.surface_raised
+        })
+        .g2(Curve::Control)
         .overflow_hidden()
         .child(
             // Subtle center crosshair
@@ -787,7 +1116,24 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
                 .top(unit(39.))
                 .flex()
                 .justify_center()
-                .child(div().w(unit(8.)).h(unit(2.)).bg(colors.border)),
+                .child(
+                    div()
+                        .relative()
+                        .w(unit(if cfg!(target_os = "android") { 11. } else { 8. }))
+                        .h(unit(2.))
+                        .bg(colors.border)
+                        .when(cfg!(target_os = "android"), |cross| {
+                            cross.child(
+                                div()
+                                    .absolute()
+                                    .left(unit(4.5))
+                                    .top(unit(-4.5))
+                                    .w(unit(2.))
+                                    .h(unit(11.))
+                                    .bg(colors.border),
+                            )
+                        }),
+                ),
         )
         .when(kind == PresetKind::TwoFinger, |canvas| {
             canvas

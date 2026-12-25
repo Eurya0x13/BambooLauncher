@@ -7,9 +7,9 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, ControlSize, FormDialog, IconName, InputEvent,
-        InputState, SelectEvent, SelectFieldState, StatusTone, loading_indicator, new_select,
-        select_field, status, text_field, tokens::*,
+        Button, ButtonState, ButtonVariant, Choice, FormDialog, IconName, InputEvent, InputState,
+        SelectEvent, SelectFieldState, SheetFields, StatusTone, loading_indicator, new_select,
+        palette, status, tokens::*,
     },
     minecraft::java::{self, Distribution, Release},
 };
@@ -396,76 +396,76 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let owner = cx.weak_entity();
+        let colors = palette(cx);
+        let background = colors.control_surface();
+        let fields = SheetFields {
+            compact: true,
+            background: if background == colors.floating_surface() {
+                background.blend(colors.text.opacity(0.06))
+            } else {
+                background
+            },
+        };
         if let Some(dialog) = &self.java_settings.path_dialog {
             let saving = dialog.saving.is_some();
+            let browse =
+                Button::labeled_icon("browse-java-path", tr!("选择文件"), IconName::FolderOpen)
+                    .tile()
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(saving))
+                    .on_click(cx.listener(|view, _, window, cx| view.browse_java_path(window, cx)));
+            let input = fields.text(
+                "java-path-input",
+                tr!("Java 可执行文件"),
+                &dialog.input,
+                None,
+                cx,
+            );
+            let cancel = Button::new("cancel-java-path", tr!("取消"))
+                .footer_action()
+                .variant(ButtonVariant::Ghost)
+                .state(ButtonState::disabled_if(saving))
+                .on_click(cx.listener(|view, _, window, cx| view.close_java_path(window, cx)));
+            let submit = Button::new(
+                "submit-java-path",
+                if saving {
+                    tr!("正在验证…")
+                } else {
+                    tr!("添加路径")
+                },
+            )
+            .footer_action()
+            .variant(ButtonVariant::Primary)
+            .state(if saving {
+                ButtonState::Loading
+            } else {
+                ButtonState::Ready
+            })
+            .on_click(cx.listener(|view, _, window, cx| view.submit_java_path(window, cx)));
+            let feedback = if let Some(error) = &dialog.error {
+                status(error.clone(), StatusTone::Danger, cx)
+            } else {
+                TEXT_LABEL.apply(muted(tr!("填写 java 或 java.exe 的绝对路径。"), cx))
+            };
             let body = column()
-                .gap(SPACE_S4)
-                .child(TEXT_CAPTION.apply(muted(tr!("填写 java 或 java.exe 的绝对路径。"), cx)))
-                .child(text_field(
-                    "java-path-input",
-                    tr!("Java 可执行文件"),
-                    &dialog.input,
-                    None,
-                    cx,
-                ))
-                .children(
-                    dialog
-                        .error
-                        .as_ref()
-                        .map(|error| status(error.clone(), StatusTone::Danger, cx)),
-                )
+                .flex_shrink_0()
+                .gap(ui_length(SPACE_S2))
                 .child(
                     row()
-                        .justify_between()
-                        .child(
-                            Button::labeled_icon(
-                                "browse-java-path",
-                                tr!("选择文件"),
-                                IconName::FolderOpen,
-                            )
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .size(ControlSize::Small)
-                            .state(ButtonState::disabled_if(saving))
-                            .on_click(
-                                cx.listener(|view, _, window, cx| {
-                                    view.browse_java_path(window, cx)
-                                }),
-                            ),
-                        )
-                        .child(
-                            row()
-                                .gap(SPACE_S2)
-                                .child(
-                                    Button::new("cancel-java-path", tr!("取消"))
-                                        .tile()
-                                        .variant(ButtonVariant::Outline)
-                                        .state(ButtonState::disabled_if(saving))
-                                        .on_click(cx.listener(|view, _, window, cx| {
-                                            view.close_java_path(window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(
-                                        "submit-java-path",
-                                        if saving {
-                                            tr!("正在验证…")
-                                        } else {
-                                            tr!("添加路径")
-                                        },
-                                    )
-                                    .tile()
-                                    .variant(ButtonVariant::Primary)
-                                    .state(if saving {
-                                        ButtonState::Loading
-                                    } else {
-                                        ButtonState::Ready
-                                    })
-                                    .on_click(cx.listener(
-                                        |view, _, window, cx| view.submit_java_path(window, cx),
-                                    )),
-                                ),
-                        ),
+                        .w_full()
+                        .items_end()
+                        .gap(ui_length(SPACE_S2))
+                        .child(div().flex_1().min_w_0().child(input))
+                        .child(browse),
+                )
+                .child(feedback)
+                .child(
+                    row()
+                        .justify_end()
+                        .pt(ui_length(SPACE_S2))
+                        .gap(ui_length(SPACE_S2))
+                        .child(cancel)
+                        .child(submit),
                 );
             return Some(
                 FormDialog::new(tr!("添加自定义路径"), &dialog.focus)
@@ -492,103 +492,112 @@ impl AppShell {
         let queued = release
             .and_then(|release| self.java_download(release))
             .is_some();
-        let body =
-            column()
-                .gap(SPACE_S4)
-                .child(select_field(
-                    "jre-vendor",
-                    tr!("发行版"),
-                    tr!("选择发行版"),
-                    &dialog.vendor,
+        let vendor = fields.select(
+            "jre-vendor",
+            tr!("发行版"),
+            tr!("选择发行版"),
+            &dialog.vendor,
+            cx,
+        );
+        let major = if dialog.selection.is_some() {
+            fields
+                .select(
+                    "jre-major",
+                    tr!("Java 主版本"),
+                    tr!("选择版本"),
+                    &dialog.major,
                     cx,
-                ))
-                .children(dialog.selection.map(|_| {
-                    select_field(
-                        "jre-major",
-                        tr!("Java 主版本"),
-                        tr!("选择 Java 主版本"),
-                        &dialog.major,
-                        cx,
-                    )
-                }))
-                .children(dialog.query.is_some().then(|| {
-                    loading_indicator("loading-jre-catalog", tr!("正在读取 JRE 版本…"), cx)
-                }))
-                .children(dialog.error.as_ref().zip(dialog.catalog_key).map(
-                    |(error, (vendor, major))| {
-                        column()
-                            .gap(SPACE_S2)
-                            .child(status(error.clone(), StatusTone::Danger, cx))
-                            .child(
-                                div().child(
-                                    Button::new("retry-jre-catalog", tr!("重试"))
-                                        .tile()
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ControlSize::Small)
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.load_jre_releases(vendor, major, window, cx);
-                                        })),
-                                ),
-                            )
-                    },
-                ))
-                .children(
-                    (dialog.catalog_key.is_some()
-                        && dialog.query.is_none()
-                        && dialog.error.is_none()
-                        && dialog.catalog.is_empty())
-                    .then(|| {
-                        status(
-                            tr!("当前平台没有可用的 JRE 版本。"),
-                            StatusTone::Neutral,
-                            cx,
-                        )
-                    }),
                 )
-                .children((!dialog.catalog.is_empty()).then(|| {
-                    select_field(
-                        "jre-version",
-                        tr!("具体版本"),
-                        tr!("选择具体版本"),
-                        &dialog.version,
-                        cx,
-                    )
-                }))
-                .children(installed.then(|| status(tr!("此版本已安装。"), StatusTone::Success, cx)))
+                .into_any_element()
+        } else {
+            column()
+                .gap(SPACE_S1)
+                .child(TEXT_LABEL.apply(muted(tr!("Java 主版本"), cx)))
                 .child(
-                    row()
-                        .justify_end()
-                        .gap(SPACE_S2)
-                        .child(
-                            Button::new("cancel-jre", tr!("取消"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.close_jre_picker(window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new(
-                                "submit-jre",
-                                if queued {
-                                    tr!("查看进度")
-                                } else {
-                                    tr!("下载安装")
-                                },
-                            )
-                            .tile()
-                            .variant(ButtonVariant::Primary)
-                            .state(ButtonState::disabled_if(release.is_none() || installed))
-                            .on_click(
-                                cx.listener(|view, _, window, cx| {
-                                    view.submit_jre_picker(window, cx)
-                                }),
-                            ),
-                        ),
-                );
+                    Button::new("jre-major-pending", tr!("选择版本"))
+                        .tile()
+                        .full_width()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::Disabled),
+                )
+                .into_any_element()
+        };
+        let mut body = column().flex_shrink_0().gap(ui_length(SPACE_S3)).child(
+            row()
+                .w_full()
+                .items_end()
+                .gap(ui_length(SPACE_S3))
+                .child(div().flex_1().min_w_0().child(vendor))
+                .child(div().flex_1().min_w_0().child(major)),
+        );
+
+        if let Some((vendor, major)) = dialog.catalog_key {
+            if dialog.query.is_some() {
+                body = body.child(loading_indicator(
+                    "loading-jre-catalog",
+                    tr!("正在读取 JRE 版本…"),
+                    cx,
+                ));
+            } else if let Some(error) = &dialog.error {
+                let retry =
+                    Button::labeled_icon("retry-jre-catalog", tr!("重试"), IconName::RefreshCw)
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.load_jre_releases(vendor, major, window, cx);
+                        }));
+                body = body
+                    .child(status(error.clone(), StatusTone::Danger, cx))
+                    .child(div().child(retry));
+            } else if dialog.catalog.is_empty() {
+                body = body.child(status(
+                    tr!("当前平台没有可用的 JRE 版本。"),
+                    StatusTone::Neutral,
+                    cx,
+                ));
+            } else {
+                body = body.child(fields.select(
+                    "jre-version",
+                    tr!("具体版本"),
+                    tr!("选择具体版本"),
+                    &dialog.version,
+                    cx,
+                ));
+            }
+        }
+
+        if installed {
+            body = body.child(status(tr!("此版本已安装。"), StatusTone::Success, cx));
+        }
+
+        let cancel = Button::new("cancel-jre", tr!("取消"))
+            .footer_action()
+            .variant(ButtonVariant::Ghost)
+            .on_click(cx.listener(|view, _, window, cx| view.close_jre_picker(window, cx)));
+        let submit = Button::labeled_icon(
+            "submit-jre",
+            if queued {
+                tr!("查看进度")
+            } else {
+                tr!("下载安装")
+            },
+            IconName::Download,
+        )
+        .footer_action()
+        .variant(ButtonVariant::Primary)
+        .state(ButtonState::disabled_if(release.is_none() || installed))
+        .on_click(cx.listener(|view, _, window, cx| view.submit_jre_picker(window, cx)));
+        let body = body.child(
+            row()
+                .justify_end()
+                .gap(ui_length(SPACE_S2))
+                .child(cancel)
+                .child(submit),
+        );
 
         Some(
             FormDialog::new(tr!("下载 JRE"), &dialog.focus)
+                .picker()
                 .render(
                     body,
                     move |window, cx| {

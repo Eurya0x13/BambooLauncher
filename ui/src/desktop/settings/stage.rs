@@ -1,470 +1,368 @@
-//! Settings on a scene: compact navigation card on the left, floating settings
-//! panel on the right, framing the cabin close-up between them.
-use bamboo_core::update;
+//! The same settings workspace is used with and without the island.
 use bamboo_ui_home::layout::Layout;
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::design_system::{
-    Button, Continuous as _, Curve, IconName, loading_indicator, palette, sized_icon, tokens::*,
+use super::{
+    SettingsTab,
+    cards::{self, Group, Groups},
+    controls,
 };
+#[cfg(not(target_os = "android"))]
+use crate::design_system::loading_indicator;
+use crate::design_system::{Continuous as _, Curve, palette, tokens::*};
 use crate::desktop::{
     app_shell::AppShell,
     home::Wings,
-    instances::storage::size,
-    staging::{BOTTOM, TOP, stage_panel, stage_title, units},
-    widgets::{column, muted, reset_scroll, row},
+    page_scaffold::PageTurn,
+    staging::{TOP, scrollbar_lane, stage_title, units},
+    widgets::{column, muted, row},
 };
-use crate::minecraft::settings::{GameDownloadSource, JavaChoice, MemoryMode, Priority};
-
-use super::{SettingsTab, controls, update as updater};
-
-const PANEL_PAD: f32 = 24.;
 
 impl AppShell {
-    pub(in crate::desktop) fn settings_stage(
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn settings_activity(
         &self,
-        wings: Wings,
-        chrome: Layout,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let scale = wings.scale;
-        let room = (chrome.height - chrome.header) / scale - TOP - BOTTOM;
-        let nav = self.settings_nav_card(room, window, cx);
-        let left = div().absolute().inset_0().child(
-            column()
-                .gap(units(16.))
-                .absolute()
-                .left(px(wings.inset))
-                .top(units(TOP))
-                .w(px(wings.left))
-                .child(stage_title(tr!("设置"), cx))
-                .child(nav),
-        );
-        let right = div().absolute().inset_0().child(
-            self.settings_stage_panel(window, cx)
-                .absolute()
-                .right(px(wings.inset))
-                .top(units(TOP))
-                .w(px(wings.right))
-                .h(units(room)),
-        );
+        mut page: crate::desktop::page_scaffold::PageScaffold,
+    ) -> crate::desktop::page_scaffold::PageScaffold {
+        use crate::desktop::page_scaffold::PageActivity;
 
-        div()
-            .relative()
-            .size_full()
-            .child(self.enter_from(left, -1., cx))
-            .child(self.enter_from(right, 1., cx))
-    }
-
-    fn settings_nav_card(&self, room: f32, window: &Window, cx: &Context<Self>) -> Div {
-        let c = palette(cx);
-        let mut items = vec![
-            (
-                SettingsTab::General,
-                IconName::SlidersHorizontal,
-                tr!("常规"),
-                self.general_summary(),
-            ),
-            (
-                SettingsTab::Performance,
-                IconName::Gauge,
-                tr!("性能"),
-                self.performance_summary(),
-            ),
-            (
-                SettingsTab::Directories,
-                IconName::HardDrive,
-                tr!("存储"),
-                self.directories_summary(),
-            ),
-        ];
-
-        if controls::show_controls_tab() {
-            items.push((
-                SettingsTab::Controls,
-                IconName::Hand,
-                tr!("操作与布局"),
-                tr!("触控布局与手势").to_owned(),
+        if self.settings_tab == SettingsTab::Java
+            && let Some(activity) = self.java_settings.activity()
+        {
+            page.add_activity(PageActivity::new("java-work", activity));
+        }
+        if self.settings_tab == SettingsTab::About
+            && matches!(self.updates, super::update::State::Checking)
+        {
+            page.add_activity(PageActivity::new(
+                "launcher-update-check",
+                tr!("正在检查启动器更新"),
             ));
         }
-
-        items.push((
-            SettingsTab::Java,
-            IconName::Coffee,
-            tr!("Java"),
-            self.java_summary(),
-        ));
-        items.push((
-            SettingsTab::Appearance,
-            IconName::Palette,
-            tr!("外观"),
-            self.appearance.theme_summary(),
-        ));
-        items.push((
-            SettingsTab::About,
-            IconName::Info,
-            tr!("关于"),
-            self.about_summary(),
-        ));
-
-        const PAD: f32 = 10.;
-        const HEIGHT: f32 = 56.;
-        const GAP: f32 = 4.;
-        let top = |index: usize| PAD + index as f32 * (HEIGHT + GAP);
-        let goal = items
-            .iter()
-            .position(|item| item.0 == self.settings_tab)
-            .map(|index| [top(index), HEIGHT]);
-        let inset = units(PAD).to_pixels(window.rem_size());
-        let frame = self.settings_marker.frame(goal, inset, window, cx);
-        let marker = div()
-            .absolute()
-            .left(units(PAD))
-            .right(units(PAD))
-            .top(units(frame.left))
-            .h(units(frame.width))
-            .bg(c.text)
-            .g2(Curve::Control);
-
-        let max_height = (room - 60.).max(200.);
-        let active_icon_tint = if c.canvas.l < 0.5 { c.accent } else { c.canvas };
-
-        stage_panel(cx)
-            .w_full()
-            .max_h(units(max_height))
-            .overflow_hidden()
-            .child(
-                column()
-                    .id("settings-stage-nav")
-                    .overflow_y_scroll()
-                    .w_full()
-                    .relative()
-                    .p(units(PAD))
-                    .gap(units(GAP))
-                    .child(marker)
-                    .children(items.into_iter().enumerate().map(
-                        |(index, (tab, glyph, title, subtitle))| {
-                            let active = self.settings_tab == tab;
-                            let start = (frame.left - top(index)).clamp(0., HEIGHT);
-                            let end = (frame.left + frame.width - top(index)).clamp(0., HEIGHT);
-                            let aria = format!("{title}，{subtitle}");
-
-                            Button::animated(("settings-nav-item", index), aria, 200, move |f| {
-                                let hover = if end > start { 0. } else { f.hover };
-                                let content = |covered: bool| {
-                                    let icon_color = if covered {
-                                        active_icon_tint
-                                    } else {
-                                        c.text_muted.blend(c.text.opacity(hover))
-                                    };
-                                    let title_color = if covered { c.canvas } else { c.text };
-                                    let sub_color = if covered {
-                                        c.canvas.opacity(0.68)
-                                    } else {
-                                        c.text_muted
-                                    };
-
-                                    row()
-                                        .relative()
-                                        .top(px(f.depth))
-                                        .w_full()
-                                        .h(units(HEIGHT))
-                                        .flex_none()
-                                        .px(units(14.))
-                                        .py(units(9.))
-                                        .gap(units(14.))
-                                        .bg(c.surface_hover.opacity(hover))
-                                        .g2(Curve::Control)
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_color(icon_color)
-                                                .child(sized_icon(glyph.clone(), ICON_SMALL)),
-                                        )
-                                        .child(
-                                            column()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .gap(units(2.))
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_size(units(15.))
-                                                        .line_height(units(20.))
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(title_color)
-                                                        .child(title),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_size(units(12.))
-                                                        .line_height(units(16.))
-                                                        .text_color(sub_color)
-                                                        .child(subtitle.clone()),
-                                                ),
-                                        )
-                                };
-
-                                if start == end || end - start == HEIGHT {
-                                    return content(start != end);
-                                }
-
-                                // Clip both inks at the moving edge, including between text lines.
-                                let slice = |from: f32, to: f32, covered| {
-                                    div()
-                                        .absolute()
-                                        .top(units(from))
-                                        .w_full()
-                                        .h(units(to - from))
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .top(units(-from))
-                                                .w_full()
-                                                .child(content(covered)),
-                                        )
-                                };
-                                div()
-                                    .relative()
-                                    .w_full()
-                                    .h(units(HEIGHT))
-                                    .child(slice(start, end, true))
-                                    .children((start > 0.).then(|| slice(0., start, false)))
-                                    .children((end < HEIGHT).then(|| slice(end, HEIGHT, false)))
-                            })
-                            .full_width()
-                            .selected_in_content(active)
-                            .on_click(cx.listener(
-                                move |view, _, window, cx| {
-                                    if view.settings_tab != tab {
-                                        reset_scroll(&view.settings_scroll);
-                                        view.select_settings_tab(tab, window, cx);
-                                    }
-                                },
-                            ))
-                        },
-                    )),
-            )
+        page
     }
 
-    fn settings_stage_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop) fn settings_stage(
+        &mut self,
+        chrome: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let scale = self.appearance.ui_scale();
+        let wings = Wings::settings(chrome.width, scale);
+        let height = (chrome.height - chrome.header) / scale;
+        let short = height < 540.;
+        let top = if short { 6. } else { TOP };
+        let gap = if short { 8. } else { 16. };
+        let room = height - top - 12.;
+        let extra = if controls::show_controls_tab() {
+            42.
+        } else {
+            0.
+        };
+        #[cfg(not(target_os = "android"))]
+        let compact = wings.left / scale < 150. || room < 372. + extra;
+        #[cfg(target_os = "android")]
+        let compact = !self.mobile_stage_fits(window);
+        let width = if compact {
+            chrome.width - wings.inset * 2.
+        } else {
+            wings.right
+        };
+        let mut view = div().relative().size_full();
+
+        if !compact {
+            let nav = self.settings_nav_card(
+                wings.left / scale,
+                cfg!(target_os = "android") || room >= 504. + extra && wings.left / scale >= 224.,
+                window,
+                cx,
+            );
+            let left = column()
+                .gap(units(gap))
+                .absolute()
+                .left(px(wings.inset))
+                .top(units(top))
+                .w(px(wings.left))
+                .when(cfg!(target_os = "android"), |el| {
+                    el.h(units(room)).occlude()
+                })
+                // Search then shares its row with the section heading on the right.
+                .child({
+                    div()
+                        .when(self.appearance.has_backdrop(), |el| {
+                            el.bg(palette(cx).surface)
+                                .px(ui_length(SPACE_S3))
+                                .g2(Curve::Control)
+                        })
+                        .child(stage_title(tr!("设置"), cx))
+                })
+                .child(self.settings_nav.search.field(
+                    window,
+                    !cfg!(target_os = "android") && wings.left / scale < 210.,
+                    self.appearance.workspace_surface_opacity(),
+                    cx,
+                ))
+                .child(if cfg!(target_os = "android") {
+                    div()
+                        .id("settings-rail-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .child(nav)
+                        .into_any_element()
+                } else {
+                    nav.into_any_element()
+                });
+            view = view.child(self.enter_from(left, -1., cx));
+        }
+        let right = self
+            .settings_stage_panel(width / scale, compact, window, cx)
+            .gap(units(gap))
+            .absolute()
+            .right(px(wings.inset))
+            .top(units(top))
+            .w(px(width))
+            .h(units(room))
+            .when(cfg!(target_os = "android"), |el| el.occlude());
+
+        view.child(self.enter_from(right, 1., cx))
+    }
+
+    fn settings_stage_panel(
+        &mut self,
+        width: f32,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let searching = self.settings_nav.search.active(cx);
+        let (lift, fade) = PageTurn::section(
+            "settings-section",
+            if searching {
+                8
+            } else {
+                self.settings_tab as usize
+            },
+            window,
+            cx,
+        );
         let c = palette(cx);
-        let title = match self.settings_tab {
-            SettingsTab::General => tr!("常规"),
-            SettingsTab::Performance => tr!("性能"),
-            SettingsTab::Directories => tr!("存储"),
-            SettingsTab::Controls => tr!("操作与布局"),
-            SettingsTab::Java => tr!("Java"),
-            SettingsTab::Appearance => tr!("外观"),
-            SettingsTab::About => tr!("关于"),
-        };
-
-        let trailing = match self.settings_tab {
-            SettingsTab::General | SettingsTab::Performance | SettingsTab::Appearance => div()
-                .text_size(units(13.))
-                .text_color(c.text_muted)
-                .child(tr!("改动立即生效"))
-                .into_any_element(),
-            SettingsTab::Directories => self.directories_scan_actions(cx).into_any_element(),
-            SettingsTab::Controls => self.controls_actions(cx).into_any_element(),
-            SettingsTab::Java => {
-                let mut actions = row().gap(SPACE_S2);
-                if let Some(activity) = self.java_settings.activity() {
-                    actions = actions.child(loading_indicator("stage-java-work", activity, cx));
+        let trailing = if searching {
+            div().into_any_element()
+        } else {
+            match self.settings_tab {
+                SettingsTab::General | SettingsTab::Performance | SettingsTab::Appearance => {
+                    div().into_any_element()
                 }
+                SettingsTab::Directories => self.directories_scan_actions(cx).into_any_element(),
+                #[cfg(target_os = "android")]
+                SettingsTab::Controls => self.controls_actions(width, cx).into_any_element(),
+                #[cfg(not(target_os = "android"))]
+                SettingsTab::Controls => self.controls_actions(cx).into_any_element(),
+                #[cfg(target_os = "android")]
+                SettingsTab::Java => self.java_actions(cx).into_any_element(),
+                #[cfg(not(target_os = "android"))]
+                SettingsTab::Java => {
+                    let mut actions = row().gap(SPACE_S2);
+                    if !compact && let Some(activity) = self.java_settings.activity() {
+                        actions = actions.child(loading_indicator("stage-java-work", activity, cx));
+                    }
 
-                actions.child(self.java_actions(cx)).into_any_element()
-            }
-            SettingsTab::About => {
-                let mut right = row().gap(SPACE_S2);
-                if matches!(self.updates, updater::State::Checking) {
-                    right = right.child(loading_indicator(
-                        "stage-update-check",
-                        tr!("正在检查启动器更新"),
-                        cx,
-                    ));
+                    let actions = actions.child(self.java_scan_action(compact, cx));
+
+                    actions.into_any_element()
                 }
-
-                right
-                    .child(
-                        div()
-                            .text_size(units(13.))
-                            .text_color(c.text_muted)
-                            .child(format!("v{}", update::current_version())),
-                    )
-                    .into_any_element()
+                SettingsTab::About => div().into_any_element(),
             }
         };
 
+        let phone = cfg!(target_os = "android");
+        let stacked_actions = compact
+            && phone
+            && !searching
+            && matches!(
+                self.settings_tab,
+                SettingsTab::Controls | SettingsTab::Directories | SettingsTab::Java
+            );
+        let mut actions = Some(trailing);
         let header = row()
-            .flex_shrink_0()
+            .flex_none()
             .w_full()
             .justify_between()
-            .gap(units(12.))
-            .px(units(PANEL_PAD))
-            .pt(units(20.))
-            .pb(units(14.))
-            .child(
-                div()
-                    .text_size(units(20.))
-                    .line_height(units(26.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.text)
-                    .child(title),
+            .gap(ui_length(if phone { SPACE_TIGHT } else { SPACE_S3 }))
+            .h(ui_length(if phone {
+                METRIC_SECTION_HEADER
+            } else {
+                BUTTON_LARGE
+            }))
+            .when(self.appearance.has_backdrop(), |el| {
+                el.bg(c
+                    .surface
+                    .opacity(self.appearance.workspace_surface_opacity()))
+                    .g2(Curve::Control)
+                    .px(ui_length(SPACE_COMPACT))
+            })
+            .when_else(
+                compact,
+                |el| {
+                    let picker = if phone {
+                        (width * 0.48).min(158.)
+                    } else if self.settings_tab == SettingsTab::Controls {
+                        188.
+                    } else {
+                        146.
+                    };
+                    el.child(div().w(units(picker)).child(self.settings_picker(cx)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.settings_nav.search.field(
+                                    window,
+                                    width < 580.,
+                                    self.appearance.workspace_surface_opacity(),
+                                    cx,
+                                )),
+                        )
+                },
+                |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui_length(TEXT_H1.size))
+                            .line_height(ui_length(TEXT_H1.line_height))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text)
+                            .child(if searching {
+                                tr!("搜索结果")
+                            } else {
+                                self.settings_tab.title()
+                            }),
+                    )
+                },
             )
-            .child(trailing);
-
-        let body = match self.settings_tab {
-            SettingsTab::General => self
-                .general_settings_rows(cx)
-                .unwrap_or_else(|| column().child(muted(tr!("正在加载设置…"), cx)))
-                .into_any_element(),
-            SettingsTab::Performance => self
-                .performance_settings_rows(cx)
-                .unwrap_or_else(|| column().child(muted(tr!("正在加载设置…"), cx)))
-                .into_any_element(),
-            SettingsTab::Directories => self.directories_stage_body(cx).into_any_element(),
-            SettingsTab::Controls => self.controls_page(px(560.), cx).into_any_element(),
-            SettingsTab::Java => self.java_stage_panel(cx).into_any_element(),
-            SettingsTab::Appearance => self.appearance_stage_body(window, cx).into_any_element(),
-            SettingsTab::About => self.about_stage_body(cx).into_any_element(),
-        };
-
-        let scroll = if self.settings_tab == SettingsTab::Java {
-            &self.java_settings.scroll
+            .when(!stacked_actions, |el| el.children(actions.take()));
+        #[cfg(target_os = "android")]
+        let selector = (!searching && self.settings_tab == SettingsTab::Controls)
+            .then(|| self.controls_selector(width, cx));
+        #[cfg(target_os = "android")]
+        let (body_lift, body_fade) = if selector.is_some() {
+            let tab = self.controls.section();
+            let (slide, alpha) = PageTurn::section("touch-controls-section", tab, window, cx);
+            (lift + slide, fade.max(alpha))
         } else {
-            &self.settings_scroll
+            (lift, fade)
         };
 
-        stage_panel(cx)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(header)
-            .child(
-                div()
-                    .id("settings-stage-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(scroll)
-                    .px(units(PANEL_PAD))
-                    .pb(units(20.))
-                    .child(body),
-            )
-    }
-
-    fn about_stage_body(&self, cx: &Context<Self>) -> Div {
-        let body = column()
-            .w_full()
-            .gap(SPACE_S4)
-            .child(self.update_stage_body(cx));
-
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            body.child(
-                div()
-                    .w_full()
-                    .pt(SPACE_S4)
-                    .relative()
-                    .child(crate::design_system::Divider::Top)
-                    .child(self.file_association_stage_body(cx)),
-            )
-        }
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            body
-        }
-    }
-
-    fn general_summary(&self) -> String {
-        let saved = &self.game_settings.saved;
-        let language = match saved.language {
-            crate::i18n::LanguagePreference::Auto => tr!("自动"),
-            crate::i18n::LanguagePreference::Chinese => "简体中文",
-            crate::i18n::LanguagePreference::English => "English",
-        };
-        let source = GameDownloadSource::OPTIONS
-            .into_iter()
-            .find(|(option, _)| *option == saved.download_source)
-            .map(|(_, label)| tr!(label))
-            .unwrap_or_else(|| tr!("官方源"));
-
-        format!("{language} · {source}")
-    }
-
-    fn performance_summary(&self) -> String {
-        let game = &self.game_settings.saved.game;
-        let memory = match game.memory.mode {
-            MemoryMode::Auto => tr!("自动内存").to_owned(),
-            MemoryMode::Manual => format_memory_mib(game.memory.limit_mib),
-        };
-        let priority = Priority::OPTIONS
-            .into_iter()
-            .find(|(option, _)| *option == game.priority)
-            .map(|(_, label)| tr!(label))
-            .unwrap_or_else(|| tr!("正常"));
-
-        format!("{memory} · {}{priority}", tr!("优先级"))
-    }
-
-    fn directories_summary(&self) -> String {
-        let state = &self.game_settings.directories;
-        if state.working {
-            return tr!("正在检查…").to_owned();
-        }
-
-        if let Some(summary) = &state.result {
-            let total: u64 = summary.reports.iter().map(|(_, r)| r.usage.bytes).sum();
-            return tr_format!("占用 {}", size(total));
-        }
-
-        tr!("游戏目录与缓存").to_owned()
-    }
-
-    fn java_summary(&self) -> String {
-        if self.java_settings.activity().is_some() {
-            return tr!("正在检查…").to_owned();
-        }
-
-        let available = self.java_settings.available_count();
-        let mode = match &self.game_settings.saved.game.java {
-            JavaChoice::Auto => tr!("自动选择"),
-            JavaChoice::Major(_) | JavaChoice::Runtime(_) => tr!("指定版本"),
-        };
-
-        if available > 0 {
-            tr_format!("{count} 个 · {mode}", count = available, mode = mode)
+        #[cfg(not(target_os = "android"))]
+        let (body_lift, body_fade) = (lift, fade);
+        let mut sections = Vec::new();
+        let scroll = if searching {
+            sections = self.settings_nav.search.results(cx);
+            &self.settings_nav.search.scroll
         } else {
-            mode.to_owned()
-        }
-    }
+            let groups = self.settings_groups(width, window, cx);
+            let scroll = if self.settings_tab == SettingsTab::Java {
+                &self.java_settings.scroll
+            } else {
+                &self.settings_scroll
+            };
 
-    fn about_summary(&self) -> String {
-        match &self.updates {
-            updater::State::Checking => tr!("正在检查更新…").to_owned(),
-            updater::State::Current => tr!("已是最新版本").to_owned(),
-            updater::State::Available(release) => {
-                tr_format!("发现新版本 {}", release.version)
+            if let Some(group) = self.settings_nav.target(window, cx)
+                && let Some(index) = groups.iter().position(|(key, _)| *key == group)
+            {
+                scroll.scroll_to_top_of_item(index);
             }
-            updater::State::Failed(_) => tr!("检查更新失败").to_owned(),
-            _ => format!("v{}", update::current_version()),
+            sections.extend(groups.into_iter().map(|(_, section)| section));
+            scroll
+        };
+        let lane = scrollbar_lane(
+            Scrollbar::vertical(scroll).id("settings-scrollbar"),
+            self.appearance.ui_scale(),
+        );
+        let content = column()
+            .id("settings-stage-body")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .gap(ui_length(if searching {
+                SPACE_TIGHT
+            } else if phone {
+                SPACE_S3
+            } else {
+                SPACE_S4
+            }))
+            .pb(ui_length(SPACE_COMPACT))
+            .children(sections.into_iter().map(|section| section.flex_none()));
+        let viewport = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when(body_lift != 0. || body_fade > 0., |el| {
+                el.top(units(14. * body_lift))
+                    .opacity(1. - 0.32 * body_fade)
+            })
+            .child(content)
+            .child(lane.right(units(-16.)));
+
+        let panel = column()
+            .child(header.when(lift != 0. || fade > 0., |el| {
+                el.relative().top(units(5. * lift)).opacity(1. - 0.2 * fade)
+            }))
+            .children(actions.map(|actions| row().justify_end().flex_none().child(actions)));
+        #[cfg(target_os = "android")]
+        let panel = panel.children(selector);
+        panel.child(viewport)
+    }
+
+    fn settings_groups(&self, width: f32, window: &mut Window, cx: &Context<Self>) -> Groups {
+        let pending = |group| {
+            vec![(
+                group,
+                cards::panel(cx).child(muted(tr!("正在加载设置…"), cx)),
+            )]
+        };
+        match self.settings_tab {
+            SettingsTab::General => self
+                .general_settings_rows(width, cx)
+                .unwrap_or_else(|| pending(Group::Language)),
+            SettingsTab::Performance => self
+                .performance_settings_rows(width, cx)
+                .unwrap_or_else(|| pending(Group::Memory)),
+            SettingsTab::Directories => {
+                vec![(Group::Storage, self.directories_stage_body(width, cx))]
+            }
+            SettingsTab::Controls => {
+                let size = px(width * self.appearance.ui_scale());
+                let control = self.controls_page(size, cx);
+                vec![(Group::Controls, div().w_full().child(control))]
+            }
+            #[cfg(target_os = "android")]
+            SettingsTab::Java => vec![(
+                Group::Java,
+                cards::panel(cx).child(self.java_stage_panel(cx)),
+            )],
+            #[cfg(not(target_os = "android"))]
+            SettingsTab::Java => vec![(Group::Java, self.java_stage_panel(width, cx))],
+            SettingsTab::Appearance => self.appearance_stage_body(width, window, cx),
+            SettingsTab::About => self.about_stage_body(cx),
         }
     }
-}
 
-fn format_memory_mib(mib: u32) -> String {
-    if mib >= 1024 && mib % 1024 == 0 {
-        format!("{} GiB", mib / 1024)
-    } else if mib >= 1024 {
-        format!("{:.1} GiB", f64::from(mib) / 1024.0)
-    } else {
-        format!("{mib} MiB")
+    fn about_stage_body(&self, cx: &Context<Self>) -> Groups {
+        vec![
+            (Group::Updates, self.update_panel(cx)),
+            #[cfg(any(windows, target_os = "linux"))]
+            (Group::Associations, self.file_association_panel(cx)),
+        ]
     }
 }

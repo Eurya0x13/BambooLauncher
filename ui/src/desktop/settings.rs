@@ -1,22 +1,24 @@
 use std::path::PathBuf;
 
-use gpui_kit::{Context, Pixels, Window, WindowAppearance};
+use gpui_kit::{Context, Window, WindowAppearance};
 use serde::{Deserialize, Serialize};
 
-use crate::design_system::{Appearance, tokens::*};
+use crate::design_system::Appearance;
 
 use super::{
     app_shell::{AppShell, Route},
-    page_scaffold::{PageActivity, PageMotion, PageScaffold},
-    widgets::reset_scroll,
+    page_scaffold::PageMotion,
 };
-
 pub(super) mod appearance;
+pub(in crate::desktop) mod cards;
 pub(super) mod controls;
 mod directories;
 pub(super) mod game;
 mod menus;
+mod navigation;
+mod search;
 mod stage;
+pub(super) use navigation::SettingsNav;
 pub(super) mod update;
 use bamboo_ui_wallpaper as wallpaper;
 
@@ -97,6 +99,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let previous = self.settings_tab;
+        self.clear_settings_search(window, cx);
+        if previous != tab {
+            super::widgets::reset_scroll(&self.settings_scroll);
+            super::widgets::reset_scroll(&self.java_settings.scroll);
+        }
         self.settings_tab = tab;
         self.open_settings_tab(window, cx);
 
@@ -118,95 +125,5 @@ impl AppShell {
             SettingsTab::Java => self.refresh_java(window, cx),
             SettingsTab::Appearance | SettingsTab::About => {}
         }
-    }
-
-    pub(super) fn settings_page(&self, width: Pixels, cx: &Context<Self>) -> PageScaffold {
-        let mut tabs_vec = vec![
-            (SettingsTab::General, tr!("常规")),
-            (SettingsTab::Performance, tr!("性能")),
-            (SettingsTab::Directories, tr!("存储")),
-        ];
-
-        if controls::show_controls_tab() {
-            tabs_vec.push((SettingsTab::Controls, tr!("操作与布局")));
-        }
-
-        tabs_vec.push((SettingsTab::Java, tr!("Java")));
-        tabs_vec.push((SettingsTab::Appearance, tr!("外观")));
-        tabs_vec.push((SettingsTab::About, tr!("关于")));
-        let active = tabs_vec
-            .iter()
-            .position(|(tab, _)| *tab == self.settings_tab)
-            .unwrap_or(0);
-        let tab_labels: Vec<_> = tabs_vec.iter().map(|(_, label)| *label).collect();
-        let tab_keys: Vec<_> = tabs_vec.iter().map(|(tab, _)| *tab).collect();
-        let mut page = PageScaffold::new("settings-page", tr!("设置"), DESKTOP_MAIN_PADDING)
-            .separated()
-            .toolbar(crate::design_system::tabs(
-                "settings-tabs",
-                &tab_labels,
-                active,
-                self.appearance.workspace_surface_opacity(),
-                cx.listener(move |view, tab: &usize, window, cx| {
-                    if let Some(&target) = tab_keys.get(*tab)
-                        && view.settings_tab != target
-                    {
-                        reset_scroll(&view.settings_scroll);
-                        view.select_settings_tab(target, window, cx);
-                    }
-                }),
-                cx,
-            ));
-
-        if self.settings_tab == SettingsTab::General {
-            return self.general_settings_page(page.track_scroll(&self.settings_scroll), cx);
-        }
-
-        if self.settings_tab == SettingsTab::Performance {
-            return self.performance_settings_page(page.track_scroll(&self.settings_scroll), cx);
-        }
-
-        if self.settings_tab == SettingsTab::Directories {
-            return self.directories_page(page.track_scroll(&self.settings_scroll), cx);
-        }
-
-        if self.settings_tab == SettingsTab::Controls && controls::show_controls_tab() {
-            return page
-                .actions(self.controls_actions(cx))
-                .track_scroll(&self.settings_scroll)
-                .body(self.controls_page(width, cx));
-        }
-
-        if self.settings_tab == SettingsTab::Java {
-            if let Some(activity) = self.java_settings.activity() {
-                page.add_activity(PageActivity::new("java-work", activity));
-            }
-
-            return page
-                .actions(self.java_actions(cx))
-                .track_scroll(&self.java_settings.scroll)
-                .body(self.java_panel(cx));
-        }
-
-        let mut page = page.track_scroll(&self.settings_scroll);
-        if self.settings_tab == SettingsTab::About {
-            if matches!(self.updates, update::State::Checking) {
-                page.add_activity(PageActivity::new(
-                    "launcher-update-check",
-                    tr!("正在检查启动器更新"),
-                ));
-            }
-
-            #[cfg(any(windows, target_os = "linux"))]
-            return page.body(self.settings_columns(
-                width,
-                self.update_panel(cx),
-                self.file_association_panel(cx),
-            ));
-            #[cfg(not(any(windows, target_os = "linux")))]
-            return page.body(self.update_panel(cx));
-        }
-
-        page.body(self.appearance_page(width, cx))
     }
 }

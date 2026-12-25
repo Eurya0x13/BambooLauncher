@@ -1,9 +1,9 @@
 use bamboo_ui_java::{Action, Panel};
 use bamboo_ui_widgets::Dispatch;
-use gpui_kit::{Context, Div, IntoElement, ScrollHandle, Styled as _, Task, Window, div};
+use gpui_kit::{Context, IntoElement, ScrollHandle, Styled as _, Task, Window};
 
 use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName},
+    design_system::{Button, ButtonState, ButtonVariant, IconName},
     minecraft::java::{self, BundledRuntime},
 };
 
@@ -135,25 +135,12 @@ impl AppShell {
     pub(super) fn java_actions(&self, cx: &Context<Self>) -> impl IntoElement {
         Button::labeled_icon("check-bundled-java", tr!("重新检查"), IconName::RefreshCcw)
             .tile()
-            .size(ControlSize::Small)
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Ghost)
             .state(ButtonState::disabled_if(self.java_settings.work.is_some()))
             .on_click(cx.listener(|view, _, window, cx| view.refresh_java(window, cx)))
     }
 
     pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        self.runtime_panel(super::widgets::column().w_full(), div(), cx)
-    }
-
-    pub(super) fn java_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        self.runtime_panel(
-            self.settings_panel(cx),
-            self.detail_section(IconName::Cpu, tr!("Java 运行时"), cx),
-            cx,
-        )
-    }
-
-    fn runtime_panel(&self, panel: Div, heading: Div, cx: &Context<Self>) -> Div {
         let settings = &self.java_settings;
 
         Panel {
@@ -164,7 +151,11 @@ impl AppShell {
             game_active: self.game_launch.is_active(),
             download: &|major| self.android_java_download(major),
         }
-        .render(panel, heading, cx)
+        .render(
+            super::widgets::column().w_full(),
+            super::settings::cards::heading(tr!("Java 运行时"), cx),
+            cx,
+        )
     }
 
     fn java_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {

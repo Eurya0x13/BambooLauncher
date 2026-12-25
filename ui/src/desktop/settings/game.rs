@@ -1,11 +1,7 @@
 use super::{AppShell, SettingsTab};
-use crate::desktop::{
-    page_scaffold::PageScaffold,
-    store,
-    widgets::{group_heading, muted},
-};
+use crate::desktop::{store, widgets::muted};
 use crate::{
-    design_system::{ButtonVariant, IconName, SelectFieldState, toggle, tokens::*},
+    design_system::{ButtonVariant, SelectFieldState, toggle, tokens::*},
     i18n::Locale,
     minecraft::{
         self,
@@ -13,12 +9,14 @@ use crate::{
     },
 };
 pub(in crate::desktop) use bamboo_ui_settings::game::*;
+#[cfg(not(target_os = "android"))]
+use gpui_kit::AnyElement;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, IntoElement, ParentElement as _, Pixels, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Div, Entity, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
-const SETTINGS_SPLIT_WIDTH: Pixels = px(960.);
+mod desktop;
 
 impl GameHost for AppShell {
     #[cfg(not(target_os = "android"))]
@@ -321,180 +319,16 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(in crate::desktop) fn settings_group(
-        &self,
-        glyph: IconName,
-        title: &'static str,
-        cx: &App,
-    ) -> Div {
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn settings_group(&self, title: &'static str, cx: &App) -> Div {
         self.settings_panel(cx)
-            .gap_0()
-            .child(group_heading(glyph, title, cx))
+            .gap(SPACE_S2)
+            .child(super::cards::heading(title, cx))
     }
 
+    #[cfg(target_os = "android")]
     pub(in crate::desktop) fn settings_panel(&self, cx: &App) -> Div {
-        self.workspace_panel(cx).w_full().px(SPACE_S6).py(SPACE_S3)
-    }
-
-    /// Two groups share a row once each label fits beside its widest menu.
-    pub(in crate::desktop) fn settings_columns(
-        &self,
-        width: Pixels,
-        first: impl IntoElement,
-        second: impl IntoElement,
-    ) -> Div {
-        let split = width >= SETTINGS_SPLIT_WIDTH * self.appearance.ui_scale();
-        let half = || {
-            div()
-                .min_w_0()
-                .when_else(split, |half| half.flex_1(), |half| half.w_full())
-        };
-
-        div()
-            .flex()
-            .w_full()
-            .items_start()
-            .gap(SPACE_S4)
-            .when(!split, |groups| groups.flex_col())
-            .child(half().child(first))
-            .child(half().child(second))
-    }
-
-    pub(super) fn general_settings_rows(&self, cx: &Context<Self>) -> Option<Div> {
-        let form = self.game_settings.form.as_ref()?;
-        let settings = &self.game_settings;
-        let integrity = form.integrity.clone();
-        let sync_game_language = form.sync_game_language.clone();
-        let window: AnyElement = if cfg!(target_os = "android") {
-            TEXT_LABEL.apply(muted(tr!("全屏"), cx)).into_any_element()
-        } else {
-            menu(
-                "game-window-mode",
-                tr!("游戏窗口大小"),
-                &form.window_mode,
-                cx,
-            )
-        };
-
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .child(setting_row(
-                    tr!("语言"),
-                    "",
-                    menu("launcher-language", tr!("语言"), &form.language, cx),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("游戏语言跟随启动器"),
-                    tr!("下次启动 Minecraft 时应用同一语言。"),
-                    toggle(
-                        "sync-game-language",
-                        tr!("游戏语言跟随启动器"),
-                        *sync_game_language.read(cx),
-                        false,
-                        cx.listener(move |view, enabled, window, cx| {
-                            sync_game_language.update(cx, |value, _| *value = *enabled);
-                            view.save_global_game(window, cx);
-                        }),
-                    ),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("全局版本隔离"),
-                    tr!("只影响新建实例。"),
-                    menu("isolation", tr!("全局版本隔离"), &form.isolation, cx),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("检查游戏完整性"),
-                    tr!("启动前校验必要的游戏文件。"),
-                    toggle(
-                        "game-integrity",
-                        tr!("检查游戏完整性"),
-                        *integrity.read(cx),
-                        false,
-                        cx.listener(move |view, enabled, window, cx| {
-                            integrity.update(cx, |value, _| *value = *enabled);
-                            view.save_global_game(window, cx);
-                        }),
-                    ),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("游戏文件下载源"),
-                    "",
-                    menu(
-                        "game-download-source",
-                        tr!("游戏文件下载源"),
-                        &form.download_source,
-                        cx,
-                    ),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("游戏窗口大小"),
-                    if cfg!(target_os = "android") {
-                        tr!("Android 上的游戏固定全屏运行。")
-                    } else if settings
-                        .platform
-                        .as_ref()
-                        .is_some_and(|host| host.borderless)
-                    {
-                        ""
-                    } else {
-                        tr!("当前窗口系统不提供全屏窗口模式。")
-                    },
-                    window,
-                    cx,
-                )),
-        )
-    }
-
-    pub(super) fn performance_settings_rows(&self, cx: &Context<Self>) -> Option<Div> {
-        let form = self.game_settings.form.as_ref()?;
-        let settings = &self.game_settings;
-        let body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(form.game.rows(settings, cx));
-        #[cfg(not(target_os = "android"))]
-        let body = body.child(form.commands.render(&settings.saved.commands, cx));
-
-        Some(body)
-    }
-
-    pub(super) fn general_settings_page(
-        &self,
-        page: PageScaffold,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let Some(rows) = self.general_settings_rows(cx) else {
-            return page;
-        };
-
-        page.body(
-            self.settings_group(IconName::Settings, tr!("基本设置"), cx)
-                .child(rows),
-        )
-    }
-
-    pub(super) fn performance_settings_page(
-        &self,
-        page: PageScaffold,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let Some(rows) = self.performance_settings_rows(cx) else {
-            return page;
-        };
-
-        page.body(
-            self.settings_group(IconName::Cpu, tr!("全局游戏设置"), cx)
-                .child(rows),
-        )
+        super::cards::panel(cx)
     }
 
     pub(in crate::desktop) fn apply_storage_policy(

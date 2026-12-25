@@ -1,7 +1,9 @@
 use super::{
     app_shell::AppShell,
+    settings::cards,
     widgets::{muted, row},
 };
+use crate::design_system::tokens::*;
 use crate::design_system::{Button, ButtonVariant, IconName};
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
@@ -43,35 +45,37 @@ pub(super) fn command(exe: &Path, args: &[String]) -> Result<String> {
 }
 
 impl AppShell {
-    pub(super) fn file_association_stage_body(&self, cx: &Context<Self>) -> Div {
-        self.file_association_content(super::widgets::column().w_full(), cx)
-    }
-
     pub(super) fn file_association_panel(&self, cx: &Context<Self>) -> Div {
-        self.file_association_content(self.settings_panel(cx), cx)
-    }
-
-    fn file_association_content(&self, container: Div, cx: &Context<Self>) -> Div {
-        let mut controls = row().flex_wrap();
-        for (enable, id, label) in [
-            (true, "add-mrpack", tr!("添加打开方式")),
-            (false, "remove-mrpack", tr!("移除打开方式")),
-        ] {
-            controls = controls.child(
-                Button::new(id, label)
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(move |view, _, _, cx| view.associate_files(enable, cx))),
-            );
-        }
-
-        container
-            .child(self.detail_section(IconName::Package, tr!("整合包文件关联"), cx))
-            .child(muted(
-                tr!("在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"),
-                cx,
+        let action = |id, label, icon, enable| {
+            Button::labeled_icon(id, label, icon)
+                .tile()
+                .variant(ButtonVariant::Secondary)
+                .on_click(cx.listener(move |view, _, _, cx| view.associate_files(enable, cx)))
+        };
+        let actions = row()
+            .flex_wrap()
+            .gap(ui_length(SPACE_S2))
+            .child(action(
+                "add-mrpack",
+                tr!("添加打开方式"),
+                IconName::Plus,
+                true,
             ))
-            .child(controls)
+            .child(action(
+                "remove-mrpack",
+                tr!("移除打开方式"),
+                IconName::Minus,
+                false,
+            ));
+        let description = tr!(
+            "在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"
+        );
+
+        cards::panel(cx)
+            .gap(ui_length(SPACE_S3))
+            .child(cards::heading(tr!("整合包文件关联"), cx))
+            .child(muted(description, cx))
+            .child(actions)
     }
 
     fn associate_files(&mut self, enable: bool, cx: &mut Context<Self>) {

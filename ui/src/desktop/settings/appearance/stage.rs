@@ -1,359 +1,480 @@
-//! Staged appearance panel aligned with the floating 3D settings layout.
-use gpui_kit::prelude::FluentBuilder as _;
+//! The appearance page previews the same scene stills and wallpaper as the launcher.
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _,
-    PathBuilder, Styled as _, StyledImage as _, Window, canvas, div, img, point, px, rgb,
+    App, Context, Div, FontWeight, IntoElement, ObjectFit, ParentElement as _, Styled as _,
+    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative, rgb,
 };
 
+use super::super::{cards, menus};
+use super::page::{color_chip, swatch_tick};
+use super::{AppShell, Background, PALETTES, RangeControl, ThemePreference};
 use crate::design_system::{
-    Appearance, Button, ButtonState, ButtonVariant, Continuous as _, Curve, IconName,
-    control_glyph, palette, sized_icon, square_slider, toggle, tokens::*,
+    Appearance, Button, ButtonMotion, ButtonState, ButtonVariant, Continuous as _, Curve, IconName,
+    action_glyph, loading_spinner, palette, square_slider, toggle, tokens::*,
 };
 use crate::desktop::{
     home::stage_palette,
-    staging::{field_face, units},
+    staging::{category_tabs, field_face, units},
     widgets::{column, menu, row},
 };
-
-use super::page::color_chip;
-use super::{AppShell, Background, InstanceView, PALETTES, ThemePreference};
-
-const SCALE_PRESETS: [u8; 10] = [80, 90, 95, 100, 105, 110, 120, 125, 135, 150];
 
 impl AppShell {
     pub(in crate::desktop::settings) fn appearance_stage_body(
         &self,
-        window: &Window,
+        width: f32,
+        window: &mut Window,
         cx: &Context<Self>,
-    ) -> Div {
-        let state = &self.appearance;
-        let saved = state.saved;
-        let colors = palette(cx);
-        let wallpaper_enabled = saved.background != Background::Solid;
-
-        let body = column()
-            .w_full()
-            .gap_0()
-            .child(self.theme_preview_row(cx))
-            .child(self.accent_swatch_row(cx))
-            .child(self.background_stage_row(cx))
-            .child(slider_stage_row(
-                tr!("不透明度"),
-                &state.opacity,
-                format!("{}%", saved.opacity),
-                wallpaper_enabled,
-                cx,
-            ))
-            .child(slider_stage_row(
-                tr!("模糊"),
-                &state.blur,
-                format!("{} px", saved.blur),
-                wallpaper_enabled,
-                cx,
-            ))
-            .child(self.scale_stage_row(cx))
-            .child(self.instance_view_stage_row(cx))
-            .child(stage_row(
+    ) -> cards::Groups {
+        let inner = width - 2. * cards::PANEL_INSET;
+        let theme = self.theme_controls(inner, cx);
+        let display = cards::panel(cx)
+            .gap(ui_length(SPACE_S3))
+            .child(self.setting_row(tr!("界面缩放"), self.scale_row(inner, cx)))
+            .child(self.setting_row(
+                tr!("减弱动画"),
+                stage_row(
+                    tr!("减弱动画"),
+                    tr!("即时切换页面和控件，保留进度提示"),
+                    toggle(
+                        "stage-reduce-motion",
+                        tr!("减弱动画"),
+                        cx.reduce_motion(),
+                        false,
+                        cx.listener(|view, checked, _, cx| {
+                            view.appearance.saved.reduce_motion = Some(*checked);
+                            view.appearance.saved.apply_motion(cx);
+                            view.save_appearance(cx);
+                        }),
+                    ),
+                    cx,
+                ),
+            ));
+        #[cfg(not(target_os = "android"))]
+        let display = display.child(self.after_launch_stage_rows(window, cx));
+        #[cfg(target_os = "android")]
+        let display = display.child(self.setting_row(
+            tr!("紧凑模式"),
+            stage_row(
                 tr!("紧凑模式"),
-                tr!("缩小实例图标和行内间距"),
+                tr!("缩小实例图标和行内间距。"),
                 toggle(
-                    "stage-compact-instances",
+                    "compact-instances",
                     tr!("紧凑模式"),
-                    saved.compact,
+                    self.appearance.saved.compact,
                     false,
                     cx.listener(|view, checked, _, cx| {
                         view.appearance.saved.compact = *checked;
                         view.save_appearance(cx);
                     }),
-                )
-                .into_any_element(),
+                ),
                 cx,
-            ));
+            ),
+        ));
 
-        #[cfg(not(target_os = "android"))]
-        let body = body.child(self.after_launch_stage_rows(window, cx));
-
-        #[cfg(target_os = "android")]
-        let _ = window;
-
-        body.child(stage_row(
-            tr!("减弱动画"),
-            tr!("即时切换页面和控件，保留进度提示"),
-            toggle(
-                "stage-reduce-motion",
-                tr!("减弱动画"),
-                cx.reduce_motion(),
-                false,
-                cx.listener(|view, checked, _, cx| {
-                    view.appearance.saved.reduce_motion = Some(*checked);
-                    view.appearance.saved.apply_motion(cx);
-                    #[cfg(target_os = "android")]
-                    crate::design_system::Appearance::sync_native(cx);
-                    view.save_appearance(cx);
-                }),
-            )
-            .into_any_element(),
-            cx,
-        ))
-        .border_color(colors.border)
+        vec![
+            (cards::Group::Theme, theme),
+            (
+                cards::Group::Wallpaper,
+                self.wallpaper_controls(inner, window, cx),
+            ),
+            (cards::Group::Display, display),
+        ]
     }
 
-    fn theme_preview_row(&self, cx: &Context<Self>) -> Div {
+    fn theme_samples(&self, width: f32, cx: &Context<Self>) -> Div {
         let saved = self.appearance.saved;
         let world = self.home_world();
-        let accent = saved.accent;
+        let c = palette(cx);
         let items = [
-            (ThemePreference::Light, tr!("浅色")),
-            (ThemePreference::Dark, tr!("深色")),
-            (ThemePreference::System, tr!("跟随系统")),
+            (ThemePreference::Light, tr!("浅色"), IconName::Sun),
+            (ThemePreference::Dark, tr!("深色"), IconName::Moon),
+            (ThemePreference::System, tr!("跟随系统"), IconName::Monitor),
         ];
 
         row()
             .w_full()
-            .gap(units(14.))
-            .children(items.into_iter().enumerate().map(|(index, (mode, label))| {
-                let selected = saved.mode == mode;
-                let preview = match mode {
-                    ThemePreference::Light => {
-                        mini_launcher_preview(Appearance::Light, accent, world)
-                    }
-                    ThemePreference::Dark => mini_launcher_preview(Appearance::Dark, accent, world),
-                    ThemePreference::System => system_split_preview(),
-                };
-                let c = palette(cx);
+            .gap(ui_length(SPACE_COMPACT))
+            .children(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (mode, label, glyph))| {
+                        let selected = saved.mode == mode;
+                        let button =
+                            Button::animated(("stage-theme-mode", index), label, 220, move |f| {
+                                let (fill, ink) = if selected {
+                                    (c.text, c.canvas)
+                                } else {
+                                    (c.state_layer(c.surface_raised, f.hover, f.depth), c.text)
+                                };
+                                let symbol = if selected { IconName::Check } else { glyph };
+                                let preview =
+                                    launcher_sample(mode, saved.accent, world, width < 468., f);
 
-                div().flex_1().min_w_0().child(
-                    Button::animated(("stage-theme-mode", index), label, 200, move |f| {
-                        let ring = if selected {
-                            c.accent
-                        } else {
-                            c.border.blend(c.text_muted.opacity(0.4 * f.hover))
-                        };
-                        let stroke = if selected {
-                            STROKE_FOCUS
-                        } else {
-                            STROKE_DIVIDER
-                        };
-
-                        column()
-                            .relative()
-                            .top(px(f.depth))
-                            .w_full()
-                            .gap(units(8.))
-                            .items_center()
-                            .child(
-                                div()
+                                column()
+                                    .relative()
+                                    .top(px(f.icon_depth))
                                     .w_full()
-                                    .h(units(90.))
-                                    .overflow_hidden()
-                                    .border(stroke)
-                                    .border_color(ring)
-                                    .g2_stroke(Curve::Panel, stroke)
-                                    .child(preview),
-                            )
-                            .child(
-                                row()
-                                    .justify_center()
-                                    .gap(units(5.))
-                                    .text_size(units(13.))
-                                    .font_weight(if selected {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if selected { c.accent } else { c.text_muted })
-                                    .children(
-                                        selected.then(|| sized_icon(IconName::Check, ICON_INLINE)),
+                                    .gap_0()
+                                    .p(ui_length(SPACE_S1))
+                                    .pb_0()
+                                    .bg(fill)
+                                    .g2(Curve::Control)
+                                    .child(preview)
+                                    .child(
+                                        row()
+                                            .w_full()
+                                            .justify_center()
+                                            .h(ui_length(TOOLBAR_FIELD_HEIGHT))
+                                            .gap(ui_length(SPACE_TIGHT))
+                                            .text_size(ui_length(TEXT_BODY.size))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(ink)
+                                            .when(width >= 354. || selected, |row| {
+                                                row.child(action_glyph(
+                                                    symbol,
+                                                    ui_length(ICON_INLINE),
+                                                    f,
+                                                ))
+                                            })
+                                            .child(label),
                                     )
-                                    .child(label),
-                            )
-                    })
-                    .full_width()
-                    .selected_in_content(selected)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.set_theme(mode, window, cx);
-                    })),
-                )
-            }))
-    }
-
-    fn accent_swatch_row(&self, cx: &Context<Self>) -> Div {
-        let saved = self.appearance.saved;
-        let c = palette(cx);
-        let custom = saved
-            .accent
-            .filter(|active| !PALETTES.iter().any(|(seed, _)| seed == active));
-
-        let swatches =
-            row()
-                .gap(units(10.))
-                .flex_wrap()
-                .children(
-                    PALETTES
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (seed, name))| {
-                            let choice = (index != 0).then_some(seed);
-                            let selected = saved.accent == choice;
-                            let ring = c.text;
-
-                            Button::animated(("stage-swatch", index), tr!(name), 180, move |f| {
-                                stage_swatch(seed, selected, f.hover, f.depth, ring)
                             })
+                            .full_width()
+                            .focus_curve(Curve::Control)
                             .selected_in_content(selected)
                             .on_click(cx.listener(
                                 move |view, _, window, cx| {
-                                    view.appearance.saved.accent = choice;
-                                    view.apply_theme(window, cx);
-                                    view.save_appearance(cx);
+                                    if view.appearance.saved.mode != mode {
+                                        view.set_theme(mode, window, cx);
+                                    }
                                 },
-                            ))
-                        }),
-                );
+                            ));
 
-        let custom_button =
-            Button::animated("stage-custom-accent", tr!("自定义"), 180, move |f| {
-                let rest = if custom.is_some() {
-                    c.surface_selected
-                } else {
-                    c.surface_raised
-                };
-                let fill = rest.blend(c.surface_pressed.opacity(f.hover));
-
-                row()
-                    .relative()
-                    .top(px(f.depth))
-                    .h(units(34.))
-                    .px(units(12.))
-                    .gap(units(7.))
-                    .bg(fill)
-                    .g2(Curve::Control)
-                    .text_size(units(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if custom.is_some() {
-                        c.on_selected
-                    } else {
-                        c.text
-                    })
-                    .when_some(custom, |row, seed| {
-                        row.child(color_chip(seed).size(units(14.)))
-                    })
-                    .children(
-                        custom
-                            .is_none()
-                            .then(|| sized_icon(IconName::Plus, ICON_INLINE)),
-                    )
-                    .child(tr!("自定义"))
-            })
-            .selected_in_content(custom.is_some())
-            .track_focus(&self.appearance.color_trigger)
-            .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
-
-        row()
-            .w_full()
-            .justify_between()
-            .gap(units(12.))
-            .pt(units(18.))
-            .pb(units(16.))
-            .child(swatches)
-            .child(custom_button)
+                        div().flex_1().min_w_0().child(button)
+                    }),
+            )
     }
 
-    fn background_stage_row(&self, cx: &Context<Self>) -> Div {
-        let state = &self.appearance;
-        let saved = state.saved;
-        let options = [
-            (Background::Solid, tr!("纯色")),
-            (Background::Builtin, tr!("内置壁纸")),
-            (Background::Custom, tr!("自定义图片")),
-        ];
-        let active = options
-            .iter()
-            .position(|(value, _)| *value == saved.background)
-            .unwrap_or(0);
-        let segment = stage_segmented(
-            "stage-background",
-            &options.map(|(_, label)| label),
-            active,
-            cx.listener(move |view, index: &usize, window, cx| {
-                view.set_background(options[*index].0, window, cx);
-            }),
-            cx,
-        );
+    fn accent_swatches(&self, cx: &Context<Self>) -> Div {
+        let c = palette(cx);
+        let accent = self.appearance.saved.accent;
+        row().gap_0().children(
+            PALETTES
+                .into_iter()
+                .enumerate()
+                .map(|(index, (seed, name))| {
+                    let selected = accent.unwrap_or(PALETTES[0].0) == seed;
+                    Button::animated(("stage-swatch", index), tr!(name), 180, move |f| {
+                        let size = 24. + 4. * f.icon_hover - 3. * f.icon_depth;
+                        let chip = row()
+                            .relative()
+                            .size(units(if selected {
+                                logical::METRIC_COLOR_SAMPLE
+                            } else {
+                                size
+                            }))
+                            .rounded_full()
+                            .justify_center()
+                            .bg(rgb(seed))
+                            .text_color(swatch_tick(seed))
+                            .when(selected, |row| {
+                                row.child(action_glyph(IconName::Check, ui_length(ICON_COMPACT), f))
+                            });
 
-        let control = column().items_end().gap(units(8.)).child(segment).children(
-            (saved.background == Background::Custom).then(|| {
-                Button::new("stage-choose-wallpaper", tr!("更换图片"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .size(crate::design_system::ControlSize::Small)
-                    .state(ButtonState::disabled_if(state.pick_in_progress))
-                    .on_click(cx.listener(|view, _, window, cx| view.choose_wallpaper(window, cx)))
-            }),
-        );
-
-        stage_row(
-            tr!("背景"),
-            tr!("用于首页、实例列表等常规页面"),
-            control.into_any_element(),
-            cx,
+                        row()
+                            .w(ui_length(METRIC_SHORTCUT_WIDTH))
+                            .h(ui_length(TOOLBAR_FIELD_HEIGHT))
+                            .justify_center()
+                            .child(
+                                row()
+                                    .size(ui_length(METRIC_COLOR_PREVIEW))
+                                    .rounded_full()
+                                    .justify_center()
+                                    .when(selected, |ring| {
+                                        ring.border(ui_length(STROKE_FOCUS)).border_color(c.accent)
+                                    })
+                                    .child(chip),
+                            )
+                    })
+                    .selected_in_content(selected)
+                    .when(cfg!(target_os = "android"), |button| {
+                        button.fill_height(CONTROL_ANDROID_MIN_TARGET_DP)
+                    })
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if !selected {
+                            view.appearance.saved.accent = (index != 0).then_some(seed);
+                            view.apply_theme(window, cx);
+                            view.save_appearance(cx);
+                        }
+                    }))
+                }),
         )
     }
 
-    fn scale_stage_row(&self, cx: &Context<Self>) -> Div {
-        let current = self.appearance.saved.scale;
-        let label = format!("{current}%");
-        let owner = cx.weak_entity();
-        let trigger = field_face("stage-ui-scale", label, false, false, cx);
-        let dropdown = menu::dropdown(
-            "stage-ui-scale-menu",
-            trigger,
-            tr!("界面缩放").to_owned(),
-            move |popup, cx| {
-                SCALE_PRESETS
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, value)| {
-                        let owner = owner.clone();
+    fn theme_controls(&self, width: f32, cx: &Context<Self>) -> Div {
+        let c = palette(cx);
+        let accent = self.appearance.saved.accent;
+        let custom = accent.filter(|seed| !PALETTES.iter().any(|(color, _)| color == seed));
+        let custom_button = Button::animated(
+            "stage-custom-accent",
+            tr!("自定义颜色"),
+            180,
+            move |f| {
+                let (fill, ink) = if custom.is_some() {
+                    (c.text, c.canvas)
+                } else {
+                    (c.state_layer(c.surface_raised, f.hover, f.depth), c.text)
+                };
 
-                        menu::option(
-                            index,
-                            format!("{value}%"),
-                            value == current,
-                            popup.clone(),
-                            cx,
-                            move |window, cx| {
-                                let _ = owner.update(cx, |view, cx| {
-                                    view.set_scale(value, window, cx);
-                                });
-                            },
-                        )
+                row()
+                    .relative()
+                    .top(px(f.icon_depth))
+                    .h(ui_length(TOOLBAR_FIELD_HEIGHT))
+                    .px(ui_length(BUTTON_DESKTOP_PADDING))
+                    .gap(ui_length(SPACE_S2))
+                    .bg(fill)
+                    .g2(Curve::Control)
+                    .text_size(ui_length(TEXT_ACTION.size))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink)
+                    .when_some(custom, |row, seed| {
+                        row.child(color_chip(seed).size(ui_length(METRIC_COLOR_SAMPLE_SMALL)))
                     })
-                    .collect()
+                    .when(custom.is_none(), |row| {
+                        row.child(action_glyph(IconName::Plus, ui_length(ICON_SMALL), f))
+                    })
+                    .child(tr!("自定义"))
             },
-        );
+        )
+        .focus_curve(Curve::Control)
+        .track_focus(&self.appearance.color_trigger)
+        .selected_in_content(custom.is_some())
+        .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
 
-        stage_row(tr!("界面缩放"), "", dropdown, cx)
+        let heading = cards::heading(tr!("界面主题"), cx);
+        let swatches = self.accent_swatches(cx);
+        let (title, colors) = if width < 416. {
+            let title = row().justify_between().child(heading).child(custom_button);
+            (title, swatches.w_full().justify_between().flex_wrap())
+        } else {
+            let colors = row()
+                .w_full()
+                .justify_between()
+                .gap(ui_length(SPACE_S3))
+                .when(width > 555., |r| {
+                    r.child(label(tr!("主题配色"), cx).flex_1())
+                })
+                .child(swatches)
+                .child(custom_button);
+            (heading, colors)
+        };
+
+        cards::panel(cx)
+            .gap(ui_length(SPACE_S4))
+            .child(title)
+            .child(self.setting_row(tr!("界面主题"), self.theme_samples(width, cx)))
+            .child(self.setting_row(tr!("主题配色"), colors))
     }
 
-    fn instance_view_stage_row(&self, cx: &Context<Self>) -> Div {
-        let active = usize::from(self.appearance.saved.instance_view == InstanceView::List);
-        let segment = stage_segmented(
-            "stage-instance-view",
-            &[tr!("网格"), tr!("列表")],
-            active,
-            cx.listener(|view, index: &usize, _, cx| {
-                view.appearance.saved.instance_view = if *index == 0 {
-                    InstanceView::Grid
-                } else {
-                    InstanceView::List
-                };
-                view.save_appearance(cx);
-            }),
-            cx,
-        );
+    fn wallpaper_controls(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
+        let state = &self.appearance;
+        let saved = state.saved;
+        let c = palette(cx);
+        let active = saved.background != Background::Solid;
+        let wide = width >= 548.;
+        let options = if wide {
+            let items = [
+                (Background::Solid, tr!("纯色").into(), IconName::Palette),
+                (Background::Builtin, tr!("内置壁纸").into(), IconName::Image),
+                (
+                    Background::Custom,
+                    tr!("自定义图片").into(),
+                    IconName::Folder,
+                ),
+            ];
 
-        stage_row(tr!("实例默认视图"), "", segment.into_any_element(), cx)
+            category_tabs(
+                &state.background_marker,
+                "stage-background",
+                items,
+                saved.background,
+                c,
+                [14., 10., 6.],
+                window,
+                cx,
+                |source, button| {
+                    button.on_click(cx.listener(move |view, _, window, cx| {
+                        view.set_background(source, window, cx);
+                    }))
+                },
+            )
+            .into_any_element()
+        } else {
+            let (source, caption) = Background::OPTIONS
+                .into_iter()
+                .find(|(value, _)| *value == saved.background)
+                .unwrap_or(Background::OPTIONS[0]);
+            let title = tr!(caption);
+            let options = menu::attach_choices(
+                "stage-background-menu",
+                field_face("stage-background-type", title, false, false, cx),
+                tr!("背景来源"),
+                Background::OPTIONS.map(|(value, key)| super::Choice::localized(value, key)),
+                source,
+                cx.listener(|view, source, window, cx| view.set_background(*source, window, cx)),
+            );
+            menus::frame(title.into(), options)
+        };
+
+        let title = row()
+            .w_full()
+            .justify_between()
+            .child(cards::heading(tr!("背景"), cx))
+            .child(options);
+        let slider =
+            |title, control: &RangeControl, value: String| {
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(ui_length(SPACE_S4))
+                    .min_h(ui_length(BUTTON_MEDIUM))
+                    .child(
+                        label(title, cx)
+                            .w(ui_length(METRIC_SETTING_LABEL))
+                            .flex_shrink_0(),
+                    )
+                    .child(div().flex_1().min_w_0().child(
+                        square_slider(&control.state, &control.focus, title).disabled(!active),
+                    ))
+                    .child(
+                        label_value(value, cx)
+                            .w(ui_length(METRIC_SLIDER_READOUT))
+                            .text_right(),
+                    )
+            };
+        let ranges = column()
+            .gap(ui_length(SPACE_S3))
+            .when(wide && !active, |ranges| {
+                ranges.flex_row().gap(ui_length(SPACE_S7))
+            })
+            .when(wide && active, |ranges| ranges.flex_1())
+            .child(slider(
+                tr!("不透明度"),
+                &state.opacity,
+                format!("{}%", saved.opacity),
+            ))
+            .child(slider(
+                tr!("模糊"),
+                &state.blur,
+                format!("{} px", saved.blur),
+            ));
+
+        let controls = column()
+            .gap(ui_length(SPACE_S5))
+            .when(wide && active, |row| row.flex_row().items_center())
+            .when(active, |row| {
+                let preview = div()
+                    .relative()
+                    .w_full()
+                    .when(wide, |frame| frame.w(units((width * 0.34).min(280.))))
+                    .h(ui_length(METRIC_WALLPAPER_PREVIEW))
+                    .overflow_hidden()
+                    .bg(c.canvas)
+                    .g2(Curve::Control)
+                    .when_some(state.backdrop(), |frame, (image, opacity)| {
+                        frame.child(
+                            img(image)
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .w_full()
+                                .h(ui_length(METRIC_WALLPAPER_PREVIEW))
+                                .rounded(RADIUS_CONTROL)
+                                .object_fit(ObjectFit::Cover)
+                                .opacity(opacity),
+                        )
+                    })
+                    .when(
+                        state.wallpaper_task.is_some() || state.pick_in_progress,
+                        |frame| {
+                            frame.child(
+                                div()
+                                    .absolute()
+                                    .top(units(8.))
+                                    .right(units(8.))
+                                    .p(ui_length(SPACE_TIGHT))
+                                    .bg(c.surface)
+                                    .rounded_full()
+                                    .child(loading_spinner(ICON_INLINE, cx)),
+                            )
+                        },
+                    );
+                row.child(preview)
+            })
+            .child(ranges);
+
+        cards::panel(cx)
+            .gap(ui_length(SPACE_S3))
+            .child(self.setting_row(tr!("背景与壁纸"), title))
+            .child(self.setting_row(tr!("不透明度"), controls))
+            .when(saved.background == Background::Custom, |panel| {
+                panel.child(
+                    row().justify_end().child(
+                        Button::labeled_icon(
+                            "stage-choose-wallpaper",
+                            tr!("更换图片"),
+                            IconName::Image,
+                        )
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(state.pick_in_progress))
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.choose_wallpaper(window, cx)),
+                        ),
+                    ),
+                )
+            })
+    }
+
+    fn scale_row(&self, width: f32, cx: &Context<Self>) -> Div {
+        let state = &self.appearance.scale;
+        let current = state.state.read(cx).value().end().round() as u8;
+        let trigger = field_face("stage-ui-scale", format!("{current}%"), false, false, cx);
+        let options = menu::attach_choices(
+            "stage-ui-scale-menu",
+            trigger,
+            tr!("界面缩放"),
+            (80..=150)
+                .step_by(5)
+                .map(|value| super::Choice::new(value, format!("{value}%")))
+                .collect::<Vec<_>>(),
+            current,
+            cx.listener(|view, value, window, cx| view.set_scale(*value, window, cx)),
+        );
+        let slider = square_slider(&state.state, &state.focus, tr!("界面缩放"));
+        let compact = width < 356.;
+
+        column()
+            .gap(ui_length(SPACE_S2))
+            .child(
+                row()
+                    .w_full()
+                    .gap(ui_length(SPACE_S5))
+                    .justify_between()
+                    .child(label(tr!("界面缩放"), cx))
+                    .when(!compact, |row| {
+                        row.child(div().flex_1().min_w_0().child(slider))
+                    })
+                    .child(
+                        div()
+                            .w(ui_length(METRIC_SCALE_PICKER))
+                            .flex_none()
+                            .child(options),
+                    ),
+            )
+            .when(compact, |row| {
+                row.child(square_slider(&state.state, &state.focus, tr!("界面缩放")))
+            })
     }
 
     #[cfg(not(target_os = "android"))]
@@ -363,53 +484,12 @@ impl AppShell {
         let state = &self.appearance;
         let saved = state.saved;
         let current = saved.after_launch.supported(window);
-        let actions: Vec<(LaunchAction, &'static str)> = [
-            (LaunchAction::Keep, tr!("保持打开")),
-            (LaunchAction::Minimize, tr!("最小化")),
-            (LaunchAction::Hide, tr!("隐藏窗口")),
-            (LaunchAction::Exit, tr!("退出启动器")),
-        ]
-        .into_iter()
-        .filter(|(action, _)| action.supported(window) == *action)
-        .collect();
-        let current_label = actions
-            .iter()
-            .find(|(action, _)| *action == current)
-            .map(|(_, label)| *label)
-            .unwrap_or_else(|| tr!("保持打开"));
-        let owner = cx.weak_entity();
-        let trigger = field_face("stage-after-launch", current_label, false, false, cx);
-        let dropdown = menu::dropdown(
-            "stage-after-launch-menu",
-            trigger,
-            tr!("启动游戏后").to_owned(),
-            move |popup, cx| {
-                actions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (action, label))| {
-                        let owner = owner.clone();
-                        let action = *action;
-
-                        menu::option(
-                            index,
-                            *label,
-                            action == current,
-                            popup.clone(),
-                            cx,
-                            move |window, cx| {
-                                let _ = owner.update(cx, |view, cx| {
-                                    view.appearance.saved.after_launch = action;
-                                    view.appearance.after_launch.update(cx, |field, cx| {
-                                        field.set_selected_value(&action, window, cx);
-                                    });
-                                    view.save_appearance(cx);
-                                });
-                            },
-                        )
-                    })
-                    .collect()
-            },
+        let dropdown = menus::selection(
+            "stage-after-launch",
+            tr!("启动游戏后"),
+            &state.after_launch,
+            state.launch_choices.clone(),
+            cx,
         );
         let detail = match current {
             LaunchAction::Exit => tr!("联机、下载或自动备份运行期间仍会保持打开"),
@@ -419,360 +499,217 @@ impl AppShell {
 
         column()
             .w_full()
-            .gap_0()
-            .child(stage_row(tr!("启动游戏后"), detail, dropdown, cx))
+            .gap(ui_length(SPACE_S3))
+            .child(self.setting_row(
+                tr!("启动游戏后"),
+                stage_row(tr!("启动游戏后"), detail, dropdown, cx),
+            ))
             .when(current == LaunchAction::Minimize, |rows| {
-                rows.child(stage_row(
-                    tr!("游戏结束后恢复窗口"),
-                    tr!("最后一个游戏结束时请求系统恢复启动器"),
-                    toggle(
-                        "stage-restore-after-game",
+                rows.child(
+                    self.setting_row(
                         tr!("游戏结束后恢复窗口"),
-                        saved.restore_window,
-                        false,
-                        cx.listener(|view, checked, _, cx| {
-                            view.appearance.saved.restore_window = *checked;
-                            view.save_appearance(cx);
-                        }),
-                    )
-                    .into_any_element(),
-                    cx,
-                ))
+                        stage_row(
+                            tr!("游戏结束后恢复窗口"),
+                            tr!("最后一个游戏结束时请求系统恢复启动器"),
+                            toggle(
+                                "stage-restore-after-game",
+                                tr!("游戏结束后恢复窗口"),
+                                saved.restore_window,
+                                false,
+                                cx.listener(|view, checked, _, cx| {
+                                    view.appearance.saved.restore_window = *checked;
+                                    view.save_appearance(cx);
+                                }),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ),
+                    ),
+                )
             })
     }
 }
 
-fn stage_row(title: &'static str, detail: &'static str, control: AnyElement, cx: &App) -> Div {
-    let colors = palette(cx);
+fn label(title: &'static str, cx: &App) -> Div {
+    div()
+        .text_size(ui_length(TEXT_ACTION.size))
+        .line_height(ui_length(TEXT_BODY.line_height))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette(cx).text)
+        .child(title)
+}
 
+fn label_value(value: String, cx: &App) -> Div {
+    div()
+        .text_size(ui_length(TEXT_BODY.size))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette(cx).text_muted)
+        .child(value)
+}
+
+fn stage_row(
+    title: &'static str,
+    detail: &'static str,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
     row()
         .w_full()
-        .min_h(units(56.))
-        .py(units(12.))
-        .gap(units(16.))
+        .min_h(ui_length(BUTTON_MEDIUM))
         .justify_between()
-        .border_t(STROKE_DIVIDER)
-        .border_color(colors.border)
+        .gap(ui_length(SPACE_S4))
         .child(
             column()
-                .min_w_0()
                 .flex_1()
-                .gap(units(2.))
-                .child(
-                    div()
-                        .text_size(units(14.))
-                        .line_height(units(20.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.text)
-                        .child(title),
-                )
-                .children((!detail.is_empty()).then(|| {
-                    div()
-                        .text_size(units(12.))
-                        .line_height(units(17.))
-                        .text_color(colors.text_muted)
-                        .child(detail)
-                })),
+                .gap(ui_length(SPACE_MICRO))
+                .child(label(title, cx))
+                .when(!detail.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .text_size(ui_length(TEXT_LABEL.size))
+                            .line_height(ui_length(TEXT_COMPACT.line_height))
+                            .text_color(palette(cx).text_muted)
+                            .child(detail),
+                    )
+                }),
         )
-        .child(div().flex_shrink_0().child(control))
+        .child(control)
 }
 
-fn slider_stage_row(
-    title: &'static str,
-    control: &super::RangeControl,
-    value: String,
-    enabled: bool,
-    cx: &App,
-) -> Div {
-    let colors = palette(cx);
-
-    row()
-        .w_full()
-        .min_h(units(52.))
-        .py(units(10.))
-        .gap(units(16.))
-        .border_t(STROKE_DIVIDER)
-        .border_color(colors.border)
-        .when(!enabled, |row| row.opacity(0.48))
-        .child(
-            div()
-                .w(units(84.))
-                .flex_shrink_0()
-                .text_size(units(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.text)
-                .child(title),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(square_slider(&control.state, &control.focus, title).disabled(!enabled)),
-        )
-        .child(
-            div()
-                .w(units(48.))
-                .flex_shrink_0()
-                .text_right()
-                .text_size(units(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.text_muted)
-                .child(value),
-        )
-}
-
-fn stage_segmented(
-    id: &'static str,
-    labels: &[&'static str],
-    active: usize,
-    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let c = palette(cx);
-    let on_select = std::rc::Rc::new(on_select);
-
-    row()
-        .gap(units(2.))
-        .p(units(3.))
-        .bg(c.surface_raised)
-        .g2(Curve::Control)
-        .children(labels.iter().copied().enumerate().map(|(index, label)| {
-            let selected = index == active;
-            let on_select = std::rc::Rc::clone(&on_select);
-
-            Button::animated((id, index), label, 180, move |f| {
-                let fill = if selected {
-                    c.text
-                } else {
-                    c.surface_hover.opacity(f.hover)
-                };
-                let ink = if selected {
-                    c.canvas
-                } else {
-                    c.text_muted.blend(c.text.opacity(f.hover))
-                };
-
-                div()
-                    .relative()
-                    .top(px(f.depth))
-                    .h(units(30.))
-                    .px(units(12.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(fill)
-                    .g2(Curve::Control)
-                    .text_size(units(13.))
-                    .font_weight(if selected {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(ink)
-                    .child(label)
-            })
-            .selected_in_content(selected)
-            .on_click(move |_, window, cx| on_select(&index, window, cx))
-        }))
-}
-
-fn stage_swatch(seed: u32, selected: bool, hover: f32, depth: f32, ring: Hsla) -> Div {
-    let fill = rgb(seed);
-    let linear = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance = linear(fill.r) * 0.2126 + linear(fill.g) * 0.7152 + linear(fill.b) * 0.0722;
-    let tick = rgb(if luminance > 0.179 {
-        0x101612
-    } else {
-        0xffffff
-    });
-
-    if selected {
-        div()
-            .relative()
-            .top(px(depth))
-            .size(units(34.))
-            .rounded_full()
-            .border(STROKE_FOCUS)
-            .border_color(ring)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size(units(26.))
-                    .rounded_full()
-                    .bg(fill)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(tick)
-                    .child(control_glyph(IconName::Check, px(13.)).size(units(13.))),
-            )
-    } else {
-        div()
-            .relative()
-            .top(px(depth))
-            .size(units(32.))
-            .bg(fill)
-            .border(STROKE_DIVIDER)
-            .border_color(ring.opacity(0.28 * hover))
-            .g2_stroke(Curve::Control, STROKE_DIVIDER)
-    }
-}
-
-fn mini_launcher_preview(
-    mode: Appearance,
+fn launcher_sample(
+    mode: ThemePreference,
     accent: Option<u32>,
     world: bamboo_ui_home::terrain::World,
+    compact: bool,
+    f: ButtonMotion,
 ) -> Div {
-    let night = matches!(mode, Appearance::Dark);
-    let colors = stage_palette(mode, accent);
-
-    let bg = if night {
-        colors.canvas
+    let split = mode == ThemePreference::System;
+    let night = mode != ThemePreference::Light;
+    let left = if mode == ThemePreference::Dark {
+        Appearance::Dark
     } else {
-        rgb(0xf4f6f5).into()
+        Appearance::Light
     };
-    let surface = if night {
-        colors.surface
-    } else {
-        rgb(0xffffff).into()
-    };
-    let ink = if night {
-        colors.text
-    } else {
-        rgb(0x16201c).into()
-    };
-    let muted_ink = ink.opacity(0.45);
+    let colors = stage_palette(left, accent);
     let island = bamboo_ui_home::stage::still(world, night, true);
+    let lift = f.icon_hover * 4. - f.icon_depth * 3.;
+    let bar = |w, h, color: gpui_kit::Hsla| div().w(units(w)).h(units(h)).bg(color).rounded_full();
+    let muted = colors.text.opacity(0.38);
 
     div()
         .relative()
-        .size_full()
-        .bg(bg)
-        .overflow_hidden()
+        .w_full()
+        .h(ui_length(if compact {
+            METRIC_THEME_PREVIEW_COMPACT
+        } else {
+            METRIC_THEME_PREVIEW
+        }))
+        .bg(colors.canvas)
+        .g2(Curve::Control)
+        .when(split, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .left(relative(0.5))
+                    .bg(stage_palette(Appearance::Dark, accent).canvas)
+                    .g2(Curve::Right),
+            )
+        })
         .child(
-            // Mini top header bar
             row()
-                .w_full()
-                .h(units(16.))
-                .px(units(8.))
-                .justify_between()
-                .child(
-                    div()
-                        .w(units(22.))
-                        .h(units(4.))
-                        .rounded_full()
-                        .bg(muted_ink),
-                )
-                .child(
-                    div()
-                        .w(units(38.))
-                        .h(units(8.))
-                        .rounded_full()
-                        .bg(surface)
-                        .border(px(0.5))
-                        .border_color(ink.opacity(0.1)),
-                )
-                .child(
-                    div()
-                        .w(units(16.))
-                        .h(units(4.))
-                        .rounded_full()
-                        .bg(muted_ink),
-                ),
-        )
-        .child(
-            // Left mini launcher info & play button
-            column()
                 .absolute()
                 .left(units(10.))
-                .top(units(24.))
-                .gap(units(5.))
-                .child(
-                    div()
-                        .text_size(units(8.5))
-                        .line_height(units(10.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .child("Bamboo"),
-                )
-                .child(
-                    div()
-                        .w(units(32.))
-                        .h(units(3.))
-                        .rounded_full()
-                        .bg(muted_ink),
-                )
-                .child(
-                    div()
-                        .mt(units(2.))
-                        .w(units(30.))
-                        .h(units(11.))
-                        .rounded(px(3.))
-                        .bg(colors.accent),
-                )
-                .child(
-                    row()
-                        .mt(units(8.))
-                        .gap(units(4.))
-                        .child(
-                            div()
-                                .w(units(20.))
-                                .h(units(10.))
-                                .rounded(px(3.))
-                                .bg(surface.opacity(0.85)),
-                        )
-                        .child(
-                            div()
-                                .w(units(20.))
-                                .h(units(10.))
-                                .rounded(px(3.))
-                                .bg(surface.opacity(0.85)),
-                        ),
-                ),
+                .right(units(10.))
+                .top(units(9.))
+                .gap_0()
+                .justify_between()
+                .child(bar(15., 4., muted))
+                .child(bar(30., 7., colors.text.opacity(0.15)))
+                .child(bar(
+                    12.,
+                    4.,
+                    if split {
+                        colors.canvas.opacity(0.48)
+                    } else {
+                        muted
+                    },
+                )),
         )
         .child(
-            // Right mini 3D island thumbnail
             img(island)
                 .object_fit(ObjectFit::Contain)
                 .absolute()
-                .right(units(2.))
-                .bottom(units(4.))
-                .w(units(84.))
-                .h(units(68.)),
+                .right(units(3.))
+                .bottom(units(3. + lift))
+                .w(relative(0.55))
+                .h(relative(0.74)),
+        )
+        .child(
+            column()
+                .absolute()
+                .left(units(10.))
+                .top(units(if compact { 28. } else { 32. }))
+                .gap(ui_length(SPACE_S1))
+                .child(bar(if compact { 31. } else { 43. }, 6., colors.text))
+                .child(bar(24., 3., muted))
+                .child(
+                    div()
+                        .mt(ui_length(SPACE_S1))
+                        .w(units(29. + lift))
+                        .h(ui_length(SPACE_S3))
+                        .bg(colors.accent)
+                        .g2(Curve::Uniform(RADIUS_TRACK)),
+                ),
         )
 }
 
-fn system_split_preview() -> Div {
-    let light: gpui_kit::Hsla = rgb(0xf2f4f2).into();
-    let dark: gpui_kit::Hsla = rgb(0x111715).into();
+impl AppShell {
+    pub(super) fn accent_preview(&self, dialog: &super::ColorDialog, cx: &App) -> Div {
+        let parsed = super::page::parse_accent(&dialog.input.read(cx).value());
+        let accent = match parsed {
+            Some(seed) => (seed != PALETTES[0].0).then_some(seed),
+            None => self.appearance.saved.accent,
+        };
+        let world = self.home_world();
+        let items = [
+            (ThemePreference::Light, tr!("浅色")),
+            (ThemePreference::Dark, tr!("深色")),
+        ];
 
-    div().size_full().bg(dark).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let mut left = PathBuilder::fill();
-                let top_cut = bounds.left() + bounds.size.width * 0.58;
-                let bottom_cut = bounds.left() + bounds.size.width * 0.42;
+        row()
+            .w_full()
+            .gap(ui_length(SPACE_S3))
+            .opacity(if parsed.is_some() { 1. } else { 0.56 })
+            .children(items.map(|(mode, text)| {
+                column()
+                    .flex_1()
+                    .gap(ui_length(SPACE_TIGHT))
+                    .items_center()
+                    .child(launcher_sample(
+                        mode,
+                        accent,
+                        world,
+                        true,
+                        ButtonMotion::default(),
+                    ))
+                    .child(label(text, cx))
+            }))
+    }
+}
 
-                left.move_to(bounds.origin);
-                left.line_to(point(top_cut, bounds.top()));
-                left.line_to(point(bottom_cut, bounds.bottom()));
-                left.line_to(point(bounds.left(), bounds.bottom()));
-                left.close();
+#[cfg(test)]
+mod tests {
+    use super::super::page::parse_accent;
 
-                if let Ok(path) = left.build() {
-                    window.paint_path(path, light);
-                }
-            },
-        )
-        .size_full(),
-    )
+    #[test]
+    fn preview_and_apply_require_complete_rgb() {
+        assert_eq!(parse_accent(" #A5e0F1 "), Some(0xa5e0f1));
+        assert_eq!(parse_accent("#000000"), Some(0));
+        assert_eq!(parse_accent("#ffffff"), Some(0xffffff));
+
+        for invalid in ["123456", "#123", "#123456ff", "#aaaaaz", "#+12345", "#你好"] {
+            assert_eq!(parse_accent(invalid), None);
+        }
+    }
 }

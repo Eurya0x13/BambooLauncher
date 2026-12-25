@@ -1,26 +1,36 @@
 use bamboo_ui_java::{Action, Panel};
 use bamboo_ui_widgets::Dispatch;
 use gpui_kit::{
-    Context, FocusHandle, IntoElement, ParentElement as _, ScrollHandle, Styled as _, Task, Window,
+    ClipboardItem, Context, Div, FocusHandle, ParentElement as _, ScrollHandle, Styled as _, Task,
+    Window,
 };
 
 use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName},
+    design_system::{
+        Button, ButtonState, ButtonVariant, IconName, loading_spinner,
+        tokens::{ICON_INLINE, SPACE_S1, SPACE_S2},
+    },
     minecraft::java::{self, RuntimeEntry, RuntimeOrigin},
 };
 
 use super::{
     app_shell::AppShell,
+    settings::cards,
     widgets::{column, muted, row},
 };
 
 mod dialogs;
 
+enum Activity {
+    Check,
+    Update,
+}
+
 pub(super) struct JavaSettings {
     pub(super) scroll: ScrollHandle,
     runtimes: Vec<RuntimeEntry>,
     scanned: bool,
-    work: Option<(&'static str, Task<()>)>,
+    work: Option<(Activity, Task<()>)>,
     refresh_after_work: bool,
     error: Option<String>,
     add_focus: FocusHandle,
@@ -29,6 +39,10 @@ pub(super) struct JavaSettings {
 }
 
 impl JavaSettings {
+    pub(super) fn has_dialog(&self) -> bool {
+        self.path_dialog.is_some() || self.download_dialog.is_some()
+    }
+
     pub(super) fn available_count(&self) -> usize {
         self.runtimes
             .iter()
@@ -37,7 +51,10 @@ impl JavaSettings {
     }
 
     pub(super) fn activity(&self) -> Option<&'static str> {
-        self.work.as_ref().map(|(activity, _)| *activity)
+        self.work.as_ref().map(|(activity, _)| match activity {
+            Activity::Check => tr!("正在检查本机 Java…"),
+            Activity::Update => tr!("正在更新 Java 运行时…"),
+        })
     }
 
     pub(super) fn new(cx: &Context<AppShell>) -> Self {
@@ -70,12 +87,12 @@ impl AppShell {
             return;
         }
 
-        self.java_operation(tr!("正在检查本机 Java…"), None, || Ok(()), window, cx);
+        self.java_operation(Activity::Check, None, || Ok(()), window, cx);
     }
 
     fn java_operation(
         &mut self,
-        activity: &'static str,
+        activity: Activity,
         completion: Option<&'static str>,
         operation: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
         window: &mut Window,
@@ -108,6 +125,11 @@ impl AppShell {
                     .map(|error| format!("{error:#}"))
                     .or(scan_error);
                 let succeeded = settings.error.is_none();
+                if !succeeded {
+                    // The error is above the runtime list, including when retried from its end.
+                    super::widgets::reset_scroll(&settings.scroll);
+                }
+
                 let refresh = std::mem::take(&mut settings.refresh_after_work);
                 view.sync_game_java(window, cx);
 
@@ -126,21 +148,33 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn java_actions(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn java_scan_action(&self, compact: bool, cx: &Context<Self>) -> Button {
+        const ID: &str = "check-local-java";
+        if compact && let Some((activity, _)) = &self.java_settings.work {
+            let label = match activity {
+                Activity::Check => tr!("正在检查…"),
+                Activity::Update => tr!("正在更新…"),
+            };
+            return Button::labeled_glyph(ID, label, loading_spinner(ICON_INLINE, cx), ICON_INLINE)
+                .tile()
+                .variant(ButtonVariant::Outline)
+                .state(ButtonState::Loading);
+        }
+
+        Button::labeled_icon(ID, tr!("重新检查"), IconName::RefreshCcw)
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(self.java_settings.work.is_some()))
+            .on_click(cx.listener(|view, _, window, cx| view.refresh_java(window, cx)))
+    }
+
+    fn java_add_actions(&self, cx: &Context<Self>) -> Div {
         row()
-            .flex_shrink_0()
-            .child(
-                Button::labeled_icon("check-local-java", tr!("重新检查"), IconName::RefreshCcw)
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(self.java_settings.work.is_some()))
-                    .on_click(cx.listener(|view, _, window, cx| view.refresh_java(window, cx))),
-            )
+            .flex_wrap()
+            .gap(SPACE_S2)
             .child(
                 Button::labeled_icon("add-java-path", tr!("添加自定义路径"), IconName::Plus)
                     .tile()
-                    .size(ControlSize::Small)
                     .variant(ButtonVariant::Outline)
                     .track_focus(&self.java_settings.add_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.open_java_path(window, cx))),
@@ -148,46 +182,36 @@ impl AppShell {
             .child(
                 Button::labeled_icon("download-jre", tr!("下载 JRE"), IconName::Download)
                     .tile()
-                    .size(ControlSize::Small)
                     .variant(ButtonVariant::Primary)
                     .on_click(cx.listener(|view, _, window, cx| view.open_jre_picker(window, cx))),
             )
     }
 
-    pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn java_stage_panel(&self, width: f32, cx: &Context<Self>) -> Div {
+        let heading = if width < 590. {
+            row().flex_wrap().gap(SPACE_S2)
+        } else {
+            column().gap(SPACE_S1)
+        };
+        let heading = heading.child(cards::heading(tr!("Java 运行时"), cx));
         let settings = &self.java_settings;
-
-        Panel {
+        let panel = Panel {
             runtimes: &settings.runtimes,
             busy: settings.work.is_some(),
             error: settings.error.as_ref(),
             actions: Dispatch::new(cx, Self::java_action),
-            scanned: settings.scanned,
             downloads: self.java_downloads().collect(),
         }
-        .render(column().w_full(), row().w_full().justify_between(), cx)
-    }
-
-    pub(super) fn java_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let settings = &self.java_settings;
-
-        Panel {
-            runtimes: &settings.runtimes,
-            busy: settings.work.is_some(),
-            error: settings.error.as_ref(),
-            actions: Dispatch::new(cx, Self::java_action),
-            scanned: settings.scanned,
-            downloads: self.java_downloads().collect(),
-        }
-        .render(
-            self.settings_panel(cx),
-            self.detail_section(IconName::Cpu, tr!("Java 运行时"), cx),
-            cx,
-        )
+        .render(cards::panel(cx), heading, self.java_add_actions(cx), cx);
+        cards::stack().child(panel)
     }
 
     fn java_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Action::Copy(path) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(path));
+                self.notify_success(tr!("已复制"), cx);
+            }
             Action::Install(package) => self.install_java(package, window, cx),
             Action::Remove(entry) => self.confirm_java_removal(entry, window, cx),
             Action::Toggle(entry) => {
@@ -199,7 +223,7 @@ impl AppShell {
                 };
 
                 self.java_operation(
-                    tr!("正在更新 Java 运行时…"),
+                    Activity::Update,
                     Some(message),
                     move || java::set_runtime_enabled(&entry, !enabled),
                     window,
@@ -238,7 +262,7 @@ impl AppShell {
             move |view, window, cx| {
                 view.java_settings.add_focus.focus(window, cx);
                 view.java_operation(
-                    tr!("正在更新 Java 运行时…"),
+                    Activity::Update,
                     Some(completed),
                     move || java::remove_runtime(&entry),
                     window,

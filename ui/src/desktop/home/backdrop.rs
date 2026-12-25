@@ -57,6 +57,12 @@ fn phase(since: Option<Instant>, length: Duration, cx: &App) -> f32 {
     }
 }
 
+/// Phone settings use the whole width. The form takes all that the rail leaves.
+fn phone_settings(free: f32) -> (f32, f32) {
+    let rail = (free * 0.28).clamp(168., 240.);
+    (rail, free - rail - 16.)
+}
+
 /// Panels stand on both sides. The window between them belongs to the subject.
 #[derive(Clone, Copy)]
 pub(in crate::desktop) struct Wings {
@@ -73,7 +79,11 @@ impl Wings {
 
     fn split(width: f32, scale: f32, sides: impl FnOnce(f32) -> (f32, f32)) -> Self {
         let w = width / scale;
-        let inset = desktop_gutter(w);
+        let inset = if cfg!(target_os = "android") {
+            (w * 0.033).clamp(14., 38.)
+        } else {
+            desktop_gutter(w)
+        };
         let (left, right) = sides(w - inset * 2.);
 
         Self {
@@ -106,13 +116,36 @@ impl Wings {
         })
     }
 
-    fn settings(width: f32, scale: f32) -> Self {
+    pub(in crate::desktop) fn settings(width: f32, scale: f32) -> Self {
+        if cfg!(target_os = "android") {
+            return Self::split(width, scale, phone_settings);
+        }
+
         Self::split(width, scale, |free| {
-            (
-                (free * 0.215).clamp(248., 280.),
-                (free * 0.44).clamp(520., 612.),
-            )
+            let rail = if free < 720. {
+                54.
+            } else {
+                (free * 0.23).clamp(192., 260.)
+            };
+            let body = (free * 0.56).clamp(660., 840.).min(free - rail - 18.);
+
+            (rail, body)
         })
+    }
+
+    /// Keep the island low beside the rail, clear of the heading and form.
+    fn settings_slot(self, width: f32, height: f32) -> Slot {
+        let edge = width - self.inset - self.right;
+        let clearance = (height / self.scale - 800.).clamp(0., 96.);
+        let side = (self.gap(width) + (clearance - 24.) * self.scale).min(height * 0.52);
+        let x = edge - side - 12. * self.scale;
+
+        Slot {
+            x,
+            y: height * 0.68 - side * 0.5,
+            width: side,
+            height: side,
+        }
     }
 
     /// The width that stays open for the subject.
@@ -147,7 +180,20 @@ impl AppShell {
             && f32::from(size.height) >= MIN_HEIGHT * scale
     }
 
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn mobile_stage_fits(&self, window: &Window) -> bool {
+        let (_, _, w, h) = crate::desktop::app_shell::mobile_viewport(window);
+        let scale = self.appearance.ui_scale();
+        w > h && w >= BREAKPOINT_LANDSCAPE_WIDTH * scale && h >= BREAKPOINT_LANDSCAPE_HEIGHT * scale
+    }
+
     fn scenery(&self, window: &Window, cx: &Context<Self>) -> Option<Scenery> {
+        // On a phone the island would take its space from the settings form.
+        let plain = cfg!(target_os = "android") || self.appearance.has_backdrop();
+        if self.route == Route::Settings && plain {
+            return None;
+        }
+
         if !self.fits_stage(window) {
             return None;
         }
@@ -395,7 +441,10 @@ impl AppShell {
             [None; 2]
         };
 
-        let mut wide = wings.slot(width, height);
+        let mut wide = match scenery.set {
+            Set::Settings => wings.settings_slot(width, height),
+            _ => wings.slot(width, height),
+        };
         if matches!(scenery.set, Set::Launch(_)) {
             wide.y = 0.;
             if self.appearance.has_backdrop() {
@@ -626,14 +675,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_scene_stays_below_the_title_and_clear_of_the_controls() {
+        for scale in [0.8, 1., 1.25, 1.5] {
+            for (w, h) in [(1180., 640.), (1280., 720.), (1440., 900.), (2560., 1440.)] {
+                let (width, height) = (w * scale, h * scale);
+                let wings = Wings::settings(width, scale);
+                let slot = wings.settings_slot(width, height);
+                let edge = width - wings.inset - wings.right;
+
+                assert!(wings.right >= 660. * scale);
+                assert!(slot.width > 0. && slot.x > 0.);
+                assert!(slot.y > height * 0.40);
+                assert!(slot.y + slot.height < height);
+                assert!(slot.x + slot.width <= edge - 11. * scale);
+            }
+        }
+    }
+
+    #[test]
     fn subject_stays_centered_between_panels() {
         type Split = fn(f32, f32) -> Wings;
-        let pages: [Split; 5] = [
+        let pages: [Split; 4] = [
             Wings::new,
             Wings::resources,
             Wings::accounts,
             Wings::multiplayer,
-            Wings::settings,
         ];
 
         for (w, h) in [(1180., 640.), (1280., 720.), (1440., 900.), (2560., 1440.)] {

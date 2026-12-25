@@ -33,6 +33,19 @@ use super::{
     widgets::{column, row},
 };
 
+/// The shell and camera must agree on the safe workspace in both landscape orientations.
+#[cfg(target_os = "android")]
+pub(super) fn mobile_viewport(window: &Window) -> (f32, f32, f32, f32) {
+    let (safe, bar) = crate::android_insets::logical(window);
+    let size = window.viewport_size();
+    let left = safe.left.max(bar.left);
+    let top = safe.top.max(bar.top);
+    let width = size.width - left - safe.right.max(bar.right);
+    let height = size.height - top - safe.bottom;
+
+    (left.into(), top.into(), width.into(), height.into())
+}
+
 struct Notice {
     message: String,
     tone: StatusTone,
@@ -66,7 +79,7 @@ pub(crate) struct AppShell {
     pub(super) accounts: AccountPage,
     pub(super) java_settings: super::java_runtime::JavaSettings,
     pub(super) settings_tab: SettingsTab,
-    pub(super) settings_marker: crate::design_system::NavigationMarker,
+    pub(super) settings_nav: super::settings::SettingsNav,
     pub(super) settings_scroll: ScrollHandle,
     pub(super) game_settings: GameSettings,
     pub(super) controls: ControlSettings,
@@ -180,7 +193,7 @@ impl AppShell {
             accounts,
             java_settings: super::java_runtime::JavaSettings::new(cx),
             settings_tab: SettingsTab::default(),
-            settings_marker: Default::default(),
+            settings_nav: super::settings::SettingsNav::new(window, cx),
             settings_scroll: ScrollHandle::new(),
             game_settings: GameSettings::new(game_settings),
             controls: ControlSettings::new(window, cx),
@@ -286,6 +299,13 @@ impl AppShell {
             || self.dismiss_composer(window, cx)
             || self.exit_instance_multi_select(cx)
         {
+            return true;
+        }
+
+        if self.route == Route::Settings && self.settings_nav.search.active(cx) {
+            self.clear_settings_search(window, cx);
+            self.page_focus.focus(window, cx);
+            cx.notify();
             return true;
         }
 
@@ -437,6 +457,9 @@ impl AppShell {
             self.cancel_mod_source_lookup();
             self.icon_picker = None;
             self.page_motion = motion;
+            if self.route == Route::Settings {
+                self.clear_settings_search(window, cx);
+            }
             self.route = route;
             self.page_focus.focus(window, cx);
 
@@ -695,8 +718,12 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, cx),
             Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
             Route::Launch(id) => self.launch_page(id, cx),
-            Route::Settings if staged => PageScaffold::new("settings-page", "", px(0.)),
-            Route::Settings => self.settings_page(workspace_width - gutter * 2., cx),
+            Route::Settings => {
+                let page = PageScaffold::new("settings-page", "", px(0.));
+                #[cfg(target_os = "android")]
+                let page = self.settings_activity(page);
+                page
+            }
             Route::Skins | Route::Accounts if staged => {
                 PageScaffold::new("accounts-page", "", px(0.))
             }
@@ -763,9 +790,7 @@ impl Render for AppShell {
             Route::Resources if staged => self
                 .resources_stage(wings, chrome, window, cx)
                 .into_any_element(),
-            Route::Settings if staged => self
-                .settings_stage(wings, chrome, window, cx)
-                .into_any_element(),
+            Route::Settings => self.settings_stage(chrome, window, cx).into_any_element(),
             _ => page.into_any_element(),
         };
         let home =
@@ -778,8 +803,11 @@ impl Render for AppShell {
                 .flex_none()
                 .child(self.home_bar(chrome, show_filters, window, cx))
         });
-        let shell = div()
-            .id("app-shell")
+        let shell = div().id("app-shell");
+        let shell = shell.when(self.route == Route::Settings, |el| {
+            el.capture_key_down(cx.listener(Self::settings_keys))
+        });
+        let shell = shell
             .tab_group()
             .track_focus(&self.page_focus)
             .size_full()

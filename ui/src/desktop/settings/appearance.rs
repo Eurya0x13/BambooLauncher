@@ -2,7 +2,9 @@ use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{input::InputState, select::SelectEvent};
+use gpui_kit::component::input::InputState;
+#[cfg(not(target_os = "android"))]
+use gpui_kit::component::select::SelectEvent;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Hsla, PathPromptOptions, RenderImage, Task,
     Window,
@@ -11,7 +13,9 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use super::{ThemePreference, preference_path, wallpaper};
-use crate::design_system::{Appearance, Choice, SelectFieldState, accent_palette, new_select};
+use crate::design_system::{Appearance, Choice, accent_palette};
+#[cfg(not(target_os = "android"))]
+use crate::design_system::{SelectFieldState, new_select};
 use crate::desktop::{app_shell::AppShell, store};
 
 mod page;
@@ -71,6 +75,7 @@ struct Preferences {
     opacity: u8,
     blur: u8,
     scale: u8,
+    // Preserve the previous layout choice when saving unrelated preferences.
     instance_view: InstanceView,
     compact: bool,
     reduce_motion: Option<bool>,
@@ -204,7 +209,9 @@ pub(crate) struct AppearanceSettings {
     saved: Preferences,
     #[cfg(not(target_os = "android"))]
     after_launch: Entity<SelectFieldState<LaunchAction>>,
-    source: Entity<SelectFieldState<Background>>,
+    #[cfg(not(target_os = "android"))]
+    launch_choices: std::rc::Rc<[Choice<LaunchAction>]>,
+    background_marker: crate::design_system::NavigationMarker,
     opacity: RangeControl,
     blur: RangeControl,
     scale: RangeControl,
@@ -216,9 +223,6 @@ pub(crate) struct AppearanceSettings {
     pick_in_progress: bool,
     color_dialog: Option<ColorDialog>,
     color_trigger: FocusHandle,
-    layout_dialog_open: bool,
-    layout_focus: FocusHandle,
-    layout_trigger: FocusHandle,
 }
 
 impl AppearanceSettings {
@@ -232,8 +236,8 @@ impl AppearanceSettings {
         };
         saved.apply_motion(cx);
         #[cfg(not(target_os = "android"))]
-        let after_launch = {
-            let choices = [
+        let (after_launch, launch_choices) = {
+            let choices: Vec<_> = [
                 (LaunchAction::Keep, "保持打开"),
                 (LaunchAction::Minimize, "最小化"),
                 (LaunchAction::Hide, "隐藏窗口"),
@@ -243,7 +247,12 @@ impl AppearanceSettings {
             .filter(|(action, _)| action.supported(window) == *action)
             .map(|(action, label)| Choice::localized(action, label))
             .collect();
-            let field = new_select(choices, saved.after_launch.supported(window), window, cx);
+            let field = new_select(
+                choices.clone(),
+                saved.after_launch.supported(window),
+                window,
+                cx,
+            );
             cx.subscribe(&field, |view, _, event, cx| {
                 if let SelectEvent::Confirm(Some(action)) = event {
                     view.appearance.saved.after_launch = *action;
@@ -251,33 +260,8 @@ impl AppearanceSettings {
                 }
             })
             .detach();
-            field
+            (field, choices.into())
         };
-        let source = new_select(
-            Background::OPTIONS
-                .into_iter()
-                .map(|(value, label)| Choice::localized(value, label))
-                .collect(),
-            saved.background,
-            window,
-            cx,
-        );
-        cx.subscribe_in(&source, window, |view, _, event, window, cx| {
-            if let SelectEvent::Confirm(Some(source)) = event {
-                if *source == Background::Custom
-                    && !Background::Custom.path().is_some_and(|path| path.is_file())
-                {
-                    view.choose_wallpaper(window, cx);
-                    return;
-                }
-
-                view.appearance.saved.background = *source;
-                view.refresh_wallpaper(window, cx);
-                view.save_appearance(cx);
-            }
-        })
-        .detach();
-
         let [opacity, blur, scale] =
             [RangeKind::Opacity, RangeKind::Blur, RangeKind::Scale].map(|kind| {
                 let control = kind.slider(saved, cx);
@@ -329,7 +313,9 @@ impl AppearanceSettings {
                 saved,
                 #[cfg(not(target_os = "android"))]
                 after_launch,
-                source,
+                #[cfg(not(target_os = "android"))]
+                launch_choices,
+                background_marker: Default::default(),
                 opacity,
                 blur,
                 scale,
@@ -341,9 +327,6 @@ impl AppearanceSettings {
                 pick_in_progress: false,
                 color_dialog: None,
                 color_trigger: cx.focus_handle(),
-                layout_dialog_open: false,
-                layout_focus: cx.focus_handle(),
-                layout_trigger: cx.focus_handle(),
             },
             error,
         )
@@ -415,7 +398,7 @@ impl AppearanceSettings {
 
     // Keep the divider's space so loading a wallpaper never shifts the layout.
     pub(crate) fn workspace_divider(&self, cx: &App) -> Hsla {
-        if self.has_backdrop() {
+        if !cfg!(target_os = "android") || self.has_backdrop() {
             gpui_kit::transparent_black()
         } else {
             crate::design_system::palette(cx).border
@@ -450,7 +433,7 @@ impl AppearanceSettings {
 
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let appearance = self.saved.mode.resolve(window);
-        let colors = if self.staged {
+        let colors = if self.staged || cfg!(target_os = "android") && !self.has_backdrop() {
             crate::desktop::home::stage_palette(appearance, self.saved.accent)
         } else if let Some(accent) = self.saved.accent {
             accent_palette(appearance, appearance.default_palette(), accent)
@@ -500,9 +483,6 @@ impl AppShell {
         }
 
         self.appearance.saved.background = source;
-        self.appearance.source.update(cx, |field, cx| {
-            field.set_selected_value(&source, window, cx);
-        });
         self.refresh_wallpaper(window, cx);
         self.save_appearance(cx);
     }
@@ -657,9 +637,6 @@ impl AppShell {
                         }
 
                         view.appearance.saved.background = Background::Solid;
-                        view.appearance.source.update(cx, |state, cx| {
-                            state.set_selected_value(&Background::Solid, window, cx)
-                        });
                         view.save_appearance(cx);
                         view.notify_error(
                             tr_format!("无法读取壁纸 - {error:#}", error = error),
@@ -712,9 +689,6 @@ impl AppShell {
                     Ok(Some(image)) => {
                         state.wallpaper_task = None;
                         state.saved.background = Background::Custom;
-                        state.source.update(cx, |state, cx| {
-                            state.set_selected_value(&Background::Custom, window, cx)
-                        });
                         let previous = state.wallpapers.insert(
                             Background::Custom,
                             CachedWallpaper {
@@ -731,15 +705,8 @@ impl AppShell {
                         view.refresh_wallpaper(window, cx);
                         view.save_appearance(cx);
                     }
-                    Ok(None) => {
-                        state.source.update(cx, |source, cx| {
-                            source.set_selected_value(&state.saved.background, window, cx)
-                        });
-                    }
+                    Ok(None) => {}
                     Err(error) => {
-                        state.source.update(cx, |source, cx| {
-                            source.set_selected_value(&state.saved.background, window, cx)
-                        });
                         view.notify_error(
                             tr_format!("无法读取壁纸 - {error:#}", error = error),
                             cx,

@@ -270,8 +270,6 @@ impl AppShell {
             el.child(divider(20., colors.border).mx(px(if compact { 2. } else { 10. })))
                 .children(Self::window_controls(window, icon))
         });
-        #[cfg(target_os = "android")]
-        let tools = tools.when(!tight, |el| el.child(self.layout_button(cx)));
 
         // Balance the two wings while there is room. Let them use intrinsic
         // widths first on narrow screens, especially with a filter or a job.

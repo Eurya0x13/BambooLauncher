@@ -3,6 +3,7 @@ mod android;
 #[cfg(any(windows, target_os = "linux"))]
 mod desktop;
 
+use crate::design_system::tokens::*;
 use bamboo_core::update::{self, Update};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
 
@@ -63,15 +64,44 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn update_stage_body(&self, cx: &Context<Self>) -> Div {
-        self.update_content(super::super::widgets::column().w_full(), false, cx)
+    fn version_card(&self, cx: &Context<Self>) -> Div {
+        use crate::design_system::{scaled_bamboo_mark, tokens::TEXT_DETAIL};
+        use crate::desktop::widgets::column;
+        use gpui_kit::{ClipboardItem, FontWeight, div};
+
+        let version = update::current_version();
+        let name = column()
+            .min_w_0()
+            .flex_1()
+            .gap(ui_length(SPACE_S1))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(ui_length(TEXT_H2.size))
+                    .line_height(ui_length(TEXT_H2.line_height))
+                    .child("Bamboo Launcher"),
+            )
+            .child(TEXT_DETAIL.apply(muted(format!("v{version}"), cx)));
+        let copy = Button::icon_only("copy-launcher-version", tr!("复制版本号"), IconName::Copy)
+            .variant(ButtonVariant::Ghost)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(version.to_owned()));
+                view.notify_success(tr!("已复制"), cx);
+            }));
+        let scale = if cfg!(target_os = "android") { 1.5 } else { 2. };
+        let identity = row()
+            .w_full()
+            .gap(ui_length(SPACE_S4))
+            .child(scaled_bamboo_mark(cx, scale * self.appearance.ui_scale()))
+            .child(name)
+            .child(copy);
+
+        super::cards::panel(cx)
+            .gap(ui_length(SPACE_S4))
+            .child(identity)
     }
 
     pub(super) fn update_panel(&self, cx: &Context<Self>) -> Div {
-        self.update_content(self.settings_panel(cx), true, cx)
-    }
-
-    fn update_content(&self, container: Div, heading: bool, cx: &Context<Self>) -> Div {
         let feedback = match &self.updates {
             State::Idle | State::Checking => None,
             #[cfg(any(windows, target_os = "linux"))]
@@ -112,34 +142,37 @@ impl AppShell {
             }),
             _ => None,
         };
-        let panel = container
-            .children(
-                heading.then(|| self.detail_section(IconName::RefreshCw, tr!("启动器更新"), cx)),
-            )
-            .child(muted(
-                format!("Bamboo Launcher {}", update::current_version()),
-                cx,
-            ))
-            .children(feedback);
+        let panel = self.version_card(cx);
+
+        let panel = panel.children(feedback);
         #[cfg(any(windows, target_os = "linux"))]
         let panel = panel.children(self.desktop_update_progress(cx));
+
+        let check = Button::labeled_icon("update-check", tr!("检查更新"), IconName::RefreshCw)
+            .variant(ButtonVariant::Primary);
+        let check = check
+            .tile()
+            .state(
+                if cfg!(not(target_os = "android")) && matches!(self.updates, State::Checking) {
+                    ButtonState::Loading
+                } else {
+                    ButtonState::disabled_if(self.update_busy())
+                },
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.check_for_update(cx)));
+
+        let releases =
+            Button::labeled_icon("open-releases", tr!("查看发行版"), IconName::ArrowUpRight)
+                .variant(ButtonVariant::Ghost);
+        let releases = releases
+            .tile()
+            .on_click(move |_, _, cx| cx.open_url(&release_page));
 
         panel.child(
             row()
                 .flex_wrap()
-                .child(
-                    Button::new("update-check", tr!("检查更新"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(self.update_busy()))
-                        .on_click(cx.listener(|view, _, _, cx| view.check_for_update(cx))),
-                )
-                .child(
-                    Button::new("open-releases", tr!("查看发行版"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(move |_, _, cx| cx.open_url(&release_page)),
-                )
+                .child(check)
+                .child(releases)
                 .children(download),
         )
     }
