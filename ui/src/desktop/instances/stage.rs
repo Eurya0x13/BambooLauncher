@@ -1,10 +1,11 @@
 //! On a roomy desktop window the instance stands beside its own landscape.
 //! The left column launches and picks a section. The right panel edits it.
 use super::*;
+use crate::design_system::tokens::logical::SPACE_S2 as GAP;
 use crate::design_system::{sized_icon, tokens::inline_label_lift};
 use crate::desktop::home::Wings;
 use crate::desktop::settings::game::graphics_api_label;
-use crate::desktop::staging::{BOTTOM, GAP, TOP, face, figure, fit_title, stage_panel, units};
+use crate::desktop::staging::{BOTTOM, TOP, face, figure, fit_title, stage_panel, units};
 use crate::desktop::widgets::kind_icon;
 use crate::minecraft::settings::MemoryMode;
 use bamboo_ui_home::layout::Layout;
@@ -509,7 +510,7 @@ impl AppShell {
             (width, size.main),
             tab == DetailTab::Mods,
             cx,
-            move |ink, _| {
+            move |ink, _, _| {
                 let badge = (updates != 0).then(|| {
                     row()
                         .gap(SPACE_S1)
@@ -574,7 +575,7 @@ impl AppShell {
                     (half, size.small),
                     current == Some(kind),
                     cx,
-                    move |ink, dim| {
+                    move |ink, dim, _| {
                         let tone = if count == 0 { dim } else { ink };
                         let total = figure(count.to_string(), 24.).text_color(tone);
                         let glyph = div()
@@ -732,7 +733,7 @@ impl AppShell {
                 (width, height),
                 active,
                 cx,
-                move |_, dim| {
+                move |_, dim, _| {
                     let head = row()
                         .justify_between()
                         .child(

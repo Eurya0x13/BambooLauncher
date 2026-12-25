@@ -117,7 +117,7 @@ impl AppShell {
                 (label_width(label), 38.),
                 false,
                 cx,
-                move |_, _| {
+                move |_, _, _| {
                     row()
                         .justify_center()
                         .gap(units(8.))
@@ -263,7 +263,7 @@ impl AppShell {
             (105., 62.),
             listing,
             cx,
-            move |_, _| {
+            move |_, _, _| {
                 row()
                     .justify_center()
                     .gap(units(8.))
@@ -283,7 +283,7 @@ impl AppShell {
             (53., 62.),
             false,
             cx,
-            |_, _| {
+            |_, _, _| {
                 row()
                     .justify_center()
                     .child(sized_icon(IconName::Plus, ICON_SMALL))

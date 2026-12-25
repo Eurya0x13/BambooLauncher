@@ -1,9 +1,11 @@
 //! Shared pieces of the pages that stand on a scene: panels, faces and their grid.
 use super::widgets::menu;
 use crate::design_system::{
-    Button, ButtonState, Choice, Continuous as _, Curve, IconName, SelectEvent, SelectFieldState,
-    palette, sized_icon, tokens::*,
+    Button, ButtonMotion, ButtonState, Choice, Continuous as _, Curve, IconName, SelectEvent,
+    SelectFieldState, palette, sized_icon, tokens::*,
 };
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TextStyle, Window,
@@ -80,28 +82,227 @@ pub(in crate::desktop) fn line_width(
     width
 }
 
-pub(super) const RESOURCE_HEAD: f32 = 48.;
-pub(super) const TOP: f32 = 15.;
-pub(super) const BOTTOM: f32 = 32.;
-pub(super) const GAP: f32 = 8.;
+pub(super) const RESOURCE_HEAD: f32 = logical::METRIC_RESOURCE_HEADER;
+pub(super) const TOP: f32 = logical::SPACE_S4;
+pub(super) const BOTTOM: f32 = logical::SPACE_S8;
+#[cfg(not(target_os = "android"))]
+pub(super) const GAP: f32 = logical::SPACE_S2;
+
+pub(super) const LIST_TRACK: f32 = logical::METRIC_SCROLL_TRACK;
+
+/// Use a stable hit area even while the thumb is hidden. The inset leaves
+/// room for a selection highlight when the thumb widens during a drag.
+pub(super) fn scrollbar_lane(scrollbar: Scrollbar, scale: f32) -> Div {
+    let width = px(LIST_TRACK * scale);
+    let inset = px(4. * scale);
+    let bar = scrollbar
+        .mode(ScrollbarMode::Hover)
+        .viewport_from_layout()
+        .styles(|style| {
+            style
+                .track(|s| s.width(width))
+                .thumb(|s| s.width(METRIC_SCROLL_THUMB * scale).inset(inset))
+                .thumb_hover(|s| s.width(METRIC_SCROLL_THUMB_ACTIVE * scale).inset(inset))
+                .thumb_active(|s| s.width(METRIC_SCROLL_THUMB_ACTIVE * scale).inset(inset))
+        });
+
+    div()
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(width)
+        .child(bar)
+}
 
 pub(super) fn units(value: f32) -> gpui_kit::Rems {
     ui_length(px(value))
 }
 
-/// A dark face over the scene. The current section inverts it.
+#[cfg(target_os = "android")]
+const TAB_MIN: f32 = logical::METRIC_TAB_MIN;
+#[cfg(target_os = "android")]
+const TAB_PAD: f32 = logical::SPACE_COMPACT;
+#[cfg(target_os = "android")]
+const TAB_GAP: f32 = logical::SPACE_MICRO;
+
+/// The same widths as the rendered strip, including the minimum for short labels.
+#[cfg(target_os = "android")]
+pub(super) fn touch_tabs_width<const N: usize>(widths: [f32; N]) -> f32 {
+    let gaps = N.saturating_sub(1) as f32 * TAB_GAP;
+    gaps + widths
+        .into_iter()
+        .map(|text| (text + TAB_PAD * 2.).max(TAB_MIN))
+        .sum::<f32>()
+}
+
+/// Compact category tabs share hit areas, selection and overflow behavior.
+#[cfg(target_os = "android")]
+pub(super) fn touch_tabs<T: Copy + Eq, L: Into<SharedString>, const N: usize>(
+    id: &'static str,
+    label: &'static str,
+    tabs: [(T, L); N],
+    selected: T,
+    cx: &App,
+    bind: impl Fn(T, Button) -> Button,
+) -> gpui_kit::Stateful<Div> {
+    use super::widgets::row;
+
+    let c = palette(cx);
+    row()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label)
+        .overflow_x_scroll()
+        .flex_shrink_0()
+        .gap(units(TAB_GAP))
+        .children(tabs.into_iter().enumerate().map(|(index, (tab, label))| {
+            let active = tab == selected;
+            let label = label.into();
+            let button = Button::animated((id, index), label.clone(), 180, move |f| {
+                row()
+                    .justify_center()
+                    .min_w(units(TAB_MIN))
+                    .h(ui_length(BUTTON_MEDIUM))
+                    .px(units(TAB_PAD))
+                    .text_size(ui_length(TEXT_ACTION.size))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if active { c.canvas } else { c.text })
+                    .bg(if active {
+                        c.text
+                    } else {
+                        c.surface_hover.opacity(f.tint)
+                    })
+                    .g2(Curve::Control)
+                    .child(label)
+            })
+            .selected_in_content(active);
+            bind(tab, button)
+        }))
+}
+
+/// Measure in the same units as the row so both edges follow translated labels.
+pub(super) fn category_tabs<T: Copy + Eq, const N: usize>(
+    marker: &crate::design_system::NavigationMarker,
+    id: &'static str,
+    items: [(T, SharedString, IconName); N],
+    selected: T,
+    mut colors: Palette,
+    spacing: [f32; 3],
+    window: &Window,
+    cx: &App,
+    bind: impl Fn(T, Button) -> Button,
+) -> Div {
+    use super::widgets::row;
+    use crate::design_system::action_glyph;
+
+    let [font, pad, gap] = spacing;
+    let scale = f32::from(window.rem_size()) / 16.;
+    let mut style = window.text_style();
+    style.font_weight = FontWeight::MEDIUM;
+    let mut end = 0.;
+    let mut goal = None;
+    let slots = items.each_ref().map(|(value, label, _)| {
+        let text = line_width(label, px(font * scale), &style, window);
+        let width = (text / scale).ceil() + f32::from(ICON_SMALL) + gap + 2. * pad;
+        let slot = [end, width];
+        if *value == selected {
+            goal = Some(slot);
+        }
+        end += width + 2.;
+        slot
+    });
+
+    let mut frame = marker.frame(goal, px(0.), window, cx);
+    frame.curve = Curve::Control;
+    colors.text_muted = colors.text;
+    let fill = div()
+        .absolute()
+        .top_0()
+        .left(units(frame.left))
+        .w(units(frame.width))
+        .h(ui_length(BUTTON_MEDIUM))
+        .bg(colors.text)
+        .g2(frame.curve);
+
+    let buttons = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (value, label, glyph))| {
+            let active = value == selected;
+            let bounds = slots[i];
+            let label_lift = units(-font * inline_label_lift(&label));
+            let button = frame.button((id, i), label.clone(), bounds, active, colors, move |f| {
+                let lift = if active { 0. } else { 2. * f.icon_hover };
+                row()
+                    .relative()
+                    .top(px(f.icon_depth))
+                    .w(units(bounds[1]))
+                    .h(ui_length(BUTTON_MEDIUM))
+                    .justify_center()
+                    .gap(units(gap))
+                    .whitespace_nowrap()
+                    .text_size(units(font))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(div().relative().top(units(-lift)).child(action_glyph(
+                        glyph,
+                        ui_length(ICON_SMALL),
+                        f,
+                    )))
+                    .child(div().relative().top(label_lift).child(label))
+            });
+            bind(value, button)
+        });
+
+    row()
+        .relative()
+        .gap(ui_length(SPACE_MICRO))
+        .child(fill)
+        .children(buttons)
+}
+
+/// Scene controls retain the stronger touch feedback on Android.
+pub(super) fn stage_hover(c: Palette, amount: f32) -> Hsla {
+    if cfg!(target_os = "android") {
+        c.surface_pressed.opacity(amount)
+    } else {
+        c.surface_hover.opacity(amount)
+    }
+}
+
+pub(super) fn icon_duration(android_ms: u64) -> u64 {
+    if cfg!(target_os = "android") {
+        android_ms
+    } else {
+        crate::design_system::ICON_HOVER_MS
+    }
+}
+
+pub(super) fn icon_ink(colors: Palette, hover: f32) -> Hsla {
+    if cfg!(target_os = "android") {
+        colors.text
+    } else {
+        colors.text.blend(colors.accent.opacity(hover))
+    }
+}
+
+/// A section tile over the scene. The current section inverts it.
 pub(super) fn face(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     size: (f32, f32),
     active: bool,
     cx: &App,
-    body: impl FnOnce(Hsla, Hsla) -> Div + 'static,
+    body: impl FnOnce(Hsla, Hsla, ButtonMotion) -> Div + 'static,
 ) -> Button {
     let c = palette(cx);
     let id = id.into();
-    Button::animated(id.clone(), label, 220, move |f| {
-        let rest = c.surface.blend(c.surface_hover.opacity(f.hover));
+    Button::animated(id.clone(), label, icon_duration(220), move |f| {
+        let rest = if cfg!(target_os = "android") {
+            c.surface.blend(c.surface_hover.opacity(f.hover))
+        } else {
+            c.state_layer(c.surface, f.tint, f.depth)
+        };
         TileFace {
             id,
             active,
@@ -122,10 +323,11 @@ pub(super) fn face(
                     .bg(fill)
                     .g2(Curve::Panel)
                     .text_color(ink)
-                    .child(body(ink, dim).size_full())
+                    .child(body(ink, dim, f).size_full())
             }),
         }
     })
+    .focus_curve(Curve::Panel)
     .selected_in_content(active)
 }
 
@@ -143,6 +345,7 @@ impl gpui_kit::RenderOnce for TileFace {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub(super) fn figure(value: String, size: f32) -> Div {
     div()
         .text_size(units(size))
@@ -162,20 +365,23 @@ pub(super) fn search_shortcut(c: Palette) -> Div {
         .items_center()
         .child(
             div()
-                .size(units(20.))
+                .size(ui_length(ICON_MEDIUM))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(c.text_muted)
-                .text_size(units(12.))
-                .line_height(units(16.))
-                .border_1()
-                .border_color(c.border)
-                .bg(c.canvas)
-                .g2(Curve::Chip)
+                .text_size(ui_length(TEXT_CAPTION.size))
+                .line_height(ui_length(TEXT_CAPTION.line_height))
                 .child("/"),
         )
 }
+
+/// Shadows of panels over a scene. On Android they match the Floating face.
+pub(super) const STAGE_RADIUS: Pixels = if cfg!(target_os = "android") {
+    RADIUS_FLOATING
+} else {
+    RADIUS_PANEL
+};
 
 /// Tint the background once so text and controls remain fully opaque.
 pub(super) fn stage_panel(cx: &App) -> Div {
@@ -183,103 +389,214 @@ pub(super) fn stage_panel(cx: &App) -> Div {
 
     div()
         .bg(colors.surface)
-        .border(STROKE_DIVIDER)
-        .border_color(colors.border)
-        .g2_stroke(Curve::Floating, STROKE_DIVIDER)
-        .rounded(RADIUS_PANEL)
+        .g2(Curve::Floating)
+        .rounded(STAGE_RADIUS)
         .occlude()
 }
 
 pub(super) fn chip(cx: &App) -> Div {
     div()
-        .px(units(8.))
-        .py(units(2.))
+        .px(ui_length(SPACE_S2))
+        .py(ui_length(SPACE_MICRO))
         .bg(palette(cx).surface_pressed.opacity(0.85))
         .g2(Curve::Chip)
-        .text_size(units(12.))
-        .line_height(units(17.))
+        .text_size(ui_length(TEXT_CAPTION.size))
+        .line_height(ui_length(TEXT_CAPTION.line_height))
 }
 
 pub(super) fn stage_title(text: &'static str, cx: &App) -> Div {
     div()
         .flex_shrink_0()
-        .text_size(units(36.))
-        .line_height(units(44.))
+        .text_size(ui_length(TEXT_HERO.size))
+        .line_height(ui_length(TEXT_HERO.line_height))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette(cx).text)
         .child(text)
 }
 
-pub(super) fn chip_face(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    active: bool,
-    cx: &App,
-) -> Button {
-    filter_face(id, label, active, false, cx)
-}
-
-/// The closed state of a filter. An applied filter is tinted. One that clears in
-/// place gives the arrow's room to its close button.
-pub(super) fn filter_face(
+/// Filters on the page background use the raised surface to match the search field.
+pub(super) fn field_face(
     id: &'static str,
     label: impl Into<SharedString>,
     active: bool,
     clears: bool,
     cx: &App,
-) -> Button {
-    menu_face(id, label.into(), active, clears, false, cx)
+) -> impl FnOnce(bool) -> Button + 'static {
+    menu_face(id, label.into(), MenuFace::Field { active, clears }, cx)
 }
 
-pub(super) fn setting_face(id: &'static str, label: String, inherited: bool, cx: &App) -> Button {
-    menu_face(id, label.into(), false, false, inherited, cx)
+/// Fields inside a settings card need a fill that stands apart from the card.
+pub(super) fn setting_face(
+    id: &'static str,
+    label: String,
+    inherited: bool,
+    cx: &App,
+) -> impl FnOnce(bool) -> Button + 'static {
+    menu_face(id, label.into(), MenuFace::Setting { inherited }, cx)
+}
+
+/// A full-width filter uses the same trigger, popup and change event as a scene chip.
+pub(super) fn filter_field<T: Clone + Default + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<SelectFieldState<T>>,
+    options: std::rc::Rc<[Choice<T>]>,
+    cx: &App,
+) -> Div {
+    let current = state.read(cx).selected_value().cloned().unwrap_or_default();
+    let caption = options
+        .iter()
+        .find(|choice| choice.value == current)
+        .map_or_else(|| label.into(), Choice::text);
+    let active = current != T::default();
+    let face = field_face(id, caption, active, false, cx);
+
+    filter_menu(id, label, face, options, current, state).w_full()
+}
+
+/// A secondary toolbar action keeps the same menu and keyboard behavior as a form field.
+pub(super) fn toolbar_face(
+    id: &'static str,
+    label: SharedString,
+    active: bool,
+    cx: &App,
+) -> impl FnOnce(bool) -> Button + 'static {
+    menu_face(id, label, MenuFace::Toolbar { active }, cx)
+}
+
+enum MenuFace {
+    Toolbar { active: bool },
+    Field { active: bool, clears: bool },
+    Setting { inherited: bool },
 }
 
 fn menu_face(
     id: &'static str,
     label: SharedString,
-    active: bool,
-    clears: bool,
-    inherited: bool,
+    face: MenuFace,
     cx: &App,
-) -> Button {
+) -> impl FnOnce(bool) -> Button + 'static {
     let c = palette(cx);
-    let text = label.clone();
+    move |open| menu_button(id, label, face, c, open)
+}
 
-    Button::animated(id, label, 180, move |f| {
-        let rest = if active {
+/// Both halves share a single field surface. Only paint the local interaction.
+pub(super) fn filter_feedback(c: Palette, hover: f32, depth: f32) -> Hsla {
+    let pressed = depth.clamp(0., 1.);
+    c.surface_hover
+        .blend(c.surface_pressed.opacity(pressed))
+        .opacity(hover.max(pressed).clamp(0., 1.))
+}
+
+fn menu_button(
+    id: &'static str,
+    label: SharedString,
+    face: MenuFace,
+    c: Palette,
+    open: bool,
+) -> Button {
+    let toolbar = matches!(face, MenuFace::Toolbar { .. });
+    let (active, clears, inherited, setting) = match face {
+        MenuFace::Toolbar { active } => (active, false, false, false),
+        MenuFace::Field { active, clears } => (active, clears, false, false),
+        MenuFace::Setting { inherited } => (false, false, inherited, true),
+    };
+    let split = clears;
+    let text = label.clone();
+    let (height, typography, arrow) = if toolbar {
+        (BUTTON_SMALL, TEXT_BODY, ICON_COMPACT)
+    } else {
+        (TOOLBAR_FIELD_HEIGHT, TEXT_ACTION, ICON_SMALL)
+    };
+
+    let button = Button::animated(id, label, 180, move |f| {
+        let rest = if split {
+            gpui_kit::transparent_black()
+        } else if active && !cfg!(target_os = "android") && c.canvas.l >= 0.5 {
+            c.control_surface().blend(c.accent.opacity(0.12))
+        } else if active {
             c.surface_selected
+        } else if setting {
+            if cfg!(target_os = "android") {
+                c.control_surface()
+            } else if c.canvas.l < 0.5 {
+                c.surface_raised
+            } else {
+                c.canvas
+            }
         } else {
-            c.surface_raised
+            c.floating_surface()
         };
 
-        div()
+        typography
+            .apply(div())
             .relative()
-            .top(px(f.depth))
+            .when(!split, |el| el.top(px(f.icon_depth)))
             .flex()
             .items_center()
             .min_w_0()
-            .h(units(36.))
-            .px(units(11.))
-            .gap(units(6.))
-            .bg(rest.blend(c.surface_pressed.opacity(f.hover)))
-            .g2(Curve::Control)
-            .text_size(units(14.))
+            .h(ui_length(height))
+            .w_full()
+            .justify_between()
+            .when_else(
+                cfg!(target_os = "android"),
+                |el| {
+                    el.px(ui_length(SPACE_COMPACT))
+                        .border(STROKE_CONTROL)
+                        .border_color(gpui_kit::transparent_black())
+                },
+                |el| el.px(ui_length(BUTTON_DESKTOP_PADDING)),
+            )
+            .when(split, |el| el.pr(ui_length(SPACE_S1)))
+            .when(toolbar, |el| el.px(ui_length(SPACE_S2)))
+            .gap(ui_length(if toolbar { SPACE_S1 } else { SPACE_S2 }))
+            .bg(if toolbar && !active {
+                filter_feedback(c, if open { 1. } else { f.tint }, f.depth)
+            } else if split {
+                filter_feedback(c, f.tint, f.depth)
+            } else if active {
+                c.accent_layer(rest, f.hover, f.depth)
+            } else {
+                c.state_layer(rest, f.hover, f.depth)
+            })
+            .g2_stroke(
+                if split { Curve::Left } else { Curve::Control },
+                STROKE_CONTROL,
+            )
             .font_weight(FontWeight::MEDIUM)
-            .text_color(if active {
+            .text_color(if toolbar && !active {
+                c.text_muted
+                    .blend(c.text.opacity(if open { 1. } else { f.tint }))
+            } else if split {
+                c.accent
+            } else if active {
                 c.on_selected
             } else if inherited {
                 c.text_muted
             } else {
                 c.text
             })
-            .child(div().min_w_0().truncate().child(text))
-            .children((!clears).then(|| {
+            .child(
                 div()
-                    .flex_shrink_0()
-                    .child(sized_icon(IconName::ChevronDown, ICON_SMALL))
+                    .min_w_0()
+                    .truncate()
+                    .when(split, |el| el.relative().top(px(f.icon_depth)))
+                    .child(text),
+            )
+            .children((!clears).then(|| {
+                div().flex_shrink_0().child(menu::Arrow {
+                    id,
+                    open,
+                    size: arrow,
+                    scale: f.icon_scale(),
+                })
             }))
-    })
+    });
+    if split {
+        button.full_width().focus_inside(Curve::Left)
+    } else {
+        button.full_width().focus_curve(Curve::Control)
+    }
 }
 
 /// The one action a panel ends with. It spans the panel.
@@ -291,10 +608,19 @@ pub(super) fn stage_action(
     cx: &App,
 ) -> Button {
     let c = palette(cx);
+    let curve = if cfg!(target_os = "android") {
+        Curve::Control
+    } else {
+        Curve::Panel
+    };
 
     Button::animated(id, label, 260, move |f| {
         let (fill, ink) = if ready {
-            (c.accent.blend(c.accent_hover.opacity(f.hover)), c.on_accent)
+            let fill = c
+                .accent
+                .blend(c.accent_hover.opacity(f.hover))
+                .blend(c.accent_pressed.opacity(f.depth.clamp(0., 1.)));
+            (fill, c.on_accent)
         } else {
             (c.surface_disabled, c.text_disabled)
         };
@@ -310,18 +636,19 @@ pub(super) fn stage_action(
             .flex()
             .items_center()
             .justify_center()
-            .gap(units(9.))
+            .gap(ui_length(SPACE_S2))
             .w_full()
-            .h(units(50.))
+            .h(ui_length(METRIC_MENU_ROW))
             .bg(fill)
-            .g2(Curve::Panel)
-            .text_size(units(16.))
+            .g2(curve)
+            .text_size(ui_length(TEXT_H3.size))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
             .child(sized_icon(glyph, ICON_SMALL))
             .child(label)
     })
     .full_width()
+    .focus_curve(curve)
 }
 
 /// Shrink a long name before cutting it.
@@ -358,18 +685,39 @@ pub(super) fn fit_title(
 pub(super) fn filter_menu<T: Clone + PartialEq + 'static>(
     id: &'static str,
     name: &'static str,
-    face: Button,
+    face: impl FnOnce(bool) -> Button + 'static,
     options: impl AsRef<[Choice<T>]> + 'static,
     current: T,
     field: &Entity<SelectFieldState<T>>,
 ) -> Div {
+    filter_menu_with(
+        id,
+        name,
+        face,
+        options,
+        current,
+        field,
+        menu::Presentation::Plain,
+    )
+}
+
+pub(super) fn filter_menu_with<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    name: &'static str,
+    face: impl FnOnce(bool) -> Button + 'static,
+    options: impl AsRef<[Choice<T>]> + 'static,
+    current: T,
+    field: &Entity<SelectFieldState<T>>,
+    presentation: menu::Presentation<T>,
+) -> Div {
     let field = field.clone();
-    let menu = menu::attach_choices(
+    let menu = menu::attach_choices_with(
         id,
         face,
         name,
         options,
         current,
+        presentation,
         move |value, window, cx| {
             choose(&field, value, window, cx);
         },
@@ -403,9 +751,10 @@ pub(super) fn stage_button(
 
     Button::animated(id, label, 200, move |f| {
         let (fill, ink) = if ready {
-            (fill.blend(ink.opacity(0.14 * f.hover)), ink)
+            let state = 0.08 * f.hover + 0.04 * f.depth.max(0.);
+            (fill.blend(ink.opacity(state)), ink)
         } else {
-            (c.surface_raised, c.text_disabled)
+            (c.surface_disabled, c.text_disabled)
         };
 
         div()
@@ -414,17 +763,18 @@ pub(super) fn stage_button(
             .flex()
             .items_center()
             .justify_center()
-            .gap(units(8.))
+            .gap(ui_length(SPACE_S2))
             .w_full()
-            .h(units(42.))
+            .h(ui_length(METRIC_LIST_DENSE))
+            .text_size(ui_length(TEXT_BODY.size))
             .bg(fill)
             .g2(Curve::Control)
-            .text_size(units(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
-            .child(sized_icon(icon.clone(), ICON_SMALL))
+            .child(sized_icon(icon, ICON_SMALL))
             .child(label)
     })
-    .full_width()
+    .focus_curve(Curve::Control)
     .state(ButtonState::disabled_if(!ready))
+    .full_width()
 }

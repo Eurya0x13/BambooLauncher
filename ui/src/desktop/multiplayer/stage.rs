@@ -5,7 +5,7 @@ use crate::design_system::{
     palette, search_field_on, sized_icon, status, text_field_on, tokens::*,
 };
 use crate::desktop::staging::{
-    BOTTOM, TOP, chip_face, filter_menu, stage_action, stage_button, stage_panel, units,
+    BOTTOM, TOP, field_face, filter_menu, stage_action, stage_button, stage_panel, units,
 };
 use crate::desktop::{
     home::Wings,
@@ -270,7 +270,7 @@ impl AppShell {
             .and_then(|id| self.library.instance(id))
             .map_or_else(|| tr!("选择目标实例").to_owned(), |item| item.name.clone());
         let enabled = !options.is_empty();
-        let face = chip_face(chip_id, name, false, cx).state(ButtonState::disabled_if(!enabled));
+        let face = field_face(chip_id, name, false, false, cx);
 
         row()
             .flex_shrink_0()
@@ -284,7 +284,7 @@ impl AppShell {
             .child(filter_menu(
                 menu_id,
                 tr!("目标实例"),
-                face,
+                move |open| face(open).state(ButtonState::disabled_if(!enabled)),
                 options,
                 current,
                 &self.multiplayer.instance,

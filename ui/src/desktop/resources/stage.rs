@@ -4,7 +4,7 @@ use super::*;
 use crate::design_system::{Continuous as _, StatusTone, loading_spinner, scrollable, sized_icon};
 use crate::design_system::{search_field_on, status};
 use crate::desktop::staging::{
-    BOTTOM, RESOURCE_HEAD as HEAD, TOP, chip, chip_face, choose, filter_face, filter_menu,
+    BOTTOM, RESOURCE_HEAD as HEAD, TOP, chip, choose, field_face as filter_face, filter_menu,
     stage_panel, stage_title, units,
 };
 use crate::desktop::{home::Wings, widgets::empty};
@@ -1185,6 +1185,15 @@ fn fact(
         .when_some(full, |line, full| {
             line.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
         })
+}
+
+pub(super) fn chip_face(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> impl FnOnce(bool) -> Button + 'static {
+    filter_face(id, label, active, false, cx)
 }
 
 /// An active filter can be dropped without opening its menu.

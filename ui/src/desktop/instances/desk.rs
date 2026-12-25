@@ -132,7 +132,7 @@ impl AppShell {
         filter_menu(
             "instance-group-filter",
             tr!("实例分组"),
-            face,
+            move |_| face,
             options,
             current,
             filter,

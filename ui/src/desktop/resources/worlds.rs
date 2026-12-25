@@ -2,10 +2,11 @@ use gpui_kit::{Context, ParentElement as _, PathPromptOptions, Styled as _, Wind
 
 use crate::{
     design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName, tokens::*},
-    desktop::{staging::chip_face, widgets::menu},
+    desktop::widgets::menu,
     minecraft::world::{WorldRequest, WorldSource},
 };
 
+use super::stage::chip_face;
 use super::{AppShell, ItemId, ResourceKind, Route, row};
 
 impl AppShell {
@@ -41,13 +42,11 @@ impl AppShell {
         let ready =
             target.is_some_and(|item| item.directory.is_some() && !self.instance_busy(item.id));
         let owner = cx.weak_entity();
-        let trigger = chip_face("world-import-chip", tr!("导入本地存档"), false, cx)
-            .state(ButtonState::disabled_if(!ready));
+        let trigger = chip_face("world-import-chip", tr!("导入本地存档"), false, cx);
 
-        menu::attach(
+        menu::dropdown(
             "world-import",
-            trigger,
-            gpui_kit::MouseButton::Left,
+            move |open| trigger(open).state(ButtonState::disabled_if(!ready)),
             tr!("导入本地存档").to_owned(),
             move |popup, cx| {
                 [

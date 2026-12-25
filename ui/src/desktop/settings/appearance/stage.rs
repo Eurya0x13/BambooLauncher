@@ -1,9 +1,8 @@
 //! Staged appearance panel aligned with the floating 3D settings layout.
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, PathBuilder, Styled as _, StyledImage as _, Window, canvas, div, img,
-    point, px, rgb,
+    AnyElement, App, Context, Div, FontWeight, Hsla, IntoElement, ObjectFit, ParentElement as _,
+    PathBuilder, Styled as _, StyledImage as _, Window, canvas, div, img, point, px, rgb,
 };
 
 use crate::design_system::{
@@ -12,7 +11,7 @@ use crate::design_system::{
 };
 use crate::desktop::{
     home::stage_palette,
-    staging::{filter_face, units},
+    staging::{field_face, units},
     widgets::{column, menu, row},
 };
 
@@ -305,11 +304,10 @@ impl AppShell {
         let current = self.appearance.saved.scale;
         let label = format!("{current}%");
         let owner = cx.weak_entity();
-        let trigger = filter_face("stage-ui-scale", label, false, false, cx);
-        let dropdown = menu::attach(
+        let trigger = field_face("stage-ui-scale", label, false, false, cx);
+        let dropdown = menu::dropdown(
             "stage-ui-scale-menu",
             trigger,
-            MouseButton::Left,
             tr!("界面缩放").to_owned(),
             move |popup, cx| {
                 SCALE_PRESETS
@@ -380,11 +378,10 @@ impl AppShell {
             .map(|(_, label)| *label)
             .unwrap_or_else(|| tr!("保持打开"));
         let owner = cx.weak_entity();
-        let trigger = filter_face("stage-after-launch", current_label, false, false, cx);
-        let dropdown = menu::attach(
+        let trigger = field_face("stage-after-launch", current_label, false, false, cx);
+        let dropdown = menu::dropdown(
             "stage-after-launch-menu",
             trigger,
-            MouseButton::Left,
             tr!("启动游戏后").to_owned(),
             move |popup, cx| {
                 actions
