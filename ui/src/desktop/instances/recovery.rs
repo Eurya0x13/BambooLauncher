@@ -18,6 +18,27 @@ struct Action {
 }
 
 impl AppShell {
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn load_recovery(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_points(id, None, window, cx);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn recovery_refresh(&self, id: ItemId, cx: &Context<Self>) -> Button {
+        let blocked = self.instance_busy(id) || matches!(self.detail.recovery, Some(Page::Working));
+        Button::icon_only("refresh-recovery", tr!("刷新"), IconName::RefreshCw)
+            .variant(ButtonVariant::Ghost)
+            .state(ButtonState::disabled_if(blocked))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.load_recovery(id, window, cx);
+            }))
+    }
+
     fn restore_points(
         &mut self,
         id: ItemId,
@@ -137,8 +158,13 @@ impl AppShell {
 
     pub(super) fn recovery_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
+        let hint = tr!("更新模组、整合包或更换加载器前自动记录。回滚保留存档和新增文件。");
+        let panel = column().gap(SPACE_S2);
+        #[cfg(not(target_os = "android"))]
+        let panel = panel.child(TEXT_CAPTION.apply(muted(hint, cx)));
+        #[cfg(target_os = "android")]
         let panel =
-            column().gap(SPACE_S2).child(
+            panel.child(
                 row().justify_end().flex_wrap().child(
                     Button::new(
                         "show-instance-points",
@@ -158,10 +184,10 @@ impl AppShell {
             );
         let (points, expanded) = match &self.detail.recovery {
             None => {
-                return panel.child(TEXT_CAPTION.apply(muted(
-                    tr!("更新模组、整合包或更换加载器前自动记录。回滚保留存档和新增文件。"),
-                    cx,
-                )));
+                #[cfg(target_os = "android")]
+                return panel.child(TEXT_CAPTION.apply(muted(hint, cx)));
+                #[cfg(not(target_os = "android"))]
+                return panel.child(muted(tr!("此实例正在安装或运行。"), cx));
             }
             Some(Page::Working) => {
                 return panel.child(loading_indicator(
@@ -172,11 +198,28 @@ impl AppShell {
             }
             Some(Page::Failed(e)) => return panel.child(status(e.clone(), StatusTone::Danger, cx)),
             Some(Page::Loaded(points, _)) if points.is_empty() => {
-                return panel.child(muted(tr!("暂无恢复点。"), cx));
+                let empty = muted(tr!("暂无恢复点。"), cx);
+                if cfg!(target_os = "android") {
+                    return panel.child(empty);
+                }
+
+                return panel.child(
+                    div()
+                        .py(SPACE_S4)
+                        .text_center()
+                        .bg(palette(cx).canvas)
+                        .g2(Curve::Control)
+                        .child(empty),
+                );
             }
             Some(Page::Loaded(points, expanded)) => (points, expanded),
         };
 
+        let size = if cfg!(target_os = "android") {
+            ControlSize::Small
+        } else {
+            ControlSize::Medium
+        };
         panel.children(points.iter().enumerate().map(|(index, point)| {
             let label = match point.operation {
                 Operation::Loader => tr!("更换加载器"),
@@ -202,7 +245,7 @@ impl AppShell {
                         tr_format!("{} 项变更", point.lines.len()),
                     )
                     .tile()
-                    .size(ControlSize::Small)
+                    .size(size)
                     .variant(ButtonVariant::Outline)
                     .selected(active)
                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -241,7 +284,7 @@ impl AppShell {
                         action,
                     )
                     .tile()
-                    .size(ControlSize::Small)
+                    .size(size)
                     .variant(if delete {
                         ButtonVariant::DangerOutline
                     } else {
@@ -288,11 +331,29 @@ impl AppShell {
                 }));
 
             column()
-                .border_t(STROKE_DIVIDER)
-                .border_color(palette(cx).border)
-                .pt(SPACE_S2)
+                .when_else(
+                    cfg!(target_os = "android"),
+                    |el| {
+                        el.border_t(STROKE_DIVIDER)
+                            .border_color(palette(cx).border)
+                            .pt(SPACE_S2)
+                    },
+                    |el| el.p(SPACE_S3).bg(palette(cx).canvas).g2(Curve::Panel),
+                )
                 .gap(SPACE_S2)
-                .child(TEXT_LABEL.apply(div().child(title)))
+                .when_else(
+                    cfg!(target_os = "android"),
+                    |el| el.child(TEXT_LABEL.apply(div().child(title))),
+                    |el| {
+                        el.child(
+                            row()
+                                .flex_wrap()
+                                .justify_between()
+                                .child(TEXT_H3.apply(div().child(label)))
+                                .child(TEXT_CAPTION.apply(muted(time, cx))),
+                        )
+                    },
+                )
                 .child(controls)
                 .when(active, |panel| {
                     panel.children(

@@ -1,5 +1,7 @@
 //! Both layouts route detail tabs through the same content and scroll state.
 use super::*;
+#[cfg(target_os = "android")]
+use crate::design_system::sized_icon;
 use crate::desktop::home::Wings;
 use bamboo_ui_home::layout::Layout;
 
@@ -10,6 +12,9 @@ pub(super) const PANEL_INSET: f32 = if cfg!(target_os = "android") {
 };
 
 #[cfg(target_os = "android")]
+const STAGE_ROW_INSET: f32 = logical::SPACE_TIGHT;
+
+#[cfg(target_os = "android")]
 pub(super) fn panel_rule(cx: &App) -> Div {
     div()
         .flex_shrink_0()
@@ -18,6 +23,63 @@ pub(super) fn panel_rule(cx: &App) -> Div {
 }
 
 impl AppShell {
+    /// Rows of the phone panel. Text and dividers line up with the settings form,
+    /// and the touch feedback reaches slightly into the gutter.
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn stage_rows(
+        &self,
+        rows: impl IntoIterator<Item = Button>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let inset = ui_length(px(STAGE_ROW_INSET));
+
+        div()
+            .mx(-inset)
+            .children(rows.into_iter().enumerate().map(|(index, button)| {
+                div()
+                    .when(index > 0, |slot| slot.child(panel_rule(cx).mx(inset)))
+                    .child(button)
+            }))
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn stage_row(
+        c: Palette,
+        f: crate::design_system::ButtonMotion,
+        active: bool,
+        glyph: Option<IconName>,
+        text: Div,
+        trailing: IconName,
+    ) -> Div {
+        let fill = if active {
+            c.surface_selected
+        } else {
+            c.surface_hover.opacity(f.tint.max(f.depth.clamp(0., 1.)))
+        };
+
+        row()
+            .w_full()
+            .min_h(ui_length(METRIC_PANEL_ROW))
+            .px(ui_length(px(STAGE_ROW_INSET)))
+            .py(ui_length(SPACE_S1))
+            .gap(ui_length(SPACE_COMPACT))
+            .bg(fill)
+            .g2(Curve::Control)
+            .children(glyph.map(|glyph| {
+                div()
+                    .flex_shrink_0()
+                    .text_color(c.accent)
+                    .child(sized_icon(glyph, ICON_MEDIUM))
+            }))
+            .child(text.flex_1().min_w_0())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(c.text_muted)
+                    .child(sized_icon(trailing, ICON_COMPACT)),
+            )
+    }
+
     pub(in crate::desktop) fn instance_panel(
         &self,
         id: ItemId,
@@ -40,9 +102,10 @@ impl AppShell {
         let page = if mobile {
             page.header_padding(SPACE_S1, SPACE_S1)
                 .body_bottom(SPACE_S2)
-                .when(matches!(self.detail.tab, DetailTab::Settings), |page| {
-                    page.headerless()
-                })
+                .when(
+                    matches!(self.detail.tab, DetailTab::Settings | DetailTab::Tools),
+                    |page| page.headerless(),
+                )
         } else {
             page.header_padding(SPACE_S4, SPACE_S2)
                 .body_bottom(SPACE_S4)
@@ -75,8 +138,22 @@ impl AppShell {
             DetailTab::Mods => self.mods_panel(page, instance, wings, cx),
             DetailTab::Content => self.content_page(page, instance, mobile, cx),
             DetailTab::Tools => {
-                use crate::desktop::staging::{BOTTOM, TOP};
-                self.stage_tools(page, id, height - TOP - BOTTOM, cx)
+                #[cfg(target_os = "android")]
+                if self.appearance.staged {
+                    self.tool_list(page, id, cx)
+                } else {
+                    let layout = WorkspaceLayout {
+                        short: true,
+                        compact: true,
+                        width: px(wings.right),
+                    };
+                    self.tools_page(page, id, layout, false, cx)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    use crate::desktop::staging::{BOTTOM, TOP};
+                    self.stage_tools(page, id, height - TOP - BOTTOM, cx)
+                }
             }
             DetailTab::Logs => self.instance_logs(page, id, true, mobile, cx),
         }

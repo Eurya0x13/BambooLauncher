@@ -4,6 +4,8 @@ use crate::minecraft::{
     self, diagnostics,
     launch::{Request, health},
 };
+#[cfg(not(target_os = "android"))]
+use gpui_kit::component::tooltip::Tooltip;
 
 pub(super) enum State {
     Running(bool, Box<Summary>),
@@ -23,7 +25,13 @@ pub(super) struct Summary {
 fn result_row(result: Result<String, &anyhow::Error>) -> (StatusTone, String) {
     match result {
         Ok(text) => (StatusTone::Success, text),
+        #[cfg(target_os = "android")]
         Err(error) => (StatusTone::Danger, format!("{error:#}")),
+        #[cfg(not(target_os = "android"))]
+        Err(error) => {
+            let lines = error.chain().map(ToString::to_string).collect::<Vec<_>>();
+            (StatusTone::Danger, lines.join("\n"))
+        }
     }
 }
 
@@ -259,6 +267,7 @@ impl AppShell {
             }))
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(super) fn health_summary(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let c = palette(cx);
         let state = self.detail.health.as_ref();
@@ -317,13 +326,14 @@ impl AppShell {
         ];
         let cells = labels.chunks(2).enumerate().map(|(line, pair)| {
             row()
-                .gap(SPACE_S6)
+                .gap(SPACE_S3)
                 .children(pair.iter().enumerate().map(|(col, label)| {
                     let index = line * 2 + col;
                     let (tone, text) = entries
                         .get(index)
                         .map(|(tone, value)| (*tone, value.lines().next().unwrap_or_default()))
                         .unwrap_or((StatusTone::Neutral, tr!("等待检查")));
+                    let full_text = (text.chars().count() > 25).then(|| text.to_owned());
                     let ink = if matches!(tone, StatusTone::Danger | StatusTone::Warning) {
                         tone.color(c)
                     } else {
@@ -333,24 +343,28 @@ impl AppShell {
                         .flex_1()
                         .min_w_0()
                         .gap(SPACE_S2)
-                        .h(ui_length(px(30.)))
+                        .min_h(ui_length(BUTTON_LARGE))
                         .child(
                             div()
                                 .text_color(tone.color(c))
                                 .child(icon(tone.marker().unwrap_or(IconName::Clock))),
                         )
-                        .child(TEXT_LABEL.apply(div().flex_shrink_0().child(*label)))
                         .child(
-                            TEXT_CAPTION.apply(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_right()
-                                    .text_color(ink)
-                                    .child(text.to_owned()),
-                            ),
+                            column()
+                                .flex_1()
+                                .gap_0()
+                                .child(TEXT_LABEL.apply(div().child(*label)))
+                                .child(TEXT_CAPTION.apply(
+                                    div().truncate().text_color(ink).child(text.to_owned()),
+                                )),
                         )
+                        .id(("instance-check", index))
+                        .when_some(full_text, |cell, text| {
+                            cell.aria_description(text.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(text.clone()).build(window, cx)
+                                })
+                        })
                 }))
         });
         column()
@@ -358,7 +372,9 @@ impl AppShell {
             .flex_shrink_0()
             .p(SPACE_S4)
             .gap(SPACE_S1)
-            .bg(c.surface_raised)
+            .bg(c.floating_surface())
+            .rounded(RADIUS_PANEL)
+            .shadow(detail_shadow(c))
             .g2(Curve::Panel)
             .child(
                 row()
@@ -414,7 +430,17 @@ impl AppShell {
                 None => (StatusTone::Neutral, tr!("等待检查")),
             };
 
-            let mark = crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx);
+            let mark = if cfg!(target_os = "android") {
+                crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx)
+            } else {
+                div()
+                    .flex_none()
+                    .text_color(colors.text_muted)
+                    .size(ui_length(BUTTON_MEDIUM))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+            };
 
             let mark = if active {
                 mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
@@ -424,10 +450,23 @@ impl AppShell {
 
             let mut item = row()
                 .w_full()
-                .rounded(RADIUS_CONTROL)
-                .border(STROKE_CONTROL)
-                .border_color(colors.border)
-                .p(SPACE_S3)
+                .when_else(
+                    cfg!(target_os = "android"),
+                    |item| {
+                        item.rounded(RADIUS_CONTROL)
+                            .border(STROKE_CONTROL)
+                            .border_color(colors.border)
+                            .p(SPACE_S3)
+                    },
+                    |item| {
+                        item.gap(SPACE_S2)
+                            .py(SPACE_S2)
+                            .pl(SPACE_S1)
+                            .pr(SPACE_S3)
+                            .bg(colors.canvas)
+                            .g2(Curve::Control)
+                    },
+                )
                 .child(mark)
                 .child(
                     column()
