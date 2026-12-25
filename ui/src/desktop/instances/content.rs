@@ -1,13 +1,10 @@
 mod backups;
-use super::management::Target;
-use crate::design_system::{Continuous, Curve};
-use gpui_kit::prelude::FluentBuilder as _;
+mod panel;
 use gpui_kit::{App, Context, Entity, FocusHandle, ParentElement as _, Styled as _, Window, div};
-use gpui_kit::{InteractiveElement as _, px};
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
-    SelectFieldState, palette, search_field_on, select_field_on, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, IconName, InputState, SelectFieldState, palette,
+    tokens::*,
 };
 
 use crate::desktop::{
@@ -16,8 +13,17 @@ use crate::desktop::{
     model::{Instance, ItemId},
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, empty, input, mark, muted, reset_scroll, row, select},
+    widgets::{column, empty, input, muted, reset_scroll, row, select},
 };
+
+// Aliases are editable. Identify the actual save in both the picker and confirmations.
+fn world_label(name: &str, folder: &str) -> String {
+    if name == folder {
+        name.to_owned()
+    } else {
+        format!("{folder} · {name}")
+    }
+}
 
 pub(super) struct ContentPage {
     pub(super) browse_focus: FocusHandle,
@@ -25,23 +31,32 @@ pub(super) struct ContentPage {
     pub(super) kind: ResourceKind,
     backups: Option<backups::Page>,
     world: Entity<SelectFieldState<Option<ItemId>>>,
+    world_options: std::rc::Rc<[Choice<Option<ItemId>>]>,
+    list: gpui_kit::UniformListScrollHandle,
+    worlds: Option<(Entity<InputState>, gpui_kit::UniformListScrollHandle)>,
 }
 
 impl ContentPage {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
-        let query = input("按名称搜索", window, cx, |view, _| {
-            reset_scroll(&view.detail.scroll)
-        });
+        let hint = if cfg!(target_os = "android") {
+            "按名称搜索"
+        } else {
+            "搜索内容"
+        };
+        let query = input(hint, window, cx, |view, _| view.reset_content_scroll());
         let world = select(Vec::new(), None, window, cx, |view, _, _| {
-            reset_scroll(&view.detail.scroll)
+            view.reset_content_scroll()
         });
 
         Self {
             browse_focus: cx.focus_handle(),
             query,
             world,
+            world_options: std::rc::Rc::from([]),
             kind: ResourceKind::Texture,
             backups: None,
+            list: gpui_kit::UniformListScrollHandle::new(),
+            worlds: None,
         }
     }
 
@@ -50,35 +65,60 @@ impl ContentPage {
             .update(cx, |query, cx| query.set_value("", window, cx));
         self.kind = ResourceKind::Texture;
         self.backups = None;
+        self.worlds = None;
+        self.list.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         self.refresh_worlds(instance, None, window, cx);
     }
 
-    pub(super) fn refresh_worlds(
-        &self,
+    fn refresh_worlds(
+        &mut self,
         instance: &Instance,
         selected: Option<ItemId>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let choices = std::iter::once(Choice::localized(None, "无（实例已下载）"))
-            .chain(
-                instance
-                    .worlds
-                    .iter()
-                    .map(|world| Choice::new(Some(world.id), world.record.name.clone())),
-            )
-            .collect();
-        let selected = selected.filter(|id| instance.worlds.iter().any(|world| world.id == *id));
+        let (choices, selected) = Self::world_choices(instance, selected);
+        self.world_options = std::rc::Rc::from(choices.as_slice());
         self.world.update(cx, |state, cx| {
             state.set_items(choices, window, cx);
             state.set_selected_value(&selected, window, cx);
         });
     }
+
+    fn world_choices(
+        instance: &Instance,
+        selected: Option<ItemId>,
+    ) -> (Vec<Choice<Option<ItemId>>>, Option<ItemId>) {
+        let mut options = Vec::with_capacity(instance.worlds.len() + 1);
+        let unassigned = if cfg!(target_os = "android") {
+            "无（实例已下载）"
+        } else {
+            "保存在实例"
+        };
+        options.push(Choice::localized(None, unassigned));
+        let mut current = None;
+        for world in &instance.worlds {
+            let label = world_label(&world.record.name, &world.record.folder);
+            options.push(Choice::new(Some(world.id), label));
+            if Some(world.id) == selected {
+                current = selected;
+            }
+        }
+        (options, current)
+    }
 }
 
 impl AppShell {
+    fn reset_content_scroll(&self) {
+        reset_scroll(&self.detail.scroll);
+        self.detail
+            .content
+            .list
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+    }
+
     pub(in crate::desktop) fn sync_content_worlds(
-        &self,
+        &mut self,
         id: ItemId,
         window: &mut Window,
         cx: &mut App,
@@ -109,6 +149,17 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if kind == ResourceKind::World && self.dismiss_world_data(window, cx) {
+            self.set_detail_tab(super::DetailTab::Content, window, cx);
+            return;
+        }
+        if self.detail.tab == super::DetailTab::Content
+            && self.detail.content.kind == kind
+            && self.detail.content.backups.is_none()
+        {
+            return;
+        }
+
         self.detail
             .content
             .query
@@ -124,6 +175,30 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        {
+            let state = &mut self.detail.content;
+            if kind == ResourceKind::Data && world.is_some() && state.kind == ResourceKind::World {
+                // The back button shares this row with search and the world picker.
+                let query = input("搜索", window, cx, |view, _| view.reset_content_scroll());
+                state.worlds = Some((
+                    std::mem::replace(&mut state.query, query),
+                    std::mem::take(&mut state.list),
+                ));
+            } else if kind != ResourceKind::Data {
+                state.worlds = None;
+            }
+        }
+        if self.detail.tab == super::DetailTab::Content
+            && self.detail.content.kind != kind
+            && matches!(self.route, super::Route::Detail(_))
+        {
+            self.page_focus.focus(window, cx);
+            self.page_motion = Some(super::PageMotion::between_tabs(
+                self.detail.content.kind as usize,
+                kind as usize,
+            ));
+        }
+
         self.detail.content.backups = None;
         self.detail.content.kind = kind;
 
@@ -138,363 +213,22 @@ impl AppShell {
                 .update(cx, |state, cx| state.set_selected_value(&world, window, cx));
         }
 
-        reset_scroll(&self.detail.scroll);
+        self.reset_content_scroll();
         cx.notify();
     }
 
-    pub(super) fn content_page(
-        &self,
-        page: PageScaffold,
-        instance: &Instance,
-        short: bool,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let field_surface = if self.appearance.staged {
-            palette(cx).surface_raised
-        } else {
-            self.appearance.workspace_surface(cx)
+    pub(in crate::desktop::instances) fn dismiss_world_data(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((query, list)) = self.detail.content.worlds.take() else {
+            return false;
         };
-        let state = &self.detail.content;
-        let id = instance.id;
-
-        if let Some(backups) = &state.backups {
-            return self.world_backups(page, instance, backups, cx);
-        }
-
-        let kind = state.kind;
-        let search = state.query.read(cx).value().trim().to_lowercase();
-        let world = state.world.read(cx).selected_value().copied().flatten();
-        let world_folder = world
-            .and_then(|id| instance.worlds.iter().find(|world| world.id == id))
-            .map(|world| world.record.folder.as_str());
-        let busy = self.instance_busy(id);
-        let colors = palette(cx);
-        let action = match kind {
-            ResourceKind::Texture => tr!("添加材质包"),
-            ResourceKind::Shader => tr!("添加光影"),
-            ResourceKind::Data => tr!("添加数据包"),
-            ResourceKind::World => tr!("导入世界存档"),
-            _ => unreachable!("only installed content is shown"),
-        };
-
-        let entry = |target: Target, key: ItemId, name: &str, info: &str| {
-            let trigger =
-                Button::icon_only(("content-more", key), tr!("更多操作"), IconName::Ellipsis)
-                    .variant(ButtonVariant::Ghost);
-            let more = target.overflow(id, name, trigger, cx);
-            let line = row()
-                .group("content-row")
-                .w_full()
-                .gap(SPACE_S3)
-                .min_h(ui_length(px(50.)))
-                .px(SPACE_S2)
-                .g2(Curve::Control)
-                .hover(|style| style.bg(colors.surface_hover))
-                .child(
-                    div()
-                        .size(ui_length(px(34.)))
-                        .bg(colors.surface_raised)
-                        .g2(Curve::Control)
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(crate::design_system::icon(
-                            crate::desktop::widgets::kind_icon(kind),
-                        )),
-                )
-                .child(TEXT_LABEL.apply(div().flex_1().min_w_0().truncate().child(name.to_owned())))
-                .child(
-                    TEXT_CAPTION.apply(
-                        muted(info.to_owned(), cx)
-                            .max_w(gpui_kit::relative(0.36))
-                            .truncate(),
-                    ),
-                )
-                .child(
-                    div()
-                        .opacity(0.)
-                        .group_hover("content-row", |s| s.opacity(1.))
-                        .child(more),
-                );
-
-            target.wrap(id, name, line, cx)
-        };
-        let rows: Vec<_> = if kind == ResourceKind::World {
-            instance
-                .worlds
-                .iter()
-                .filter(|item| item.record.name.to_lowercase().contains(&search))
-                .map(|item| {
-                    let world = item.id;
-                    if self.appearance.staged {
-                        return entry(
-                            Target::World(world),
-                            world,
-                            &item.record.name,
-                            &item.record.folder,
-                        );
-                    }
-
-                    let line = row()
-                        .min_h(BUTTON_LIST_ROW)
-                        .py(SPACE_S2)
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(self.appearance.workspace_divider(cx))
-                        .child(mark(None, IconName::Globe, BUTTON_SMALL, cx))
-                        .child(div().min_w_0().flex_1().child(item.record.name.clone()))
-                        .child(
-                            Button::new(("backup-world", world), tr!("备份"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .size(ControlSize::Small)
-                                .state(ButtonState::disabled_if(busy))
-                                .on_click(cx.listener({
-                                    let name = item.record.folder.clone();
-
-                                    move |view, _, window, cx| {
-                                        view.run_backup(
-                                            id,
-                                            crate::minecraft::world::backup::Action::Save(
-                                                name.clone(),
-                                            ),
-                                            window,
-                                            cx,
-                                        )
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new(("rename-world", world), tr!("重命名"))
-                                .tile()
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Small)
-                                .state(ButtonState::disabled_if(busy))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.rename_world(id, world, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new(("view-world-packs", world), tr!("查看数据包"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .size(ControlSize::Small)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.set_content_kind(
-                                        ResourceKind::Data,
-                                        Some(world),
-                                        window,
-                                        cx,
-                                    )
-                                })),
-                        );
-                    super::management::Target::World(world).wrap(id, &item.record.name, line, cx)
-                })
-                .collect()
-        } else {
-            instance
-                .assets
-                .iter()
-                .filter(|item| {
-                    ResourceKind::from(item.record.kind) == kind
-                        && (kind != ResourceKind::Data
-                            || item.record.world.as_deref() == world_folder)
-                        && item.record.name.to_lowercase().contains(&search)
-                })
-                .map(|item| {
-                    let item_id = item.id;
-                    let version = item
-                        .record
-                        .release
-                        .as_ref()
-                        .map_or(tr!("本地文件"), |release| release.version.as_str());
-                    if self.appearance.staged {
-                        return entry(Target::Asset(item_id), item_id, &item.record.name, version);
-                    }
-
-                    let file = instance
-                        .content_directory()
-                        .filter(|_| kind == ResourceKind::Data && world.is_none())
-                        .map(|directory| {
-                            directory
-                                .join("game")
-                                .join(item.record.folder.name())
-                                .join(&item.record.filename)
-                        });
-                    let line = row()
-                        .min_h(BUTTON_LIST_ROW)
-                        .py(SPACE_S2)
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(self.appearance.workspace_divider(cx))
-                        .child(mark(None, IconName::Package, BUTTON_SMALL, cx))
-                        .child(
-                            column()
-                                .flex_1()
-                                .gap(SPACE_S1)
-                                .child(TEXT_H3.apply(div().child(item.record.name.clone())))
-                                .child(TEXT_CAPTION.apply(muted(version.to_owned(), cx))),
-                        )
-                        .children(file.map(|file| {
-                            Button::new(
-                                ("locate-data-pack", item_id),
-                                super::management::file_label(),
-                            )
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .size(ControlSize::Small)
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| super::management::show_file(&file, view, cx),
-                            ))
-                        }))
-                        .child(
-                            Button::new(("remove-content", item_id), tr!("移除"))
-                                .tile()
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Small)
-                                .state(ButtonState::disabled_if(busy))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.remove_content(id, item_id, window, cx)
-                                })),
-                        );
-
-                    super::management::Target::Asset(item_id).wrap(id, &item.record.name, line, cx)
-                })
-                .collect()
-        };
-
-        let labels = ResourceKind::CONTENT.map(|category| category.label());
-        let categories = crate::design_system::tabs(
-            "installed-content-kinds",
-            &labels,
-            ResourceKind::CONTENT
-                .iter()
-                .position(|category| *category == kind)
-                .unwrap_or_default(),
-            field_surface.a,
-            cx.listener(move |view, index: &usize, window, cx| {
-                let category = ResourceKind::CONTENT[*index];
-                if view.detail.content.kind != category {
-                    view.set_content_kind(category, None, window, cx);
-                }
-            }),
-            cx,
-        );
-        let fields = row()
-            .child(div().flex_1().min_w_0().child(search_field_on(
-                "installed-content-query",
-                tr!("搜索内容"),
-                !short && !self.appearance.staged,
-                &state.query,
-                field_surface,
-                cx,
-            )))
-            .children((kind == ResourceKind::Data).then(|| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(DESKTOP_INSPECTOR_WIDTH)
-                    .child(select_field_on(
-                        "content-world",
-                        tr!("目标存档"),
-                        tr!("无（实例已下载）"),
-                        &state.world,
-                        field_surface,
-                        cx,
-                    ))
-            }));
-        let actions = row()
-            .children((kind == ResourceKind::World).then(|| {
-                Button::new("world-backups", tr!("备份管理"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.run_backup(
-                            id,
-                            crate::minecraft::world::backup::Action::List,
-                            window,
-                            cx,
-                        )
-                    }))
-            }))
-            .map(|actions| {
-                #[cfg(not(target_os = "android"))]
-                let actions = actions.child(
-                    Button::new("import-local-content", tr!("导入文件"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(busy))
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.pick_incoming(window, cx)),
-                        ),
-                );
-                actions
-            })
-            .child(
-                Button::labeled_icon("browse-instance-content", action, IconName::Plus)
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .track_focus(&state.browse_focus)
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.browse_resources(kind, Some(id), window, cx)
-                    })),
-            );
-        let count = tr_format!("共 {} 项", rows.len());
-        // The tiles beside the panel choose the category.
-        let staged = self.appearance.staged;
-        let (page, toolbar) = if staged {
-            let count = TEXT_DETAIL.apply(muted(count, cx));
-            let page = page.title_companion(Some(count)).actions(actions);
-
-            (page, fields.items_end())
-        } else {
-            let toolbar = super::management_toolbar(
-                row().child(fields.flex_1()).child(actions),
-                categories,
-                self.appearance.workspace_divider(cx),
-                None,
-                count,
-                short,
-                cx,
-            );
-
-            (page, toolbar)
-        };
-        let results = column()
-            .children((!rows.is_empty()).then(|| {
-                TEXT_CAPTION.apply(muted(
-                    if kind == ResourceKind::Data && world.is_none() && cfg!(target_os = "android")
-                    {
-                        tr!("这里显示保存在实例中的数据包，可复制路径后手动导入。")
-                    } else if kind == ResourceKind::Data && world.is_none() {
-                        tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
-                    } else {
-                        kind.content_hint()
-                    },
-                    cx,
-                ))
-            }))
-            .children(rows.is_empty().then(|| {
-                self.detail_empty(
-                    IconName::PackageOpen,
-                    if search.is_empty() {
-                        tr!("此分类暂无已安装内容。")
-                    } else {
-                        tr!("没有匹配的内容。")
-                    },
-                    cx,
-                )
-            }))
-            .child(
-                div()
-                    .when(
-                        !rows.is_empty() && !staged && !self.appearance.has_backdrop(),
-                        |list| list.border_t(STROKE_DIVIDER).border_color(colors.text),
-                    )
-                    .children(rows),
-            );
-
-        page.body_header(Some(toolbar)).body(results)
+        self.set_content_kind(ResourceKind::World, None, window, cx);
+        self.detail.content.query = query;
+        self.detail.content.list = list;
+        true
     }
 
     pub(super) fn rename_world(
@@ -587,7 +321,10 @@ impl AppShell {
             })
             .map_or_else(
                 || tr_format!("实例「{}」", instance.name),
-                |world| tr_format!("存档「{}」", world.record.name),
+                |world| {
+                    let label = world_label(&world.record.name, &world.record.folder);
+                    tr_format!("存档「{}」", label)
+                },
             );
 
         self.confirm(

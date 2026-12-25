@@ -66,38 +66,6 @@ use super::{
 use content::ContentPage;
 use mods::ModPage;
 
-// Both management tabs reserve the first row for actions and the second
-// for mutually exclusive choices. Keep the count visible when space is tight.
-fn management_toolbar(
-    actions: Div,
-    filters: impl IntoElement,
-    divider: gpui_kit::Hsla,
-    feedback: Option<Div>,
-    count: String,
-    short: bool,
-    cx: &App,
-) -> Div {
-    column()
-        .w_full()
-        .when(short, |bar| bar.gap(SPACE_S1))
-        .child(actions.items_end().when(short, |bar| bar.gap(SPACE_S1)))
-        .child(
-            row()
-                .when(short, |bar| bar.gap(SPACE_S1))
-                .border_b(STROKE_DIVIDER)
-                .border_color(divider)
-                .child(filters)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .children(feedback),
-                )
-                .child(TEXT_CAPTION.apply(muted(count, cx)).flex_shrink_0()),
-        )
-}
-
 fn tool_option(
     id: &'static str,
     label: &'static str,
@@ -953,7 +921,11 @@ impl AppShell {
             return;
         }
 
-        if self.detail.tab == DetailTab::Content && self.dismiss_world_backups(cx) {
+        if self.detail.tab == DetailTab::Content && self.dismiss_world_backups(window, cx) {
+            return;
+        }
+
+        if self.detail.tab == DetailTab::Content && self.dismiss_world_data(window, cx) {
             return;
         }
 
@@ -1205,7 +1177,10 @@ impl AppShell {
                 layout.width < px(820.) * scale || safe_height < px(510.) * scale,
                 cx,
             ),
-            DetailTab::Content => self.content_page(page, instance, short, cx),
+            DetailTab::Content => {
+                let compact = safe_height < px(435.) * scale || layout.width < px(680.) * scale;
+                self.content_page(page, instance, compact, cx)
+            }
             DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
             DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),
             DetailTab::Settings => page.body(self.instance_settings(instance, compact_header, cx)),
