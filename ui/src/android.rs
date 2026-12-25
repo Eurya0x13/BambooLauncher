@@ -15,6 +15,7 @@ pub use crate::android_insets::update_cutout;
 
 pub use bamboo_design::android::{Navigation, StartupAppearance, set_can_handle_back};
 pub use bamboo_design::touch::observe_touch;
+pub use bamboo_ui_home::stage::island::{bind_island_motion, island_pose};
 
 use std::sync::atomic::{AtomicI32, Ordering};
 

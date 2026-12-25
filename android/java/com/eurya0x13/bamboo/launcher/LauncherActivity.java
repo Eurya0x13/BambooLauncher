@@ -55,11 +55,21 @@ public final class LauncherActivity extends GpuiInputActivity {
     private boolean waitingForLauncherFrame = true;
     private boolean hasShownLauncherFrame;
     private volatile boolean resumed;
+    private final IslandMotion islandMotion = new IslandMotion();
+    private boolean islandVisible;
+    private boolean screenOff;
     private View launcherCover;
     private KeyboardEditor editor;
     private Typeface editorFont;
     private long lastKeyboardSession;
     private volatile long gameId;
+    private final BroadcastReceiver screenPower = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            screenOff = Intent.ACTION_SCREEN_OFF.equals(intent.getAction());
+            updateIslandMotion();
+        }
+    };
     private final BroadcastReceiver gameFinished = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -97,6 +107,10 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (state != null) {
             gameId = state.getLong("bambooGameId");
         }
+
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        screen.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screenPower, screen);
 
         IntentFilter finished = new IntentFilter(GameActivity.GAME_FINISHED);
         String permission = "com.eurya0x13.bamboo.launcher.INTERNAL";
@@ -184,6 +198,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        updateIslandMotion();
 
         if (focused) {
             configureSystemBars();
@@ -207,6 +222,9 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override
     protected void onDestroy() {
+        resumed = false;
+        islandMotion.stop();
+        unregisterReceiver(screenPower);
         unregisterReceiver(gameFinished);
         closeEditor(false);
         hideLauncherCover();
@@ -219,6 +237,22 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
 
         super.onDestroy();
+    }
+
+    public void bambooSetIslandVisible(boolean visible) {
+        runOnUiThread(() -> {
+            islandVisible = visible;
+            updateIslandMotion();
+        });
+    }
+
+    private void updateIslandMotion() {
+        if (islandVisible && resumed && !screenOff && launcherSurface != 0
+                && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
+            islandMotion.start(this);
+        } else {
+            islandMotion.stop();
+        }
     }
 
     public void bambooSetCanHandleBack(boolean enabled) {
@@ -246,6 +280,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        updateIslandMotion();
         recoverGameResult();
         DownloadService.onVisible(this);
         showLauncherCover();
@@ -324,11 +359,13 @@ public final class LauncherActivity extends GpuiInputActivity {
         nativeLauncherSurfaceCreated(launcherSurface);
         showLauncherCover();
         super.surfaceCreated(holder);
+        updateIslandMotion();
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         launcherSurface = 0;
+        islandMotion.stop();
         waitingForLauncherFrame = true;
         showLauncherCover();
         super.surfaceDestroyed(holder);
@@ -738,6 +775,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override
     protected void onPause() {
         resumed = false;
+        islandMotion.stop();
         hideLauncherCover();
         closeEditor(true);
         super.onPause();

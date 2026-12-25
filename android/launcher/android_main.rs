@@ -13,7 +13,7 @@ use gpui_kit::Application;
 use gpui_mobile::android::{jni as activity, window};
 use jni::{
     objects::JValue,
-    sys::{JNIEnv, jclass, jint, jlong},
+    sys::{JNIEnv, jclass, jfloat, jint, jlong},
 };
 
 static LAUNCHER_SURFACE: AtomicI64 = AtomicI64::new(0);
@@ -42,6 +42,7 @@ fn android_main(app: AndroidApp) {
         log::info!("Android game files: {}", path.display());
     }
 
+    bamboo_ui::android::bind_island_motion(set_island_visible);
     window::set_touch_observer(bamboo_ui::android::observe_touch);
     window::set_first_present_callback(bind_launcher_first_present);
     activity::init_platform(&app);
@@ -86,6 +87,38 @@ fn long_press_feedback() {
         Ok(())
     }) {
         log::warn!("Android long press feedback: {error}");
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_IslandMotion_nativePose(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    rotation: jint,
+    w: jfloat,
+    x: jfloat,
+    y: jfloat,
+    z: jfloat,
+) {
+    bamboo_ui::android::island_pose(rotation, [w, x, y, z]);
+}
+
+fn set_island_visible(visible: bool) {
+    if let Err(error) = activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("bambooSetIslandVisible"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(visible.into())],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    }) {
+        log::warn!("Android island visibility: {error}");
     }
 }
 

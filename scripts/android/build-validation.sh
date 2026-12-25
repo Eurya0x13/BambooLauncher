@@ -275,6 +275,7 @@ java_inputs=(
         "$java_sources/$room_package/UpdateInstaller.java"
     "$java_sources/$room_package/DownloadService.java"
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java"
+    "$java_sources/$room_package/IslandMotion.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java"
     "$java_sources/dev/bamboo/game/GameActivity.java"
