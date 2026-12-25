@@ -356,7 +356,20 @@ impl AppShell {
                 | Route::Download(_)
                 | Route::Launch(_),
             ) => Some(PageMotion::Forward),
-            (from, to) if from.is_main_page() && to.is_main_page() => Some(PageMotion::MainPage),
+            (from, to) if from.is_main_page() && to.is_main_page() => {
+                let order = |route| match route {
+                    Route::Home => 0,
+                    Route::Instances => 1,
+                    Route::Resources => 2,
+                    Route::Multiplayer => 3,
+                    Route::Settings => 4,
+                    Route::Accounts => 5,
+                    _ => unreachable!(),
+                };
+                Some(PageMotion::MainPage {
+                    from_right: order(to) > order(from),
+                })
+            }
             _ => None,
         };
         self.change_route(route, motion, window, cx);
@@ -714,7 +727,7 @@ impl Render for AppShell {
             !staged
                 || !matches!(
                     motion,
-                    PageMotion::MainPage | PageMotion::Forward | PageMotion::Back
+                    PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back
                 )
         });
         let page = page.in_workspace(

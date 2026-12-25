@@ -1,4 +1,10 @@
-use std::{cell::Cell, time::Instant};
+mod turn;
+pub use turn::PageTurn;
+
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -8,12 +14,12 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, IconName, Slide, inline_icon, motion_progress, palette, scrollable, spring_phase,
+    Button, IconName, inline_icon, palette, scrollable, spring_phase,
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
         OVERVIEW_SPLIT_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER,
-        TEXT_CAPTION, TEXT_H1, TEXT_H3, ui_length,
+        TEXT_CAPTION, TEXT_H1, TEXT_H2, TEXT_H3, ui_length,
     },
 };
 
@@ -66,6 +72,7 @@ pub struct PageScaffold {
     title: SharedString,
     large_title: bool,
     panel_title: bool,
+    headerless: bool,
     padding: Pixels,
     frame_width: Option<Pixels>,
     header_top: Pixels,
@@ -120,7 +127,9 @@ struct PageFooter {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum PageMotion {
-    MainPage,
+    MainPage {
+        from_right: bool,
+    },
     Forward,
     Back,
     Body {
@@ -153,87 +162,62 @@ impl PageMotion {
     }
 }
 
-// The event distinguishes repeated wizard steps. Start timing when the new
-// content is rendered, so loading a page cannot consume its transition.
+const PAGE_FADE: Duration = if cfg!(target_os = "android") {
+    MOTION_PAGE_FADE
+} else {
+    MOTION_NORMAL
+};
+const PAGE_SLIDE: Duration = if cfg!(target_os = "android") {
+    MOTION_PAGE_SLIDE
+} else {
+    MOTION_NORMAL
+};
+const TAB_SLIDE: Duration = if cfg!(target_os = "android") {
+    MOTION_NORMAL
+} else {
+    Duration::from_millis(MOTION_NORMAL.as_millis() as u64 * 3 / 4)
+};
+
+// Start on first render so opening a heavy page cannot consume its transition.
 #[derive(Clone, Copy)]
 struct PageEntry {
     motion: PageMotion,
-    started: Option<Instant>,
-    offset: Pixels,
-    interrupted: Option<Slide>,
+    turn: Option<PageTurn>,
 }
 
 impl PageEntry {
     fn update(previous: Option<Self>, motion: PageMotion, now: Instant, reduced: bool) -> Self {
-        if let Some(mut entry) = previous {
-            if reduced {
-                entry.started = None;
-            }
-
-            if entry.motion == motion {
-                return entry;
-            }
-
-            // Early changes can share the current movement. Once the slide is
-            // nearly settled, give the new selection its own cue from here.
-            if matches!(
-                (entry.motion, motion),
-                (PageMotion::Tab { .. }, PageMotion::Tab { .. })
-                    | (PageMotion::Body { .. }, PageMotion::Body { .. })
-            ) && entry.remaining(now) > 0.
-            {
-                if entry.interrupted.is_some()
-                    || entry
-                        .started
-                        .is_some_and(|start| now.duration_since(start) > MOTION_NORMAL / 2)
-                {
-                    let from = entry.interrupted.or_else(|| {
-                        entry
-                            .started
-                            .map(|start| Slide::start(None, entry.offset, start))
-                    });
-                    let offset = match motion {
-                        PageMotion::Tab { start_offset, .. }
-                        | PageMotion::Body { start_offset, .. } => start_offset,
-                        _ => unreachable!(),
-                    };
-                    entry.interrupted = Some(Slide::start(from, offset, now));
-                    entry.started = Some(now);
-                }
-
-                entry.motion = motion;
-                return entry;
-            }
+        if reduced {
+            return Self { motion, turn: None };
+        }
+        if let Some(entry) = previous.filter(|entry| entry.motion == motion) {
+            return entry;
         }
 
+        Self::arrive(previous, motion, now)
+    }
+
+    fn arrive(previous: Option<Self>, motion: PageMotion, now: Instant) -> Self {
+        let (distance, duration) = match motion {
+            PageMotion::MainPage { from_right } => (if from_right { 16. } else { -16. }, PAGE_FADE),
+            PageMotion::Forward => (22., PAGE_SLIDE),
+            PageMotion::Back => (-22., PAGE_SLIDE),
+            PageMotion::Tab { start_offset, .. } | PageMotion::Body { start_offset, .. } => {
+                (f32::from(start_offset), TAB_SLIDE)
+            }
+        };
+        let last = previous.and_then(|entry| entry.turn);
+        let turn = PageTurn::start(last, distance, now, duration);
         Self {
             motion,
-            started: (!reduced).then_some(now),
-            interrupted: None,
-            offset: match motion {
-                PageMotion::MainPage => Pixels::ZERO,
-                PageMotion::Forward => SPACE_S3,
-                PageMotion::Back => -SPACE_S3,
-                PageMotion::Body { start_offset, .. } | PageMotion::Tab { start_offset, .. } => {
-                    start_offset
-                }
-            },
+            turn: Some(turn),
         }
     }
 
-    fn remaining(self, now: Instant) -> f32 {
-        let Some(start) = self.started else {
-            return 0.;
-        };
-
-        let duration = match self.motion {
-            PageMotion::MainPage => MOTION_PAGE_FADE,
-            PageMotion::Forward | PageMotion::Back => MOTION_PAGE_SLIDE,
-            _ => return 1. - motion_progress(start, now, MOTION_NORMAL),
-        };
-
-        let t = now.duration_since(start).as_secs_f32() / duration.as_secs_f32();
-        1. - spring_phase(t)
+    fn sample(self, now: Instant) -> Option<(Pixels, f32)> {
+        self.turn?
+            .pose(now)
+            .map(|(x, fade)| (gpui_kit::px(x), fade))
     }
 }
 
@@ -244,6 +228,7 @@ impl PageScaffold {
             title: title.into(),
             large_title: false,
             panel_title: false,
+            headerless: false,
             padding,
             frame_width: None,
             header_top: DESKTOP_PAGE_TOP_PADDING,
@@ -287,6 +272,12 @@ impl PageScaffold {
         self
     }
 
+    /// A full-bleed body can provide its own heading and back action.
+    pub fn headerless(mut self) -> Self {
+        self.headerless = true;
+        self
+    }
+
     pub fn body_bottom(mut self, padding: Pixels) -> Self {
         self.body_bottom = padding;
         self
@@ -312,6 +303,7 @@ impl PageScaffold {
     }
 
     pub fn subpage(&mut self, title: &'static str, button: Button) {
+        self.headerless = false;
         self.title = title.into();
         self.place_back(button);
     }
@@ -433,7 +425,7 @@ fn frame(element: Div, padding: Pixels, width: Option<Pixels>) -> Div {
 impl RenderOnce for PageScaffold {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
-        let divider = if self.has_backdrop {
+        let divider = if !cfg!(target_os = "android") || self.has_backdrop {
             gpui_kit::transparent_black()
         } else {
             colors.border
@@ -452,19 +444,15 @@ impl RenderOnce for PageScaffold {
             .child(self.title);
 
         let heading = if self.panel_title {
-            div().child(
-                title
-                    .text_size(ui_length(gpui_kit::px(20.)))
-                    .line_height(ui_length(gpui_kit::px(28.)))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD),
-            )
+            div().child(TEXT_H2.apply(title))
         } else if child_page && self.short {
             div().child(TEXT_H3.apply(title))
         } else {
             div().child(TEXT_H1.apply(title).when(self.large_title, |title| {
+                let (size, line) = if self.short { (26., 34.) } else { (38., 44.) };
                 title
-                    .text_size(ui_length(gpui_kit::px(38.)))
-                    .line_height(ui_length(gpui_kit::px(44.)))
+                    .text_size(ui_length(gpui_kit::px(size)))
+                    .line_height(ui_length(gpui_kit::px(line)))
             }))
         };
 
@@ -608,36 +596,49 @@ impl RenderOnce for PageScaffold {
                     .child(inspector)
             }));
         let entry = self.motion.and_then(|motion| {
-            let state = window.with_element_namespace(self.id.clone(), |window| {
-                window.use_keyed_state("page-entry", cx, |_, _| Cell::new(None))
+            // Parent and child use distinct page IDs but share one route viewport.
+            let shared = matches!(
+                motion,
+                PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back
+            );
+            let key = if shared {
+                ElementId::from("workspace-page-route")
+            } else {
+                self.id.clone()
+            };
+            let state = window.with_element_namespace(key, |window| {
+                window.use_keyed_state("page-entry", cx, |_, _| {
+                    Cell::<Option<(ElementId, PageEntry)>>::new(None)
+                })
             });
             let state = state.read(cx);
             let now = Instant::now();
-            let entry = PageEntry::update(state.get(), motion, now, cx.reduce_motion());
-            let remaining = entry.remaining(now);
-
-            state.set(Some(entry));
-
-            if remaining > 0. {
-                window.request_animation_frame();
-
-                if let Some(slide) = entry.interrupted {
-                    Some((slide.sample(now).unwrap_or_default(), 0.))
-                } else {
-                    Some((entry.offset * remaining, remaining))
-                }
+            let previous = state.take();
+            // A second push in the same direction is a new destination, not a redraw.
+            let changed = previous.as_ref().is_some_and(|(id, _)| *id != self.id);
+            let previous = previous.map(|(_, entry)| entry);
+            let entry = if changed && !cx.reduce_motion() {
+                PageEntry::arrive(previous, motion, now)
             } else {
-                None
+                PageEntry::update(previous, motion, now, cx.reduce_motion())
+            };
+            let sample = entry.sample(now);
+
+            state.set(Some((self.id.clone(), entry)));
+
+            if sample.is_some() {
+                window.request_animation_frame();
             }
+            sample
         });
         let route = matches!(
             self.motion,
-            Some(PageMotion::MainPage | PageMotion::Forward | PageMotion::Back)
+            Some(PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back)
         );
         let body = body.when_some(entry.filter(|_| !route), |body, (offset, remaining)| {
             body.relative()
                 .left(ui_length(offset))
-                .opacity(1. - 0.12 * remaining)
+                .opacity(1. - 0.29 * remaining)
         });
         let body = match self.motion {
             Some(PageMotion::Tab { selected, .. }) => {
@@ -669,7 +670,7 @@ impl RenderOnce for PageScaffold {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(
+            .children((!self.headerless).then(|| {
                 div()
                     .flex_shrink_0()
                     .child(header)
@@ -678,18 +679,21 @@ impl RenderOnce for PageScaffold {
                             frame(div(), self.padding, self.frame_width)
                                 .child(div().h(STROKE_DIVIDER).bg(divider)),
                         )
-                    }),
-            )
+                    })
+            }))
             .child(viewport(body, entry.is_some() && !route))
             .when_some(entry.filter(|_| route), |content, (offset, remaining)| {
-                if self.motion == Some(PageMotion::MainPage) {
-                    content.opacity(1. - 0.38 * remaining)
+                let main = matches!(self.motion, Some(PageMotion::MainPage { .. }));
+                let rise = if main {
+                    offset.abs() * 0.38
                 } else {
-                    content
-                        .relative()
-                        .left(ui_length(offset))
-                        .opacity(1. - 0.22 * remaining)
-                }
+                    Pixels::ZERO
+                };
+                content
+                    .relative()
+                    .left(ui_length(offset))
+                    .top(ui_length(rise))
+                    .opacity(1. - 0.35 * remaining)
             });
 
         let page = div()
@@ -701,8 +705,7 @@ impl RenderOnce for PageScaffold {
             .flex_col()
             .child(viewport(
                 content.into_any_element(),
-                entry.is_some()
-                    && matches!(self.motion, Some(PageMotion::Forward | PageMotion::Back)),
+                entry.is_some() && route,
             ));
 
         page.when_some(self.footer, |page, footer| {
