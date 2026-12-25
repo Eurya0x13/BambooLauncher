@@ -145,7 +145,7 @@ pub enum Policy<'a> {
 }
 
 impl Policy<'_> {
-    fn allows(self, url: &Url, redirected: bool) -> bool {
+    pub(super) fn allows(self, url: &Url, redirected: bool) -> bool {
         match self {
             #[cfg(any(test, feature = "test-support"))]
             Self::Loopback => url.scheme() == "http" && url.host_str() == Some("127.0.0.1"),
@@ -224,7 +224,7 @@ impl Endpoint<'_> {
         let fast = matches!(kind, Request::Get { fast: true, .. });
         let mut url = Url::parse(self.url)?;
 
-        for hop in 0..=3 {
+        for hop in 0..=6 {
             ensure!(
                 self.policy.allows(&url, hop > 0),
                 "不支持的下载地址或重定向"

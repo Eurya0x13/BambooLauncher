@@ -41,8 +41,17 @@ fn maps_supported_game_and_loader_origins() {
             "/maven/net/minecraftforge/lib.jar",
         ),
         (
+            "https://files.minecraftforge.net/maven/net/minecraftforge/lib.jar",
+            "/maven/net/minecraftforge/lib.jar",
+        ),
+        (
             "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
             "/maven/net/neoforged/neoforge/maven-metadata.xml",
+        ),
+        (
+            "https://maven.neoforged.net/releases/cpw/mods/modlauncher/\
+             11.0.4/modlauncher-11.0.4.jar",
+            "/maven/cpw/mods/modlauncher/11.0.4/modlauncher-11.0.4.jar",
         ),
     ] {
         let (mirrored, _) = mirror_url(official).unwrap();
@@ -56,7 +65,7 @@ fn leaves_other_providers_and_untrusted_urls_outside_the_mirror() {
         "https://cdn.modrinth.com/data/download.jar",
         "https://edge.forgecdn.net/files/download.jar",
         "https://meta.quiltmc.org/v3/versions/loader/1.21.4",
-        "https://maven.neoforged.net/releases/other/group/artifact.jar",
+        "https://maven.neoforged.net/snapshots/net/neoforged/artifact.jar",
         "https://piston-meta.mojang.com.example.com/version.json",
         "https://someone@piston-meta.mojang.com/version.json",
         "http://piston-meta.mojang.com/version.json",
@@ -202,4 +211,75 @@ fn metadata_and_installer_routes_do_not_share_failed_sidecars() {
         assert_eq!(endpoints[1].0, url);
         assert_eq!(choices(url, None, &Control::default()).len(), 1);
     }
+}
+
+#[test]
+fn mirror_tolerates_single_node_failures_and_retries_before_fallback() {
+    let now = Instant::now();
+    let mut route = RouteTimings::default();
+    route.record(Source::Official, now, Some(0.8));
+    route.record(Source::Bmclapi, now, Some(0.2));
+
+    // One or two flaky community edge nodes should not ban the whole mirror route.
+    route.record(Source::Bmclapi, now, None);
+    assert_eq!(route.preferred(now), Source::Bmclapi);
+    route.record(Source::Bmclapi, now, None);
+    assert_eq!(route.preferred(now), Source::Bmclapi);
+
+    // Reaching the consecutive failure threshold cools down the mirror with backoff.
+    route.record(Source::Bmclapi, now, None);
+    assert_eq!(route.preferred(now), Source::Official);
+    assert_eq!(route.preferred(now + FAILURE_COOLDOWN), Source::Bmclapi);
+
+    let url = "https://libraries.minecraft.net/org/example/lib.jar";
+    let manual = choices(
+        url,
+        None,
+        &Control::with_source(GameDownloadSource::Bmclapi),
+    );
+    assert_eq!(manual[0].2, 3);
+    assert_eq!(manual[1].2, 2);
+
+    let auto = choices(url, None, &Control::with_source(GameDownloadSource::Auto));
+    assert!(
+        auto.iter()
+            .any(|(u, _, attempts, _)| u.starts_with(BMCLAPI) && *attempts == 2)
+    );
+}
+
+#[test]
+fn global_source_health_guides_cold_routes_away_from_slow_or_failing_official() {
+    let now = Instant::now();
+    let mut timings = Timings::default();
+    timings.record(
+        (Route::VersionCatalog, false),
+        Source::Bmclapi,
+        now,
+        Some(0.1),
+    );
+    timings.record((Route::VersionCatalog, false), Source::Official, now, None);
+
+    // A brand-new route immediately prefers BMCLAPI while Official is globally cooling down.
+    assert_eq!(
+        timings.preferred((Route::Assets, false), now),
+        Source::Bmclapi
+    );
+    assert_eq!(
+        timings.preferred((Route::Assets, false), now),
+        Source::Bmclapi
+    );
+
+    let later = now + FAILURE_COOLDOWN + Duration::from_secs(1);
+    timings.record((Route::Assets, false), Source::Bmclapi, later, Some(0.05));
+    timings.record((Route::Assets, false), Source::Official, later, Some(0.5));
+
+    // When BMCLAPI is decisively faster globally, a cold Maven route avoids poking Official.
+    assert_eq!(
+        timings.preferred((Route::MojangMaven, false), later),
+        Source::Bmclapi
+    );
+    assert_eq!(
+        timings.preferred((Route::MojangMaven, false), later),
+        Source::Bmclapi
+    );
 }

@@ -187,7 +187,7 @@ async fn compare(
     let source = tokio::select! {
         r = task => r?,
         r = servers => r?,
-        _ = sleep(Duration::from_secs(4)) => anyhow::bail!("catalog timed out"),
+        _ = sleep(Duration::from_secs(5)) => anyhow::bail!("catalog timed out"),
     };
 
     Ok((
@@ -201,9 +201,10 @@ async fn compare(
 #[test]
 fn stalled_primary_is_dropped_and_only_valid_catalogs_win() -> Result<()> {
     transfer::run(async {
+        let stall = METADATA_STALL.as_millis() as u64;
         let slow = Response {
             prefix: 256,
-            ..valid(1500)
+            ..valid(stall + 600)
         };
         let (source, _, count, bytes) = compare(true, slow, valid(5), false).await?;
         assert_eq!((source, count, bytes), (Source::Official, 2, SIZE + 256));
@@ -211,7 +212,7 @@ fn stalled_primary_is_dropped_and_only_valid_catalogs_win() -> Result<()> {
             valid: false,
             ..valid(5)
         };
-        let (source, _, count, _) = compare(true, valid(550), invalid, false).await?;
+        let (source, _, count, _) = compare(true, valid(stall + 200), invalid, false).await?;
         assert_eq!((source, count), (Source::Bmclapi, 2));
         let (source, _, count, _) = compare(true, invalid, valid(5), false).await?;
         assert_eq!((source, count), (Source::Official, 2));
@@ -223,7 +224,12 @@ fn stalled_primary_is_dropped_and_only_valid_catalogs_win() -> Result<()> {
 #[test]
 fn manual_healthy_and_cooling_sources_do_not_duplicate_traffic() -> Result<()> {
     transfer::run(async {
-        for (auto, ms, cooldown) in [(false, 450, false), (true, 2, false), (true, 450, true)] {
+        let past_stall = METADATA_STALL.as_millis() as u64 + 150;
+        for (auto, ms, cooldown) in [
+            (false, past_stall, false),
+            (true, 2, false),
+            (true, past_stall, true),
+        ] {
             let (source, _, count, bytes) = compare(auto, valid(ms), valid(1), cooldown).await?;
             assert_eq!((source, count, bytes), (Source::Bmclapi, 1, SIZE));
         }
@@ -235,10 +241,11 @@ fn manual_healthy_and_cooling_sources_do_not_duplicate_traffic() -> Result<()> {
 #[test]
 fn progress_resets_the_timer_even_when_the_whole_request_is_slow() -> Result<()> {
     transfer::run(async {
+        let step = METADATA_STALL.as_millis() as u64 * 2 / 3;
         let streaming = Response {
-            first_ms: 220,
+            first_ms: step,
             prefix: 512,
-            ..valid(220)
+            ..valid(step)
         };
         let (source, _, count, bytes) = compare(true, streaming, valid(1), false).await?;
         assert_eq!((source, count, bytes), (Source::Bmclapi, 1, SIZE));

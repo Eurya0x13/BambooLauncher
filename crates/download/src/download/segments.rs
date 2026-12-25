@@ -46,7 +46,7 @@ pub(super) enum Outcome {
 enum RangeBody {
     Full(Body),
     Changed,
-    Probe(Vec<u8>, Option<header::HeaderValue>),
+    Probe(Vec<u8>, Option<header::HeaderValue>, String),
     Data(Vec<u8>),
 }
 
@@ -148,6 +148,7 @@ async fn range(
     let received_tag = probe
         .then(|| validator(body.response.headers()).cloned())
         .flatten();
+    let resolved_url = probe.then(|| body.response.url().as_str().to_owned());
     let size = (last - first + 1) as usize;
     let start = Instant::now();
     let mut data = Vec::with_capacity(size);
@@ -167,7 +168,7 @@ async fn range(
     // A probe needs the origin's validator. A resumed range already carries it.
     if probe {
         return Ok((
-            RangeBody::Probe(data, received_tag),
+            RangeBody::Probe(data, received_tag, resolved_url.unwrap_or_default()),
             headers,
             start.elapsed(),
             length,
@@ -286,10 +287,10 @@ impl Object<'_> {
             control,
         )
         .await?;
-        let (data, tag) = match probe {
+        let (data, tag, resolved_url) = match probe {
             RangeBody::Full(body) => return Ok(Outcome::Single(Some(body))),
             RangeBody::Changed => return Ok(Outcome::Single(None)),
-            RangeBody::Probe(data, tag) => (data, tag),
+            RangeBody::Probe(data, tag, url) => (data, tag, url),
             RangeBody::Data(_) => unreachable!("range probe has no validator"),
         };
 
@@ -319,8 +320,50 @@ impl Object<'_> {
             let state = range_state::State::new(self.digest, endpoint.url, total, &tag, next)?;
             drop(file);
 
-            self.download_holes(sources, path, state, false, control, progress, verifying)
-                .await
+            // Pin subsequent range lanes to the resolved redirect node when the
+            // policy permits it directly (e.g. OpenBMCLAPI edge nodes), avoiding
+            // cross-node ETag mismatches and repeated redirect hops per chunk.
+            let can_pin = !resolved_url.is_empty()
+                && resolved_url != endpoint.url
+                && url::Url::parse(&resolved_url)
+                    .is_ok_and(|url| endpoint.policy.allows(&url, false));
+            if can_pin {
+                let pinned = Endpoint {
+                    url: &resolved_url,
+                    policy: endpoint.policy,
+                    sample: super::Sample {
+                        file: endpoint.sample.file,
+                        ..Default::default()
+                    },
+                };
+                let pinned_sources = Sources {
+                    primary: &pinned,
+                    peer: sources.peer,
+                };
+                let outcome = self
+                    .download_holes(
+                        pinned_sources,
+                        path,
+                        state,
+                        false,
+                        control,
+                        progress,
+                        verifying,
+                    )
+                    .await;
+                endpoint
+                    .sample
+                    .bytes
+                    .set(endpoint.sample.bytes.get() + pinned.sample.bytes.get());
+                endpoint
+                    .sample
+                    .elapsed
+                    .set(endpoint.sample.elapsed.get() + pinned.sample.elapsed.get());
+                outcome
+            } else {
+                self.download_holes(sources, path, state, false, control, progress, verifying)
+                    .await
+            }
         } else {
             Ok(Outcome::Tail(next, hash))
         }

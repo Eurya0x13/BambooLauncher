@@ -142,7 +142,10 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
             Ok(pairs) => pairs,
             Err(error)
                 if matches!(
-                    error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status),
+                    error
+                        .chain()
+                        .find_map(|cause| cause.downcast_ref::<reqwest::Error>())
+                        .and_then(reqwest::Error::status),
                     Some(code) if code == 404 || (loader == Loader::Fabric && code == 400)
                 ) =>
             {

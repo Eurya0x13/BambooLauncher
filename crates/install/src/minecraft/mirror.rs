@@ -11,14 +11,16 @@ use url::{Host, Url};
 use super::{Control, files, settings::GameDownloadSource};
 
 const BMCLAPI: &str = "https://bmclapi2.bangbang93.com";
-const METADATA_STALL: Duration = Duration::from_millis(350);
+const METADATA_STALL: Duration = Duration::from_millis(1200);
 const LARGE_FILE_BYTES: u64 = 1024 * 1024;
-const RESAMPLE_EVERY: usize = 16;
+const SMALL_SCORE_FLOOR_BYTES: u64 = 4 * 1024;
+const RESAMPLE_EVERY: usize = 48;
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
+const MIRROR_FAILURE_THRESHOLD: u8 = 3;
+const GLOBAL_SPEED_RATIO: f64 = 2.0;
 const SAMPLE_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-static TIMINGS: LazyLock<Mutex<HashMap<(Route, bool), RouteTimings>>> =
-    LazyLock::new(Mutex::default);
+static TIMINGS: LazyLock<Mutex<Timings>> = LazyLock::new(Mutex::default);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
@@ -63,6 +65,7 @@ enum Route {
 struct SourceTiming {
     average: Option<(f64, Instant)>,
     retry_at: Option<Instant>,
+    failures: u8,
 }
 
 impl SourceTiming {
@@ -70,6 +73,31 @@ impl SourceTiming {
         self.average
             .filter(|(_, recorded)| now.duration_since(*recorded) < SAMPLE_LIFETIME)
             .map(|(average, _)| average)
+    }
+
+    fn cooling_down(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|until| until > now)
+    }
+
+    fn record(&mut self, source: Source, now: Instant, seconds_per_unit: Option<f64>) {
+        if let Some(sample) = seconds_per_unit {
+            self.retry_at = None;
+            self.failures = 0;
+            let average = self
+                .recent_average(now)
+                .map_or(sample, |previous| 0.75 * previous + 0.25 * sample);
+            self.average = Some((average, now));
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            let threshold = match source {
+                Source::Official => 1,
+                Source::Bmclapi => MIRROR_FAILURE_THRESHOLD,
+            };
+            if self.failures >= threshold {
+                let shift = (self.failures - threshold).min(2);
+                self.retry_at = Some(now + FAILURE_COOLDOWN * (1u32 << shift));
+            }
+        }
     }
 }
 
@@ -83,12 +111,20 @@ struct RouteTimings {
 }
 
 impl RouteTimings {
+    #[cfg(test)]
     fn preferred(&mut self, now: Instant) -> Source {
+        self.preferred_with_global(now, None)
+    }
+
+    fn preferred_with_global(
+        &mut self,
+        now: Instant,
+        global: Option<&[SourceTiming; 2]>,
+    ) -> Source {
         self.requests += 1;
         let [official, mirror] = &self.sources;
-        let cooling_down = |source: &SourceTiming| source.retry_at.is_some_and(|until| until > now);
-        let official_waiting = cooling_down(official);
-        let mirror_waiting = cooling_down(mirror);
+        let official_waiting = official.cooling_down(now);
+        let mirror_waiting = mirror.cooling_down(now);
 
         if official_waiting != mirror_waiting {
             return if official_waiting {
@@ -110,7 +146,44 @@ impl RouteTimings {
             };
         }
 
-        match (official.recent_average(now), mirror.recent_average(now)) {
+        let official_avg = official.recent_average(now);
+        let mirror_avg = mirror.recent_average(now);
+
+        if (official_avg.is_none() || mirror_avg.is_none())
+            && let Some([g_official, g_mirror]) = global
+        {
+            let g_off_wait = g_official.cooling_down(now);
+            let g_mir_wait = g_mirror.cooling_down(now);
+            if g_off_wait != g_mir_wait {
+                return if g_off_wait {
+                    Source::Bmclapi
+                } else {
+                    Source::Official
+                };
+            }
+
+            if let (Some(g_off), Some(g_mir)) =
+                (g_official.recent_average(now), g_mirror.recent_average(now))
+            {
+                if g_off > g_mir * GLOBAL_SPEED_RATIO {
+                    return if self.requests % RESAMPLE_EVERY == 0 {
+                        Source::Official
+                    } else {
+                        Source::Bmclapi
+                    };
+                }
+
+                if g_mir > g_off * GLOBAL_SPEED_RATIO {
+                    return if self.requests % RESAMPLE_EVERY == 0 {
+                        Source::Bmclapi
+                    } else {
+                        Source::Official
+                    };
+                }
+            }
+        }
+
+        match (official_avg, mirror_avg) {
             (None, None) if self.requests % 2 == 1 => Source::Bmclapi,
             (None, _) => Source::Official,
             (_, None) => Source::Bmclapi,
@@ -131,20 +204,45 @@ impl RouteTimings {
     }
 
     fn record(&mut self, source: Source, now: Instant, seconds_per_unit: Option<f64>) {
-        let timing = &mut self.sources[source as usize];
-        if let Some(sample) = seconds_per_unit {
-            if self.outpaced == Some(source) {
-                self.outpaced = None;
-            }
-
-            timing.retry_at = None;
-            let average = timing
-                .recent_average(now)
-                .map_or(sample, |previous| 0.75 * previous + 0.25 * sample);
-            timing.average = Some((average, now));
-        } else {
-            timing.retry_at = Some(now + FAILURE_COOLDOWN);
+        if seconds_per_unit.is_some() && self.outpaced == Some(source) {
+            self.outpaced = None;
         }
+
+        self.sources[source as usize].record(source, now, seconds_per_unit);
+    }
+}
+
+#[derive(Default)]
+struct Timings {
+    routes: HashMap<(Route, bool), RouteTimings>,
+    global: [SourceTiming; 2],
+}
+
+impl Timings {
+    fn preferred(&mut self, key: (Route, bool), now: Instant) -> Source {
+        let global = &self.global;
+        self.routes
+            .entry(key)
+            .or_default()
+            .preferred_with_global(now, Some(global))
+    }
+
+    fn record(
+        &mut self,
+        key: (Route, bool),
+        source: Source,
+        now: Instant,
+        seconds_per_unit: Option<f64>,
+    ) {
+        self.routes
+            .entry(key)
+            .or_default()
+            .record(source, now, seconds_per_unit);
+        self.global[source as usize].record(source, now, seconds_per_unit);
+    }
+
+    fn mark_outpaced(&mut self, key: (Route, bool), slow: Source) {
+        self.routes.entry(key).or_default().outpaced = Some(slow);
     }
 }
 
@@ -227,30 +325,52 @@ async fn request<T>(
         control.ready().await?;
         let start = Instant::now();
         let outcome = match source {
-            Source::Bmclapi => transfer::tracked_metadata(
-                url.as_str(),
-                transfer::Policy::Source(&files::Repository::Mirror),
-                limit,
-                true,
-                control,
-                activity,
-            )
-            .await
-            .and_then(&consume),
+            Source::Bmclapi => {
+                let mut attempt = transfer::tracked_metadata(
+                    url.as_str(),
+                    transfer::Policy::Source(&files::Repository::Mirror),
+                    limit,
+                    choice.auto,
+                    control,
+                    activity,
+                )
+                .await
+                .and_then(&consume);
+
+                // In manual BMCLAPI mode, retry once on transient edge-node errors
+                // so BMCLAPI can dispatch a different node before falling back.
+                if !choice.auto
+                    && attempt.as_ref().err().is_some_and(transfer::retryable)
+                    && control.check_cancelled().is_ok()
+                {
+                    let _ = control
+                        .until_interrupted(tokio::time::sleep(Duration::from_millis(250)))
+                        .await;
+                    control.ready().await?;
+                    attempt = transfer::tracked_metadata(
+                        url.as_str(),
+                        transfer::Policy::Source(&files::Repository::Mirror),
+                        limit,
+                        false,
+                        control,
+                        activity,
+                    )
+                    .await
+                    .and_then(&consume);
+                }
+
+                attempt
+            }
             Source::Official => official(activity).await,
         };
 
         if choice.auto && control.check_cancelled().is_ok() {
-            TIMINGS
-                .lock()
-                .unwrap()
-                .entry(choice.key)
-                .or_default()
-                .record(
-                    source,
-                    Instant::now(),
-                    outcome.as_ref().ok().map(|_| start.elapsed().as_secs_f64()),
-                );
+            TIMINGS.lock().unwrap().record(
+                choice.key,
+                source,
+                Instant::now(),
+                outcome.as_ref().ok().map(|_| start.elapsed().as_secs_f64()),
+            );
         }
 
         outcome
@@ -268,12 +388,7 @@ pub struct Choice {
 impl Choice {
     fn preferred(mirror: &Mirror, key: (Route, bool)) -> Self {
         let source = if mirror.auto {
-            TIMINGS
-                .lock()
-                .unwrap()
-                .entry(key)
-                .or_default()
-                .preferred(Instant::now())
+            TIMINGS.lock().unwrap().preferred(key, Instant::now())
         } else {
             Source::Bmclapi
         };
@@ -330,7 +445,7 @@ impl Choice {
             result = &mut primary => fallback(result, first, async || backup.await).await,
             result = &mut backup => match result {
                 Ok(value) => {
-                    TIMINGS.lock().unwrap().entry(self.key).or_default().outpaced = Some(first);
+                    TIMINGS.lock().unwrap().mark_outpaced(self.key, first);
                     Ok(value)
                 }
                 // Preserve source order in the error chain (notably HTTP 404).
@@ -345,18 +460,13 @@ impl Choice {
         }
 
         let score = ok.then(|| {
-            sample.elapsed.get().as_secs_f64()
-                / if self.key.1 {
-                    sample.bytes.get().max(1) as f64
-                } else {
-                    1.0
-                }
+            let unit = sample.bytes.get().max(SMALL_SCORE_FLOOR_BYTES) as f64;
+            sample.elapsed.get().as_secs_f64() / unit
         });
-        TIMINGS.lock().unwrap().entry(self.key).or_default().record(
-            self.source,
-            Instant::now(),
-            score,
-        );
+        TIMINGS
+            .lock()
+            .unwrap()
+            .record(self.key, self.source, Instant::now(), score);
     }
 }
 
@@ -402,12 +512,18 @@ pub fn choices(
                 Source::Official => (
                     raw_url.to_owned(),
                     Policy::Source(&files::Repository::Official),
-                    if i == 0 { 1 } else { 3 },
+                    if !mirror.auto {
+                        2
+                    } else if i == 0 {
+                        1
+                    } else {
+                        3
+                    },
                 ),
                 Source::Bmclapi => (
                     url.to_string(),
                     Policy::Source(&files::Repository::Mirror),
-                    1,
+                    if !mirror.auto { 3 } else { 2 },
                 ),
             };
 
@@ -462,13 +578,13 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
         "resources.download.minecraft.net" => ("/assets", path, Route::Assets),
         "libraries.minecraft.net" => ("/maven", path, Route::MojangMaven),
         "maven.minecraftforge.net" => ("/maven", path, Route::ForgeMaven),
+        "files.minecraftforge.net" => {
+            let relative = path.strip_prefix("/maven/")?;
+            ("/maven/", relative, Route::ForgeMaven)
+        }
         "maven.fabricmc.net" => ("/maven", path, Route::FabricMaven),
         "maven.neoforged.net" => {
             let relative = path.strip_prefix("/releases/")?;
-            if !relative.starts_with("net/neoforged/") {
-                return None;
-            }
-
             ("/maven/", relative, Route::NeoForgeMaven)
         }
         "meta.fabricmc.net" => ("/fabric-meta", path, Route::FabricMetadata),
