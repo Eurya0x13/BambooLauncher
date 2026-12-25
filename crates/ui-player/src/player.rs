@@ -424,6 +424,7 @@ impl Player {
         let head_swing = if self.target == BACK { 0. } else { swing };
 
         let pose = Pose {
+            seated: false,
             yaw: self.view.0,
             pitch: self.view.1,
             gaze: (

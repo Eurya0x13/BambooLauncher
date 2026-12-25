@@ -37,6 +37,7 @@ impl V {
 pub(super) struct Pose {
     pub blink: f32,
     pub turn: f32,
+    pub seated: bool,
     pub flourish: Flourish,
     pub yaw: f32,
     pub pitch: f32,
@@ -514,15 +515,26 @@ pub(super) fn render(
     render_at::<384>(atlas, model, cape, pose)
 }
 
-/// A still figure seen from slightly above, turned to one side.
-pub fn figure(atlas: &RgbaImage, model: Model, yaw: f32) -> RgbaImage {
+/// The porch camera looks down. Return the projected contact with the floor or
+/// bench, in units of the square image, so the caller never guesses a baseline.
+pub fn figure(
+    atlas: &RgbaImage,
+    model: Model,
+    yaw: f32,
+    pitch: f32,
+    seated: bool,
+) -> (RgbaImage, f32) {
     let pose = Pose {
         yaw,
-        pitch: 0.32,
+        pitch: -pitch,
+        seated,
+        gaze: (-0.08, -yaw * 0.35),
         ..Pose::default()
     };
 
-    render_at::<384>(atlas, model, None, pose)
+    let contact = if seated { 6. } else { 16. };
+    let anchor = 0.5 + contact * pitch.cos() * Canvas::<256>::SCALE / 256.;
+    (render_at::<256>(atlas, model, None, pose), anchor)
 }
 
 /// The same figure for a scene, where it stands almost as tall as the window.
@@ -586,6 +598,7 @@ fn render_at<const SIZE: usize>(
     } = pose.flourish;
     let hip = V(0., 4. - lift, 0.);
     let neck = hip + V(0., -12., 0.);
+    let sit = f32::from(pose.seated);
     let mut parts = Vec::with_capacity(6);
 
     parts.extend([
@@ -622,7 +635,7 @@ fn render_at<const SIZE: usize>(
             pivot: shoulder,
             offset: V(0., 4., 0.),
             rotation: V(
-                side * (0.14 * pose.turn + 0.24 * reach),
+                side * (0.14 * pose.turn + 0.24 * reach) + sit * 0.37,
                 0.,
                 -side * (0.06 + 0.13 * pose.turn + 0.46 * reach) + 0.12 * reach,
             ),
@@ -634,7 +647,11 @@ fn render_at<const SIZE: usize>(
             outer: (!legacy).then_some(if left { (0, 48) } else { (0, 32) }),
             pivot: hip + V(side * 2., 0., 0.),
             offset: V(0., 6., 0.),
-            rotation: V(-side * 0.32 * reach, 0., -side * 0.08 * reach),
+            rotation: V(
+                sit * (PI * 0.5 - 0.11) - side * 0.32 * reach,
+                side * sit * 0.10,
+                -side * 0.08 * reach,
+            ),
             mirror,
         });
     }

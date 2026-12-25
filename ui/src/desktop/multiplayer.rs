@@ -21,6 +21,7 @@ mod stage;
 pub(super) use bamboo_ui_multiplayer::Multiplayer;
 use bamboo_ui_multiplayer::{Action, MultiplayerTab, Page, Ping, SavedServer};
 use bamboo_ui_widgets::Dispatch;
+pub(super) use stage::Lounge;
 
 pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplayer {
     let instance = new_select(Vec::new(), None, window, cx);
@@ -49,7 +50,6 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
         pings: HashMap::new(),
         read_error: None,
         room: bamboo_ui_multiplayer::RoomPage::new(window, cx),
-        figures: HashMap::new(),
     }
 }
 
@@ -75,8 +75,10 @@ impl AppShell {
         #[cfg(target_os = "android")]
         self.restore_room(window, cx);
 
-        // The skins may have changed since the last visit.
-        self.multiplayer.figures.clear();
+        // The room column is too narrow for the full placeholder.
+        self.multiplayer.room.code.update(cx, |code, cx| {
+            code.set_placeholder(tr!("粘贴邀请或房间码"), window, cx);
+        });
 
         let selected = self.multiplayer_instance(cx);
         let instances: Vec<_> = self
@@ -304,7 +306,13 @@ impl AppShell {
             Action::Add => {
                 self.multiplayer.adding_to = self.multiplayer_instance(cx);
 
-                if !cfg!(target_os = "android") {
+                if cfg!(target_os = "android") && self.appearance.staged {
+                    let join = self.multiplayer.room.stop.is_none()
+                        && multiplayer::terracotta::supported();
+                    self.multiplayer
+                        .scroll
+                        .scroll_to_top_of_item(1 + usize::from(join));
+                } else if !cfg!(target_os = "android") {
                     self.multiplayer.name.focus_handle(cx).focus(window, cx);
                 }
 

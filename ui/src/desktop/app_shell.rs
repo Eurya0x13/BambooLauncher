@@ -75,6 +75,7 @@ pub(crate) struct AppShell {
     pub(super) game_versions: VersionCatalog,
     pub(super) resources: ResourceBrowser,
     pub(super) multiplayer: Multiplayer,
+    pub(super) lounge: super::multiplayer::Lounge,
     pub(super) updates: super::settings::update::State,
     pub(super) accounts: AccountPage,
     pub(super) java_settings: super::java_runtime::JavaSettings,
@@ -200,6 +201,7 @@ impl AppShell {
             game_launch: super::launch::GameLaunch::default(),
             resources: super::resources::new_browser(window, cx),
             multiplayer: super::multiplayer::new(window, cx),
+            lounge: Default::default(),
             updates: Default::default(),
             home_create_focus: cx.focus_handle(),
             notice: None,
@@ -782,7 +784,7 @@ impl Render for AppShell {
                 .instance_stage(id, wings, chrome, page, window, cx)
                 .into_any_element(),
             Route::Multiplayer if staged => {
-                self.multiplayer_stage(wings, chrome, cx).into_any_element()
+                self.multiplayer_stage(wings, chrome, window, cx).into_any_element()
             }
             Route::Skins | Route::Accounts if staged => self
                 .accounts_stage(wings, chrome, window, cx)

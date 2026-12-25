@@ -15,22 +15,12 @@ use bamboo_multiplayer::multiplayer::{
 use bamboo_ui_types::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, detail_section, input, muted, panel_on, row};
 use gpui_kit::{
-    App, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla, ParentElement as _, RenderImage,
-    ScrollHandle, Styled as _, Window, div, transparent_black,
+    App, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla, ParentElement as _, ScrollHandle,
+    Styled as _, Window, div, transparent_black,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{Arc, mpsc::Sender},
-    thread::JoinHandle,
-};
+use std::{collections::HashMap, sync::mpsc::Sender, thread::JoinHandle};
 use uuid::Uuid;
-
-#[derive(Clone)]
-pub struct Character {
-    pub body: Arc<RenderImage>,
-    pub face: Arc<RenderImage>,
-}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedServer {
@@ -73,8 +63,6 @@ pub struct Multiplayer {
     pub pings: HashMap<Uuid, Ping>,
     pub read_error: Option<String>,
     pub room: RoomPage,
-    /// Characters that stand on the scene, by player name.
-    pub figures: HashMap<String, Option<Character>>,
 }
 
 impl Multiplayer {
