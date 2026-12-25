@@ -269,9 +269,7 @@ impl Room {
         let body = bamboo_download::run(async {
             let response = self.agent.get(url.as_str()).send().await?;
             ensure!(response.status().is_success(), "HTTP {}", response.status());
-            bamboo_download::read_limited(response, 65536)
-                .await
-                .map_err(|_| anyhow::anyhow!("陶瓦控制接口响应过大"))
+            bamboo_download::read_limited(response, 65536).await
         })?;
 
         Ok(serde_json::from_slice(&body)?)

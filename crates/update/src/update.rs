@@ -65,9 +65,7 @@ pub fn check() -> Result<Option<Update>> {
         }
 
         ensure!(status.is_success(), "HTTP {}", status.as_u16());
-        let bytes = bamboo_download::read_limited(response, 1_048_576)
-            .await
-            .map_err(|_| anyhow::anyhow!("版本信息太大"))?;
+        let bytes = bamboo_download::read_limited(response, 1_048_576).await?;
 
         Ok(Some(bytes))
     })?;
