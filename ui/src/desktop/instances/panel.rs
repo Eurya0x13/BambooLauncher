@@ -102,7 +102,10 @@ impl AppShell {
             page.header_padding(SPACE_S1, SPACE_S1)
                 .body_bottom(SPACE_S2)
                 .when(
-                    matches!(self.detail.tab, DetailTab::Settings | DetailTab::Tools),
+                    matches!(
+                        self.detail.tab,
+                        DetailTab::Settings | DetailTab::Tools | DetailTab::Logs
+                    ),
                     |page| page.headerless(),
                 )
         } else {

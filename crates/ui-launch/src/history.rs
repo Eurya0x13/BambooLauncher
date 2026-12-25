@@ -20,7 +20,6 @@ use uuid::Uuid;
 
 pub const PREVIEW_BYTES: u64 = 32 * 1024;
 pub const HISTORY_LIMIT: usize = 7;
-pub const RECORD_PAGE_SIZE: usize = HISTORY_LIMIT;
 const WRITER: &str = ".bamboo-recording.lock";
 pub const REPORT: &str = "report.json";
 pub const OUTPUT_LOG: &str = "launcher.log";

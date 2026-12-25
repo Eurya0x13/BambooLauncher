@@ -130,7 +130,13 @@ impl AppShell {
     }
 
     pub(super) fn bundle_page(&self, page: &PreviewPage, cx: &Context<Self>) -> Div {
-        let panel = self.workspace_panel(cx).gap(SPACE_S3).min_w_0();
+        let panel = if self.appearance.staged {
+            column()
+        } else {
+            self.workspace_panel(cx)
+        }
+        .gap(SPACE_S3)
+        .min_w_0();
         let sections = match &page.sections {
             None => return panel.child(loading_indicator("bundle-load", tr!("正在脱敏"), cx)),
             Some(Err(e)) => return panel.child(status(e.clone(), StatusTone::Danger, cx)),
@@ -171,7 +177,12 @@ impl AppShell {
                     }),
                 )
             }));
-        let tabs = row().flex_wrap().gap(SPACE_S2).children(
+        let tabs = if cfg!(target_os = "android") {
+            row().flex_wrap().gap(SPACE_S2)
+        } else {
+            source_strip(cx)
+        }
+        .children(
             sections
                 .iter()
                 .filter(|s| selected.contains(&s.part()))
@@ -180,9 +191,18 @@ impl AppShell {
 
                     Button::new(("preview-section", kind as usize), label(kind))
                         .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .selected_on_panel(page.active == kind, surface)
+                        .size(LOG_ACTION)
+                        .map(|button| {
+                            if cfg!(target_os = "android") {
+                                button
+                                    .variant(ButtonVariant::Outline)
+                                    .selected_on_panel(page.active == kind, surface)
+                            } else {
+                                button
+                                    .variant(ButtonVariant::Ghost)
+                                    .selected_row(page.active == kind)
+                            }
+                        })
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(page) = &mut view.detail.logs.bundle {
                                 reset_scroll(&page.scroll);
@@ -197,27 +217,50 @@ impl AppShell {
             .find(|s| s.part() == page.active && selected.contains(&s.part()))
             .map(|s| s.text().to_owned());
 
-        panel.child(muted(tr!("日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。"),cx))
-            .child(row().justify_between().flex_wrap().gap(SPACE_S2).child(options)
-                .child(Button::new(
-                    "save-diagnostic-zip",
-                    if busy { tr!("正在导出") } else { tr!("导出 ZIP") },
-                )
-                    .tile()
-                    .state(ButtonState::disabled_if(selected.is_empty() || busy))
-                    .on_click(cx.listener(move|view,_,window,cx|{
-                        let sections=sections.clone();
-                        let selected=selected.clone();
-                        view.export_archive(window, cx, move |folder| {
-                            export(folder, &sections, &selected)
-                        });
-                    }))))
-            .child(tabs)
-            .child(match active{
+        let save = Button::new(
+            "save-diagnostic-zip",
+            if busy {
+                tr!("正在导出")
+            } else {
+                tr!("导出 ZIP")
+            },
+        )
+        .tile()
+        .when(!cfg!(target_os = "android"), |button| {
+            button.variant(ButtonVariant::Primary)
+        })
+        .state(ButtonState::disabled_if(selected.is_empty() || busy))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            let sections = sections.clone();
+            let selected = selected.clone();
+            view.export_archive(window, cx, move |folder| {
+                export(folder, &sections, &selected)
+            });
+        }));
+        let hint = tr!(
+            "日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。"
+        );
+        let actions = if cfg!(target_os = "android") {
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(SPACE_S2)
+                .child(options)
+                .child(save)
+        } else {
+            options.child(div().ml_auto().child(save))
+        };
+        panel
+            .child(muted(hint, cx))
+            .child(actions)
+            .when(active.is_some() || cfg!(target_os = "android"), |panel| {
+                panel.child(tabs)
+            })
+            .child(match active {
                 Some(text) => self
                     .log_viewport("bundle-log-preview", &page.scroll, text, cx)
                     .h(BUTTON_LIST_ROW * 5.),
-                None=>muted(tr!("请选择要导出的内容"),cx)
+                None => muted(tr!("请选择要导出的内容"), cx),
             })
     }
 }

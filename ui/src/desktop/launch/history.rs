@@ -1,6 +1,8 @@
 mod bundle;
 #[cfg(not(target_os = "android"))]
 mod live;
+#[cfg(not(target_os = "android"))]
+mod records;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -17,8 +19,8 @@ use std::fs;
 use uuid::Uuid;
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Continuous, ControlSize, Curve, IconName, StatusTone,
-    loading_indicator, palette, scrollable, status, tokens::*,
+    Button, ButtonState, ButtonVariant, Continuous, ControlSize, Curve, IconName, PickerBar,
+    StatusTone, loading_indicator, palette, scrollable, status, tokens::*,
 };
 
 use crate::minecraft::diagnostics::{self, Diagnosis};
@@ -26,13 +28,44 @@ use crate::minecraft::diagnostics::{self, Diagnosis};
 use super::{PageScaffold, graphics_detail};
 use crate::desktop::{
     app_shell::{AppShell, Route},
-    instances::DetailTab,
+    instances::{DetailTab, detail_shadow},
     model::ItemId,
     widgets::{column, configuration_row, muted, reset_scroll, row},
 };
 
 pub(in crate::desktop) use bamboo_ui_launch::history::last_failure;
 use bamboo_ui_launch::history::*;
+
+const LOG_ACTION: ControlSize = if cfg!(target_os = "android") {
+    ControlSize::Small
+} else {
+    ControlSize::Medium
+};
+
+fn source_strip(cx: &gpui_kit::App) -> Div {
+    let c = palette(cx);
+    row()
+        .flex_wrap()
+        .gap(SPACE_S1)
+        .p(ui_length(SPACE_S1))
+        .bg(if cfg!(target_os = "android") {
+            c.control_surface()
+        } else {
+            c.floating_surface()
+        })
+        .when(!cfg!(target_os = "android"), |strip| {
+            strip.rounded(RADIUS_PANEL).shadow(detail_shadow(c))
+        })
+        .g2(Curve::Panel)
+}
+
+fn record_outcome(entry: &Entry) -> (&'static str, StatusTone) {
+    if entry.crash.is_some() {
+        (tr!("游戏崩溃"), StatusTone::Danger)
+    } else {
+        entry.report.outcome.display()
+    }
+}
 
 struct Preview {
     scroll: ScrollHandle,
@@ -45,11 +78,13 @@ pub(in crate::desktop) struct HistoryPage {
     pending_output: Option<Uuid>,
     instance: Option<ItemId>,
     data: Option<Result<Vec<Entry>, String>>,
+    archive_ids: Vec<Uuid>,
     selected: Option<Uuid>,
     preview: Option<Preview>,
     records_scroll: ScrollHandle,
     refresh: usize,
-    visible: usize,
+    #[cfg(not(target_os = "android"))]
+    failures_only: bool,
     stats: Option<playtime::Stats>,
     deleting: bool,
     bundle: Option<bundle::PreviewPage>,
@@ -66,6 +101,28 @@ impl HistoryPage {
     }
 
     pub(in crate::desktop) fn select_record(&mut self, id: Uuid) {
+        #[cfg(not(target_os = "android"))]
+        {
+            self.failures_only = false;
+        }
+        self.pick(id);
+    }
+
+    fn current<'a>(&self, entries: &'a [Entry]) -> Option<&'a Entry> {
+        #[cfg(target_os = "android")]
+        let mut visible = entries.iter();
+        #[cfg(not(target_os = "android"))]
+        let mut visible = entries.iter().filter(|entry| self.matches(entry));
+        let first = visible.next()?;
+        if let Some(id) = self.selected
+            && first.report.id != id
+        {
+            return visible.find(|entry| entry.report.id == id).or(Some(first));
+        }
+        Some(first)
+    }
+
+    fn pick(&mut self, id: Uuid) {
         self.bundle = None;
         self.selected = Some(id);
         self.pending_output = None;
@@ -94,7 +151,6 @@ impl AppShell {
         if page.instance != Some(id) {
             *page = HistoryPage {
                 instance: Some(id),
-                visible: RECORD_PAGE_SIZE,
                 ..Default::default()
             };
         }
@@ -102,7 +158,7 @@ impl AppShell {
         page.refresh = refresh;
         let load = cx.background_executor().spawn(async move {
             (
-                read_history(&instance).map_err(|error| error.to_string()),
+                read_history_snapshot(&instance).map_err(|error| error.to_string()),
                 playtime::Stats::read(&instance).ok(),
             )
         });
@@ -111,6 +167,10 @@ impl AppShell {
             let _ = view.update(cx, |view, cx| {
                 let page = &mut view.detail.logs;
                 if page.instance == Some(id) && page.refresh == refresh {
+                    let data = data.map(|(entries, ids)| {
+                        page.archive_ids = ids;
+                        entries
+                    });
                     if let Some(preview) = &page.preview
                         && !data
                             .as_ref()
@@ -119,6 +179,14 @@ impl AppShell {
                         page.preview = None;
                     }
 
+                    if let Some(id) = page.selected
+                        && let Ok(entries) = &data
+                        && !entries.iter().any(|entry| entry.report.id == id)
+                    {
+                        page.selected = None;
+                        page.bundle = None;
+                        page.diagnosis = None;
+                    }
                     page.data = Some(data);
                     page.stats = stats;
                     let output = page.pending_output.take().and_then(|id| {
@@ -154,11 +222,7 @@ impl AppShell {
             return;
         };
 
-        let Some(entry) = entries
-            .iter()
-            .find(|e| Some(e.report.id) == page.selected)
-            .or_else(|| entries.first())
-        else {
+        let Some(entry) = page.current(entries) else {
             return;
         };
 
@@ -197,9 +261,8 @@ impl AppShell {
                 let page = &mut view.detail.logs;
                 if let Some(Ok(entries)) = &page.data
                     && page
-                        .selected
-                        .or_else(|| entries.first().map(|e| e.report.id))
-                        == Some(id)
+                        .current(entries)
+                        .is_some_and(|entry| entry.report.id == id)
                 {
                     page.diagnosis = Some((id, result));
                     cx.notify();
@@ -225,11 +288,11 @@ impl AppShell {
             return;
         };
 
-        let ids: Vec<_> = entries
-            .iter()
-            .filter(|e| selected.is_none_or(|id| id == e.report.id))
-            .map(|e| e.report.id)
-            .collect();
+        let ids = match selected {
+            Some(id) if entries.iter().any(|e| e.report.id == id) => vec![id],
+            Some(_) => return,
+            None => page.archive_ids.clone(),
+        };
 
         if ids.is_empty() {
             return;
@@ -340,6 +403,211 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(target_os = "android")]
+    fn clear_history_action(&self, trigger: Button, id: ItemId, cx: &Context<Self>) -> Button {
+        trigger
+            .variant(ButtonVariant::DangerOutline)
+            .state(ButtonState::disabled_if(
+                self.instance_busy(id) || self.detail.logs.deleting,
+            ))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.confirm_log_removal(id, None, window, cx)
+            }))
+    }
+
+    fn delete_record_action(
+        &self,
+        instance: ItemId,
+        record: Uuid,
+        locked: bool,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::icon_only("delete-launch-record", tr!("删除本次记录"), IconName::Trash)
+            .size(ControlSize::Medium)
+            .variant(ButtonVariant::DangerOutline)
+            .state(ButtonState::disabled_if(locked))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.confirm_log_removal(instance, Some(record), window, cx)
+            }))
+    }
+
+    fn open_record(
+        &mut self,
+        record: Uuid,
+        subpage: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if subpage {
+            self.move_detail_page(SPACE_S3, window, cx);
+        }
+        self.detail.logs.pick(record);
+        self.analyze_record(cx);
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+    }
+
+    /// Logs in the phone panel beside the scene. Records and bundles keep their
+    /// back action above the scrolling body.
+    #[cfg(target_os = "android")]
+    fn stage_logs(&self, page: PageScaffold, id: ItemId, cx: &Context<Self>) -> PageScaffold {
+        let history = &self.detail.logs;
+        let records = self.log_records(id, true, cx);
+        let entries = match &history.data {
+            Some(Ok(entries)) if history.instance == Some(id) => entries.as_slice(),
+            _ => &[],
+        };
+        let entry = history
+            .current(entries)
+            .filter(|entry| Some(entry.report.id) == history.selected);
+
+        let heading = if history.instance == Some(id) && history.bundle.is_some() {
+            let parent = if history.preview.is_some() {
+                tr!("日志")
+            } else {
+                tr!("启动检查")
+            };
+            let title = TEXT_LABEL.apply(div().child(tr!("诊断包预览")));
+            Some(self.stage_log_heading("bundle-back", parent, title, cx))
+        } else {
+            entry.map(|entry| {
+                let parent = if history.preview.is_some() {
+                    tr!("启动检查")
+                } else {
+                    tr!("启动记录")
+                };
+                let (label, tone) = record_outcome(entry);
+                let title = column()
+                    .gap_0()
+                    .child(TEXT_LABEL.apply(div().child(entry.time())))
+                    .child(TEXT_CAPTION.apply(status(label, tone, cx)));
+                let locked = self.instance_busy(id) || history.deleting;
+
+                self.stage_log_heading("history-back", parent, title, cx)
+                    .child(self.delete_record_action(id, entry.report.id, locked, cx))
+            })
+        };
+        if heading.is_some() {
+            // The top padding leaves room for the focus ring of the first control.
+            return page
+                .body_header(heading)
+                .body(div().pt(ui_length(SPACE_S1)).child(records));
+        }
+
+        let summary = self.stage_history_summary(id, entries.len(), cx);
+        let line = palette(cx).divider();
+        let records = div()
+            .when(summary.is_some(), |list| {
+                list.border_t(STROKE_DIVIDER).border_color(line)
+            })
+            .child(records);
+        page.track_scroll(&history.records_scroll).body(
+            column()
+                .gap(ui_length(SPACE_S2))
+                .pt(ui_length(SPACE_S2))
+                .children(summary)
+                .child(records),
+        )
+    }
+
+    #[cfg(target_os = "android")]
+    fn stage_log_heading(
+        &self,
+        id: &'static str,
+        parent: &'static str,
+        title: Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let back = Button::icon_only(id, parent, IconName::ArrowLeft)
+            .variant(ButtonVariant::Ghost)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.dismiss_history_subview(window, cx);
+            }));
+
+        row()
+            .pt(ui_length(SPACE_TIGHT))
+            .gap(SPACE_S1)
+            .child(div().flex_shrink_0().child(back))
+            .child(
+                div()
+                    .id("page-title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .flex_1()
+                    .min_w_0()
+                    .child(title),
+            )
+    }
+
+    /// The record count and play time, with the clear action beside them.
+    #[cfg(target_os = "android")]
+    fn stage_history_summary(&self, id: ItemId, count: usize, cx: &Context<Self>) -> Option<Div> {
+        let history = &self.detail.logs;
+        let stats = history
+            .stats
+            .as_ref()
+            .filter(|_| history.instance == Some(id))
+            .and_then(|stats| stats.display(cx));
+        if count == 0 && stats.is_none() {
+            return None;
+        }
+
+        let clear = (count > 0).then(|| {
+            let trigger = Button::icon_only("clear-history", tr!("清空历史"), IconName::Trash);
+            div()
+                .flex_shrink_0()
+                .child(self.clear_history_action(trigger, id, cx))
+        });
+        let total = (count > 0).then(|| TEXT_CAPTION.apply(muted(tr_format!("{} 个", count), cx)));
+        let title = row()
+            .gap(SPACE_S2)
+            .child(TEXT_LABEL.apply(div().child(tr!("启动记录"))))
+            .children(total);
+        // Three figures do not fit on one line here. Wrap whole figures, not their text.
+        let stats = stats.map(|stats| stats.flex_wrap().gap_x(SPACE_S3).gap_y(SPACE_S0));
+
+        Some(
+            row()
+                .gap(SPACE_S2)
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(ui_length(SPACE_MICRO))
+                        .child(title)
+                        .children(stats),
+                )
+                .children(clear),
+        )
+    }
+
+    /// The time and the outcome share a row on PC. In the phone panel they stack.
+    #[cfg(target_os = "android")]
+    fn stage_records(&self, entries: &[Entry], cx: &Context<Self>) -> Div {
+        let c = palette(cx);
+        let rows = entries.iter().map(|entry| {
+            let key = entry.report.id;
+            let time = entry.time();
+            let (label, tone) = record_outcome(entry);
+            let name = format!("{time} - {label}");
+            let text = column()
+                .gap_0()
+                .child(TEXT_LABEL.apply(div().child(time)))
+                .child(TEXT_CAPTION.apply(status(label, tone, cx)));
+
+            Button::animated(key.to_string(), name, 180, move |f| {
+                Self::stage_row(c, f, false, None, text, IconName::ChevronRight)
+            })
+            .full_width()
+            .focus_inside(Curve::Control)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.open_record(key, true, window, cx);
+            }))
+        });
+
+        self.stage_rows(rows, cx)
+    }
+
     pub(in crate::desktop) fn instance_logs(
         &self,
         mut page: PageScaffold,
@@ -348,7 +616,12 @@ impl AppShell {
         short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let compact = compact && !self.appearance.staged;
+        // A phone presents one scrollable list or one record, never nested scroll regions.
+        let compact = compact && (cfg!(target_os = "android") || !self.appearance.staged);
+        #[cfg(target_os = "android")]
+        if self.appearance.staged && compact {
+            return self.stage_logs(page, id, cx);
+        }
         let history = &self.detail.logs;
         let showing_history = history.instance == Some(id) && history.bundle.is_none();
         let previewing = showing_history && history.preview.is_some();
@@ -361,11 +634,25 @@ impl AppShell {
             _ => None,
         };
         if history.instance == Some(id) && history.bundle.is_some() {
+            let parent = if history.preview.is_some() {
+                tr!("日志")
+            } else if compact {
+                tr!("启动检查")
+            } else {
+                tr!("启动记录")
+            };
             page.subpage(
                 tr!("诊断包预览"),
-                Button::back("bundle-back", tr!("启动记录")).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.dismiss_history_subview(cx);
+                Button::back("bundle-back", parent).on_click(cx.listener(|view, _, window, cx| {
+                    view.dismiss_history_subview(window, cx);
+                })),
+            );
+        } else if !compact && self.appearance.staged && previewing {
+            page.subpage(
+                tr!("日志"),
+                Button::back("history-back", tr!("启动记录")).on_click(cx.listener(
+                    |view, _, window, cx| {
+                        view.dismiss_history_subview(window, cx);
                     },
                 )),
             );
@@ -377,9 +664,11 @@ impl AppShell {
             };
             page.subpage(
                 title,
-                Button::back("history-back", parent).on_click(cx.listener(|view, _, _, cx| {
-                    view.dismiss_history_subview(cx);
-                })),
+                Button::back("history-back", parent).on_click(cx.listener(
+                    |view, _, window, cx| {
+                        view.dismiss_history_subview(window, cx);
+                    },
+                )),
             );
         }
         let mut records = self.log_records(id, compact, cx);
@@ -388,10 +677,11 @@ impl AppShell {
         let fixed = previewing && !short && !compact;
 
         if previewing && short && !compact {
-            records = records.flex_none().h(gpui_kit::px(360.));
+            records = records.flex_none().h(METRIC_HISTORY_LIMIT);
         }
 
         if showing_history
+            && !(self.appearance.staged && previewing)
             && !(compact && history.selected.is_some())
             && let Some(summary) = history.stats.as_ref().and_then(|s| s.display(cx))
         {
@@ -415,14 +705,22 @@ impl AppShell {
     }
 
     fn log_records(&self, id: ItemId, compact: bool, cx: &Context<Self>) -> Div {
+        let empty = || {
+            let message = self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
+            if cfg!(target_os = "android") && !self.appearance.staged {
+                column()
+                    .child(self.detail_section(IconName::Clock, tr!("启动记录"), cx))
+                    .child(message)
+            } else {
+                message
+            }
+        };
         if self
             .library
             .instance(id)
             .is_none_or(|instance| instance.directory.is_none())
         {
-            return column()
-                .child(self.detail_section(IconName::Clock, tr!("启动记录"), cx))
-                .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
+            return empty();
         }
 
         let history = &self.detail.logs;
@@ -450,11 +748,7 @@ impl AppShell {
                             ),
                     );
             }
-            Some(Ok(entries)) if entries.is_empty() => {
-                return column()
-                    .child(self.detail_section(IconName::Clock, tr!("启动记录"), cx))
-                    .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
-            }
+            Some(Ok(entries)) if entries.is_empty() => return empty(),
             Some(Ok(entries)) => entries,
         };
 
@@ -462,93 +756,118 @@ impl AppShell {
             return self.bundle_page(page, cx);
         }
 
-        let selected = entries
-            .iter()
-            .find(|e| Some(e.report.id) == history.selected);
+        let current = history.current(entries);
+        let selected = current.filter(|entry| Some(entry.report.id) == history.selected);
         let surface = self.appearance.workspace_surface(cx);
         let locked = self.instance_busy(id) || history.deleting;
 
+        #[cfg(target_os = "android")]
+        if self.appearance.staged && compact && selected.is_none() {
+            return self.stage_records(entries, cx);
+        }
+
         if !compact || selected.is_none() {
-            let current = selected.unwrap_or(&entries[0]);
+            #[cfg(not(target_os = "android"))]
+            let Some(current) = current else {
+                return column()
+                    .child(self.record_filters(id, locked, cx))
+                    .child(self.detail_empty(IconName::ScrollText, tr!("没有失败记录。"), cx));
+            };
+            #[cfg(target_os = "android")]
+            let current = current.unwrap_or(&entries[0]);
+            if self.appearance.staged && !compact && history.preview.is_some() {
+                return self.launch_history_detail(id, current, false, locked, cx);
+            }
+            let items = entries.iter();
+            #[cfg(not(target_os = "android"))]
+            let items = items.filter(|entry| history.matches(entry));
+            let rows = items.clone().take(4).count();
+            #[cfg(not(target_os = "android"))]
+            let heading = self.record_filters(id, locked, cx);
+            #[cfg(target_os = "android")]
+            let heading = {
+                let clear = Button::new("clear-history", tr!("清空历史")).tile();
+                row()
+                    .justify_between()
+                    .child(TEXT_ACTION.apply(div().child(tr!("启动记录"))))
+                    .child(self.clear_history_action(clear, id, cx))
+            };
             let history_list = column()
-                .when(!compact && !self.appearance.staged, |panel| {
-                    panel.w(LAYOUT_DIALOG_WIDTH * 0.60).flex_shrink_0()
+                .gap(if self.appearance.staged {
+                    SPACE_S0
+                } else {
+                    SPACE_S2
                 })
-                .gap(SPACE_S2)
-                .child(
-                    self.detail_section(IconName::Clock, tr!("启动记录"), cx)
-                        .child(
-                            Button::new("clear-history", tr!("清空历史"))
-                                .tile()
-                                .size(ControlSize::Small)
-                                .variant(ButtonVariant::DangerOutline)
-                                .state(ButtonState::disabled_if(locked))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.confirm_log_removal(id, None, window, cx)
-                                })),
-                        ),
-                )
-                .children(entries.iter().take(history.visible).map(|entry| {
+                .children(items.map(|entry| {
                     let key = entry.report.id;
                     let time = entry.time();
-                    let (label, tone) = if entry.crash.is_some() {
-                        (tr!("游戏崩溃"), StatusTone::Danger)
+                    let (label, tone) = record_outcome(entry);
+                    let name = format!("{time} - {label}");
+                    let line = TEXT_LABEL.apply(div().child(time));
+                    let outcome = TEXT_CAPTION.apply(status(label, tone, cx));
+                    let active = !compact && key == current.report.id;
+                    let button = if self.appearance.staged {
+                        let c = palette(cx);
+                        PickerBar::item(
+                            Button::animated(key.to_string(), name, 150, move |f| {
+                                let fill = if active {
+                                    c.surface_selected
+                                } else {
+                                    c.floating_surface()
+                                };
+                                row()
+                                    .w_full()
+                                    .h(ui_length(TOOLBAR_FIELD_HEIGHT))
+                                    .px(SPACE_S3)
+                                    .justify_between()
+                                    .bg(c.state_layer(fill, f.hover, f.depth))
+                                    .g2(Curve::Control)
+                                    .child(line)
+                                    .child(row().gap(SPACE_S2).child(outcome))
+                            })
+                            .selected_in_content(active),
+                        )
                     } else {
-                        entry.report.outcome.display()
-                    };
-
-                    Button::with_content(
-                        key.to_string(),
-                        format!("{time} - {label}"),
-                        column()
-                            .gap_0()
-                            .child(TEXT_LABEL.apply(div().child(time)))
-                            .child(TEXT_CAPTION.apply(status(label, tone, cx))),
-                    )
-                    .tile()
-                    .full_width()
-                    .variant(ButtonVariant::Ghost)
-                    .padding(SPACE_S3, SPACE_S2)
-                    .surface_opacity(surface.a)
-                    .selected_row(!compact && key == current.report.id)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.detail.logs.select_record(key);
-                        view.analyze_record(cx);
-                        reset_scroll(&view.detail.scroll);
-                        cx.notify();
-                    }))
-                }))
-                .children((history.visible < entries.len()).then(|| {
-                    Button::new("reveal-launch-history", tr!("显示更多"))
+                        Button::with_content(
+                            key.to_string(),
+                            name,
+                            column().gap_0().child(line).child(outcome),
+                        )
                         .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.detail.logs.visible += RECORD_PAGE_SIZE;
-                            cx.notify();
-                        }))
+                        .full_width()
+                        .variant(ButtonVariant::Ghost)
+                        .padding(SPACE_S3, SPACE_S2)
+                        .surface_opacity(surface.a)
+                        .selected_row(active)
+                    };
+                    button.on_click(cx.listener(move |view, _, window, cx| {
+                        view.open_record(key, compact, window, cx);
+                    }))
                 }));
 
+            if self.appearance.staged {
+                let height = PickerBar::height() * rows as f32;
+                let list = scrollable("log-records", &history.records_scroll, history_list)
+                    .h(ui_length(height))
+                    .flex_shrink_0();
+                return column()
+                    .gap(SPACE_S3)
+                    .child(heading)
+                    .child(list)
+                    .child(self.launch_history_detail(id, current, false, locked, cx));
+            }
+            let history_list = column()
+                .gap(SPACE_S2)
+                .when(!compact, |panel| {
+                    panel.w(LAYOUT_DIALOG_WIDTH * 0.60).flex_shrink_0()
+                })
+                .child(heading)
+                .child(history_list);
             if compact {
                 return history_list;
             }
 
             let detail = self.launch_history_detail(id, current, compact, locked, cx);
-            if self.appearance.staged {
-                let height = history.visible.min(entries.len()).min(5) as f32 * 56. + 50.;
-                let list = scrollable("log-records", &history.records_scroll, history_list)
-                    .h(ui_length(gpui_kit::px(height)))
-                    .when(history.preview.is_some(), |list| {
-                        list.max_h(gpui_kit::relative(0.38))
-                    })
-                    .flex_shrink_0();
-
-                return column()
-                    .when(history.preview.is_some(), |body| body.flex_1().min_h_0())
-                    .gap(SPACE_S3)
-                    .child(list)
-                    .child(detail);
-            }
-
             if history.preview.is_some() {
                 return row()
                     .flex_1()
@@ -583,7 +902,11 @@ impl AppShell {
     ) -> Div {
         let report = &entry.report;
         let id = report.id;
-        let (label, tone) = report.outcome.display();
+        let (label, tone) = if !cfg!(target_os = "android") && entry.crash.is_some() {
+            (tr!("游戏崩溃"), StatusTone::Danger)
+        } else {
+            report.outcome.display()
+        };
         let preview = self
             .detail
             .logs
@@ -607,69 +930,83 @@ impl AppShell {
         let selected = preview
             .and_then(|item| paths.iter().position(|path| *path == item.path))
             .map_or(0, |i| i + 1);
-        let sections = crate::design_system::tabs(
-            "launch-record-tabs",
-            &labels,
-            selected,
-            self.appearance.workspace_surface_opacity(),
-            cx.listener(move |view, index: &usize, _, cx| {
-                if *index == 0 {
-                    view.detail.logs.preview = None;
-                    reset_scroll(&view.detail.scroll);
-                    cx.notify();
-                } else if let Some(path) = paths.get(*index - 1) {
-                    view.preview_log(id, path.clone(), cx);
-                }
-            }),
-            cx,
-        );
-        let log_actions = row()
-            .flex_wrap()
-            .justify_between()
-            .gap(SPACE_S2)
-            .border_b(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx))
-            .child(sections)
-            .child(
-                Button::new("export-diagnostics", tr!("导出诊断包"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(locked))
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| view.prepare_bundle(instance, id, cx)),
-                    ),
+        let choose = cx.listener(move |view, index: &usize, window, cx| {
+            if view.detail.logs.preview.is_some() != (*index != 0) {
+                let offset = if *index == 0 { -SPACE_S3 } else { SPACE_S3 };
+                view.move_detail_page(offset, window, cx);
+            }
+            if *index == 0 {
+                view.detail.logs.preview = None;
+                reset_scroll(&view.detail.scroll);
+                cx.notify();
+            } else if let Some(path) = paths.get(*index - 1) {
+                view.preview_log(id, path.clone(), cx);
+            }
+        });
+        #[cfg(target_os = "android")]
+        let sections = {
+            let items: Vec<_> = labels.into_iter().map(|label| (None, label)).collect();
+            let tabs = crate::design_system::segmented(
+                "launch-record-tabs",
+                tr!("日志"),
+                &items,
+                selected,
+                choose,
+                cx,
             );
+            row().child(tabs.max_w_full().overflow_x_scroll())
+        };
+        #[cfg(not(target_os = "android"))]
+        let sections = {
+            let choose = std::rc::Rc::new(choose);
+            source_strip(cx).children(labels.into_iter().enumerate().map(|(index, text)| {
+                let choose = choose.clone();
+                Button::new(("launch-record-tabs", index), text)
+                    .variant(ButtonVariant::Ghost)
+                    .selected_row(selected == index)
+                    .on_click(move |_, window, cx| choose(&index, window, cx))
+            }))
+        };
+
+        let export = Button::new("export-diagnostics", tr!("导出诊断包"))
+            .tile()
+            .size(ControlSize::Medium)
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(locked))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.move_detail_page(SPACE_S3, window, cx);
+                view.prepare_bundle(instance, id, cx);
+            }));
+        // The phone panel names the record above the scrolling body. Export joins the content.
+        let (heading, export) = if self.phone_stage() {
+            (None, Some(export))
+        } else {
+            let delete = self.delete_record_action(instance, id, locked, cx);
+            let outcome = TEXT_CAPTION.apply(status(label, tone, cx));
+            let heading = row()
+                .justify_between()
+                .flex_wrap()
+                .gap(SPACE_S2)
+                .child(
+                    column()
+                        .gap_0()
+                        .child(TEXT_H3.apply(div().child(entry.time())))
+                        .child(outcome),
+                )
+                .child(row().gap(SPACE_S2).child(export).child(delete));
+            (Some(heading), None)
+        };
         let detail = column()
             .when(
                 !compact && (preview.is_some() || !self.appearance.staged),
                 |p| p.flex_1(),
             )
             .min_h_0()
-            .child(
-                self.detail_section(IconName::ScrollText, entry.time(), cx)
-                    .flex_shrink_0()
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .gap(SPACE_S2)
-                            .child(TEXT_CAPTION.apply(status(label, tone, cx))),
-                    )
-                    .child(
-                        Button::new("delete-launch-record", tr!("删除本次记录"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .variant(ButtonVariant::DangerOutline)
-                            .state(ButtonState::disabled_if(locked))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.confirm_log_removal(instance, Some(id), window, cx)
-                            })),
-                    ),
-            )
-            .child(log_actions.flex_shrink_0());
+            .children(heading.map(|heading| heading.flex_shrink_0()))
+            .child(sections.flex_shrink_0());
 
         if let Some(preview) = preview {
-            return detail.child(self.log_preview(preview, compact, cx));
+            return detail.child(self.log_preview(preview, compact, export, cx));
         }
 
         detail
@@ -702,7 +1039,7 @@ impl AppShell {
                                         row().child(
                                             Button::new("diagnose-mods", tr!("检查依赖"))
                                                 .tile()
-                                                .size(ControlSize::Small)
+                                                .size(LOG_ACTION)
                                                 .variant(ButtonVariant::Outline)
                                                 .state(ButtonState::disabled_if(locked))
                                                 .on_click(cx.listener(
@@ -728,44 +1065,86 @@ impl AppShell {
                 };
                 panel.child(analysis)
             })
+            .children(export.map(|export| export.full_width()))
             .child(self.history_checks(report, cx))
+    }
+
+    /// Whether the logs share the panel width of the phone settings form.
+    fn phone_stage(&self) -> bool {
+        cfg!(target_os = "android") && self.appearance.staged
     }
 
     fn history_checks(&self, report: &Report, cx: &Context<Self>) -> Div {
         let colors = palette(cx);
+        let stage = self.phone_stage();
+        let method = if report.integrity {
+            tr!("大小与校验值")
+        } else {
+            tr!("仅检查文件存在和大小")
+        };
+        // A Java path needs the whole line in the phone panel.
+        let fact = |label: &'static str, value: String| {
+            column()
+                .gap_0()
+                .py(ui_length(SPACE_S1))
+                .child(muted(label, cx).text_size(ui_length(TEXT_MICRO.size)))
+                .child(TEXT_LABEL.apply(div().child(value)))
+        };
 
         column()
             .gap_0()
+            .when(!cfg!(target_os = "android"), |checks| {
+                checks
+                    .bg(colors.floating_surface())
+                    .rounded(RADIUS_PANEL)
+                    .shadow(detail_shadow(colors))
+                    .g2(Curve::Panel)
+                    .px(SPACE_S4)
+                    .py(SPACE_S2)
+            })
             .children(
                 report
                     .error
                     .as_ref()
                     .map(|error| status(error.clone(), StatusTone::Danger, cx)),
             )
-            .child(configuration_row(tr!("JVM 选择"), report.java.clone(), cx))
-            .child(configuration_row(
-                tr!("检查方式"),
-                if report.integrity {
-                    tr!("大小与校验值")
-                } else {
-                    tr!("仅检查文件存在和大小")
+            .when_else(
+                stage,
+                |checks| {
+                    checks
+                        .child(fact(tr!("JVM 选择"), report.java.to_string()))
+                        .child(
+                            fact(tr!("检查方式"), method.to_owned())
+                                .border_t(STROKE_DIVIDER)
+                                .border_color(colors.divider()),
+                        )
                 },
-                cx,
-            ))
+                |checks| {
+                    checks
+                        .child(configuration_row(tr!("JVM 选择"), report.java.clone(), cx))
+                        .child(configuration_row(tr!("检查方式"), method, cx))
+                },
+            )
             .children(report.checks.iter().enumerate().map(|(index, check)| {
                 let (label, tone) = check.state.display();
+                let name = if cfg!(target_os = "android") {
+                    check.name.as_str()
+                } else {
+                    crate::i18n::text(&check.name)
+                };
 
                 row()
                     .justify_between()
                     .py(SPACE_S1)
-                    .when(index > 0, |row| {
-                        row.border_t(STROKE_DIVIDER).border_color(colors.border)
+                    .when(index > 0 || stage, |row| {
+                        row.border_t(STROKE_DIVIDER).border_color(colors.divider())
                     })
                     .child(
                         column()
                             .flex_1()
+                            .when(stage, |text| text.min_w_0())
                             .gap_0()
-                            .child(TEXT_LABEL.apply(div().child(check.name.clone())))
+                            .child(TEXT_LABEL.apply(div().child(name.to_owned())))
                             .children(
                                 (!check.detail.is_empty())
                                     .then(|| TEXT_CAPTION.apply(muted(check.detail.clone(), cx))),
@@ -790,8 +1169,19 @@ impl AppShell {
             )
     }
 
-    fn log_preview(&self, preview: &Preview, compact: bool, cx: &Context<Self>) -> Div {
+    fn log_preview(
+        &self,
+        preview: &Preview,
+        compact: bool,
+        export: Option<Button>,
+        cx: &Context<Self>,
+    ) -> Div {
         let path = preview.path.clone();
+        let copy_size = if export.is_some() {
+            ControlSize::Medium
+        } else {
+            LOG_ACTION
+        };
         let tail = match &preview.content {
             Some(Ok(text)) => text.clone(),
             Some(Err(error)) => return status(error.clone(), StatusTone::Danger, cx),
@@ -833,10 +1223,11 @@ impl AppShell {
                     .child(
                         row()
                             .gap(SPACE_S2)
+                            .children(export)
                             .child(
                                 Button::new("copy-launch-log-preview", tr!("复制"))
                                     .tile()
-                                    .size(ControlSize::Small)
+                                    .size(copy_size)
                                     .variant(ButtonVariant::Outline)
                                     .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
@@ -848,7 +1239,7 @@ impl AppShell {
                                 row.child(
                                     Button::new("reveal-launch-log", tr!("打开所在目录"))
                                         .tile()
-                                        .size(ControlSize::Small)
+                                        .size(LOG_ACTION)
                                         .variant(ButtonVariant::Outline)
                                         .on_click(move |_, _, cx| cx.reveal_path(&path)),
                                 )
@@ -859,15 +1250,29 @@ impl AppShell {
     }
 
     fn log_text(&self, text: String) -> Div {
-        TEXT_MONO.apply(div().min_w_0().p(SPACE_S3).child(text))
+        TEXT_MONO
+            .apply(div().min_w_0().p(SPACE_S3).child(text))
+            .when(self.phone_stage(), |text| {
+                text.text_size(ui_length(TEXT_MICRO.size))
+                    .line_height(ui_length(TEXT_MICRO.line_height))
+            })
     }
 
     fn log_frame(&self, cx: &Context<Self>) -> Div {
         let colors = palette(cx);
+        // The phone panel is already a floating surface.
+        let fill = if self.phone_stage() {
+            colors.control_surface()
+        } else {
+            colors.floating_surface()
+        };
 
         column()
             .min_h_0()
-            .bg(colors.surface_raised)
+            .bg(fill)
+            .when(!cfg!(target_os = "android"), |frame| {
+                frame.rounded(RADIUS_PANEL).shadow(detail_shadow(colors))
+            })
             .g2(Curve::Panel)
             .overflow_hidden()
     }
@@ -884,10 +1289,16 @@ impl AppShell {
             .child(scrollable(id, scroll, content).role(Role::Log).flex_1())
     }
 
-    pub(in crate::desktop) fn dismiss_history_subview(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::desktop) fn dismiss_history_subview(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.detail.logs.pop_subview() {
             return false;
         }
+
+        self.move_detail_page(-SPACE_S3, window, cx);
         reset_scroll(&self.detail.scroll);
         cx.notify();
         true

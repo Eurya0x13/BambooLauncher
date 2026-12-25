@@ -929,7 +929,7 @@ impl AppShell {
             return;
         }
 
-        if self.detail.tab == DetailTab::Logs && self.dismiss_history_subview(cx) {
+        if self.detail.tab == DetailTab::Logs && self.dismiss_history_subview(window, cx) {
             return;
         }
 

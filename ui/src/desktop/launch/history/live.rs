@@ -159,7 +159,7 @@ impl AppShell {
                         Button::new(("live-game", key), format!("{} - PID {pid}", item.name))
                             .tile()
                             .variant(ButtonVariant::Outline)
-                            .size(ControlSize::Small)
+                            .size(LOG_ACTION)
                             .selected(key == id)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if key != id {
@@ -200,32 +200,29 @@ impl AppShell {
                 session.game_dir.join("logs/latest.log"),
             ),
         ];
-        let buttons = row()
-            .flex_wrap()
-            .gap(SPACE_S2)
-            .children(sources.into_iter().map(|(key, label, path)| {
-                let active = tail.is_some_and(|t| t.path == path);
+        let buttons = source_strip(cx).children(sources.into_iter().map(|(key, label, path)| {
+            let active = tail.is_some_and(|t| t.path == path);
 
-                Button::new(key, label)
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .selected(active)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        reset_scroll(&view.detail.scroll);
-                        view.detail.logs.live = (!active).then(|| Tail {
-                            record,
-                            scroll: ScrollHandle::new(),
-                            path: path.clone(),
-                            stamp: None,
-                            text: tr!("正在读取游戏日志").into(),
-                            next: Instant::now(),
-                            pending: false,
-                        });
-                        view.refresh_live_log(id, cx);
-                        cx.notify();
-                    }))
-            }));
+            Button::new(key, label)
+                .tile()
+                .size(LOG_ACTION)
+                .variant(ButtonVariant::Ghost)
+                .selected_row(active)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    reset_scroll(&view.detail.scroll);
+                    view.detail.logs.live = (!active).then(|| Tail {
+                        record,
+                        scroll: ScrollHandle::new(),
+                        path: path.clone(),
+                        stamp: None,
+                        text: tr!("正在读取游戏日志").into(),
+                        next: Instant::now(),
+                        pending: false,
+                    });
+                    view.refresh_live_log(id, cx);
+                    cx.notify();
+                }))
+        }));
 
         panel = panel.child(
             row()
@@ -245,7 +242,7 @@ impl AppShell {
                         .child(
                             Button::new("exit-game", tr!("请求退出"))
                                 .tile()
-                                .size(ControlSize::Small)
+                                .size(LOG_ACTION)
                                 .variant(ButtonVariant::Outline)
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.stop_instance(id, record, Stop::Request, cx)
@@ -254,7 +251,7 @@ impl AppShell {
                         .child(
                             Button::new("kill-game", tr!("强制结束"))
                                 .tile()
-                                .size(ControlSize::Small)
+                                .size(LOG_ACTION)
                                 .variant(ButtonVariant::DangerOutline)
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.confirm(
