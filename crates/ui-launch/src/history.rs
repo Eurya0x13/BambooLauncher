@@ -12,14 +12,16 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::SystemTime,
 };
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub const PREVIEW_BYTES: u64 = 32 * 1024;
-pub const RECORD_PAGE_SIZE: usize = 20;
+pub const HISTORY_LIMIT: usize = 7;
+pub const RECORD_PAGE_SIZE: usize = HISTORY_LIMIT;
+const WRITER: &str = ".bamboo-recording.lock";
 pub const REPORT: &str = "report.json";
 pub const OUTPUT_LOG: &str = "launcher.log";
 pub const CRASH: &str = "crash.txt";
@@ -147,6 +149,7 @@ pub struct Capture {
     pub clock: playtime::Clock,
     instance: PathBuf,
     directory: PathBuf,
+    writer: OnceLock<File>,
     pub id: Uuid,
     started: i64,
     logs: [SourceLog; 2],
@@ -171,6 +174,7 @@ impl Capture {
         Self {
             directory: history_directory(instance).join(id.to_string()),
             instance: instance.to_owned(),
+            writer: OnceLock::new(),
             clock: playtime::Clock::default(),
             id,
             started: Utc::now().timestamp_millis(),
@@ -242,19 +246,32 @@ impl Capture {
         }
     }
 
+    // Hold a separate lock across checkpoints. The report itself is atomically replaced.
+    fn save_report(&self, report: &Report) -> anyhow::Result<()> {
+        let directory = checked_directory(&self.instance, self.id, true)?;
+        if self.writer.get().is_none() {
+            let writer = File::create_new(directory.join(WRITER))?;
+            writer.try_lock()?;
+            let _ = self.writer.set(writer);
+        }
+
+        let destination = directory.join(REPORT);
+        let first = !destination.try_exists()?;
+        store::write(&destination, report)?;
+        if first && let Err(error) = rotate_history(&self.instance, self.id) {
+            log::warn!("Could not rotate launch history: {error}");
+        }
+        self.clock.save(&self.instance, report.id)
+    }
+
     pub async fn persist(
         self: &Arc<Self>,
         report: Report,
         executor: &BackgroundExecutor,
     ) -> Option<String> {
-        let directory = self.directory.clone();
         let capture = self.clone();
         let result = executor
-            .spawn(async move {
-                fs::create_dir_all(&directory)?;
-                store::write(&directory.join(REPORT), &report)?;
-                capture.clock.save(&capture.instance, report.id)
-            })
+            .spawn(async move { capture.save_report(&report) })
             .await;
 
         result
@@ -312,6 +329,9 @@ impl Capture {
         let capture = Arc::clone(self);
         let errors = executor
             .spawn(async move {
+                if let Err(error) = checked_directory(&capture.instance, capture.id, false) {
+                    return vec![error.to_string()];
+                }
                 let mut errors = capture
                     .logs
                     .iter()
@@ -355,48 +375,94 @@ impl Entry {
     }
 }
 
-pub fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
+fn sorted_reports(instance: &Path) -> io::Result<Vec<Report>> {
     let directories = match fs::read_dir(history_directory(instance)) {
         Ok(directories) => directories,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let mut entries = Vec::new();
+    let mut reports = Vec::new();
 
     for directory in directories {
         let directory = directory?;
-        if !directory.file_type()?.is_dir() {
+        let name = directory.file_name();
+        let Some(id) = name.to_str().and_then(|name| Uuid::parse_str(name).ok()) else {
+            continue;
+        };
+        if name != id.to_string().as_str() {
             continue;
         }
 
-        let path = directory.path();
-        let report = match File::open(path.join(REPORT)) {
-            Ok(file) => match serde_json::from_reader::<_, Report>(io::BufReader::new(file)) {
-                Ok(report) if directory.file_name() == report.id.to_string().as_str() => report,
-                Ok(_) | Err(_) => {
-                    log::warn!("Ignoring invalid launch history at {}", path.display());
-                    continue;
-                }
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+        match checked_record(instance, id) {
+            Ok((_, report)) => reports.push(report),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::InvalidInput
+                        | io::ErrorKind::InvalidData
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                continue;
+            }
             Err(error) => return Err(error),
-        };
-        let output = path.join(OUTPUT_LOG);
-        let game = path.join(GAME_LOG);
-        let crash = path.join(CRASH);
-
-        entries.push(Entry {
-            report,
-            output: stamp(&output).map(|_| output),
-            game: stamp(&game).map(|_| game),
-            crash: stamp(&crash).map(|_| crash),
-        });
+        }
     }
 
-    entries
-        .sort_unstable_by_key(|entry| std::cmp::Reverse((entry.report.started, entry.report.id)));
+    reports.sort_unstable_by_key(|report| std::cmp::Reverse((report.started, report.id)));
+    Ok(reports)
+}
 
-    Ok(entries)
+// Migrate old archives only when a new report has been saved. Reading history is read-only.
+fn rotate_history(instance: &Path, current: Uuid) -> io::Result<()> {
+    let reports = sorted_reports(instance)?;
+    if !reports.iter().any(|r| r.id == current) {
+        return Ok(());
+    }
+
+    for report in reports
+        .iter()
+        .filter(|r| r.id != current)
+        .skip(HISTORY_LIMIT - 1)
+    {
+        if let Err(error) = delete_record(instance, report.id) {
+            // A busy writer or an unfamiliar file makes this directory ineligible.
+            log::warn!("Keeping launch record {}: {error}", report.id);
+        }
+    }
+    Ok(())
+}
+
+pub fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
+    read_history_snapshot(instance).map(|(entries, _)| entries)
+}
+
+// Include older IDs in the confirmation for "clear history" before the first rotation.
+// Only the newest records need their log files inspected for display.
+pub fn read_history_snapshot(instance: &Path) -> io::Result<(Vec<Entry>, Vec<Uuid>)> {
+    let reports = sorted_reports(instance)?;
+    let ids = reports.iter().map(|report| report.id).collect();
+    let entries = reports
+        .into_iter()
+        .take(HISTORY_LIMIT)
+        .map(|report| {
+            let path = history_directory(instance).join(report.id.to_string());
+            let log = |name: &str| {
+                let file = path.join(name);
+                stamp(&file).map(|_| file)
+            };
+
+            Entry {
+                report,
+                output: log(OUTPUT_LOG),
+                game: log(GAME_LOG),
+                crash: log(CRASH),
+            }
+        })
+        .collect();
+
+    Ok((entries, ids))
 }
 
 pub fn last_failure(instance: &Path) -> io::Result<Option<(Uuid, String)>> {
@@ -408,10 +474,23 @@ pub fn last_failure(instance: &Path) -> io::Result<Option<(Uuid, String)>> {
 
 // Only remove known launcher-owned files from the confirmed set of records.
 // Never recursively delete an instance directory or follow redirected history paths.
-pub fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)> {
+fn checked_directory(instance: &Path, id: Uuid, create: bool) -> io::Result<PathBuf> {
     let mut path = instance.to_owned();
-    for component in ["logs", "history", &id.to_string()] {
-        path.push(component);
+    for component in [
+        None,
+        Some("logs"),
+        Some("history"),
+        Some(id.to_string().as_str()),
+    ] {
+        if let Some(name) = component {
+            path.push(name);
+            if create {
+                match fs::create_dir(&path) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    result => result?,
+                }
+            }
+        }
         let meta = fs::symlink_metadata(&path)?;
         if !meta.is_dir() || meta.is_symlink() {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -427,6 +506,11 @@ pub fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)
         }
     }
 
+    Ok(path)
+}
+
+pub fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)> {
+    let path = checked_directory(instance, id, false)?;
     if stamp(&path.join(REPORT)).is_none() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -445,10 +529,22 @@ pub fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)
 pub fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
     let (path, _) = checked_record(instance, id)?;
     let names = [OUTPUT_LOG, GAME_LOG, CRASH, REPORT];
+    let mut writer = None;
 
     for item in fs::read_dir(&path)? {
         let item = item?;
-        if !item.file_type()?.is_file() || !names.iter().any(|name| item.file_name() == *name) {
+        if !item.file_type()?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let name = item.file_name();
+        if name == WRITER {
+            let file = File::options().write(true).open(item.path())?;
+            if file.metadata()?.len() != 0 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            file.try_lock()?;
+            writer = Some(file);
+        } else if !names.iter().any(|allowed| name == *allowed) {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
@@ -460,6 +556,10 @@ pub fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
         }
     }
 
+    if let Some(file) = writer {
+        drop(file);
+        fs::remove_file(path.join(WRITER))?;
+    }
     fs::remove_dir(path)
 }
 

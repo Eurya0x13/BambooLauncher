@@ -156,3 +156,127 @@ fn archived_console_is_formatted_only_for_display() -> io::Result<()> {
 
     Ok(())
 }
+
+fn legacy_record(instance: &Path, started: i64) -> anyhow::Result<Capture> {
+    let record = Capture::new(instance, instance);
+    fs::create_dir_all(&record.directory)?;
+    store::write(
+        &record.directory.join(REPORT),
+        &test_report(&record, started, Outcome::Exited),
+    )?;
+    for name in [OUTPUT_LOG, GAME_LOG, CRASH] {
+        fs::write(record.directory.join(name), "archived")?;
+    }
+    Ok(record)
+}
+
+#[test]
+fn first_successful_write_rotates_legacy_archive_but_keeps_playtime() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let old = (1..=12)
+        .map(|n| legacy_record(root, n))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let stats = root.join("playtime.json");
+    let legacy_stats = r#"{"launches":43,"total_ms":8451000,"last_start":1,"last_ms":0}"#;
+    fs::write(&stats, legacy_stats)?;
+
+    let (history, ids) = read_history_snapshot(root)?;
+    assert_eq!(ids.len(), 12);
+    assert!(old.iter().all(|record| ids.contains(&record.id)));
+    assert_eq!(history.len(), 7);
+    assert_eq!(history[0].report.started, 12);
+    assert!(old.iter().all(|record| record.directory.exists()));
+
+    let current = Capture::new(root, root);
+    current.save_report(&test_report(&current, 13, Outcome::Preparing))?;
+    current.save_report(&test_report(&current, 13, Outcome::Failed))?;
+    let started: Vec<_> = read_history(root)?
+        .iter()
+        .map(|e| e.report.started)
+        .collect();
+
+    assert_eq!(started, [13, 12, 11, 10, 9, 8, 7]);
+    assert_eq!(fs::read_dir(history_directory(root))?.count(), 7);
+    assert!(old[..6].iter().all(|record| !record.directory.exists()));
+    assert!(
+        old[6..]
+            .iter()
+            .all(|record| record.directory.join(GAME_LOG).is_file())
+    );
+    assert_eq!(fs::read_to_string(stats)?, legacy_stats);
+    assert_eq!(playtime::Stats::read(root)?.summary().unwrap().1, "2:20:51");
+    Ok(())
+}
+
+#[test]
+fn live_writers_and_shared_game_files_survive_rotation() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let shared = root.join("shared");
+    let live = shared.join("game/logs/latest.log");
+    fs::create_dir_all(live.parent().unwrap())?;
+    fs::write(&live, "playing")?;
+    let other = legacy_record(&shared, 1)?;
+    let active = Capture::new(root, &shared);
+    active.save_report(&test_report(&active, 1, Outcome::Started))?;
+
+    for n in 2..=9 {
+        let next = Capture::new(root, &shared);
+        next.save_report(&test_report(&next, n, Outcome::Cancelled))?;
+    }
+    assert!(delete_record(root, active.id).is_err());
+    assert!(active.directory.join(REPORT).is_file());
+    assert_eq!(read_history(root)?.len(), 7);
+    let path = active.directory.clone();
+    drop(active);
+
+    let next = Capture::new(root, &shared);
+    next.save_report(&test_report(&next, 10, Outcome::Exited))?;
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(history_directory(root))?.count(), 7);
+    assert!(other.directory.join(REPORT).is_file());
+    assert_eq!(fs::read_to_string(live)?, "playing");
+    Ok(())
+}
+
+#[test]
+fn rotation_does_not_remove_unrecognized_files_or_invalid_reports() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mixed = legacy_record(root, 1)?;
+    let broken = legacy_record(root, 2)?;
+    let obsolete = legacy_record(root, 3)?;
+    fs::write(mixed.directory.join("personal.txt"), "private")?;
+    fs::write(broken.directory.join(REPORT), "{")?;
+    for n in 4..=9 {
+        legacy_record(root, n)?;
+    }
+
+    let next = Capture::new(root, root);
+    next.save_report(&test_report(&next, 10, Outcome::Exited))?;
+    assert_eq!(read_history(root)?.len(), 7);
+    assert!(mixed.directory.join(OUTPUT_LOG).is_file());
+    assert!(mixed.directory.join("personal.txt").is_file());
+    assert!(broken.directory.join(REPORT).is_file());
+    assert!(!obsolete.directory.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_history_is_not_used_for_capture_or_rotation() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let other = root.join("other");
+    let old = legacy_record(&other, 1)?;
+    std::os::unix::fs::symlink(other.join("logs"), root.join("logs"))?;
+    let next = Capture::new(root, &other);
+    assert!(
+        next.save_report(&test_report(&next, 2, Outcome::Exited))
+            .is_err()
+    );
+    assert!(!next.directory.exists());
+    assert!(old.directory.join(REPORT).is_file());
+    Ok(())
+}
