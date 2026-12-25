@@ -21,6 +21,16 @@ use gpui_kit::{
 const SETTINGS_SPLIT_WIDTH: Pixels = px(960.);
 
 impl GameHost for AppShell {
+    #[cfg(not(target_os = "android"))]
+    fn setting_choice<T: Clone + PartialEq + 'static>(
+        id: &'static str,
+        label: &'static str,
+        state: &SettingChoice<T>,
+        cx: &App,
+    ) -> AnyElement {
+        super::menus::selection(id, label, state, state.items(), cx)
+    }
+
     fn game_settings_mut(&mut self) -> &mut GameSettings {
         &mut self.game_settings
     }

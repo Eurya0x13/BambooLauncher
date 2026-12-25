@@ -24,9 +24,17 @@ use bamboo_instance::settings::{
 
 use bamboo_ui_widgets::{column, muted, panel_on, row, select};
 
-const SETTING_ROW_HEIGHT: Pixels = px(60.);
+const SETTING_ROW_HEIGHT: Pixels = METRIC_SETTINGS_ROW;
 
 pub trait GameHost: Sized + 'static {
+    #[cfg(not(target_os = "android"))]
+    fn setting_choice<T: Clone + PartialEq + 'static>(
+        id: &'static str,
+        label: &'static str,
+        state: &SettingChoice<T>,
+        cx: &App,
+    ) -> AnyElement;
+
     fn game_settings_mut(&mut self) -> &mut GameSettings;
     fn save_global_game(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn schedule_game_save(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -188,7 +196,13 @@ impl GameSettings {
             self.java
                 .iter()
                 .filter(|entry| required.is_none_or(|major| entry.major >= major))
-                .map(|entry| Choice::new(Some(entry.choice.clone()), entry.label.clone())),
+                .map(|entry| {
+                    #[cfg(not(target_os = "android"))]
+                    if !local && let Some(label) = self.runtime_location_label(entry) {
+                        return Choice::new(Some(entry.choice.clone()), label);
+                    }
+                    Choice::new(Some(entry.choice.clone()), entry.label.clone())
+                }),
         );
 
         if let Some(choice) = selected
@@ -201,6 +215,39 @@ impl GameSettings {
         }
 
         choices
+    }
+
+    // The same release may be installed at multiple paths. Put the shortest
+    // distinguishing path first, so even a narrow menu shows the difference.
+    #[cfg(not(target_os = "android"))]
+    fn runtime_location_label(&self, entry: &JavaEntry) -> Option<String> {
+        let JavaChoice::Runtime(path) = &entry.choice else {
+            return None;
+        };
+        let shared = self
+            .java
+            .iter()
+            .filter_map(|other| {
+                let JavaChoice::Runtime(second) = &other.choice else {
+                    return None;
+                };
+                (entry.label == other.label && path != second).then(|| {
+                    path.components()
+                        .rev()
+                        .zip(second.components().rev())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+            })
+            .max()?;
+        let prefix = path.ancestors().nth(shared)?.parent()?;
+        let suffix = path.strip_prefix(prefix).ok()?;
+        let location = if shared == 0 {
+            suffix
+        } else {
+            suffix.parent()?
+        };
+        Some(format!("{} - {}", location.display(), entry.label))
     }
 }
 
@@ -237,31 +284,46 @@ pub struct GlobalForm {
 }
 
 impl GlobalForm {
+    pub fn window_choices(settings: &GameSettings) -> Vec<Choice<WindowMode>> {
+        let platform = settings.platform.as_ref();
+        WindowMode::OPTIONS
+            .into_iter()
+            .filter(|(mode, _)| {
+                *mode != WindowMode::Borderless
+                    || platform.is_some_and(|host| host.borderless)
+                    || *mode == settings.saved.window_mode
+            })
+            .map(|(value, label)| Choice::localized(value, label))
+            .collect()
+    }
+
+    pub fn language_choices() -> Vec<Choice<LanguagePreference>> {
+        LanguagePreference::OPTIONS
+            .map(|value| Choice::localized(value, value.label()))
+            .into()
+    }
+
+    pub fn isolation_choices() -> Vec<Choice<Isolation>> {
+        Isolation::OPTIONS
+            .map(|(value, label)| Choice::localized(value, label))
+            .into()
+    }
+
+    pub fn source_choices() -> Vec<Choice<GameDownloadSource>> {
+        GameDownloadSource::OPTIONS
+            .map(|(value, label)| Choice::localized(value, label))
+            .into()
+    }
+
     pub fn new(
         settings: &GameSettings,
         window: &mut Window,
         cx: &mut Context<impl GameHost>,
     ) -> Self {
         let saved = &settings.saved;
-        let platform = settings.platform.as_ref();
-        let window_choices = WindowMode::OPTIONS
-            .into_iter()
-            .filter(|(mode, _)| {
-                *mode != WindowMode::Borderless
-                    || platform.is_some_and(|host| host.borderless)
-                    || *mode == saved.window_mode
-            })
-            .map(|(value, label)| Choice::localized(value, label))
-            .collect();
+        let window_choices = Self::window_choices(settings);
         let game = &saved.game;
-        let isolation = new_select(
-            Isolation::OPTIONS
-                .map(|(value, label)| Choice::localized(value, label))
-                .into(),
-            saved.isolation,
-            window,
-            cx,
-        );
+        let isolation = new_select(Self::isolation_choices(), saved.isolation, window, cx);
 
         cx.subscribe_in(&isolation, window, |view, field, event, window, cx| {
             let SelectEvent::Confirm(Some(choice)) = *event else {
@@ -294,9 +356,7 @@ impl GlobalForm {
         let form = Self {
             pending_save: None,
             language: select(
-                LanguagePreference::OPTIONS
-                    .map(|value| Choice::localized(value, value.label()))
-                    .into(),
+                Self::language_choices(),
                 saved.language,
                 window,
                 cx,
@@ -308,9 +368,7 @@ impl GlobalForm {
             window_mode: select(window_choices, saved.window_mode, window, cx, |_, _, _| {}),
             integrity: cx.new(|_| saved.check_integrity),
             download_source: select(
-                GameDownloadSource::OPTIONS
-                    .map(|(value, label)| Choice::localized(value, label))
-                    .into(),
+                Self::source_choices(),
                 saved.download_source,
                 window,
                 cx,
@@ -910,6 +968,20 @@ impl AdvancedForm {
             ))
     }
 
+    fn choice<T: Clone + PartialEq + 'static, H: GameHost>(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        state: &SettingChoice<T>,
+        cx: &Context<H>,
+    ) -> AnyElement {
+        #[cfg(not(target_os = "android"))]
+        let control = H::setting_choice(id, label, state, cx);
+        #[cfg(target_os = "android")]
+        let control = menu(id, label, state, cx);
+        control
+    }
+
     pub fn rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
@@ -954,21 +1026,25 @@ impl AdvancedForm {
             .child(disclosure_body(
                 "game-java-body",
                 ui.java_open.then(|| {
+                    let runtime =
+                        self.choice("game-java-runtime", tr!("Java 运行时"), &self.java, cx);
+                    let description = settings.java_label(&game.java, self.required);
+                    #[cfg(not(target_os = "android"))]
+                    if self.local {
+                        return setting_row(tr!("实例 Java"), &description, runtime, cx);
+                    }
+
                     setting_row(
                         if self.local {
                             tr!("实例 Java")
                         } else {
                             tr!("默认 Java")
                         },
-                        &settings.java_label(&game.java, self.required),
+                        &description,
                         row()
+                            .when(!cfg!(target_os = "android"), setting_actions)
                             .gap(SPACE_S2)
-                            .child(menu(
-                                "game-java-runtime",
-                                tr!("Java 运行时"),
-                                &self.java,
-                                cx,
-                            ))
+                            .child(runtime)
                             .children((!self.local).then(|| {
                                 Button::with_content(
                                     "manage-java-from-game",
@@ -1049,7 +1125,7 @@ impl AdvancedForm {
                     setting_row(
                         tr!("进程优先级"),
                         tr!("设置游戏进程的 CPU 调度优先级。"),
-                        menu(
+                        self.choice(
                             "game-process-priority",
                             tr!("进程优先级"),
                             &self.priority,
@@ -1063,7 +1139,7 @@ impl AdvancedForm {
                 setting_row(
                     tr!("Java 线程调度"),
                     tr!("控制线程在处理器核心上的分配，下次启动时生效。"),
-                    menu(
+                    self.choice(
                         "game-java-scheduling",
                         tr!("Java 线程调度"),
                         &self.java_scheduling,
@@ -1102,9 +1178,18 @@ impl AdvancedForm {
                     div()
                         .children(self.local.then(|| {
                             setting_row(
-                                tr!("JVM 参数"),
+                                if cfg!(target_os = "android") {
+                                    tr!("JVM 参数")
+                                } else {
+                                    tr!("JVM 参数模式")
+                                },
                                 tr!("可为此实例指定独立的启动参数。"),
-                                menu("game-args-mode", tr!("JVM 参数模式"), &self.custom_args, cx),
+                                self.choice(
+                                    "game-args-mode",
+                                    tr!("JVM 参数模式"),
+                                    &self.custom_args,
+                                    cx,
+                                ),
                                 cx,
                             )
                         }))
@@ -1131,7 +1216,7 @@ impl AdvancedForm {
             )
     }
 
-    fn graphics_rows(&self, settings: &GameSettings, cx: &App) -> Div {
+    fn graphics_rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
         let android = cfg!(target_os = "android");
         let rows = div();
         #[cfg(target_os = "linux")]
@@ -1146,7 +1231,7 @@ impl AdvancedForm {
             } else {
                 tr!("选择游戏优先使用的显卡。实际设备以游戏日志为准。")
             },
-            menu("preferred-gpu", tr!("首选显卡"), &self.gpu, cx),
+            self.choice("preferred-gpu", tr!("首选显卡"), &self.gpu, cx),
             cx,
         ));
 
@@ -1166,7 +1251,7 @@ impl AdvancedForm {
                 } else {
                     tr!("选择系统驱动、软件渲染或 Mesa Zink。")
                 },
-                menu("opengl-renderer", tr!("OpenGL 渲染器"), &self.opengl, cx),
+                self.choice("opengl-renderer", tr!("OpenGL 渲染器"), &self.opengl, cx),
                 cx,
             ))
             .child(setting_row(
@@ -1182,18 +1267,7 @@ impl AdvancedForm {
                 } else {
                     tr!("选择已通过探测的 Vulkan 驱动。")
                 },
-                if android {
-                    menu("vulkan-renderer", tr!("Vulkan 驱动"), &self.vulkan, cx)
-                } else {
-                    fixed_menu(menu_field(
-                        "vulkan-renderer",
-                        tr!("Vulkan 驱动"),
-                        &self.vulkan,
-                        tr!("请选择"),
-                        Some(SETTINGS_MENU_WIDTH * 2.),
-                        cx,
-                    ))
-                },
+                self.choice("vulkan-renderer", tr!("Vulkan 驱动"), &self.vulkan, cx),
                 cx,
             ))
             .child(setting_row(
@@ -1203,7 +1277,7 @@ impl AdvancedForm {
                 } else {
                     tr!("支持的版本可选择原生 Vulkan。Mesa Zink 在 OpenGL 渲染器中设置。")
                 },
-                menu("graphics-api", tr!("图形 API 优先级"), &self.api, cx),
+                self.choice("graphics-api", tr!("图形 API 优先级"), &self.api, cx),
                 cx,
             ))
     }
@@ -1321,7 +1395,7 @@ impl AdvancedForm {
     }
 }
 
-fn gib(mib: u32) -> String {
+pub fn gib(mib: u32) -> String {
     let value = format!("{:.2}", f64::from(mib) / 1024.);
     format!("{} GiB", value.trim_end_matches('0').trim_end_matches('.'))
 }
@@ -1429,7 +1503,7 @@ fn inset(cx: &App) -> Div {
     column()
         .py(SPACE_S2)
         .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        .border_color(palette(cx).divider())
 }
 
 fn error_label(text: String, cx: &App) -> Div {
@@ -1480,9 +1554,14 @@ pub fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &
         .py(SPACE_S3)
         .gap(SPACE_S2)
         .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        .border_color(palette(cx).divider())
         .child(setting_labels(title, description, cx))
         .child(buttons.w_full().min_w_0().flex_wrap().gap(SPACE_S2))
+}
+
+/// Reserve space for the label and give grouped menus a definite width for their relative cap.
+pub fn setting_actions(group: Div) -> Div {
+    group.w(relative(0.70)).min_w_0().justify_end()
 }
 
 pub fn setting_row(
@@ -1503,13 +1582,14 @@ pub fn setting_row(
         .child(
             setting_labels(title, description, cx)
                 .flex_1()
+                .when(!cfg!(target_os = "android"), |labels| labels.min_w_0())
                 .when(cfg!(target_os = "android"), |labels| labels.py(SPACE_S2)),
         )
         .child(control);
 
     content
         .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        .border_color(palette(cx).divider())
 }
 
 fn disclosure(
@@ -1525,7 +1605,7 @@ fn disclosure(
         .min_w_0()
         .flex_1()
         .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        .border_color(palette(cx).divider())
         .child(
             Button::with_content(
                 id,
@@ -1557,8 +1637,11 @@ fn disclosure(
                             .gap(SPACE_S2)
                             .min_w_0()
                             .child(
-                                TEXT_CAPTION
-                                    .apply(muted(value.to_owned(), cx).truncate().max_w(px(176.))),
+                                TEXT_CAPTION.apply(
+                                    muted(value.to_owned(), cx)
+                                        .truncate()
+                                        .max_w(METRIC_OPTION_NARROW),
+                                ),
                             )
                             .child(inline_icon(if open {
                                 IconName::ChevronDown

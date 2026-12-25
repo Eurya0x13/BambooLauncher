@@ -15,6 +15,7 @@ pub(super) mod appearance;
 pub(super) mod controls;
 mod directories;
 pub(super) mod game;
+mod menus;
 mod stage;
 pub(super) mod update;
 use bamboo_ui_wallpaper as wallpaper;
