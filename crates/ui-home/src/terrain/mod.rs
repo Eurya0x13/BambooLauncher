@@ -4,6 +4,7 @@ mod dress;
 pub(crate) mod generator;
 mod gpu;
 mod lighting;
+pub mod lodge;
 mod regions;
 
 use animals::Pose;
@@ -153,22 +154,26 @@ impl World {
     }
 
     pub fn still(self, night: bool, small: bool) -> &'static [u8] {
+        macro_rules! picture {
+            ($world:literal, $suffix:literal) => {{
+                #[cfg(target_os = "android")]
+                let picture = include_bytes!(concat!("../../assets/", $world, $suffix));
+                #[cfg(not(target_os = "android"))]
+                let picture = include_bytes!(concat!("../../assets/desktop/", $world, $suffix));
+                picture
+            }};
+        }
         macro_rules! plate {
             ($world:literal) => {
                 match (night, small) {
-                    (false, false) => {
-                        include_bytes!(concat!("../../assets/", $world, "-light.webp"))
-                    }
-                    (true, false) => include_bytes!(concat!("../../assets/", $world, "-dark.webp")),
-                    (false, true) => {
-                        include_bytes!(concat!("../../assets/", $world, "-light-small.webp"))
-                    }
-                    (true, true) => {
-                        include_bytes!(concat!("../../assets/", $world, "-dark-small.webp"))
-                    }
+                    (false, false) => picture!($world, "-light.webp"),
+                    (true, false) => picture!($world, "-dark.webp"),
+                    (false, true) => picture!($world, "-light-small.webp"),
+                    (true, true) => picture!($world, "-dark-small.webp"),
                 }
             };
         }
+
         match self {
             Self::Spruce | Self::Island { .. } => plate!("spruce"),
             Self::Frost => plate!("frost"),
@@ -220,6 +225,19 @@ pub struct Interaction {
     pub viewer_dir: V3,
 }
 
+/// Maximum projected footprint in units of the smaller fitted camera span.
+pub(crate) const PHONE_EXTENT: [f32; 2] = [1.05, 0.85];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Framing {
+    Landscape,
+    /// Blend the tight phone composition out as the full viewer opens.
+    PhoneHome(f32),
+    Gathering,
+    /// Transparent island for the instance picker and preview cache.
+    Cutout,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
     pub interaction: Interaction,
@@ -227,6 +245,7 @@ pub struct Request {
     pub logical: [f32; 2],
     pub clip: [f32; 4],
     pub interactive: bool,
+    pub framing: Framing,
     pub panels: [Option<crate::motion::Slot>; 2],
     pub world: World,
     pub camera: Camera,
@@ -239,6 +258,9 @@ pub struct Request {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Projection {
+    /// Invert the displayed home fit before anchoring a pinch in the full viewer.
+    pub(crate) home_transform: [f32; 3],
+    pub(crate) portrait: Option<lodge::Portrait>,
     params: [[f32; 4]; PARAMS],
     pub(crate) world: World,
     pub(crate) names: Option<[&'static str; 3]>,
@@ -271,6 +293,18 @@ impl Request {
             return self.size;
         }
 
+        // A 2:1 resolve samples the exact four texels under each output pixel.
+        // Limit the extra work to small desktop panoramas at native density.
+        if !cfg!(target_os = "android")
+            && pixels <= 360_000.
+            && self.camera.weights == [0.; 3]
+            && out_w <= 2048
+            && out_h <= 2048
+            && out_w as f32 <= self.logical[0] * self.clip[2] * 1.05
+        {
+            return [out_w * 2, out_h * 2];
+        }
+
         let [w, h] = [
             self.logical[0] * self.clip[2],
             self.logical[1] * self.clip[3],
@@ -301,6 +335,7 @@ impl Request {
         pose: Pose,
         heights: &[u8],
         island: Option<&generator::Island>,
+        porch: Option<&lodge::Porch>,
     ) -> Projection {
         let cam = self.camera;
         let [width, height] = self.logical;
@@ -311,11 +346,24 @@ impl Request {
         let up = v(-ca * st, sa * st, ct);
         let look = v(ca * ct, -sa * ct, st);
         let mut top = 84.0_f32;
+        let mut left = f32::MAX;
+        let mut right_edge = f32::MIN;
+        let mut low = f32::MAX;
+        let mut high = f32::MIN;
+        let phone = matches!(self.framing, Framing::PhoneHome(t) if t > 0.);
 
         for (i, &z) in heights.iter().enumerate() {
             let x = (i % 36 * 4) as f32 - 70.;
             let y = (i / 36 * 4) as f32 - 70.;
-            top = top.max((f32::from(z) - 40.) * ct + x * up[0] + y * up[1]);
+            let roof = (f32::from(z) - 40.) * ct + x * up[0] + y * up[1];
+            top = top.max(roof);
+            if phone && z != 0 {
+                let across = x * right[0] + y * right[1];
+                left = left.min(across);
+                right_edge = right_edge.max(across);
+                high = high.max(roof);
+                low = low.min(x * up[0] + y * up[1] - 40. * ct);
+            }
         }
 
         let bottom = 40. * ct + 72. * (up[0].abs() + up[1].abs());
@@ -327,6 +375,7 @@ impl Request {
         let gate = self.world == World::Sakura;
         let house = v(109., 99., altitude + if gate { 18. } else { 12. });
         let house = island.map_or(house, |i| i.colony.near);
+        let house = porch.map_or(house, |p| p.places[0]);
         let [x, y, z] = pose.duck;
         let pond_center = v(x, y, z + 2.);
         let focus = std::array::from_fn(|k| {
@@ -336,10 +385,37 @@ impl Request {
                 + house[k] * cabin
         });
 
-        let span = width.min(1.12 * height) * self.gain;
+        let span = width.min(crate::motion::Slot::HEIGHT_GAIN * height) * self.gain;
         let base = span * 1.005 * (fit + (1. - fit) * close * 0.65);
-        let scale = base * cam.zoom * (1. - 0.17 * phase) / 213.;
-        let [dx, dy] = std::array::from_fn(|i| self.offset[i] + cam.pan[i] * self.gain);
+        let (scale, [dx, dy]) = match porch {
+            Some(p) => (
+                p.scale(self.logical, base / 213., close),
+                [0., 0.19 * close],
+            ),
+            None => (
+                base * cam.zoom * (1. - 0.17 * phase) / 213.,
+                std::array::from_fn(|i| self.offset[i] + cam.pan[i] * self.gain),
+            ),
+        };
+        // The existing 36 × 36 height map also describes the clipped corners of
+        // generated islands. Include each cell's outer corners, not only its center.
+        let mut home_transform = [1., 0., 0.];
+        let (scale, dx, dy) = if let Framing::PhoneHome(weight) = self.framing
+            && high > low
+        {
+            let across = right_edge - left + 4. * (sa.abs() + ca.abs());
+            let vertical = high - low + 4. * (up[0].abs() + up[1].abs());
+            let target = (PHONE_EXTENT[0] / across).min(PHONE_EXTENT[1] / vertical);
+            let blend = weight * (1. - close);
+            let ratio = 1. + (target * 213. / (1.005 * fit) - 1.) * blend;
+            let size = scale * ratio;
+            let x = -(left + right_edge) * 0.5 * size * blend / width;
+            let y = ((high + low) * 0.5 + lift) * size * blend / height;
+            home_transform = [ratio, x, y];
+            (size, dx + x, dy + y)
+        } else {
+            (scale, dx, dy)
+        };
         let height_shift = lift * (1. - close);
         let pixel = |p: V3| {
             let dot = |axis: V3| {
@@ -371,14 +447,17 @@ impl Request {
             1. - (1. + 2. * dy - 2. * v0) / dv,
         ];
 
+        let [side, cutoff, level] = porch.map_or([0.; 3], |p| p.foreground(close));
         let mut projection = Projection {
+            home_transform,
+            portrait: porch.map(|p| p.portrait(scale, pixel)),
             world: self.world,
             views: island.map(|i| i.colony.views),
             names: island.map(|i| i.colony.names),
             params: [
-                with(right, 0.),
-                with(up, 0.),
-                with(look, 0.),
+                with(right, side),
+                with(up, cutoff),
+                with(look, level),
                 with(focus, height_shift),
                 lens,
                 [self.time, self.time, self.night, self.enter],
@@ -408,8 +487,12 @@ impl Request {
                 dy,
                 self.size[0] as f32,
                 self.size[1] as f32,
-                0.,
-                0.,
+                if porch.is_some() { close } else { 0. },
+                match self.framing {
+                    Framing::Cutout => 1.,
+                    Framing::PhoneHome(weight) => -weight,
+                    _ => 0.,
+                },
                 u0,
                 v0,
                 du,
@@ -531,13 +614,13 @@ impl Projection {
 mod tests {
     use super::*;
 
-    #[test]
-    fn zoomed_hits_follow_the_animal_instead_of_the_whole_bridge() {
-        let r = Request {
+    fn scene_request() -> Request {
+        Request {
             size: [1440, 900],
             logical: [1440., 900.],
             clip: [0., 0., 1., 1.],
             interactive: false,
+            framing: Framing::Landscape,
             panels: [None; 2],
             world: World::Spruce,
             camera: Shot::Fox.camera(),
@@ -547,14 +630,87 @@ mod tests {
             gain: 1.,
             offset: [0.; 2],
             interaction: Interaction::default(),
-        };
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn small_desktop_panorama_resolves_exact_pixels_without_scaling_large_frames() {
+        let mut r = scene_request();
+        r.camera = Shot::Panorama.camera();
+        assert_eq!(r.samples(), r.size);
+
+        r.size = [707, 443];
+        r.logical = [707.2, 442.8];
+        assert_eq!(r.samples(), [1414, 886]);
+
+        r.interactive = true;
+        assert_eq!(r.samples(), r.size);
+    }
+
+    #[test]
+    fn phone_fit_uses_the_occupied_columns_and_preserves_the_full_view() {
+        let mut r = scene_request();
+        let stage = crate::layout::Layout::new(773., 360., 1., true).stage;
+        r.logical = [stage.width, stage.height];
+        r.camera = Shot::Panorama.camera();
+
+        for radius in [12, 18, 36] {
+            let mut heights = [0; 1296];
+            for (i, z) in heights.iter_mut().enumerate() {
+                let x = i as i32 % 36 - 18;
+                let y = i as i32 / 36 - 18;
+                if x * x + y * y <= radius * radius {
+                    *z = 70;
+                }
+            }
+
+            for angle in [0., 0.64, 1.5, 3., 5.] {
+                r.camera.yaw = angle;
+                r.framing = Framing::Landscape;
+                let wide = r.project(Pose::default(), &heights, None, None);
+                r.framing = Framing::PhoneHome(0.);
+                let full = r.project(Pose::default(), &heights, None, None);
+                assert_eq!(wide.params, full.params);
+
+                r.framing = Framing::PhoneHome(1.);
+                let p = r.project(Pose::default(), &heights, None, None);
+                let [sx, sy, dx, dy] = p.params[4];
+                let mut extents = [0_f32; 2];
+                for (i, &z) in heights.iter().enumerate().filter(|(_, z)| **z != 0) {
+                    for x in [0., 4.] {
+                        for y in [0., 4.] {
+                            let x = (i % 36 * 4) as f32 - 72. + x;
+                            let y = (i / 36 * 4) as f32 - 72. + y;
+                            let [a, b, _, _] = p.params[0];
+                            let [u, v, w, _] = p.params[1];
+                            let across = ((x * a + y * b) * sx + dx).abs();
+                            extents[0] = extents[0].max(across * stage.width);
+                            for h in [-40., f32::from(z) - 40.] {
+                                let up = x * u + y * v + h * w + p.params[3][3];
+                                let vertical = (up * sy + dy).abs();
+                                extents[1] = extents[1].max(vertical * stage.height);
+                            }
+                        }
+                    }
+                }
+                let limit = PHONE_EXTENT.map(|axis| axis * stage.span());
+                assert!(extents[0] <= limit[0] + 0.01 && extents[1] <= limit[1] + 0.01);
+                assert!(extents[0] >= limit[0] - 0.01 || extents[1] >= limit[1] - 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn zoomed_hits_follow_the_animal_instead_of_the_whole_bridge() {
+        let r = scene_request();
         let pose = Pose {
             fox: [63., 66., 34.],
             duck: [70., 22., 15.],
             chick: [72., 14., 15.],
             ..Pose::default()
         };
-        let p = r.project(pose, &[32; 1296], None);
+        let p = r.project(pose, &[32; 1296], None, None);
         assert_eq!(p.hit_subject([720., 450.], false), Some(Shot::Fox));
         assert_eq!(p.hit_subject([835., 450.], false), Some(Shot::Fox));
         assert_eq!(p.hit_subject(p.targets[5], false), None);

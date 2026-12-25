@@ -12,6 +12,38 @@
 [数据读取与上传](../src/terrain/gpu.rs)和[顶点声明](../src/terrain/scene.wgsl)必须同步。
 更换资源后运行 `cargo test --profile fast -p bamboo-ui-home` 并检查日夜两种模式下的远近景。
 
+## 桌面端地景预览
+
+`desktop/` 的 20 张预览图包含改造后的地景建筑。原目录中的预览仍供 Android 使用。
+更改建筑或相机后，在有图形设备的桌面环境中，从仓库根目录运行以下命令。
+测试以透明背景输出五处地景的昼夜画面，编码前按预乘透明度缩放，避免边缘出现黑线。
+
+```sh
+BAMBOO_BAKE_PREVIEWS=1 cargo test --profile fast -p bamboo-ui-home --lib \
+    transparent_preset_previews -- --ignored
+root=target/scene-assets
+mkdir -p "$root/desktop"
+for image in "$root"/*.bgra; do
+    stem=$(basename "$image" .bgra)
+    for box in 768:720 320:300; do
+        name=$stem
+        quality=89
+        if [ "$box" = 320:300 ]; then
+            name="$stem-small"
+            quality=91
+        fi
+        filters="format=gbrap,premultiply=inplace=1,scale=$box:flags=lanczos"
+        ffmpeg -nostdin -v error -y -threads 2 -filter_threads 2 -f rawvideo \
+            -pixel_format bgra -video_size 1536x1440 -i "$image" \
+            -vf "$filters,unpremultiply=inplace=1,format=bgra" -frames:v 1 \
+            -c:v libwebp -quality "$quality" -compression_level 6 "$root/desktop/$name.webp"
+    done
+done
+```
+
+核对 `target/scene-assets/desktop/` 中各地景的取景、色调和透明边缘后，
+将对应 WebP 更新到 `crates/ui-home/assets/desktop/`。构建和运行启动器时无需 FFmpeg。
+
 ## 无损重压网格
 
 网格使用标准 gzip 格式。离线重压需要 Python 包 `zopfli==0.4.3`，应用构建和运行均无需安装。

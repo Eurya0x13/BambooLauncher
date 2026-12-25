@@ -85,6 +85,17 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     out.material = i32(q.base.w) / 8;
     out.face = i32(q.base.w) % 8;
     out.flags = u32(fract(q.base.w) * 4.);
+    // In the porch view, omit entire foreground faces above the steps. This
+    // leaves the original island mesh intact and avoids fragment discard.
+    if scene.right.w != 0. {
+        let other = q.base.xyz + q.u + q.v;
+        let ahead = select(max(q.base.y, other.y) < scene.up.w,
+            min(q.base.x, other.x) > scene.up.w, scene.right.w > 0.);
+        if ahead && max(q.base.z, other.z) > scene.look.w {
+            out.clip = vec4f(0., 0., -1., 1.);
+            return out;
+        }
+    }
     // The caldera material and the lantern sprites share a palette slot.
     if scene.effects.z > 0. && out.material == 20 && (out.flags & 1u) == 0u {
         out.material = -1;

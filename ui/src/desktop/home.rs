@@ -565,6 +565,10 @@ impl AppShell {
             wide: m.wide,
             full,
             backdrop: false,
+            flight: None,
+            overview_only: false,
+            phone_home: false,
+            gathering: false,
             panels: [None; 2],
             viewport: None,
             night: self.home.lighting.frame.thumbnail,
@@ -573,7 +577,7 @@ impl AppShell {
         };
         self.home
             .scene
-            .update(cx, |scene, cx| scene.place(placement, cx));
+            .update(cx, |scene, cx| scene.place(placement, window, cx));
 
         let mut body = div()
             .relative()

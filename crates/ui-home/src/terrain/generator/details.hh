@@ -238,6 +238,7 @@ void landmark(int X, int Y, int Z, int kind) {
 #include "localities.hh"
 #include "boundaries.hh"
 #include "cutaway.hh"
+#include "porch.hh"
 
 void decorate() {
     int x = plan.cabin, y = plan.yard;
@@ -361,4 +362,5 @@ void decorate() {
     }
     localities();
     prune();
+    porch::build();
 }

@@ -413,6 +413,10 @@ impl AppShell {
             wide,
             full: true,
             backdrop: true,
+            flight: None,
+            overview_only: false,
+            phone_home: false,
+            gathering: false,
             panels,
             viewport: Some([width, height]),
             night: self.home.lighting.frame.thumbnail,
@@ -438,7 +442,7 @@ impl AppShell {
 
         self.home
             .scene
-            .update(cx, |scene, cx| scene.place(placement, cx));
+            .update(cx, |scene, cx| scene.place(placement, window, cx));
 
         let t = phase(self.home.tide.turned, TIDE, cx);
         let wash = self.scene_wash(wings);

@@ -3,7 +3,7 @@
 use super::lighting::LightField;
 use super::regions::{Rect, Regions};
 use super::{
-    Projection, Quad, Request, World,
+    Framing, Projection, Quad, Request, World,
     animals::{Animals, WorldBrain},
 };
 use anyhow::{Context, Result, ensure};
@@ -163,7 +163,18 @@ fn group(
     group_with_layout(device, &pipeline.get_bind_group_layout(0), bindings)
 }
 
+struct PreparedMesh {
+    porch: Option<super::lodge::Porch>,
+    light: Box<LightField>,
+    heights: Box<[u8]>,
+    shadow: Vec<u8>,
+    island: Option<super::generator::Island>,
+    ordered: Vec<u8>,
+    ranges: [std::ops::Range<u32>; 8],
+}
+
 struct Mesh {
+    porch: Option<super::lodge::Porch>,
     light: Box<LightField>,
     cave_lights: [[f32; 4]; 2],
     island: Option<super::generator::Island>,
@@ -212,14 +223,48 @@ pub struct Renderer {
     uniforms: gpu::Buffer,
     composition: gpu::Buffer,
     animals: gpu::Buffer,
+    #[cfg(not(target_os = "android"))]
+    uploads: gpu::util::StagingBelt,
     joints: Vec<Quad>,
     brain: WorldBrain,
     meshes: Vec<(World, Mesh)>,
     world: Option<World>,
+    #[cfg(not(target_os = "android"))]
+    viewport: [i32; 2],
     targets: Vec<Targets>,
 }
 
 impl Renderer {
+    pub(crate) fn new_for_world(world: World) -> Result<Self> {
+        if cfg!(target_os = "android")
+            || !std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+        {
+            return Self::new();
+        }
+
+        // Only the first mesh overlaps device and pipeline setup. All GPU resources
+        // stay on the scene worker, including upload and destruction on failure.
+        std::thread::scope(|scope| {
+            let Ok(job) = std::thread::Builder::new()
+                .name("bamboo-mesh".into())
+                .spawn_scoped(scope, move || PreparedMesh::new(world))
+            else {
+                return Self::new();
+            };
+
+            let renderer = Self::new();
+            let prepared = job
+                .join()
+                .map_err(|_| anyhow::anyhow!("Mesh worker panicked"))?;
+            let mut renderer = renderer?;
+            let mesh = renderer.upload(prepared?);
+            renderer.meshes.push((world, mesh));
+
+            // Leave world unset until render receives the first animation time.
+            Ok(renderer)
+        })
+    }
+
     pub fn new() -> Result<Self> {
         let instance = gpu::Instance::new(gpu::InstanceDescriptor {
             backends: gpu::Backends::PRIMARY,
@@ -324,6 +369,13 @@ impl Renderer {
             MAX_BOX_FACES as u64 * STRIDE,
             gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
         );
+        #[cfg(not(target_os = "android"))]
+        let uploads = gpu::util::StagingBelt::new(
+            device.clone(),
+            uniforms.size().next_multiple_of(gpu::MAP_ALIGNMENT)
+                + composition.size().next_multiple_of(gpu::MAP_ALIGNMENT)
+                + animals.size(),
+        );
 
         log::debug!("Home landscape: {} {:?}", info.name, info.backend);
         Ok(Self {
@@ -342,66 +394,53 @@ impl Renderer {
             uniforms,
             composition,
             animals,
+            #[cfg(not(target_os = "android"))]
+            uploads,
             joints: Vec::with_capacity(MAX_BOX_FACES),
             brain: WorldBrain::step_deterministic(0, 0.),
             meshes: Vec::new(),
             world: None,
+            #[cfg(not(target_os = "android"))]
+            viewport: [0; 2],
             targets: Vec::with_capacity(2),
         })
     }
+}
 
-    fn load(&self, world: World) -> Result<Mesh> {
-        if let World::Island { seed, biome } = world {
-            let field = super::generator::field(seed, biome);
-            ensure!(!field.faces.is_empty(), "Island face budget exceeded");
-            let (island, quads, roots, heights, light) = field.geometry(seed, biome);
-            return self.upload(
-                light,
-                heights,
-                &roots,
-                bytemuck::cast_slice(&quads),
-                island.cave_lights,
-                Some(island),
-            );
-        }
+impl PreparedMesh {
+    fn new(world: World) -> Result<Self> {
+        let (island, porch, quads, shadow, heights, light) =
+            if let World::Island { seed, biome } = world {
+                let field = super::generator::field(seed, biome);
+                ensure!(!field.faces.is_empty(), "Island face budget exceeded");
 
-        let mut bytes = Vec::with_capacity(1_400_000);
-        GzDecoder::new(world.mesh())
-            .take(2 << 20)
-            .read_to_end(&mut bytes)?;
-        let data = bytes
-            .get(36 * 36 + 288 * 288..)
-            .context("Missing terrain")?;
-        let (heights, rest) = bytes.split_at(36 * 36);
-        let quads = bytemuck::try_cast_slice(data).map_err(|_| anyhow::anyhow!("Invalid mesh"))?;
-        let light = LightField::from_quads(quads);
-        let mut quads = quads.to_vec();
-        super::dress::furnish(world, &light, &mut quads, None);
-        self.upload(
-            light,
-            heights.into(),
-            &rest[..288 * 288],
-            bytemuck::cast_slice(&quads),
-            [[0.; 4]; 2],
-            None,
-        )
-    }
+                let porch = Some(field.porch);
+                let (island, quads, roots, heights, light) = field.geometry(seed, biome);
+                (Some(island), porch, quads, roots, heights, light)
+            } else {
+                let mut decoder = GzDecoder::new(world.mesh()).take(2 << 20);
+                let mut heights = vec![0; 36 * 36].into_boxed_slice();
+                let mut shadow = vec![0; 288 * 288];
+                decoder
+                    .read_exact(&mut heights)
+                    .context("Missing terrain")?;
+                decoder.read_exact(&mut shadow).context("Missing terrain")?;
 
-    fn upload(
-        &self,
-        light: LightField,
-        heights: Box<[u8]>,
-        shadow: &[u8],
-        data: &[u8],
-        cave_lights: [[f32; 4]; 2],
-        island: Option<super::generator::Island>,
-    ) -> Result<Mesh> {
-        let faces = data.len() as u32 / STRIDE as u32;
-        ensure!(faces > 0 && data.len().is_multiple_of(STRIDE as usize));
+                let mut bytes = Vec::with_capacity(1_400_000);
+                decoder.read_to_end(&mut bytes)?;
+                let quads = bytemuck::try_cast_slice(&bytes)
+                    .map_err(|_| anyhow::anyhow!("Invalid mesh"))?;
+                let light = LightField::from_quads(quads);
+                let mut quads = quads.to_vec();
+                super::dress::furnish(world, &light, &mut quads, None);
+                let porch = Some(super::lodge::presets::refit(world, &mut quads, &light));
+                (None, porch, quads, shadow, heights, light)
+            };
+
+        ensure!(!quads.is_empty());
         let mut buckets: [Vec<u8>; 8] = std::array::from_fn(|_| Vec::new());
-        let stride = STRIDE as usize;
-        for chunk in data.chunks_exact(stride) {
-            let quad: Quad = *bytemuck::from_bytes(chunk);
+
+        for quad in &quads {
             let code = quad[3] as i32;
             let mat = code / 8;
             let bucket = if mat >= 24 {
@@ -422,20 +461,42 @@ impl Renderer {
                         < 1e-3;
                 if aligned { face as usize } else { 6 }
             };
-            buckets[bucket].extend_from_slice(chunk);
+            buckets[bucket].extend_from_slice(bytemuck::bytes_of(quad));
         }
 
-        let mut ordered = Vec::with_capacity(data.len());
+        let mut ordered = Vec::with_capacity(quads.len() * STRIDE as usize);
         let mut ranges: [std::ops::Range<u32>; 8] = std::array::from_fn(|_| 0..0);
         let mut cursor = 0u32;
         for (i, group_bytes) in buckets.into_iter().enumerate() {
-            let count = (group_bytes.len() / stride) as u32;
+            let count = (group_bytes.len() / STRIDE as usize) as u32;
             ordered.extend_from_slice(&group_bytes);
             ranges[i] = cursor..cursor + count;
             cursor += count;
         }
-        let opaque_buckets = std::array::from_fn(|i| ranges[i].clone());
-        let foliage = ranges[7].clone();
+
+        Ok(Self {
+            porch,
+            light: Box::new(light),
+            heights,
+            shadow,
+            island,
+            ordered,
+            ranges,
+        })
+    }
+}
+
+impl Renderer {
+    fn upload(&self, prepared: PreparedMesh) -> Mesh {
+        let PreparedMesh {
+            porch,
+            light,
+            heights,
+            shadow,
+            island,
+            ordered,
+            ranges,
+        } = prepared;
 
         let roots = self
             .device
@@ -460,7 +521,7 @@ impl Renderer {
                     view_formats: &[],
                 },
                 gpu::util::TextureDataOrder::LayerMajor,
-                shadow,
+                &shadow,
             )
             .create_view(&Default::default());
         let bindings = group_with_layout(
@@ -482,19 +543,29 @@ impl Renderer {
                 usage: gpu::BufferUsages::VERTEX,
             });
 
-        Ok(Mesh {
-            cave_lights,
-            light: Box::new(light),
+        Mesh {
+            porch,
+            cave_lights: island.as_ref().map_or([[0.; 4]; 2], |i| i.cave_lights),
+            light,
             heights,
             island,
             quads,
-            opaque_buckets,
-            foliage,
+            opaque_buckets: std::array::from_fn(|i| ranges[i].clone()),
+            foliage: ranges[7].clone(),
             bindings,
-        })
+        }
     }
 
-    fn resize(&self, [width, height]: [u32; 2], samples: [u32; 2]) -> Targets {
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn set_viewport(&mut self, viewport: [i32; 2]) {
+        // A gesture changes the scene resolution without resizing the window.
+        if self.viewport != viewport {
+            self.targets.clear();
+            self.viewport = viewport;
+        }
+    }
+
+    fn resize(&mut self, [width, height]: [u32; 2], samples: [u32; 2]) -> Targets {
         use gpu::TextureUsages as U;
         let device = &self.device;
         let size = gpu::Extent3d {
@@ -542,11 +613,27 @@ impl Renderer {
             ],
         );
         let row = (width * 4).next_multiple_of(gpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let staging = buffer(
-            device,
-            u64::from(row) * u64::from(height),
-            gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
-        );
+        let bytes = u64::from(row) * u64::from(height);
+        let allocate = || {
+            buffer(
+                device,
+                bytes,
+                gpu::BufferUsages::MAP_READ | gpu::BufferUsages::COPY_DST,
+            )
+        };
+
+        // The worker unmaps each readback before rendering the next frame.
+        let staging = if !cfg!(target_os = "android")
+            && let Some(other) = self.targets.first_mut()
+        {
+            if other.staging.size() < bytes {
+                other.staging = allocate();
+            }
+
+            other.staging.clone()
+        } else {
+            allocate()
+        };
 
         Targets {
             snapshot: false,
@@ -564,7 +651,7 @@ impl Renderer {
         }
     }
 
-    pub(crate) fn render(&mut self, request: Request) -> Result<Output> {
+    pub(crate) fn render(&mut self, mut request: Request) -> Result<Output> {
         ensure!(!self.failed.load(Ordering::Relaxed), "Scene device lost");
         let samples = request.samples();
         // Supersampled views need neighboring pixels across each edge.
@@ -583,19 +670,25 @@ impl Renderer {
 
         if let Some(index) = existing {
             if index != 0 {
-                let target = self.targets.remove(index);
-                self.targets.insert(0, target);
+                self.targets.swap(0, index);
             }
         } else {
+            // Free the least recently used attachments before allocating replacements.
+            #[cfg(not(target_os = "android"))]
+            self.targets.truncate(1);
+
             let target = self.resize(request.size, samples);
             self.targets.insert(0, target);
+
+            #[cfg(target_os = "android")]
             self.targets.truncate(2);
         }
+
         if self.world != Some(request.world) {
             let mesh = if let Some(i) = self.meshes.iter().position(|(w, _)| *w == request.world) {
                 self.meshes.remove(i).1
             } else {
-                self.load(request.world)?
+                self.upload(PreparedMesh::new(request.world)?)
             };
 
             let seed = match request.world {
@@ -609,11 +702,21 @@ impl Renderer {
         self.world = Some(request.world);
 
         let t = &mut self.targets[0];
-        if changed {
+        // A promoted target can still hold a snapshot from an earlier world switch.
+        if changed || (!cfg!(target_os = "android") && resized) {
             t.snapshot = !resized && request.enter < 0.7;
         }
 
         let mesh = &self.meshes[0].1;
+        let porch = mesh
+            .porch
+            .as_ref()
+            .filter(|_| request.framing == Framing::Gathering);
+        if let Some(porch) = porch {
+            request.camera = porch.camera(request.camera.weights[2].clamp(0., 1.));
+            request.enter = 1.;
+            request.interaction.viewer_dir = request.camera.viewer_dir(1.);
+        }
         let colony = mesh.island.as_ref().map(|island| &island.colony);
         let snow = colony.map_or(request.world == World::Frost, |a| a.bio == 1);
         self.brain.tick(
@@ -636,7 +739,7 @@ impl Renderer {
             brain: &mut self.brain,
         }
         .pose(view, colony);
-        let mut projection = request.project(pose, &mesh.heights, mesh.island.as_ref());
+        let mut projection = request.project(pose, &mesh.heights, mesh.island.as_ref(), porch);
         let [right, up] = [0, 1].map(|k| {
             let [x, y, z, _] = projection.params[k];
             [x, y, z]
@@ -649,17 +752,32 @@ impl Renderer {
             projection.composition[0] = 1.;
         }
 
-        self.queue
-            .write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&projection.params));
-        self.queue.write_buffer(
-            &self.composition,
-            0,
-            bytemuck::cast_slice(&projection.composition),
-        );
-        self.queue
-            .write_buffer(&self.animals, 0, bytemuck::cast_slice(&self.joints));
-
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let writes: [(&gpu::Buffer, &[u8]); 3] = [
+            (&self.uniforms, bytemuck::cast_slice(&projection.params)),
+            (
+                &self.composition,
+                bytemuck::cast_slice(&projection.composition),
+            ),
+            (&self.animals, bytemuck::cast_slice(&self.joints)),
+        ];
+
+        for (buffer, data) in writes {
+            #[cfg(target_os = "android")]
+            self.queue.write_buffer(buffer, 0, data);
+
+            #[cfg(not(target_os = "android"))]
+            if let Some(size) = gpu::BufferSize::new(data.len() as u64) {
+                self.uploads
+                    .write_buffer(&mut encoder, buffer, 0, size)
+                    .copy_from_slice(data);
+            }
+        }
+
+        // Readback waits for this submission, so the same chunk can serve the next frame.
+        #[cfg(not(target_os = "android"))]
+        self.uploads.finish_and_recall_on_submit(&encoder);
+
         let size = t.output.size();
         if changed && t.snapshot {
             encoder.copy_texture_to_texture(
@@ -790,7 +908,7 @@ impl Renderer {
             );
         }
         let submission = self.queue.submit([encoder.finish()]);
-        let slice = t.staging.slice(..);
+        let slice = t.staging.slice(..u64::from(t.row) * u64::from(size.height));
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         slice.map_async(gpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
@@ -831,15 +949,35 @@ mod tests {
     use crate::{motion::Slot, terrain::Shot};
 
     #[test]
-    #[ignore = "requires a desktop GPU"]
-    fn panel_mask_matches_full_frame_in_every_visible_strip() -> Result<()> {
-        let mut renderer = Renderer::new()?;
-        let mut request = Request {
+    fn prepared_mesh_keeps_baked_maps_and_packs_every_face_once() -> Result<()> {
+        let world = World::Spruce;
+        let mut original = Vec::new();
+        GzDecoder::new(world.mesh()).read_to_end(&mut original)?;
+        let mesh = PreparedMesh::new(world)?;
+        let (heights, rest) = original.split_at(36 * 36);
+        assert_eq!(&*mesh.heights, heights);
+        assert_eq!(mesh.shadow, &rest[..288 * 288]);
+
+        let mut cursor = 0;
+        for range in mesh.ranges {
+            assert_eq!(range.start, cursor);
+            assert!(range.end >= range.start);
+            cursor = range.end;
+        }
+
+        assert!(cursor > 0);
+        assert_eq!(mesh.ordered.len(), cursor as usize * STRIDE as usize);
+        Ok(())
+    }
+
+    fn desktop_request() -> Request {
+        Request {
             interaction: Default::default(),
             size: [1280, 1030],
             logical: [1280., 1030.],
             clip: [0., 0., 1., 1.],
             interactive: false,
+            framing: Framing::Landscape,
             panels: [None; 2],
             world: World::Spruce,
             camera: Shot::Pond.camera(),
@@ -848,7 +986,80 @@ mod tests {
             enter: 1.,
             gain: 1.,
             offset: [0.; 2],
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    include!("../../../../test/ui/desktop/porch.rs");
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    #[ignore = "requires a desktop GPU"]
+    fn desktop_targets_reuse_gesture_buffers_until_the_window_resizes() -> Result<()> {
+        let mut renderer = Renderer::new_for_world(World::Spruce)?;
+        let mut request = desktop_request();
+        let viewport = [1280, 1030];
+        let report = |renderer: &Renderer| {
+            if let Some(stats) = renderer.device.generate_allocator_report() {
+                eprintln!(
+                    "viewport={:?} targets={} allocated={} reserved={}",
+                    renderer.viewport,
+                    renderer.targets.len(),
+                    stats.total_allocated_bytes,
+                    stats.total_reserved_bytes,
+                );
+            }
         };
+
+        renderer.set_viewport(viewport);
+        renderer.render(request)?;
+        report(&renderer);
+
+        {
+            let full = renderer.targets[0].output.clone();
+            // Simulate a world wipe interrupted by a gesture.
+            renderer.targets[0].snapshot = true;
+
+            let mut gesture = request;
+            gesture.interactive = true;
+            gesture.size = [576, 512];
+            renderer.set_viewport(viewport);
+            renderer.render(gesture)?;
+
+            assert_eq!(renderer.targets.len(), 2);
+            assert_eq!(renderer.targets[0].staging, renderer.targets[1].staging);
+            report(&renderer);
+
+            renderer.set_viewport(viewport);
+            renderer.render(request)?;
+            assert_eq!(renderer.targets[0].output, full);
+            assert!(!renderer.targets[0].snapshot);
+
+            request.size = [960, 740];
+            renderer.render(request)?;
+            assert_eq!(renderer.targets.len(), 2);
+            assert_eq!(renderer.targets[1].output, full);
+        }
+
+        for size in [[1440, 900], [1920, 1080], [1280, 800]] {
+            request.size = size;
+            request.logical = size.map(|v| v as f32);
+            renderer.set_viewport(size.map(|v| v as i32));
+            assert!(renderer.targets.is_empty());
+
+            renderer.render(request)?;
+            assert_eq!(renderer.targets.len(), 1);
+            report(&renderer);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a desktop GPU"]
+    fn panel_mask_matches_full_frame_in_every_visible_strip() -> Result<()> {
+        let mut renderer = Renderer::new_for_world(World::Spruce)?;
+        let mut request = desktop_request();
         let full = renderer.render(request)?;
         let (_, original) = &full.images[0];
         let panel = |x, width| {

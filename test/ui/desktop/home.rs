@@ -122,8 +122,9 @@ fn scene_assets_match_the_renderer_layout() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[test]
-fn scene_output_matches_snapped_destination_edges_at_fractional_scale() {
+fn scene_output_matches_explicit_image_size_at_fractional_scale() {
     let slot = motion::Slot {
         x: 8.39,
         y: 11.65,
@@ -132,11 +133,22 @@ fn scene_output_matches_snapped_destination_edges_at_fractional_scale() {
     };
 
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        let [w, h] = slot.buffer(scale);
-        let edge = |value: f32| (value * scale).round() as u32;
-        assert_eq!(w, edge(slot.x + slot.width) - edge(slot.x));
-        assert_eq!(h, edge(slot.y + slot.height) - edge(slot.y));
+        let translated = motion::Slot {
+            x: -105.6,
+            y: 273.57,
+            ..slot
+        };
+        let expected = [slot.width, slot.height].map(|d| (d * scale - 0.5).ceil() as u32);
+        assert_eq!(slot.buffer(scale), expected);
+        assert_eq!(translated.buffer(scale), expected);
     }
+
+    let half = motion::Slot {
+        width: 707.5,
+        height: 442.5,
+        ..slot
+    };
+    assert_eq!(half.buffer(1.), [707, 442]);
 }
 
 #[test]
@@ -184,7 +196,7 @@ fn seeded_islands_are_stable_across_reloads_and_legacy_folders_are_distinct() {
 }
 
 #[test]
-fn generated_geometry_matches_the_demo_and_survives_poster_requests() {
+fn generated_geometry_preserves_routes_and_survives_poster_requests() {
     use terrain::generator::{field, paint, poster};
 
     let checksum = |bytes: &[u8]| {
@@ -193,13 +205,27 @@ fn generated_geometry_matches_the_demo_and_survives_poster_requests() {
         })
     };
 
-    // Keep the original WebAssembly geometry and path hashes as controls.
-    // The carved meshes and the new large posters have their own fixtures.
-    for (seed, biome, baseline, faces, routes, closeup) in [
-        (0, 0, 1144581231, 131003228, 2965992422, 3706060694),
-        (134295341, 1, 140893628, 2671527361, 1722259042, 244269265),
-        (268590682, 2, 4033218468, 2735121458, 2970229291, 1861755557),
-    ] {
+    // The mobile geometry retains the original demo. Desktop porches change
+    // both versions of the mesh and the poster, but never the animals' routes.
+    let seeds = [
+        (0, 0, 2965992422),
+        (134295341, 1, 1722259042),
+        (268590682, 2, 2970229291),
+    ];
+    #[cfg(target_os = "android")]
+    let geometry = [
+        (1144581231, 131003228, 3706060694),
+        (140893628, 2671527361, 244269265),
+        (4033218468, 2735121458, 1861755557),
+    ];
+    #[cfg(not(target_os = "android"))]
+    let geometry = [
+        (1818592339, 4166050586, 2691326182),
+        (395413946, 1219556185, 1665289233),
+        (1207463551, 768252397, 3732801628),
+    ];
+
+    for ((seed, biome, routes), (baseline, faces, closeup)) in seeds.into_iter().zip(geometry) {
         let original = terrain::generator::original(seed, biome);
         assert_eq!(checksum(&original.faces), baseline);
 

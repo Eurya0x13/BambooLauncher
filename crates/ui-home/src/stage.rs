@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::{
-    motion::{Reveal, Rig, Slot},
-    terrain::{Interaction, Projection, Renderer, Request, Shot, World},
+    motion::{PREVIEW_GAIN, Reveal, Rig, Slot},
+    terrain::{Framing, Interaction, Projection, Renderer, Request, Shot, World},
 };
 use async_channel::{Receiver, Sender};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,6 +15,9 @@ use gpui_kit::{
     RenderImage, ScrollSource, Styled, StyledImage, Task, TouchDragEvent, TouchPhase, Window,
     canvas, div, img, px,
 };
+
+#[cfg(any(target_os = "android", test))]
+pub mod island;
 
 pub fn still(world: World, night: bool, small: bool) -> Arc<Image> {
     static CACHE: [OnceLock<Arc<Image>>; 20] = [const { OnceLock::new() }; 20];
@@ -29,17 +32,44 @@ pub fn still(world: World, night: bool, small: bool) -> Arc<Image> {
         .clone()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub slot: Slot,
+    pub phase: f32,
+    /// Interpolate between the fitted phone island and the regular camera.
+    pub phone_fit: f32,
+    /// Two phone panoramas share a small render target as the image crosses the screen.
+    pub crossing: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Placement {
     pub home: Slot,
     pub wide: Slot,
     pub full: bool,
+    /// Current viewport-space framing during a page transition.
+    pub flight: Option<Flight>,
     pub backdrop: bool,
+    /// Keep gestures inside the left rail without opening a close-up or the full viewer.
+    pub overview_only: bool,
+    pub phone_home: bool,
+    /// Frame the active island's actual porch and publish its projected contacts.
+    pub gathering: bool,
     pub panels: [Option<Slot>; 2],
     pub viewport: Option<[f32; 2]>,
     pub night: f32,
     pub world: World,
     pub paused: bool,
+}
+
+impl Placement {
+    fn accepts_input(&self) -> bool {
+        !self.paused && !self.gathering && self.flight.is_none()
+    }
+
+    fn accepts_look(&self, rig: &Rig) -> bool {
+        self.accepts_input() && !self.full && rig.can_look()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +103,10 @@ struct Frame {
     live: Vec<Piece>,
     hidden: Vec<Slot>,
     projection: Projection,
+    #[cfg(target_os = "android")]
+    island_pan: [f32; 2],
     slot: Slot,
+    home_visibility: f32,
 }
 
 impl Frame {
@@ -94,8 +127,35 @@ type Output = anyhow::Result<Rendered>;
 
 const GESTURE_TAIL: Duration = Duration::from_millis(100);
 
+fn scene_preset(shot: Shot, preset: Option<[f32; 3]>) -> Option<[f32; 3]> {
+    if cfg!(target_os = "android") || shot == Shot::Panorama {
+        return preset;
+    }
+
+    let camera = shot.camera();
+    let [yaw, tilt, zoom] = preset.unwrap_or([camera.yaw, camera.tilt, camera.zoom]);
+    Some([yaw, tilt, zoom * 0.78])
+}
+
 fn panorama_fit(slot: Slot) -> f32 {
-    ((slot.height / slot.width - 0.4) / 0.45).clamp(0.48, 1.)
+    // The projection already fits the desktop hero by height. Only the touch layout
+    // needs additional space for the controls over the landscape.
+    if cfg!(target_os = "android") {
+        ((slot.height / slot.width - 0.4) / 0.45).clamp(0.48, 1.)
+    } else {
+        1.
+    }
+}
+
+fn wheel_scale(delta: f32) -> f32 {
+    // Desktop wheel events can report several lines in one notch. Keep the first
+    // zoom inside the panorama's headroom and preserve fine touchpad movement.
+    let limit = if cfg!(target_os = "android") {
+        180.
+    } else {
+        36.
+    };
+    (delta.clamp(-limit, limit) * 0.00236).exp()
 }
 
 fn panorama_anchor(anchor: [f32; 2], slot: Slot) -> [f32; 2] {
@@ -103,14 +163,20 @@ fn panorama_anchor(anchor: [f32; 2], slot: Slot) -> [f32; 2] {
     [anchor[0] / fit, (anchor[1] + (1. - fit) * 0.12) / fit]
 }
 
+struct FrameRequest {
+    scene: Request,
+    #[cfg(not(target_os = "android"))]
+    viewport: [i32; 2],
+}
+
 struct Worker {
-    requests: Sender<Request>,
+    requests: Sender<FrameRequest>,
     frames: Receiver<Output>,
 }
 
 impl Worker {
-    fn start() -> std::io::Result<Self> {
-        let (requests, rx) = async_channel::bounded::<Request>(1);
+    fn start(world: World) -> std::io::Result<Self> {
+        let (requests, rx) = async_channel::bounded::<FrameRequest>(1);
         let (tx, frames) = async_channel::bounded(1);
 
         // The consumer owns the GPU context. Dropping the request channel shuts it
@@ -118,7 +184,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("bamboo-landscape".into())
             .spawn(move || {
-                let mut renderer = match Renderer::new() {
+                let mut renderer = match Renderer::new_for_world(world) {
                     Ok(renderer) => renderer,
                     Err(error) => {
                         let _ = tx.send_blocking(Err(error));
@@ -126,7 +192,11 @@ impl Worker {
                     }
                 };
 
-                while let Ok(request) = rx.recv_blocking() {
+                while let Ok(frame) = rx.recv_blocking() {
+                    #[cfg(not(target_os = "android"))]
+                    renderer.set_viewport(frame.viewport);
+
+                    let request = frame.scene;
                     let [width, height] = request.size;
                     let result = renderer.render(request).map(|output| {
                         let slot = |[x, y, w, h]: [u32; 4]| Slot {
@@ -185,6 +255,10 @@ pub struct Stage {
     intro: f32,
     transition: Reveal,
     rig: Rig,
+    #[cfg(target_os = "android")]
+    tilt: island::Tilt,
+    #[cfg(target_os = "android")]
+    covered: bool,
     bounds: Bounds<Pixels>,
     drag: Option<Drag>,
     pinch: Option<Point<Pixels>>,
@@ -201,7 +275,7 @@ pub struct Stage {
 /// Island presets arrive with the first frame. Keep that frame off screen.
 enum Cue {
     Wait(Shot),
-    Aimed,
+    Aimed(Shot),
 }
 
 impl EventEmitter<Signal> for Stage {}
@@ -240,6 +314,10 @@ impl Stage {
             intro: 1.,
             transition: Reveal::default(),
             rig: Rig::default(),
+            #[cfg(target_os = "android")]
+            tilt: island::Tilt::default(),
+            #[cfg(target_os = "android")]
+            covered: false,
             bounds: Default::default(),
             drag: None,
             pinch: None,
@@ -260,6 +338,10 @@ impl Stage {
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+
         self.drag = None;
         self.pinch = None;
         self.cooldown = None;
@@ -337,6 +419,8 @@ impl Stage {
     }
 
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        self.tilt.enable(false);
         self.visible = false;
         self.clear(window, cx);
         self.clear_ghost(window, cx);
@@ -361,6 +445,7 @@ impl Stage {
         self.last = None;
         self.last_gesture = None;
         self.drag = None;
+        self.pinch = None;
         self.hot = None;
         self.hot_at = None;
         self.poke = None;
@@ -373,7 +458,11 @@ impl Stage {
     /// Open directly on a subject. Call before placing a hidden scene or another world.
     pub fn open(&mut self, shot: Shot, window: &mut Window, cx: &mut Context<Self>) {
         if self.visible {
-            if let Some(frame) = self.frame.take() {
+            if !cfg!(target_os = "android") && self.cue.is_some() {
+                // The first pass only discovered the preset. If navigation
+                // interrupts it, keep showing the last frame the user saw.
+                self.clear(window, cx);
+            } else if let Some(frame) = self.frame.take() {
                 self.clear_ghost(window, cx);
                 self.ghost = Some(frame);
             }
@@ -398,15 +487,59 @@ impl Stage {
         self.visible
     }
 
+    /// The requested shot can still differ from the rig during both GPU passes.
+    pub fn opening_shot(&self) -> Option<Shot> {
+        match self.cue {
+            Some(Cue::Wait(shot) | Cue::Aimed(shot)) => Some(shot),
+            None => None,
+        }
+    }
+
     /// Generated islands publish their camera presets with the first frame.
     pub fn world(&self) -> World {
         self.placement.world
+    }
+
+    pub fn phone_fit(&self) -> f32 {
+        let layout = self.placement;
+        layout.flight.map_or_else(
+            || f32::from(layout.phone_home && !layout.full),
+            |flight| flight.phone_fit,
+        )
     }
 
     pub fn ready(&self, world: World) -> bool {
         self.frame
             .as_ref()
             .is_some_and(|frame| frame.projection.world == world)
+    }
+
+    fn arrival(&self) -> f32 {
+        self.arrived.map_or(1., |time| {
+            let duration = if self.bare {
+                crate::motion::SCENE_DURATION.as_secs_f32()
+            } else {
+                0.34
+            };
+            crate::motion::rise(time.elapsed().as_secs_f32() / duration)
+        })
+    }
+
+    /// Hold the displayed seats until the next landscape is ready. In a dissolve,
+    /// the figures follow the same movement as the surfaces below their feet.
+    pub fn portrait(&self) -> Option<(crate::terrain::lodge::Portrait, f32)> {
+        let mut next = self.frame.as_ref()?.projection.portrait?;
+        let fade = self.arrival();
+        if let Some(previous) = self.ghost.as_ref().and_then(|f| f.projection.portrait) {
+            let blend = |a: f32, b: f32| a + (b - a) * fade;
+            next.spacing = blend(previous.spacing, next.spacing);
+            for (pose, old) in next.places.iter_mut().zip(previous.places) {
+                *pose = std::array::from_fn(|i| blend(old[i], pose[i]));
+            }
+            return Some((next, 1.));
+        }
+
+        Some((next, fade))
     }
 
     pub fn shot_names(&self, world: World) -> Option<[&'static str; 3]> {
@@ -418,9 +551,28 @@ impl Stage {
         &self.rig
     }
 
-    pub fn place(&mut self, next: Placement, cx: &mut Context<Self>) {
+    /// Use the displayed GPU frame, not a timer that can run ahead of a slow render.
+    pub fn home_visibility(&self) -> f32 {
+        if cfg!(target_os = "android") || self.failed || self.placement.paused {
+            return 1.;
+        }
+
+        self.frame
+            .as_ref()
+            .map_or(1., |frame| frame.home_visibility)
+    }
+
+    pub fn place(&mut self, next: Placement, window: &mut Window, cx: &mut Context<Self>) {
         if next == self.placement && self.visible {
             return;
+        }
+
+        if next.gathering && (!self.visible || !self.placement.gathering) {
+            self.clear(window, cx);
+            self.clear_ghost(window, cx);
+            self.bare = true;
+            self.cue = None;
+            self.rig.arrive(Shot::Cabin, None);
         }
 
         if next.world != self.placement.world || next.paused {
@@ -428,7 +580,7 @@ impl Stage {
             self.swirl_impulse = 0.;
         }
 
-        if !self.visible {
+        if !self.visible || next.gathering {
             self.retire = None;
             self.intro = 1.;
         } else if self.placement.world != next.world && self.cue.is_none() {
@@ -444,8 +596,35 @@ impl Stage {
             self.hot = None;
             self.wake(cx);
         }
-        self.transition.change(next.full);
+        // All desktop scenes share window coordinates. Keep the last complete
+        // frame until the new camera renders, even when the viewport clip changes.
+        let changed_surface = self.placement.gathering != next.gathering
+            || self.placement.backdrop != next.backdrop
+            || self.placement.overview_only != next.overview_only;
+        if changed_surface || next.flight.is_some() {
+            self.transition = Reveal::settled(next.full);
+            if changed_surface {
+                self.clear_blur(window, cx);
+            }
+
+            // A page flight removes the input surface, so a gesture may never send its end.
+            self.drag = None;
+            self.pinch = None;
+            self.last_gesture = None;
+            self.hot = None;
+        } else {
+            self.transition.change(next.full);
+        }
+
+        if next.overview_only && next.flight.is_none() {
+            self.rig.constrain_overview(next.home, next.phone_home);
+        }
+
         self.visible = true;
+        #[cfg(target_os = "android")]
+        if !next.accepts_look(&self.rig) {
+            self.stop_tilt();
+        }
         self.placement = next;
         self.interrupt();
         self.dirty = true;
@@ -470,7 +649,7 @@ impl Stage {
                     .filter(|f| f.projection.world == self.placement.world)
                     .and_then(|f| f.projection.views)
                     .map(|v| v[shot as usize]);
-                self.rig.view_with(shot, view);
+                self.rig.view_with(shot, scene_preset(shot, view));
                 self.hot = None;
                 Signal::Changed
             }
@@ -480,7 +659,8 @@ impl Stage {
                 Signal::Camera
             }
             Command::Scale(level) => {
-                self.rig.magnify(level, [0.; 2], [0.; 2], true);
+                self.rig
+                    .magnify(level, [0.; 2], [0.; 2], cfg!(target_os = "android"));
                 Signal::Camera
             }
         };
@@ -491,6 +671,8 @@ impl Stage {
 
     fn error(&mut self, message: impl std::fmt::Display, cx: &mut Context<Self>) {
         log::warn!("Using static home landscape: {message}");
+        #[cfg(target_os = "android")]
+        self.tilt.enable(false);
         self.failed = true;
         self.worker = None;
         cx.emit(Signal::Changed);
@@ -502,8 +684,58 @@ impl Stage {
             .is_some_and(|(_, _, at)| at.elapsed() < Duration::from_millis(2200))
     }
 
+    fn accepts_look(&self, window: &Window, cx: &App) -> bool {
+        self.visible
+            && !self.failed
+            && self.placement.accepts_look(&self.rig)
+            && !cx.reduce_motion()
+            && window.is_visible()
+            && window.is_window_active()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered == covered {
+            return;
+        }
+
+        self.covered = covered;
+        if covered {
+            self.stop_tilt();
+        }
+        self.wake(cx);
+    }
+
+    #[cfg(target_os = "android")]
+    fn stop_tilt(&mut self) {
+        if self.tilt.enabled() {
+            self.tilt.enable(false);
+            self.rig.clear_look();
+            self.dirty = true;
+        }
+    }
+
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.placement;
+        #[cfg(target_os = "android")]
+        {
+            let input = island::Input {
+                accepts_look: self.accepts_look(window, cx),
+                settled: self.ready(layout.world)
+                    && self.cue.is_none()
+                    && self.intro >= 1.
+                    && self.arrival() >= 1.
+                    && !self.transition.moving(),
+                covered: self.covered || gpui_kit::base::GlobalState::is_in_deferred_context(cx),
+                manipulating: self.drag.is_some() || self.pinch.is_some(),
+            };
+            if input.allowed() {
+                self.tilt.enable(true);
+            } else {
+                self.stop_tilt();
+            }
+        }
+
         if !self.visible || layout.paused || self.pending || self.failed || !window.is_visible() {
             return;
         }
@@ -536,13 +768,17 @@ impl Stage {
 
         // A preset zoom is a close-up, just like the home viewer. Only a live
         // gesture may trade resolution for latency, including a brief release tail.
-        let interactive = layout.backdrop
-            && !cfg!(target_os = "android")
-            && !reduced
-            && (manipulating
-                || self
-                    .last_gesture
-                    .is_some_and(|t| now.duration_since(t) < GESTURE_TAIL));
+        let interactive = if cfg!(target_os = "android") {
+            // Keep the readback small while the camera moves across the whole window.
+            !reduced && layout.flight.is_some_and(|flight| !flight.crossing)
+        } else {
+            layout.backdrop
+                && !reduced
+                && (manipulating
+                    || self
+                        .last_gesture
+                        .is_some_and(|t| now.duration_since(t) < GESTURE_TAIL))
+        };
         let needs_settle = self.interactive_res && !interactive;
         if self.cooldown.is_some() && !self.dirty && !active && !needs_settle {
             return;
@@ -551,7 +787,7 @@ impl Stage {
             return;
         }
         if self.worker.is_none() {
-            match Worker::start() {
+            match Worker::start(layout.world) {
                 Ok(worker) => self.worker = Some(worker),
                 Err(error) => return self.error(error, cx),
             }
@@ -564,17 +800,57 @@ impl Stage {
         if !self.rig.frozen && !reduced {
             self.clock += elapsed.min(0.1);
         }
-        self.intro = (self.intro + step / 0.76).min(1.);
+        self.intro = advance_intro(self.intro, step, layout.backdrop || layout.overview_only);
 
-        let (slot, gain, offset) = self.transition.advance(step, layout.home, layout.wide);
+        let target = if layout.full {
+            layout.wide
+        } else {
+            layout.home
+        };
+        let (slot, gain, offset) = match layout.flight.map(|travel| travel.slot) {
+            // The compositor moves the island every display frame, even between GPU replies.
+            Some(_) if layout.flight.is_some_and(|flight| flight.crossing) => (target, 1., [0.; 2]),
+            Some(frame) if frame.width == target.width && frame.height == target.height => {
+                (frame, 1., [0.; 2])
+            }
+            Some(frame) => {
+                // Project into a stable render target while changing camera distance.
+                let size = window.viewport_size();
+                let area = Slot {
+                    width: size.width.into(),
+                    height: size.height.into(),
+                    ..Slot::default()
+                };
+                frame.project_into(area)
+            }
+            None if layout.backdrop => (layout.wide, 1., [0.; 2]),
+            None => self.transition.advance(step, layout.home, layout.wide),
+        };
+        let home_visibility = self.transition.home_visibility();
+        let camera_step = layout.flight.map_or(step, |flight| {
+            self.rig.camera_step(flight.phase, step, layout.full)
+        });
+        #[cfg(target_os = "android")]
+        if self.tilt.enabled() {
+            self.rig.look_angles(self.tilt.sample(dt));
+        }
         let mut camera = self.rig.advance(
-            step,
+            camera_step,
             self.clock,
             layout.full,
             reduced,
             self.drag.is_some() || self.pinch.is_some(),
         );
-        if !layout.full && self.rig.shot == Shot::Panorama {
+        #[cfg(target_os = "android")]
+        let island_pan = if self.tilt.enabled() {
+            let pan = self.island_pan(slot, camera);
+            camera.pan[0] += pan[0];
+            camera.pan[1] += pan[1];
+            pan.map(|v| v * gain)
+        } else {
+            [0.; 2]
+        };
+        if !layout.full && !layout.phone_home && self.rig.shot == Shot::Panorama {
             let fit = panorama_fit(layout.home);
             camera.zoom *= fit;
             camera.pan[1] -= (1. - fit) * 0.12;
@@ -623,6 +899,24 @@ impl Stage {
             logical: [slot.width, slot.height],
             clip,
             interactive,
+            framing: if layout.gathering {
+                Framing::Gathering
+            } else if let Some(flight) = layout.flight {
+                if flight.phone_fit > 0. {
+                    Framing::PhoneHome(flight.phone_fit)
+                } else {
+                    Framing::Landscape
+                }
+            } else if layout.phone_home && layout.overview_only {
+                Framing::PhoneHome(1.)
+            } else if layout.phone_home && shot == Shot::Panorama {
+                // The reveal interpolates the projected span from home to the full viewer.
+                let range = (layout.wide.span() - layout.home.span()).max(1.);
+                let weight = (layout.wide.span() - slot.span() * gain) / range;
+                Framing::PhoneHome(weight.clamp(0., 1.))
+            } else {
+                Framing::Landscape
+            },
             world: layout.world,
             camera,
             time: self.clock,
@@ -636,8 +930,16 @@ impl Stage {
             self.swirl_impulse = 0.;
         }
 
+        let frame = FrameRequest {
+            scene: request,
+            #[cfg(not(target_os = "android"))]
+            viewport: {
+                let size = window.viewport_size().to_device_pixels(scale);
+                [size.width.0, size.height.0]
+            },
+        };
         let worker = self.worker.as_ref().unwrap();
-        if worker.requests.try_send(request).is_err() {
+        if worker.requests.try_send(frame).is_err() {
             return self.error("worker stopped", cx);
         }
         self.pending = true;
@@ -659,9 +961,17 @@ impl Stage {
                 {
                     return;
                 }
+
                 stage.pending = false;
+                if !stage.visible || stage.placement.paused && stage.frame.is_some() {
+                    return;
+                }
+
                 if let Ok(Ok(rendered)) = &result
                     && (rendered.projection.world != stage.placement.world
+                        || layout.backdrop != stage.placement.backdrop
+                        || layout.overview_only != stage.placement.overview_only
+                        || layout.gathering != stage.placement.gathering
                         || (!rendered.hidden.is_empty()
                             && (stage.placement != layout
                                 || stage.frame.is_none()
@@ -670,9 +980,6 @@ impl Stage {
                     stage.cooldown = None;
                     stage.dirty = true;
                     cx.notify();
-                    return;
-                }
-                if !stage.visible || stage.placement.paused && stage.frame.is_some() {
                     return;
                 }
 
@@ -685,16 +992,25 @@ impl Stage {
                         let opening = stage.cue.take();
                         if let Some(Cue::Wait(shot)) = opening {
                             let view = projection.views.map(|v| v[shot as usize]);
-                            stage.rig.arrive(shot, view);
-                            stage.cue = Some(Cue::Aimed);
+                            stage.rig.arrive(shot, scene_preset(shot, view));
+                            stage.cue = Some(Cue::Aimed(shot));
                             stage.dirty = true;
                         }
 
-                        let first = stage.frame.is_none() || matches!(opening, Some(Cue::Aimed));
-                        if first && !cx.reduce_motion() {
+                        let first = stage.frame.is_none() || matches!(opening, Some(Cue::Aimed(_)));
+                        let replacing = layout.gathering
+                            && stage
+                                .frame
+                                .as_ref()
+                                .is_some_and(|old| old.projection.world != projection.world);
+                        if (first || replacing) && !cx.reduce_motion() {
+                            if replacing {
+                                stage.clear_ghost(window, cx);
+                                stage.ghost = stage.frame.take();
+                            }
                             stage.arrived = Some(Instant::now());
                         }
-                        let subject = |p: &Projection| (p.world, p.names);
+                        let subject = |p: &Projection| (p.world, p.names, p.portrait);
                         let switched = stage.frame.as_ref().map(|f| subject(&f.projection))
                             != Some(subject(&projection));
                         if hidden.is_empty() {
@@ -703,7 +1019,10 @@ impl Stage {
                             stage.frame = Some(Frame {
                                 image,
                                 projection,
+                                #[cfg(target_os = "android")]
+                                island_pan,
                                 slot: visible,
+                                home_visibility,
                                 live: Vec::new(),
                                 hidden,
                             });
@@ -715,6 +1034,10 @@ impl Stage {
                             frame.live = images;
                             frame.hidden = hidden;
                             frame.projection = projection;
+                            #[cfg(target_os = "android")]
+                            {
+                                frame.island_pan = island_pan;
+                            }
                         }
 
                         if switched {
@@ -730,7 +1053,14 @@ impl Stage {
                             || stage.drag.is_some()
                             || stage.pinch.is_some()
                             || stage.interacting();
-                        if !still_active && !stage.dirty {
+
+                        // A frozen scene needs no timer unless the gesture tail still
+                        // owes a full-resolution frame.
+                        let needs_timer = cfg!(target_os = "android")
+                            || stage.interactive_res
+                            || !reduced && !stage.rig.frozen && !stage.placement.paused;
+
+                        if needs_timer && !still_active && !stage.dirty {
                             let delay = if stage.interactive_res && (reduced || stage.rig.frozen) {
                                 GESTURE_TAIL
                             } else {
@@ -738,13 +1068,20 @@ impl Stage {
                             };
                             let wait = delay.saturating_sub(now.elapsed());
                             if !wait.is_zero() {
-                                stage.cooldown = Some(cx.spawn(async move |stage, cx| {
-                                    cx.background_executor().timer(wait).await;
-                                    let _ = stage.update(cx, |stage, cx| {
-                                        stage.cooldown = None;
-                                        cx.notify();
-                                    });
-                                }));
+                                stage.cooldown =
+                                    Some(cx.spawn_in(window, async move |stage, cx| {
+                                        cx.background_executor().timer(wait).await;
+                                        let _ = stage.update_in(cx, |stage, window, cx| {
+                                            stage.cooldown = None;
+                                            // A timer is not a new frame. Submit directly to
+                                            // the worker and repaint only when pixels arrive.
+                                            if cfg!(target_os = "android") {
+                                                cx.notify();
+                                            } else {
+                                                stage.tick(window, cx);
+                                            }
+                                        });
+                                    }));
                             }
                         } else {
                             stage.cooldown = None;
@@ -766,8 +1103,10 @@ impl Stage {
         ]
     }
 
-    fn slot(&self) -> Slot {
-        if self.placement.full {
+    pub fn slot(&self) -> Slot {
+        if let Some(flight) = self.placement.flight {
+            flight.slot
+        } else if self.placement.full {
             self.placement.wide
         } else {
             self.placement.home
@@ -807,6 +1146,10 @@ impl Stage {
             slot,
             drag.stamp.elapsed().as_secs_f32(),
         );
+        if drag.pan && self.placement.overview_only {
+            self.rig.constrain_overview(slot, self.placement.phone_home);
+        }
+
         if speed > 2. {
             let impulse = ((speed - 2.) * 0.5).min(1.);
             self.swirl_impulse = self.swirl_impulse.max(impulse);
@@ -821,7 +1164,10 @@ impl Stage {
     }
 
     fn hit(&self, p: Point<Pixels>) -> Option<Shot> {
-        if self.intro < 0.7 || self.transition.moving() && self.rig.shot == Shot::Panorama {
+        if self.placement.overview_only
+            || self.intro < 0.7
+            || self.transition.moving() && self.rig.shot == Shot::Panorama
+        {
             return None;
         }
         let projection = &self.frame.as_ref()?.projection;
@@ -879,16 +1225,57 @@ impl Stage {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn island_pan(&self, slot: Slot, camera: crate::terrain::Camera) -> [f32; 2] {
+        if self.placement.gathering {
+            return [0.; 2];
+        }
+
+        let mut pan = self.tilt.pan(slot.span(), slot.width, slot.height);
+        if self.placement.overview_only {
+            // The library rail may be narrower than the render target. Give
+            // manual panning first use of the margin around the fitted island.
+            let rail = slot.left_rail();
+            for (i, size) in [slot.width, slot.height].into_iter().enumerate() {
+                let extent = crate::terrain::PHONE_EXTENT[i] * slot.span() * camera.zoom;
+                let free = ([rail.width, rail.height][i] - extent) * 0.5 / size.max(1.);
+                let margin = (free - camera.pan[i].abs()).max(0.);
+                pan[i] = pan[i].clamp(-margin, margin);
+            }
+        }
+
+        pan
+    }
+
     fn zoom(&mut self, at: Point<Pixels>, scale: f32, direct: bool, cx: &mut Context<Self>) {
         let slot = self.slot();
-        let mut anchor = slot.anchor(self.local(at));
+        let mut local = self.local(at);
+        if self.placement.overview_only {
+            local[0] += slot.left_rail().x - slot.x;
+        }
+
+        let mut anchor = slot.anchor(local);
+        #[cfg(target_os = "android")]
+        if let Some(frame) = &self.frame {
+            // Match the displayed pose even if a newer frame is in flight.
+            anchor[0] -= frame.island_pan[0];
+            anchor[1] -= frame.island_pan[1];
+        }
+
         let mut shift = [0.; 2];
-        if !self.placement.full {
+        if !self.placement.full && !self.placement.overview_only {
             if scale <= 1. {
                 return;
             }
             if self.rig.shot == Shot::Panorama {
-                anchor = panorama_anchor(anchor, slot);
+                if self.placement.phone_home {
+                    if let Some(frame) = &self.frame {
+                        let [ratio, dx, dy] = frame.projection.home_transform;
+                        anchor = [(anchor[0] - dx) / ratio, (anchor[1] - dy) / ratio];
+                    }
+                } else {
+                    anchor = panorama_anchor(anchor, slot);
+                }
             }
             let wide = self.placement.wide;
             let ratio = wide.span() / slot.span();
@@ -904,10 +1291,19 @@ impl Stage {
             anchor[1] -= shift[1];
         }
 
+        if self.placement.full && !self.placement.backdrop {
+            anchor = anchor.map(|v| v / PREVIEW_GAIN);
+            shift = shift.map(|v| v / PREVIEW_GAIN);
+        }
+
         let prev_zoom = self.rig.zoom();
         self.drag = None;
         self.rig.stop();
         self.rig.magnify(prev_zoom * scale, anchor, shift, direct);
+        if self.placement.overview_only {
+            self.rig.constrain_overview(slot, self.placement.phone_home);
+        }
+
         if self.rig.zoom() == prev_zoom && shift == [0.; 2] {
             return;
         }
@@ -916,6 +1312,16 @@ impl Stage {
         cx.emit(Signal::Camera);
         cx.notify();
     }
+}
+
+// A new home landscape unfolds on the same clock as the desktop camera.
+fn advance_intro(intro: f32, step: f32, backdrop: bool) -> f32 {
+    let seconds = if cfg!(target_os = "android") || backdrop {
+        0.76
+    } else {
+        crate::motion::SCENE_DURATION.as_secs_f32()
+    };
+    (intro + step / seconds).min(1.)
 }
 
 fn picture(dest: Slot, image: Arc<RenderImage>, opacity: f32) -> gpui_kit::Img {
@@ -940,17 +1346,20 @@ impl Render for Stage {
         self.defocus(window, cx);
         let slot = self.slot();
         let mut layer = div().absolute().inset_0().overflow_hidden();
-        let fade = self.arrived.map_or(1., |time| {
-            let duration = if self.bare { 0.52 } else { 0.34 };
-            crate::motion::rise(time.elapsed().as_secs_f32() / duration)
-        });
+        let fade = self.arrival();
         let covered = self.cue.is_none() && fade >= 1.;
         if covered || self.failed {
             self.clear_ghost(window, cx);
         }
 
         if let Some(ghost) = &self.ghost {
-            let rest = if self.cue.is_some() { 1. } else { 1. - fade };
+            let rest = if self.cue.is_some() {
+                1.
+            } else if self.placement.gathering {
+                1. - fade * fade
+            } else {
+                1. - fade
+            };
             layer = layer.child(picture(ghost.slot, ghost.image.clone(), rest));
         }
 
@@ -1004,7 +1413,23 @@ impl Render for Stage {
         if let Some(frame) = &self.frame {
             if frame.live.is_empty() || self.blurred.is_some() {
                 let image = self.blurred.as_ref().unwrap_or(&frame.image);
-                layer = layer.child(picture(frame.slot, image.clone(), fade));
+                // Keep translating the live texture through landing. The last GPU
+                // frame in flight can still carry the previous screen coordinates.
+                let translate = self.placement.flight.is_some()
+                    || !cfg!(target_os = "android")
+                        && !self.placement.full
+                        && !self.transition.moving();
+                let crossing = self.placement.flight.is_some_and(|flight| flight.crossing);
+                let dest = if crossing
+                    || translate
+                        && frame.slot.width == slot.width
+                        && frame.slot.height == slot.height
+                {
+                    slot
+                } else {
+                    frame.slot
+                };
+                layer = layer.child(picture(dest, image.clone(), fade));
             } else {
                 let dest = frame.slot;
                 let region = |r: Slot| Slot {
@@ -1040,7 +1465,7 @@ impl Render for Stage {
             }
         }
 
-        if self.failed || self.placement.paused {
+        if self.failed || !self.placement.accepts_input() {
             return layer;
         }
         if self.rig.shot == Shot::Panorama
@@ -1048,7 +1473,10 @@ impl Render for Stage {
             && let Some([x, y]) = frame.projection.anchor(shot)
         {
             use bamboo_design::{
-                design_system::{Continuous as _, Curve, palette},
+                design_system::{
+                    Continuous as _, Curve, palette,
+                    tokens::{SPACE_S1, TEXT_CAPTION},
+                },
                 i18n::text,
             };
             let tone = palette(cx);
@@ -1086,9 +1514,9 @@ impl Render for Stage {
                     .top(px(slot.y + (y - 51.).max(0.) + (1. - appear) * 6.))
                     .w(px(width))
                     .text_center()
-                    .py(px(5.))
-                    .line_height(px(17.))
-                    .text_size(px(12.))
+                    .py(SPACE_S1)
+                    .line_height(TEXT_CAPTION.line_height)
+                    .text_size(TEXT_CAPTION.size)
                     .opacity(appear)
                     .bg(tone.text)
                     .g2(Curve::Chip)
@@ -1099,13 +1527,18 @@ impl Render for Stage {
         }
 
         let stage = cx.weak_entity();
+        let surface_bounds = if self.placement.overview_only {
+            slot.left_rail()
+        } else {
+            slot
+        };
         let surface = div()
             .id("home-terrain")
             .absolute()
-            .left(px(slot.x))
-            .top(px(slot.y))
-            .w(px(slot.width))
-            .h(px(slot.height))
+            .left(px(surface_bounds.x))
+            .top(px(surface_bounds.y))
+            .w(px(surface_bounds.width))
+            .h(px(surface_bounds.height))
             .cursor(gpui_kit::CursorStyle::OpenHand)
             .when(self.hot.is_some(), |el| el.cursor_pointer())
             .when(self.drag.is_some(), |el| {
@@ -1167,7 +1600,7 @@ impl Render for Stage {
                                     this.hot_at = hot.map(|_| Instant::now());
                                     cx.notify();
                                 }
-                                if !cx.reduce_motion() && !this.placement.full {
+                                if this.accepts_look(window, cx) {
                                     let size = window.viewport_size();
                                     this.rig.look([
                                         e.position.x / size.width - 0.5,
@@ -1184,12 +1617,7 @@ impl Render for Stage {
             .on_scroll(cx.listener(|this, e: &gpui_kit::ScrollEvent, _, cx| {
                 if e.source == ScrollSource::Pointer {
                     let d = f32::from(e.delta.pixel_delta(px(42.)).y);
-                    this.zoom(
-                        e.position,
-                        (d.clamp(-180., 180.) * 0.00236).exp(),
-                        false,
-                        cx,
-                    );
+                    this.zoom(e.position, wheel_scale(d), false, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -1199,7 +1627,7 @@ impl Render for Stage {
                         this.drag = None;
                         this.hot = None;
                         this.rig.stop();
-                        if !this.placement.full {
+                        if !this.placement.full && !this.placement.overview_only {
                             cx.emit(Signal::Expand);
                         }
                         this.pinch = Some(e.position);
@@ -1220,7 +1648,7 @@ impl Render for Stage {
                 .on_mouse_down(
                     button,
                     cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
-                        let pan = this.placement.full
+                        let pan = (this.placement.full || this.placement.overview_only)
                             && (button == MouseButton::Right || e.modifiers.shift);
                         this.begin(e.position, pan, cx);
                     }),
@@ -1242,6 +1670,176 @@ impl Render for Stage {
 mod layout_tests {
     use super::*;
 
+    #[test]
+    fn only_interactive_overviews_accept_passive_camera_motion() {
+        let rig = Rig::default();
+        let home = Placement {
+            phone_home: true,
+            ..Placement::default()
+        };
+        let library = Placement {
+            overview_only: true,
+            ..home
+        };
+
+        for preview in [home, library, Placement::default()] {
+            assert!(preview.accepts_look(&rig));
+            assert!(
+                !Placement {
+                    paused: true,
+                    ..preview
+                }
+                .accepts_look(&rig)
+            );
+
+            let flight = Flight {
+                slot: preview.home,
+                phase: 0.5,
+                phone_fit: 1.,
+                crossing: true,
+            };
+            assert!(
+                !Placement {
+                    flight: Some(flight),
+                    ..preview
+                }
+                .accepts_look(&rig)
+            );
+        }
+
+        // Viewer, page backdrops (including launch panorama), multiplayer porch.
+        for page in [
+            Placement { full: true, ..home },
+            Placement {
+                full: true,
+                backdrop: true,
+                ..home
+            },
+            Placement {
+                full: true,
+                gathering: true,
+                ..home
+            },
+        ] {
+            assert!(!page.accepts_look(&rig));
+        }
+    }
+
+    #[test]
+    fn manual_camera_and_locked_shots_reject_look_until_reset_lands() {
+        let preview = Placement::default();
+        let mut rig = Rig::default();
+        rig.spin = true;
+        assert!(!preview.accepts_look(&rig));
+        rig.spin = false;
+        rig.frozen = true;
+        assert!(!preview.accepts_look(&rig));
+        rig.frozen = false;
+
+        for shot in [Shot::Fox, Shot::Pond, Shot::Cabin] {
+            rig.view(shot);
+            rig.advance(2., 0., false, false, false);
+            assert!(!preview.accepts_look(&rig));
+        }
+
+        for drag in [false, true] {
+            rig.view(Shot::Panorama);
+            assert!(!preview.accepts_look(&rig));
+            rig.advance(2., 0., false, false, false);
+            assert!(preview.accepts_look(&rig));
+            if drag {
+                rig.drag(20., 4., false, preview.home, 0.03);
+            } else {
+                rig.magnify(1.2, [0.; 2], [0.; 2], true);
+            }
+            assert!(!preview.accepts_look(&rig));
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn home_intro_tracks_the_camera_and_settles_immediately_with_reduced_motion() {
+        let seconds = crate::motion::SCENE_DURATION.as_secs_f32();
+        for fps in [24, 60, 120] {
+            let frames = (seconds * fps as f32).ceil() as usize;
+            let mut intro = 0.;
+            for _ in 0..frames {
+                intro = advance_intro(intro, 1. / fps as f32, false);
+            }
+            assert!(intro > 0.9999);
+        }
+        assert_eq!(advance_intro(0., seconds * 0.5, false), 0.5);
+        assert_eq!(advance_intro(0., 2., false), 1.);
+        assert_eq!(advance_intro(0., 0.38, true), 0.5);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn desktop_panorama_uses_the_projection_fit_and_keeps_the_cursor_anchor() {
+        for (width, height) in [(1440., 900.), (1280., 480.), (1920., 1080.)] {
+            let slot = crate::layout::Layout::new(width, height, 1., false).stage;
+            assert_eq!(panorama_fit(slot), 1.);
+            let anchor = [0.24, -0.16];
+            assert_eq!(panorama_anchor(anchor, slot), anchor);
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn desktop_wheel_zoom_is_bounded_and_reversible() {
+        assert!(wheel_scale(126.) < 1.1);
+        assert!(wheel_scale(12.) < wheel_scale(36.));
+        assert!((wheel_scale(-126.) * wheel_scale(126.) - 1.).abs() < 1e-6);
+
+        let mut rig = Rig::default();
+        rig.magnify(1.6, [0.3, 0.25], [0.; 2], false);
+        rig.magnify(1., [-0.2, -0.3], [0.; 2], false);
+        let camera = rig.advance(1., 0., true, true, false);
+        assert_eq!(camera.pan, [0.; 2]);
+    }
+
+    #[test]
+    fn returning_from_full_view_keeps_the_shelf_off_the_island() {
+        let mut transition = Reveal::settled(true);
+        let home = Slot {
+            width: 707.,
+            height: 459.,
+            ..Slot::default()
+        };
+        let wide = Slot {
+            width: 1440.,
+            height: 753.,
+            ..Slot::default()
+        };
+        transition.change(false);
+        transition.advance(
+            crate::motion::SCENE_DURATION.as_secs_f32() * 0.75,
+            home,
+            wide,
+        );
+        assert_eq!(transition.home_visibility(), 0.);
+        transition.advance(0.5, home, wide);
+        assert_eq!(transition.home_visibility(), 1.);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn preview_grows_and_shrinks_on_the_same_clock() {
+        let layout = crate::layout::Layout::new(1440., 900., 1., false);
+        let mut reveal = Reveal::default();
+        let half = crate::motion::SCENE_DURATION.as_secs_f32() * 0.5;
+        let step = |reveal: &mut Reveal| reveal.advance(half, layout.stage, layout.wide);
+
+        reveal.change(true);
+        let opening = step(&mut reveal);
+        let open = step(&mut reveal);
+        assert!(opening.1 < open.1 && open.1 < 1.);
+        reveal.change(false);
+        assert_eq!(step(&mut reveal), opening);
+        assert_eq!(step(&mut reveal), (layout.stage, 1., [0.; 2]));
+    }
+
+    #[cfg(target_os = "android")]
     #[test]
     fn panorama_fits_short_home_without_shrinking_tall_home() {
         assert!(

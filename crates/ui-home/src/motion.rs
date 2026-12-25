@@ -4,6 +4,19 @@ pub use bamboo_design::design_system::spring_progress as rise;
 use bamboo_design::design_system::{spring_phase, spring_step};
 use std::f32::consts::PI;
 
+pub const SCENE_DURATION: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(target_os = "android") {
+        460
+    } else {
+        320
+    });
+
+pub(crate) const PREVIEW_GAIN: f32 = if cfg!(target_os = "android") {
+    1.
+} else {
+    0.82
+};
+
 pub const MIN_ZOOM: f32 = 0.65;
 pub const MAX_ZOOM: f32 = 12.;
 
@@ -20,12 +33,35 @@ pub struct Slot {
 }
 
 impl Slot {
+    pub(crate) const HEIGHT_GAIN: f32 = 1.12;
+
     pub fn span(self) -> f32 {
-        self.width.min(1.12 * self.height).max(1.)
+        self.width.min(Self::HEIGHT_GAIN * self.height).max(1.)
+    }
+
+    pub(crate) fn project_into(self, area: Self) -> (Self, f32, [f32; 2]) {
+        let [x, y] = self.center();
+        let [u, v] = area.center();
+        let offset = [(x - u) / area.width, (y - v) / area.height];
+
+        (area, self.span() / area.span(), offset)
     }
 
     pub fn center(self) -> [f32; 2] {
         [self.x + self.width * 0.5, self.y + self.height * 0.5]
+    }
+
+    /// The library centers its island between the window edge and the cards.
+    /// The home-sized image can extend past both edges of that space.
+    pub(crate) fn left_rail(self) -> Self {
+        let center = self.center()[0];
+        let half = center.min(self.width * 0.5);
+
+        Self {
+            x: center - half,
+            width: half * 2.,
+            ..self
+        }
     }
 
     pub fn anchor(self, point: [f32; 2]) -> [f32; 2] {
@@ -46,12 +82,22 @@ impl Slot {
         }
     }
 
+    fn physical_size(self, scale: f32) -> [f32; 2] {
+        let extent = |origin: f32, length: f32| {
+            if cfg!(target_os = "android") {
+                ((origin + length) * scale).round() - (origin * scale).round()
+            } else {
+                // GPUI snaps explicit lengths before layout, with half pixels toward zero.
+                // Translating the same image must never change its number of texels.
+                (length * scale - 0.5).ceil()
+            }
+        };
+
+        [extent(self.x, self.width), extent(self.y, self.height)].map(|n| n.max(1.))
+    }
+
     pub fn buffer(self, scale: f32) -> [u32; 2] {
-        // GPUI snaps the two corners independently. Keep the output grid aligned
-        // with the actual destination to avoid a second resample by its atlas.
-        let extent = |a: f32, length: f32| ((a + length) * scale).round() - (a * scale).round();
-        let w = extent(self.x, self.width).max(1.);
-        let h = extent(self.y, self.height).max(1.);
+        let [w, h] = self.physical_size(scale);
         let shrink = (2_600_000. / (w * h)).sqrt().min(4096. / w.max(h)).min(1.);
 
         [w, h].map(|extent| (extent * shrink).round().max(1.) as u32)
@@ -60,9 +106,7 @@ impl Slot {
     /// Fit within half of GPUI's default 1024x1024 atlas so consecutive frames
     /// ping-pong in one texture without per-frame GPU image allocation.
     pub fn buffer_pingpong(self, scale: f32) -> [u32; 2] {
-        let extent = |a: f32, length: f32| ((a + length) * scale).round() - (a * scale).round();
-        let w = extent(self.x, self.width).max(1.);
-        let h = extent(self.y, self.height).max(1.);
+        let [w, h] = self.physical_size(scale);
         let shrink = (1024. / w).min(512. / h).min(1.);
         let mut out_w = (w * shrink).floor().max(1.) as u32;
         let out_h = (h * shrink).floor().clamp(1., 512.) as u32;
@@ -110,6 +154,9 @@ impl Reveal {
     }
 
     fn amount(&self) -> f32 {
+        if !cfg!(target_os = "android") {
+            return self.from + (f32::from(self.full) - self.from) * spring_phase(self.elapsed);
+        }
         if self.full {
             self.from + (1. - self.from) * spring_phase(self.elapsed)
         } else {
@@ -117,12 +164,28 @@ impl Reveal {
         }
     }
 
+    /// The shelf may return as the last part of the zoom settles into the home slot.
+    pub(crate) fn home_visibility(&self) -> f32 {
+        let tail = if cfg!(target_os = "android") {
+            0.16
+        } else {
+            0.08
+        };
+        (1. - self.amount() / tail).clamp(0., 1.)
+    }
+
     pub fn moving(&self) -> bool {
         self.elapsed < 1.
     }
 
     pub fn advance(&mut self, dt: f32, home: Slot, full: Slot) -> (Slot, f32, [f32; 2]) {
-        let duration = if self.full { 0.64 } else { 0.77 };
+        let duration = if !cfg!(target_os = "android") {
+            SCENE_DURATION.as_secs_f32()
+        } else if self.full {
+            0.64
+        } else {
+            0.77
+        };
         self.elapsed = (self.elapsed + dt / duration).min(1.);
 
         if !self.full && !self.moving() {
@@ -132,8 +195,12 @@ impl Reveal {
         let t = 1. - self.amount();
         let [x, y] = home.center();
         let [a, b] = full.center();
-        let shift = [(x - a) / full.width * t, (y - b) / full.height * t];
-        (full, 1. + (home.span() / full.span() - 1.) * t, shift)
+        let mut shift = [(x - a) / full.width * t, (y - b) / full.height * t];
+        if !cfg!(target_os = "android") {
+            shift[0] -= (x - a) / full.width * 0.6 * t * (1. - t);
+        }
+        let gain = PREVIEW_GAIN + (home.span() / full.span() - PREVIEW_GAIN) * t;
+        (full, gain, shift)
     }
 }
 
@@ -201,6 +268,54 @@ impl Rig {
         self.goal.zoom
     }
 
+    pub(crate) fn constrain_overview(&mut self, slot: Slot, phone: bool) {
+        let rail = slot.left_rail();
+        let room = [rail.width * 0.5, rail.height * 0.5];
+        let span = slot.span();
+        // Keep the zoom and pan limits in sync with the tighter phone projection.
+        let extent = if phone {
+            crate::terrain::PHONE_EXTENT.map(|length| length * span * 0.5)
+        } else {
+            [0.485 * span, 0.425 * span]
+        };
+        let limit = (room[0] / extent[0]).min(room[1] / extent[1]).max(1.);
+
+        for camera in [&mut self.goal, &mut self.current] {
+            if camera.weights != [0.; 3] {
+                continue;
+            }
+
+            camera.zoom = camera.zoom.clamp(0.75, limit);
+            for (i, size) in [slot.width, slot.height].into_iter().enumerate() {
+                let bound = (room[i] - extent[i] * camera.zoom).max(0.) / size;
+                camera.pan[i] = camera.pan[i].clamp(-bound, bound);
+            }
+        }
+    }
+
+    pub fn framing_overview(&self) -> bool {
+        self.shot == Shot::Panorama && self.goal.zoom == 1. && self.goal.pan == [0.; 2]
+    }
+
+    fn camera_duration(full: bool) -> f32 {
+        if !cfg!(target_os = "android") {
+            SCENE_DURATION.as_secs_f32()
+        } else if full {
+            1.04
+        } else {
+            0.73
+        }
+    }
+
+    /// Use the page clock for camera travel even if the worker skips frames.
+    pub(crate) fn camera_step(&self, phase: f32, dt: f32, full: bool) -> f32 {
+        if self.flight >= 1. {
+            dt
+        } else {
+            (phase - self.flight).max(0.) * Self::camera_duration(full)
+        }
+    }
+
     pub fn moving(&self, full: bool) -> bool {
         let [x, y] = if self.frozen || full || self.manual {
             [0.; 2]
@@ -216,19 +331,40 @@ impl Rig {
             || self.velocity.abs() > 0.002
     }
 
+    pub(crate) fn can_look(&self) -> bool {
+        !self.manual && !self.spin && !self.frozen && self.flight == 1.
+    }
+
     pub fn look(&mut self, relative: [f32; 2]) {
-        if !self.manual && !self.spin && self.flight == 1. {
-            self.parallax = [relative[0] * 0.19, relative[1] * 0.086];
+        self.look_angles([relative[0] * 0.19, relative[1] * 0.086]);
+    }
+
+    pub(crate) fn look_angles(&mut self, angles: [f32; 2]) {
+        if self.can_look() {
+            self.parallax = angles;
         }
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn clear_look(&mut self) {
+        // Drop the sensor's velocity as well. Otherwise the slower return spring
+        // can continue in the old direction after a modal or route takes over.
+        self.parallax = [0.; 2];
+        self.look_speed = [0.; 2];
+    }
+
     pub fn stop(&mut self) {
+        let preview = cfg!(target_os = "android") && self.can_look();
         self.spin = false;
         self.velocity = 0.;
         self.parallax = [0.; 2];
         self.look_speed = [0.; 2];
-        self.goal.yaw = self.current.yaw;
-        self.goal.tilt = self.current.tilt;
+        // Merely touching the phone must not commit a temporary lean to the
+        // resting camera. A real drag takes over from the displayed pose below.
+        if !preview {
+            self.goal.yaw = self.current.yaw;
+            self.goal.tilt = self.current.tilt;
+        }
     }
 
     // Return actual angular speed, excluding panning and clamped tilt.
@@ -266,7 +402,13 @@ impl Rig {
 
         for k in 0..2 {
             let target = anchor[k] + (self.goal.pan[k] - anchor[k]) * ratio + pan[k];
-            let bound = 0.16 + (next - 1.).max(0.) * 0.455;
+            let excess = (next - 1.).max(0.);
+            let bound = if !cfg!(target_os = "android") && self.shot == Shot::Panorama && !direct {
+                // Bring the overview back to center when zooming out at a different cursor.
+                0.455 * excess
+            } else {
+                0.16 + 0.455 * excess
+            };
             self.goal.pan[k] = target.clamp(-bound, bound);
         }
         if direct {
@@ -298,8 +440,7 @@ impl Rig {
         }
 
         let done = spring_phase(self.flight);
-        let duration = if full { 1.04 } else { 0.73 };
-        self.flight = (self.flight + dt / duration).min(1.);
+        self.flight = (self.flight + dt / Self::camera_duration(full)).min(1.);
         let flight = if self.flight == 1. || still {
             self.flight = 1.;
             1.
@@ -323,7 +464,11 @@ impl Rig {
                 &mut self.zoom_speed,
                 self.goal.zoom.ln(),
                 dt,
-                0.34,
+                if cfg!(target_os = "android") {
+                    0.34
+                } else {
+                    0.46
+                },
             )
             .exp()
             .clamp(MIN_ZOOM, MAX_ZOOM)
@@ -347,7 +492,22 @@ impl Rig {
         } else {
             self.parallax
         };
-        let look = |a, b, v: &mut f32| spring_step(a, v, b, dt, 0.47);
+        let turn = if !cfg!(target_os = "android") && done < 1. {
+            SCENE_DURATION.as_secs_f32()
+        } else if cfg!(target_os = "android") && parallax != [0.; 2] {
+            // The rotation vector already has a low-pass filter.
+            0.12
+        } else {
+            0.47
+        };
+        let pin = cfg!(target_os = "android") && holding && !full && !locked && self.can_look();
+        let look = |a, b, v: &mut f32| {
+            if pin {
+                a
+            } else {
+                spring_step(a, v, b, dt, turn)
+            }
+        };
         self.current.yaw = look(
             old.yaw,
             self.goal.yaw + parallax[0],
@@ -370,6 +530,82 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn library_gestures_move_the_overview_within_the_left_rail() {
+        let slot = Slot {
+            x: -105.6,
+            y: 273.57,
+            width: 707.2,
+            height: 442.86,
+        };
+        let rail = slot.left_rail();
+        assert_eq!(slot.buffer(1.), [707, 443]);
+        assert_eq!(rail.x, 0.);
+        assert!((rail.width - 496.).abs() < 0.001);
+
+        let mut rig = Rig::default();
+        rig.constrain_overview(slot, false);
+        assert!(rig.framing_overview());
+
+        rig.look([0.4, -0.3]);
+        let preview = rig.advance(0.05, 0., false, false, false);
+        assert_ne!(preview.yaw, Shot::Panorama.camera().yaw);
+
+        rig.drag(45., 0., false, slot, 0.02);
+        assert_ne!(rig.current.yaw, preview.yaw);
+        rig.drag(40., -40., true, slot, 0.02);
+        rig.constrain_overview(slot, false);
+        assert!(rig.current.pan[0] > 0. && rig.current.pan[1] < 0.);
+
+        for zoom in [0.01, 0.9, 1., 12.] {
+            rig.magnify(zoom, [0.; 2], [1., 1.], true);
+            rig.constrain_overview(slot, false);
+            let camera = rig.current;
+            let span = slot.span() * camera.zoom;
+            let [x, y] = camera.pan;
+            assert_eq!(camera.weights, [0.; 3]);
+            assert!(x.abs() * slot.width + 0.485 * span <= rail.width * 0.5 + 0.001);
+            assert!(y.abs() * slot.height + 0.425 * span <= rail.height * 0.5 + 0.001);
+        }
+
+        assert!(rig.zoom() > 1. && rig.zoom() < 1.1);
+    }
+
+    #[test]
+    fn passive_input_does_not_change_the_resting_camera_or_keep_velocity_when_blocked() {
+        let mut rig = Rig::default();
+        let home = rig.current;
+        for _ in 0..3 {
+            rig.look_angles([0.21, 0.1]);
+            let moving = rig.advance(0.03, 0., false, false, false);
+            assert!(moving.yaw > home.yaw && moving.tilt > home.tilt);
+            rig.clear_look();
+            let returning = rig.advance(0.03, 0., false, false, false);
+            assert!(returning.yaw < moving.yaw && returning.tilt < moving.tilt);
+            assert_eq!(rig.advance(1., 0., false, false, false), home);
+        }
+
+        rig.frozen = true;
+        rig.look_angles([0.2, 0.1]);
+        rig.frozen = false;
+        assert_eq!(rig.advance(1., 0., false, false, false), home);
+    }
+
+    #[test]
+    fn camera_uses_the_route_phase_even_when_frames_are_skipped() {
+        for full in [true, false] {
+            let mut rig = Rig::default();
+            rig.view(Shot::Fox);
+            for phase in [0., 0.1, 0.23, 0.68, 0.97, 1.] {
+                let dt = rig.camera_step(phase, 0.016, full);
+                rig.advance(dt, 0., full, false, false);
+                assert!((rig.flight - phase).abs() < 1e-5);
+            }
+            assert_eq!(rig.current.weights, Shot::Fox.camera().weights);
+        }
+    }
 
     #[test]
     fn camera_impulse_only_measures_actual_rotation() {

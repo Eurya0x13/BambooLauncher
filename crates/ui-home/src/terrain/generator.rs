@@ -10,9 +10,11 @@ unsafe extern "C" {
     fn bamboo_island_markers() -> *const [i32; 57];
     fn bamboo_island_paths() -> *const [u8; 1376];
     fn bamboo_island_paint(seed: u32, biome: i32, night: i32, large: i32) -> *const u8;
+    fn bamboo_island_porch() -> *const [f32; 17];
 }
 
 pub(crate) struct Field {
+    pub(super) porch: super::lodge::Porch,
     pub faces: Vec<u8>,
     pub anchors: [f32; 57],
     pub routes: [u8; 1376],
@@ -30,12 +32,13 @@ pub(crate) fn original(seed: u32, biome: u8) -> Field {
 fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
     let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
 
-    // SAFETY: all four entry points operate on fixed, static storage in mesh.hh.
+    // SAFETY: all entry points operate on fixed, static storage in mesh.hh.
     // The generator checks the 17-byte face capacity before writing each record.
     unsafe {
         let bytes = bamboo_island_mesh(seed, i32::from(biome % 6), excavate) as usize;
         assert!((17..=180000 * 17).contains(&bytes));
         Field {
+            porch: super::lodge::Porch::from_markers(*bamboo_island_porch()),
             faces: std::slice::from_raw_parts(bamboo_island_faces(), bytes).to_vec(),
             anchors: (*bamboo_island_markers()).map(|v| v as f32),
             routes: *bamboo_island_paths(),

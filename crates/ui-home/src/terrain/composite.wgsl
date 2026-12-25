@@ -8,7 +8,9 @@ struct Composition {
     viewport: vec2f,
     offset: vec2f,
     output: vec2f,
-    pad: vec2f,
+    gathering: f32,
+    // Positive hides the paper. Negative blends in the phone overview grid.
+    paper_mode: f32,
     clip: vec4f,
 }
 
@@ -28,9 +30,11 @@ fn fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 fn ground(uv: vec2f) -> vec4f {
     let size = c.viewport;
     let origin = vec2f(uv.x + .07, 1. - uv.y) * size;
-    let bands = vec2f(dot(origin, vec2f(.34694, .93788)),
-        dot(vec2f((1.03 - uv.x) * size.x, origin.y), vec2f(.55484, .83195)));
-    let pitch = vec2f(23., 28.);
+    let phone = max(0., -c.paper_mode);
+    let first = vec2f(.34694, .93788);
+    let second = mix(vec2f(.55484, .83195), first, phone);
+    let bands = vec2f(dot(origin, first), dot(vec2f((1.03 - uv.x) * size.x, origin.y), second));
+    let pitch = mix(vec2f(23., 28.), vec2f(14.), phone);
     let distance = abs(fract((bands - .575) / pitch + .5) - .5) * pitch;
     let pixel = max(.25, size.y / c.output.y);
     let line = 1. - smoothstep(vec2f(.16), vec2f(.58 + .49 * pixel), distance);
@@ -42,13 +46,14 @@ fn ground(uv: vec2f) -> vec4f {
     let margin = min(uv, 1. - uv);
     let edge = smoothstep(0., .056, margin.x) * smoothstep(0., .045, margin.y);
     let grid_color = mix(vec3f(.588, .671, .639), vec3f(.361, .51, .494), c.light);
-    let grid_alpha = mask * stroke * mix(.57, .42, c.light) * edge;
+    let grid_alpha = mask * stroke * mix(.57, .42, c.light) * edge * (1. - .56 * phone);
 
     let paper = (uv - vec2f(.5, .53)) / vec2f(.55, .47);
-    let haze = max(0., 1. - length(paper)) * mix(.446, .46, c.light) * edge;
+    let haze = max(0., 1. - length(paper)) * mix(.446, .46, c.light) * edge * (1. - phone);
     let wash = mix(vec3f(.827, .922, .886), vec3f(.075, .2, .298), c.light);
     let point = (uv - .5 - c.offset) * size / c.span;
-    let p = (point - vec2f(-.056, .205)) * vec2f(2.42, 5.1);
+    let center = mix(vec2f(-.056, .205), vec2f(0., .28), phone);
+    let p = (point - center) * mix(vec2f(2.42, 5.1), vec2f(1.95, 7.6), phone);
     let shadow = exp(-dot(p, p) * 1.56) * mix(.25, .68, c.light) * c.floor * edge;
     let tint = mix(vec3f(.094, .2, .15), vec3f(0.), c.light);
     let base = vec4f(grid_color, 1.) * grid_alpha
@@ -63,6 +68,9 @@ fn filtered(uv: vec2f, at: vec2i) -> vec4f {
     let view = vec2f(textureDimensions(terrain));
     if all(view == c.output) {
         return textureLoad(terrain, at, 0);
+    }
+    if all(view == c.output * 2.) {
+        return textureSampleLevel(terrain, bilinear, uv, 0.);
     }
     // A slightly wider tent stabilizes leaves and fine edges on the small diorama.
     let ratio = view.x / c.output.x;
@@ -80,9 +88,16 @@ fn resolve(@builtin(position) point: vec4f) -> @location(0) vec4f {
     let uv = point.xy / c.output;
     let layer = filtered(uv, vec2i(point.xy));
     var color = layer;
-    if layer.a < .999 {
+    if c.gathering > 0. {
+        // Let the hillside fall back into the desktop canvas at the edge of the shot.
+        // The outermost guests stand within the full-opacity center.
+        let rim = min(uv, 1. - uv);
+        let fade = smoothstep(vec2f(0.), vec2f(.14, .15), rim);
+        color *= mix(1., fade.x * fade.y, smoothstep(.04, .45, c.gathering));
+    }
+    if layer.a < .999 && c.gathering < .45 && c.paper_mode <= 0. {
         let slot_uv = c.clip.xy + uv * c.clip.zw;
-        color += ground(slot_uv) * (1. - layer.a);
+        color += ground(slot_uv) * ((1. - layer.a) * (1. - smoothstep(0., .45, c.gathering)));
     }
 
     if c.reveal < 1. {

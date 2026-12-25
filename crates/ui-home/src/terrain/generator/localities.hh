@@ -133,6 +133,9 @@ void camp() {
 }
 int lampCount, lightX[8], lightY[8], lightZ[8];
 void trailLight(int x, int y, int z) {
+    // The pair of lights on the new landing replaces the last garden path lamp.
+    if (layout == GARDEN && y >= plan.yard - 32 && abs(x - plan.cabin) <= 22)
+        return;
     if (site.home == 5 && abs(x - plan.cabin) < 25 && abs(y - plan.yard + 19) < 6)
         return;
     if (passage(x, y, 5) || lampCount >= 8 || z <= 0 || site.meadow(x, y) || site.pasture(x, y))
