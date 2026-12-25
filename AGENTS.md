@@ -1,5 +1,13 @@
 # BambooLauncher
 
+## 前端设计与实拍
+新增或修改桌面、Android 页面和共用组件前，必须先读根目录 [DESIGN.md](DESIGN.md)，
+使用 [$bamboo-launcher-ui](.agents/skills/bamboo-launcher-ui/SKILL.md)。
+先查共用组件与 ui/assets/design/tokens.toml，禁止在页面中随意写间距、圆角、字号或控件尺寸。
+完成后运行 `python3 -B scripts/ui/check_design.py`，从受影响平台的真实入口渲染并截图。
+逐张检查对齐、留白、层级与移动端适配，发现问题主动修复并按相同步骤复拍，交付截图和结果。
+Android 使用授权真机。缺设备时继续其他验收并明确列出真机待验项。
+
 ## 代码风格
 沿用所在文件的命名和缩进，新增或修改的代码每行不超过 100 列。函数内每条语句单独一行，不同逻辑段之间留一空行。
 仅格式化本次改动，保持语义不变。Rust 用 `rustfmt`，Zig 用 `zig fmt`，格式化后复查行宽。

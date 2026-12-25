@@ -1,0 +1,6 @@
+interface:
+  display_name: "BambooLauncher 界面设计与实拍"
+  short_description: "统一桌面与 Android 页面、组件和设计令牌，检查实拍并修复布局"
+  default_prompt: "使用 $bamboo-launcher-ui 阅读 DESIGN.md，修改启动器界面并完成双端实拍验收。"
+policy:
+  allow_implicit_invocation: true

@@ -1,50 +1,74 @@
 ---
 name: bamboo-launcher-ui
-description: Implement or review BambooLauncher UI in Rust and GPUI. Use for design tokens, shared controls, launcher pages, instance and resource workflows, account UI, accessibility, and Android landscape layout.
+description: Design, implement or review BambooLauncher desktop and Android UI with Rust and GPUI. Use before editing launcher pages, shared widgets, typography, spacing, layout, themes or motion. Validate tokens and inspect real screenshots for alignment, hierarchy, whitespace and mobile fit.
 ---
 
-# BambooLauncher UI
+# BambooLauncher 界面设计与验收
 
-Use the repository's design system as the implementation reference. Start at the desktop or Android UI entry point, then follow the shared routes in `ui/src/desktop/` and the controls in `crates/design/src/design_system/`. Verify GPUI Kit APIs against the dependency resolution for the selected platform. [Design system](../../../ui/docs/DESIGN_SYSTEM.md) - [Desktop entry point](../../../ui/src/main.rs) - [Android UI entry point](../../../ui/src/android.rs)
+## 改动前
 
-Implement and verify page changes directly in Rust and GPUI through the normal launcher routes. Use the live GPUI route as the baseline for existing layouts. Historical HTML previews document earlier decisions. Preserve separately labeled design proposals and release checks.
+1. 先完整读取仓库根目录 [DESIGN.md](../../../DESIGN.md)。从实际入口复现需求，记下窗口
+   与安全区、缩放、语言、主题、数据量、目标动作。改现有页面先截基线。仅讨论或只读评审时
+   保持只读，明确区分已有截图和本次实拍。
+2. 以 [AppShell](../../../ui/src/desktop/app_shell.rs) 跟到真正渲染的页面。
+   从 [桌面](../../../ui/src/main.rs) 和 [Android](../../../ui/src/android.rs) 两端追同一路由。
+   检查短窗、场景和降级路径，不能只看同名入口。按下表读取
+   [组件与流程文档](../../../ui/docs/DESIGN_SYSTEM.md) 的对应章节。
+3. 先复用 [组件](../../../crates/design/src/design_system/)、
+   [页面容器](../../../crates/design/src/page_scaffold.rs) 和
+   [令牌](../../../ui/assets/design/tokens.toml)。把差异放在可用空间、输入方式和平台能力上。
+   统一筛选、排序、列表、菜单、滚动、焦点、确认和任务状态。不要复制桌面控件到手机分支。
 
-## Find the relevant design contract
-
-| Task | Start here |
+| 任务 | 核对路径与容易遗漏的状态 |
 | --- | --- |
-| Theme, typography, spacing, or shared controls | Design system sections 1, 3, 4, and 10. The UI build and theme checker read the same [token file](../../../ui/assets/design/tokens.toml). |
-| New page, navigation, or shell layout | Design system sections 4, 5, and 7. Use the existing `AppShell`, `PageScaffold`, and dialog patterns. |
-| Create an instance, choose a version or loader, or install content | [Instance wizard](../../../ui/docs/DESIGN_SYSTEM.md#三步新建实例) and [Download progress](../../../ui/docs/DESIGN_SYSTEM.md#安装与下载进度). Follow the route from the wizard or resource page through task progress and into instance details. |
-| Instance detail, settings, icons, logs, or installed content | [Instance details](../../../ui/docs/DESIGN_SYSTEM.md#独立实例详情). Keep the five tabs and fixed action bar. Launch history belongs on the last `日志` tab, with checks and available logs grouped by attempt. The icon picker serves both the wizard and instance settings. Check the draft preview before saving and the home, list, and detail icons after saving. |
-| Resource categories, search, and filters | Follow the resource page rules below. Check all six categories, target selection, and the return route from instance management. |
-| Accounts | [Account management](../../../ui/docs/DESIGN_SYSTEM.md#账户管理) and [Add account](../../../ui/docs/DESIGN_SYSTEM.md#添加账户). The dialog starts with an account type. Verify offline-account actions and the current Microsoft and external-account status messages. |
-| Desktop layout | Design system sections 5 and 9. Check the navigation, workspace and resource details at the 1280 × 480 logical-pixel client minimum and in a wider window. |
-| Android top bar | Follow the shared top-bar rules below. |
-| Focus, input, accessibility, or platform behavior | Design system sections 4 and 6. For Android, check landscape and short-height resource layouts, safe insets, touch, and the native keyboard editor on the affected host. |
-| Appearance settings | Use the [appearance contract](../../../ui/docs/DESIGN_SYSTEM.md#外观). Verify wallpaper across the host window, including the [instance footer](../../../ui/docs/DESIGN_SYSTEM.md#桌面布局) on Home and instance details. Check its removal in alternate layouts and recovery to Bamboo from the host top bar. |
-| Component changes | Exercise the affected controls on their normal pages in light and dark mode. |
+| 壳层、导航、首页 | 文档第 4、5、6 节。检查安全区、品牌、返回路径与 3D 命中，实拍最近游玩 0 至 5 项，确认占位不响应交互、右侧按钮不遮岛。 |
+| [实例列表](../../../ui/docs/DESIGN_SYSTEM.md#实例列表) | 用空列表、单行、满页和大数字核对首卡位置、卡片间距、分页及长按多选。比较短菜单和可滚动菜单的行高、末端对勾、拖动和点外侧收起。 |
+| [安装与下载](../../../ui/docs/DESIGN_SYSTEM.md#安装与下载进度) | 用隔离任务检查暂停、继续、失败、重试、多任务切换和窄屏滚动。只有进度可计算时显示比例，速度和估时不可跨阶段沿用。 |
+| [Android 输入](../../../ui/docs/DESIGN_SYSTEM.md#横屏软键盘编辑) | 真机检查原地组词、候选、选区、删除和键盘遮挡。按一次返回只收键盘，再点同一输入框可重开。密码字段使用测试占位值。 |
+| [实例详情](../../../ui/docs/DESIGN_SYSTEM.md#独立实例详情) | 实例卡短按、长按、拖动取消、更多按钮。详情核对设置、工具、日志和五类内容，打开子页后再返回。 |
+| [资源](../../../ui/docs/DESIGN_SYSTEM.md#资源工具栏) | 共用分类、搜索、过滤、目标、版本和分页。验证短窗、空结果、无内容、加载失败、嵌套滚动和重置。 |
+| [三步向导](../../../ui/docs/DESIGN_SYSTEM.md#三步新建实例) | 从版本到加载器再到预览，检查返回、长名称、重复选择和异步占位。 |
+| [启动](../../../ui/docs/DESIGN_SYSTEM.md#游戏启动) | 两端共用的启动阶段与 Android 游戏进程交接分别验收。 |
+| [设置](../../../ui/docs/DESIGN_SYSTEM.md#设置页)、账户 | 主题与壁纸、开关、弹层、账号类型、输入法遮挡、取消与焦点恢复。保护个人数据。 |
 
-## Android top bar
+## 实现
 
-- Use the shared `AppShell` across pages. Register page navigation with `PageScaffold::place_back` and `Button::back`, or `subpage` for nested views. Keep the logo and Bamboo Launcher name in the global top bar on every page. Render “← Parent › Current page” inside the page heading on desktop and Android. The arrow and parent share a single unframed button. Use `Button::topbar_icon` for icon actions. [AppShell](../../../ui/src/desktop/app_shell.rs) - [PageScaffold](../../../crates/design/src/page_scaffold.rs) - [Button](../../../crates/design/src/design_system/button.rs)
-- Use the shared tokens for the 38 dp bar, 12 dp base side padding, and 28 dp visible button height. Icon buttons center a 28 dp outline in each adjoining 40 dp touch slot. Check the 12 dp gap between outlines and the 18 dp clearance at the right edge when no extra inset applies. [Top-bar contract](../../../ui/docs/DESIGN_SYSTEM.md#顶栏尺寸与安全区) - [Design tokens](../../../ui/assets/design/tokens.toml)
-- Use the Android inset adapter to check each side cutout against the top-bar content band. Apply the side safe inset if the cutout overlaps the band or the platform reports an inset without valid bounds. Keep waterfall insets and the top safe inset. Use the full safe insets for the sidebar and page body. Verify the bar with a side-centered cutout and a cutout that overlaps the bar. [Android inset adapter](../../../crates/design/src/android_insets.rs)
+- 从现有令牌选择同语义的角色。固定间距、字号、圆角和尺寸使用具名令牌。
+  若确实缺少角色，修改 TOML、[生成器](../../../crates/design/build.rs) 和对应测试，
+  从实现中删去旧值。新组件同时验证浅色、深色、禁用、聚焦、悬停、按下、选中与加载。
+- 使用稳定业务 ID、可本地化的名称和可见焦点。操作可用性从真实状态推导。
+  触摸端必须能发现指针悬停才能看到的操作。装饰层不拦手势，弹窗打开时阻断底层输入。
+- 同一控件的测量、绘制、点击和动画共享槽位。按有效内宽、可见高度和文本实际宽度布局。
+  窄屏先重排、再折叠次要项。长英文、中文、三位数、零项和慢加载都不能挤掉关键动作。
 
-## Resource page
+## 实际渲染与修正
 
-- Keep the title on the left and the six category buttons in one strip on the right. Use the category-specific primary fields in the design contract. The primary fields and the source, game version, category, and sort filters wrap independently in their existing order. [Resource toolbar](../../../ui/docs/DESIGN_SYSTEM.md#资源工具栏) - [GPUI resource page](../../../ui/src/desktop/resources.rs)
-- On Android, show the filter toggle when the safe viewport is shorter than 420 dp or the workspace cannot fit the secondary filters in one row. The primary fields stay visible. Reset clears active filters and preserves the source, resource type, target instance, and expanded state. [Android compact layout](../../../ui/docs/DESIGN_SYSTEM.md#短屏资源页)
-- Keep pagination above the results and the install action at the foot of the separate resource detail pane. On compact Android, the category strip scrolls horizontally when needed.
-- Let the global wallpaper show through the detail pane and fixed install area when visible. Use the theme surface under solid backgrounds. Scrollbars use transparent tracks and visible thumbs. Verify both scenarios in light and dark mode. [Resource toolbar](../../../ui/docs/DESIGN_SYSTEM.md#资源工具栏) - [Appearance](../../../ui/docs/DESIGN_SYSTEM.md#外观)
-- Use the shared workspace surface for standalone cards, list headers, filter fields and standard action footers. This includes the three instance overview cards, the creation wizard, launch checks, logs and download panels. With visible wallpaper, paint each neutral fill once at the shared opacity. Nested fields and closed menus inherit the panel fill. Tint selected rows within the panel. Use solid surfaces when wallpaper is absent, invisible or still loading. Keep text, icons, focus indicators and menu popups opaque. Desktop navigation uses a 4 px gap between 36 px buttons. The current sidebar route keeps its accent edge while the pointer moves. Check the control against light and dark wallpaper details. [Appearance](../../../ui/docs/DESIGN_SYSTEM.md#外观)
+从仓库根运行下列命令。构建按受影响平台选择，修改共用组件或令牌时两端都要覆盖。
 
-## Implement and verify
+```sh
+python3 -B scripts/ui/check_design.py
+python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
+cargo build --profile fast -p bamboo-launcher
+cargo test --profile fast -p bamboo-design -p bamboo-launcher --lib
+cargo build-platform android target/android-validation
+```
 
-1. Reuse semantic tokens and existing controls. Add the smallest shared interface when several callers need the same behavior. Keep GPUI Kit control and theme mapping within the design system.
-2. Build pages on the shared shell. Use stable IDs from domain keys, localized accessible names, visible focus, and explicit loading, empty, and error states. Derive task feedback from the current job state. Separate inline metadata with ` - ` in every locale.
-   Use `labeled_checkbox` for standalone options with visible text. The mark and label share focus and activation, with an `s1` gap. Keep the checkbox-only control for reserved selection columns.
-3. Run `python3 scripts/ui/check_theme.py` after editing color roles or contrast pairs. Inspect the rendered themes, control states, and affected viewports as part of the UI check. [Theme checker](../../../scripts/ui/check_theme.py)
-4. Exercise the affected workflow from its normal entry point. Include keyboard focus and restoration, short and wide windows, and localization when the change affects these paths. Record the fixtures, platform, and results. [Workflow checks](../../../ui/docs/DESIGN_SYSTEM.md#定稿流程验收)
-
-For startup, scrolling, rendering, and asset-loading regressions, use the [UI performance skill](../bamboo-launcher-ui-performance/SKILL.md). For APK assembly, JNI, platform lifecycle, and device validation, use the [Android skill](../bamboo-launcher-android/SKILL.md).
+1. 在独立测试目录运行 `target/fast/bamboo-launcher`，从正常路由进入目标页。Linux 将测试
+   进程的 HOME、XDG 数据、配置和缓存放在工作区的 `target/ui-review/` 内，保留显示连接。
+   通过窗口截图工具只拍应用。可用 X11 虚拟显示运行同一桌面二进制，安装 xprop 和 FFmpeg 后用
+   `python3 -B scripts/ui/capture.py --window "$XID" --name instance-light` 拍指定窗口。
+   XID 取自测试窗口，例如 `xwininfo` 的 Window id。不要用 HTML 样稿替代。
+2. 按 [Android 技能](../bamboo-launcher-android/SKILL.md) 核对验证包、签名和授权真机。
+   只在启动器位于前台且用户交出操作时输入。沿相同路径截图，保留真实安全区。
+   使用 `python3 -B scripts/ui/capture.py --serial "$SERIAL" --name detail-tools`
+   保存到工作区。无法用真机时列明阻塞，继续桌面短窗和布局测试，不能将它们算作真机结果。
+3. 检查桌面 1440×900、1280×480，手机横屏约 800×360 以及受影响断点两侧。
+   对共享样式增加中英文、放大、深浅色和壁纸。逐张打开原图，按以下问题定位偏差。
+   - 同行上下边线、文字基线、数字列、首尾边距、分隔线和选中背景是否对齐？
+   - 间距能否区分组内与组间？空列表有无无效搜索？局部滚动后有无遮挡或意外留白？
+   - 主任务是否一眼能找？颜色相近时能否识别状态？长标签和错误提示是否完整可读？
+   - 点击与滑动是否落在正确控件？尝试短按、长按、松开、拖动、键盘与系统返回。
+4. 对可测量的重复控件记录边界与间距，给计算补测试。动效检查开始、中间和结束帧。
+   性能回归按 [性能技能](../bamboo-launcher-ui-performance/SKILL.md) 在同条件下复测。
+5. 发现问题先回到共享布局和组件，修复后重新构建、同条件复拍并比较。检查通过后附上
+   截图路径、构建版本、设备、操作结果和未验项。静态检查、测试用例与实拍各自报告。
