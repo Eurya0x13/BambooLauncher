@@ -930,7 +930,7 @@ impl Render for AppShell {
             .when(!cfg!(target_os = "android"), |viewport| {
                 viewport.overflow_x_scroll()
             })
-            .child(TEXT_BODY.apply_scaled(shell, SHELL_SCALE));
+            .child(TEXT_BODY.apply(shell));
         let viewport = div()
             .size_full()
             .child(viewport)

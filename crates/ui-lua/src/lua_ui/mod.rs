@@ -22,7 +22,7 @@ use mlua::{AnyUserData, Lua, LuaSerdeExt as _, Table, UserData, Value};
 
 use crate::design_system::{
     Appearance, palette, register_fonts, resolve_palette,
-    tokens::{Palette, TEXT_BODY},
+    tokens::{Palette, SPACE_S3, TEXT_BODY},
 };
 use bamboo_ui_assets::LauncherAssets;
 
@@ -320,7 +320,7 @@ impl Render for LuaView {
                             .chain(&self.binding_error)
                             .map(|error| {
                                 div()
-                                    .p(px(12.))
+                                    .p(SPACE_S3)
                                     .text_color(colors.danger)
                                     .child(SharedString::from(error.clone()))
                             }),

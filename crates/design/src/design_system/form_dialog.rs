@@ -1,13 +1,13 @@
 use gpui_kit::base::Dialog;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Role, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use super::tokens::{
-    COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, SPACE_S2, SPACE_S3,
-    SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
+    COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, RADIUS_FLOATING,
+    SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
 };
 use super::{Continuous, Curve, palette};
 
@@ -23,22 +23,29 @@ pub fn form_dialog(
 }
 
 pub struct FormDialog<'a> {
-    title: &'static str,
+    title: SharedString,
     focus: &'a FocusHandle,
     before: Option<AnyElement>,
     after: Option<AnyElement>,
     exit: f32,
+    picker: bool,
 }
 
 impl<'a> FormDialog<'a> {
-    pub fn new(title: &'static str, focus: &'a FocusHandle) -> Self {
+    pub fn new(title: impl Into<SharedString>, focus: &'a FocusHandle) -> Self {
         Self {
-            title,
+            title: title.into(),
             focus,
             before: None,
             after: None,
             exit: 0.,
+            picker: false,
         }
+    }
+
+    pub fn picker(mut self) -> Self {
+        self.picker = true;
+        self
     }
 
     pub fn exit_progress(mut self, progress: f32) -> Self {
@@ -67,10 +74,34 @@ impl<'a> FormDialog<'a> {
         let exit = self.exit;
         let viewport = window.viewport_size();
 
-        let inset = if cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
-            SPACE_S4
+        // Desktop forms share the picker geometry. Only pickers dismiss on backdrop press.
+        let sheet = self.picker || !cfg!(target_os = "android");
+        let inset =
+            if sheet || cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
+                SPACE_S4
+            } else {
+                SPACE_S6
+            };
+        let width = if sheet {
+            super::tokens::ui_length(LAYOUT_DIALOG_WIDTH).to_pixels(window.rem_size())
         } else {
-            SPACE_S6
+            LAYOUT_DIALOG_WIDTH
+        };
+        // `g2_stroke` paints any visible border color, even around a border of zero width.
+        let (outline, stroke) = if sheet && cfg!(target_os = "android") {
+            (gpui_kit::transparent_black(), Pixels::ZERO)
+        } else {
+            (colors.border, STROKE_DIVIDER)
+        };
+        let shadow_radius = if cfg!(target_os = "android") {
+            RADIUS_FLOATING
+        } else {
+            gpui_kit::px(17.)
+        };
+        let enter = if cfg!(target_os = "android") {
+            MOTION_NORMAL
+        } else {
+            std::time::Duration::from_millis(180)
         };
 
         // Dialogs are centered on the full surface. Mirror the larger inset so
@@ -86,17 +117,26 @@ impl<'a> FormDialog<'a> {
         #[cfg(not(target_os = "android"))]
         let (horizontal, vertical) = (inset, inset);
 
+        // The picker shields the window below the dialog. Keep its scrim transparent
+        // to hit testing so the dialog's backdrop can handle the press.
+        let scrim = div().size_full().bg(colors.scrim);
+        let scrim = if self.picker && !cfg!(target_os = "android") {
+            scrim
+        } else {
+            scrim.occlude()
+        };
+
         Dialog::new(cx)
-            .accessibility_label(self.title)
+            .accessibility_label(self.title.clone())
             .focus_handle(self.focus.clone())
-            .close_on_backdrop_press(false)
+            .close_on_backdrop_press(self.picker)
             // The active control owns Enter.
             .on_ok(|_, _, cx| {
                 cx.propagate();
                 false
             })
             .on_close(move |_, window, cx| on_cancel(window, cx))
-            .backdrop(div().size_full().occlude().bg(colors.scrim).with_animation(
+            .backdrop(scrim.with_animation(
                 "form-dialog-scrim",
                 Animation::new(MOTION_FAST).with_easing(super::spring_progress),
                 move |scrim, t| scrim.opacity(t * (1. - exit)),
@@ -107,18 +147,22 @@ impl<'a> FormDialog<'a> {
                         div()
                             .id("form-dialog-panel")
                             .occlude()
-                            .w(LAYOUT_DIALOG_WIDTH)
+                            .w(width)
                             .max_w((viewport.width - 2. * horizontal).max(Pixels::ZERO))
                             .max_h((viewport.height - 2. * vertical).max(Pixels::ZERO))
                             .flex()
                             .flex_col()
-                            .border(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                            .rounded(gpui_kit::px(17.))
-                            .bg(colors.surface_raised)
+                            .border(if sheet { Pixels::ZERO } else { STROKE_DIVIDER })
+                            .border_color(outline)
+                            .rounded(shadow_radius)
+                            .bg(if sheet {
+                                colors.floating_surface()
+                            } else {
+                                colors.surface_raised
+                            })
                             .text_color(colors.text)
                             .shadow(vec![modal_shadow(colors.shadow)])
-                            .g2(Curve::Floating)
+                            .g2_stroke(Curve::Floating, stroke)
                             .child(
                                 div()
                                     .id("form-dialog-body")
@@ -126,7 +170,7 @@ impl<'a> FormDialog<'a> {
                                     .overflow_y_scroll()
                                     .flex()
                                     .flex_col()
-                                    .gap(inset)
+                                    .gap(if sheet { SPACE_S3 } else { inset })
                                     .p(inset)
                                     .child(
                                         div()
@@ -153,7 +197,7 @@ impl<'a> FormDialog<'a> {
                     )
                     .with_animation(
                         "form-dialog-enter",
-                        Animation::new(MOTION_NORMAL).with_easing(super::spring_progress),
+                        Animation::new(enter).with_easing(super::spring_progress),
                         move |panel, t| {
                             panel
                                 .relative()

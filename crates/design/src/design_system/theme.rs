@@ -5,10 +5,7 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, hsla, rgb, transparent_black};
 
 #[cfg(target_os = "android")]
-use super::tokens::{
-    ANDROID_SCROLLBAR_DRAG_WIDTH, ANDROID_SCROLLBAR_INSET, ANDROID_SCROLLBAR_THUMB_WIDTH,
-    DESKTOP_MAIN_PADDING, LINEAR_TRACK_HEIGHT,
-};
+use super::tokens::{DESKTOP_MAIN_PADDING, LINEAR_TRACK_HEIGHT};
 use super::tokens::{Palette, RADIUS_NONE, TEXT_BODY};
 
 const UI_FONT: &str = "Google Sans";
@@ -100,10 +97,15 @@ impl Appearance {
             theme.font_family = UI_FONT.into();
             theme.mono_font_family = MONO_FONT.into();
             theme.font_size = TEXT_BODY.size;
-            theme.radius = RADIUS_NONE;
+            // Kit uses a single radius for both the popup and its highlighted row.
+            theme.radius = if cfg!(target_os = "android") {
+                RADIUS_NONE
+            } else {
+                super::tokens::RADIUS_CONTROL
+            };
             theme.radius_lg = RADIUS_NONE;
             theme.shadow = false;
-            theme.scrollbar_mode = ScrollbarMode::Always;
+            theme.scrollbar_mode = scrollbar_mode(gpui_kit::base::is_mobile());
 
             let kit = &mut theme.colors;
             kit.background = colors.canvas;
@@ -117,9 +119,9 @@ impl Appearance {
             kit.accent = colors.surface_selected;
             kit.accent_foreground = colors.on_selected;
             kit.ring = colors.focus_ring;
-            kit.popover = colors.surface_raised;
+            kit.popover = colors.floating_surface();
             kit.popover_foreground = colors.text;
-            kit.list = colors.surface_raised;
+            kit.list = colors.floating_surface();
             kit.list_hover = colors.surface_hover;
             kit.list_active = colors.surface_selected;
             kit.list_active_border = colors.accent;
@@ -128,7 +130,11 @@ impl Appearance {
             kit.primary_hover = colors.accent_hover;
             kit.primary_active = colors.accent_pressed;
             kit.primary_foreground = colors.on_accent;
-            kit.secondary = colors.surface_hover;
+            kit.secondary = if cfg!(target_os = "android") {
+                colors.surface_hover
+            } else {
+                colors.control_surface()
+            };
             kit.secondary_foreground = colors.text;
             kit.scrollbar = transparent_black();
             kit.scrollbar_thumb = colors.border_control;
@@ -140,40 +146,39 @@ impl Appearance {
             kit.switch = colors.border_control;
             kit.switch_thumb = colors.canvas;
         });
-        #[cfg(target_os = "android")]
-        {
-            use gpui_kit::base::{ScrollbarThumbStyle, Theme as BaseTheme};
-
-            // GPUI Kit's Select lists use the Base scrollbar theme.
-            let theme = BaseTheme::global_mut(cx);
-            let thumb = |style: ScrollbarThumbStyle| {
-                style
-                    .width(ANDROID_SCROLLBAR_THUMB_WIDTH)
-                    .inset(ANDROID_SCROLLBAR_INSET)
-                    .radius(RADIUS_NONE)
-            };
-            let styles = theme
-                .scrollbar
-                .styles()
-                .clone()
-                .track(|style| style.width(ANDROID_SCROLLBAR_DRAG_WIDTH))
-                .thumb(thumb)
-                .thumb_hover(thumb)
-                .thumb_active(thumb);
-
-            theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
-        }
     }
 
     pub fn default_palette(self) -> Palette {
         match self {
             Self::Dark => Palette::dark(),
+            Self::Light if !cfg!(target_os = "android") => Palette {
+                canvas: rgb(0xeeeeee).into(),
+                surface_hover: rgb(0xeaece9).into(),
+                ..Palette::light()
+            },
             Self::Light => Palette::light(),
         }
     }
 }
 
 impl Global for Palette {}
+
+// Both lists and viewports inherit Kit's overlay, drag handling and fade.
+// Only a pointer can reveal a resting thumb by hovering over its track.
+fn scrollbar_mode(touch: bool) -> ScrollbarMode {
+    if touch {
+        ScrollbarMode::Scrolling
+    } else {
+        ScrollbarMode::Hover
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn scrollbars_hide_at_rest_and_only_pointer_input_reveals_them_on_hover() {
+    assert_eq!(scrollbar_mode(false), ScrollbarMode::Hover);
+    assert_eq!(scrollbar_mode(true), ScrollbarMode::Scrolling);
+}
 
 #[cfg(target_os = "android")]
 fn android_argb(color: gpui_kit::Hsla) -> i32 {

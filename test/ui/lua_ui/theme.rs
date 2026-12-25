@@ -24,7 +24,7 @@ fn lua_can_replace_and_restore_theme_colors() {
     let light = commands.take_palette(Appearance::Light).unwrap();
     assert_eq!(light.accent, rgb(0xADC5FF).into());
     assert_eq!(light.on_selected, light.accent);
-    assert_eq!(light.canvas, rgb(0xF6F7F4).into());
+    assert_eq!(light.canvas, Appearance::Light.default_palette().canvas);
     assert!(commands.take_palette(Appearance::Light).is_none());
 
     runtime

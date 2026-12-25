@@ -91,6 +91,7 @@ pub enum Curve {
     Thumb,
     Chip,
     Control,
+    Uniform(Pixels),
     Focus,
     Panel,
     PanelInset(Pixels),
@@ -109,6 +110,33 @@ impl Curve {
         }
     }
 
+    /// The distance from a face to the outer edge of its focus ring.
+    pub(super) fn focus_outset() -> Pixels {
+        STROKE_FOCUS + STROKE_FOCUS_OFFSET
+    }
+
+    /// A face inside a Control that shares its corner center.
+    pub(super) fn control_inset(inset: Pixels) -> Self {
+        Self::Uniform(RADIUS_CONTROL - inset)
+    }
+
+    /// The outline of a standard focus ring drawn outside this face.
+    pub(super) fn focus_ring(self) -> Self {
+        let outset = Self::focus_outset();
+
+        match self {
+            Self::Thumb
+            | Self::Chip
+            | Self::Control
+            | Self::Panel
+            | Self::PanelInset(_)
+            | Self::Uniform(_)
+            | Self::Floating
+            | Self::Focus => Self::Uniform(px(self.radii()[0]) + outset),
+            _ => Self::Focus,
+        }
+    }
+
     fn radii(self) -> [f32; 4] {
         let control = f32::from(RADIUS_CONTROL);
         let panel = f32::from(RADIUS_PANEL);
@@ -116,8 +144,9 @@ impl Curve {
         match self {
             Self::Thumb => [f32::from(RADIUS_SM); 4],
             Self::Chip => [f32::from(RADIUS_CHIP); 4],
-            Self::Focus => [control + f32::from(STROKE_FOCUS + STROKE_FOCUS_OFFSET); 4],
+            Self::Focus => [control + f32::from(Self::focus_outset()); 4],
             Self::Control => [control; 4],
+            Self::Uniform(radius) => [f32::from(radius).max(0.); 4],
             Self::Panel => [panel; 4],
             Self::PanelInset(pad) => [(panel - f32::from(pad)).max(0.); 4],
             Self::Floating => [floating; 4],
@@ -210,7 +239,7 @@ pub trait Continuous: Styled + ParentElement {
             },
         )
         .absolute()
-        .inset(if border.is_some() { -width } else { px(0.) });
+        .inset(if border.is_some() { -width } else { SPACE_S0 });
 
         self.child(layer)
     }
@@ -233,6 +262,26 @@ mod tests {
     }
 
     #[test]
+    fn focus_rings_share_the_face_center() {
+        let outset = f32::from(STROKE_FOCUS + STROKE_FOCUS_OFFSET);
+
+        for face in [
+            Curve::Thumb,
+            Curve::Chip,
+            Curve::Control,
+            Curve::Panel,
+            Curve::PanelInset(px(4.)),
+        ] {
+            assert_eq!(face.focus_ring().radii(), face.radii().map(|r| r + outset));
+        }
+
+        // A touch picker is padded by the ring, so the ring of a cell meets the group's edge.
+        let cell = Curve::control_inset(Curve::focus_outset());
+        assert_eq!(cell.radii().map(|r| r + outset), Curve::Control.radii());
+        assert_eq!(cell.focus_ring().radii(), Curve::Control.radii());
+    }
+
+    #[test]
     fn samples_follow_css_superellipse() {
         assert_eq!(ARC[0], [1., 0.]);
         assert_eq!(ARC[STEPS], [0., 1.]);
@@ -245,8 +294,9 @@ mod tests {
 
     #[test]
     fn adjoining_edges_stay_square() {
-        assert_eq!(Curve::Left.radii(), [10., 0., 0., 10.]);
-        assert_eq!(Curve::Right.radii(), [0., 10., 10., 0.]);
+        let control = f32::from(RADIUS_CONTROL);
+        assert_eq!(Curve::Left.radii(), [control, 0., 0., control]);
+        assert_eq!(Curve::Right.radii(), [0., control, control, 0.]);
         assert_eq!(Curve::Top.radii(), [18., 18., 0., 0.]);
         assert_eq!(Curve::FloatingLeft.radii(), [21., 0., 0., 21.]);
         assert_eq!(Curve::FloatingTop.radii(), [21., 21., 0., 0.]);

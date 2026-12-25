@@ -1,10 +1,10 @@
 schema_version = 2
-spec_version = "1.8"
-defaults_status = "proposed"
+spec_version = "1.9"
+defaults_status = "active"
 upstream_reference = "longbridge/gpui-kit@v0.11.0"
 principles = ["design_system_first", "component_driven", "agent_friendly", "consistency_over_creativity"]
 visual_style = "chinese_flat_bamboo"
-layout_influence = "swiss_international_typographic_style"
+layout_influence = "material_3_adaptive"
 
 [theme]
 default = "dark"
@@ -101,18 +101,27 @@ text_pairs = [
 # 几何单位为桌面逻辑像素及 Android dp。文字另见 typography。
 [space]
 s0 = 0
+micro = 2
 s1 = 4
+tight = 6
 s2 = 8
+compact = 10
 s3 = 12
 s4 = 16
 s5 = 20
 s6 = 24
+s7 = 28
 s8 = 32
+s9 = 36
+s10 = 40
 s12 = 48
+s16 = 64
 
 [radius]
+grip = 3
+track = 4
 chip = 7
-control = 10
+control = 14
 panel = 18
 floating = 21
 none = 0
@@ -129,23 +138,33 @@ focus_offset = 2
 selection = 3
 
 [icon]
+tiny = 12
+compact = 14
 small = 16
 medium = 20
 large = 24
 inline = 18
 launch = 18
+empty = 40
+loader_compact = 26
+loader = 34
 
-# 数组依次为字号和行高。Android 用基准 sp。weight 为字重。
+# metrics 为跨平台共用的逻辑字号和行高，weight 为字重。
 [typography]
-display = { desktop_px = [28, 36], android_sp = [28, 36], weight = 600, family = "ui" }
-h1 = { desktop_px = [24, 32], android_sp = [24, 32], weight = 600, family = "ui" }
-h2 = { desktop_px = [20, 28], android_sp = [20, 28], weight = 600, family = "ui" }
-h3 = { desktop_px = [16, 24], android_sp = [16, 24], weight = 600, family = "ui" }
-detail = { desktop_px = [14, 20], android_sp = [16, 24], weight = 400, family = "ui" }
-body = { desktop_px = [14, 20], android_sp = [16, 24], weight = 400, family = "ui" }
-label = { desktop_px = [13, 20], android_sp = [14, 20], weight = 500, family = "ui" }
-caption = { desktop_px = [12, 16], android_sp = [12, 16], weight = 400, family = "ui" }
-mono = { desktop_px = [13, 20], android_sp = [14, 20], weight = 400, family = "mono" }
+hero = { metrics = [36, 44], weight = 600, family = "ui" }
+micro = { metrics = [11, 14], weight = 400, family = "ui" }
+compact = { metrics = [13, 18], weight = 500, family = "ui" }
+card_title = { metrics = [17, 24], weight = 600, family = "ui" }
+display = { metrics = [28, 36], weight = 600, family = "ui" }
+h1 = { metrics = [24, 32], weight = 600, family = "ui" }
+h2 = { metrics = [20, 28], weight = 600, family = "ui" }
+h3 = { metrics = [16, 24], weight = 600, family = "ui" }
+detail = { metrics = [14, 20], weight = 400, family = "ui" }
+body = { metrics = [14, 20], weight = 400, family = "ui" }
+action = { metrics = [15, 20], weight = 500, family = "ui" }
+label = { metrics = [13, 20], weight = 500, family = "ui" }
+caption = { metrics = [12, 16], weight = 400, family = "ui" }
+mono = { metrics = [13, 20], weight = 400, family = "mono" }
 
 # 单行图文组合的标签上移量，按实际字号缩放。
 [typography.inline_center]
@@ -168,11 +187,182 @@ reduced_ms = 0
 
 [controls]
 desktop_min_target = 32
-desktop_height = { small = 32, medium = 36, large = 44, list_row = 44 }
+height = { small = 32, medium = 38, large = 44, list_row = 44 }
 action_padding = 10
 android_min_target_dp = 48
 
+# 窗口逻辑宽高。窗口、内容区与面板尺寸分开判断。
+[breakpoints]
+install_split = 600
+install_short = 480
+install_min_body = 244
+scene_width = 1180
+scene_height = 640
+library_scene = 1060
+library_pair = 740
+landscape_width = 600
+landscape_height = 300
+detail_width = 584
+detail_height = 258
+resource_width = 820
+resource_height = 560
+resource_inner = 640
+filter_height = 360
+stack_action = 300
+picker_room = 300
+filter_one_column = 300
+filter_two_columns = 510
+
+# 复合组件的固定部分。使用场景语义，页面不按数值挑选无关角色。
+[component_size]
+list_dense = 42
+panel_row = 46
+settings_row = 60
+section_label = 28
+section_header = 40
+menu_row = 50
+menu_width = 218
+resource_row = 64
+resource_footer = 54
+resource_header = 48
+scroll_track = 16
+scroll_thumb = 6
+scroll_thumb_active = 8
+tab_min = 52
+page_step = 34
+status_dot = 8
+meter_thumb = 5
+meter_compact = 3
+meter_progress = 10
+meter_thin = 8
+meter_thick = 16
+meter_grip = 30
+segmented_inset = 3
+tile_art = 36
+control_art = 40
+instance_icon = 54
+avatar_small = 30
+avatar_server = 42
+server_row_compact = 70
+server_row = 86
+account_badge = 26
+account_tile = 62
+account_row = 56
+account_name = 104
+account_current = 124
+tooltip_max = 360
+option_max = 284
+option_narrow = 176
+tool_label = 168
+lan_code = 168
+backup_action = 120
+backup_action_wide = 144
+mod_art = 56
+touch_launch = 42
+touch_hit = 48
+menu_thumb = 3
+menu_thumb_hover = 4
+resource_target = 184
+world_picker = 216
+version_search = 260
+wizard_action = 124
+wizard_label = 100
+wizard_progress = 48
+wizard_progress_short = 30
+wizard_action_tall = 64
+launch_action = 92
+name_hint = 360
+history_limit = 360
+settings_action = 120
+toolbar_action = 134
+viewer_action = 60
+color_preview = 32
+color_sample = 24
+color_sample_small = 16
+wallpaper_preview = 100
+theme_preview_compact = 78
+theme_preview = 96
+setting_label = 68
+slider_readout = 48
+slider_readout_wide = 56
+slider_track = 114
+slider_track_wide = 130
+scale_picker = 112
+preset_preview = 96
+preset_tile = 144
+placeholder_short = 16
+placeholder_value = 48
+placeholder_action = 80
+placeholder_line = 8
+placeholder_empty = 120
+shortcut_width = 36
+quick_shadow = 16
+quick_row = 48
+quick_title = 34
+brand = 32
+recent_title = 40
+recent_art_min = 40
+recent_art_compact_min = 30
+recent_label_area = 70
+recent_bar = 36
+recent_switcher = 192
+recent_icon = 22
+task_name = 48
+task_row = 68
+task_action = 32
+fade_launch_side = 560
+fade_launch_top = 110
+fade_launch_bottom = 445
+fade_scene_top = 210
+fade_scene_edge = 170
+
+# 供布局算式使用的无缩放尺寸，与设备的物理像素无关。
+[layout_measure]
+install_island_max = 380
+gutter_max = 40
+content_max = 1760
+card_width = 440
+card_min = 338
+card_height = 114
+card_min_height = 94
+touch_card_min = 216
+touch_card_height = 96
+touch_art_min = 48
+touch_art_max = 60
+touch_title_budget = 180
+touch_search_min = 104
+detail_scene_min = 158
+detail_panel_min = 280
+detail_panel_preferred = 324
+detail_panel_max = 460
+detail_side_min = 168
+detail_side_max = 228
+detail_tile_primary = 56
+detail_tile_secondary = 48
+detail_title = 32
+detail_metadata = 22
+touch_filter_min = 104
+touch_extra_heading = 44
+touch_side_max = 320
+touch_island_max = 315
+touch_inline_heading = 108
+touch_scope_min = 120
+touch_side_min = 200
+touch_side_height = 140
+config_min = 128
+config_max = 220
+back_row = 28
+tags_row = 26
+account_strip = 90
+account_slot = 166
+navigation = 182
+grid_reserved_short = 278
+grid_reserved_scene = 270
+grid_reserved_plain = 316
+
 [components.button]
+desktop_min_width = { small = 56, medium = 64 }
+desktop_padding = 15
 variants = ["primary", "secondary", "outline", "danger_outline", "ghost", "danger"]
 sizes = ["small", "medium", "large"]
 data_states = ["ready", "loading", "disabled"]
@@ -248,7 +438,8 @@ media_card_preferred_min = 248
 dialog_width = 520
 
 [layout.home]
-recent_tile_limit = 3
+recent_min_slots = 4
+recent_tile_limit = 5
 recent_tile_min_height = 60
 selected_marker = "stroke.selection"
 news_limit = 4
@@ -353,13 +544,13 @@ block_padding = "s1"
 [layout.instance_list]
 width = "available"
 primary_action = "create_instance"
-secondary_action_before_primary = "browse_modpacks"
+secondary_action_before_primary = "import"
 filters = ["name", "group", "game_version", "mod_loader"]
 group_options = ["all", "favorites", "recent", "ungrouped", "custom"]
 fixed_header = true
-row_layout = "variable_height_virtual_list"
-multi_select_view = "list"
-columns = ["icon", "name", "game_version", "mod_loader", "status", "open"]
+row_layout = "responsive_cards"
+multi_select_view = "long_press_card"
+columns = ["icon", "name", "game_version", "mod_loader", "mods", "worlds", "actions"]
 tags_position = "below_name"
 
 [layout.instance_create]
@@ -384,26 +575,27 @@ reset_position = "before_custom_status"
 reset_updates = "draft"
 
 [layout.install]
-desktop_max_width = 1000
-task_row_height = 34
+desktop_max_width = 1180
+task_row_height = 46
 meter_track = "components.linear_track"
 tile_meter_height = 3
 new_instance_result = "instance_detail"
 auto_open_result_only_while_viewing_task = true
 
 [layout.instance_detail]
-tabs = ["overview", "mods", "content", "settings", "tools", "logs"]
-desktop_back_alignment = "right"
-spacious_min_height = 720
-compact_content_columns = 2
-spacious_content_columns = 1
+tabs = ["settings", "tools", "logs"]
+content = ["mods", "resource_packs", "shaders", "data_packs", "worlds"]
+desktop_back_alignment = "left"
 tools_panel_count = 1
 tabs_single_row = true
-tabs_alignment = "left"
+tabs_alignment = "center"
+touch_panel_sections = ["settings", "tools", "logs"]
+touch_section_width = "equal"
+touch_section_divider = "stroke.divider"
 width = "available"
 settings_form_width = "available"
-launch_action = "bottom_right"
-delete_action = "bottom_left"
+launch_action = "beside_instance"
+delete_action = "more_menu"
 
 [layout.instance_mods]
 width = "available"
@@ -413,6 +605,7 @@ state_column_width = 96
 columns = ["selection", "name", "current_version", "available_update", "state"]
 filters = ["all", "enabled", "disabled", "updates"]
 select_all_scope = "visible_results"
+update_scope = "visible_results"
 batch_actions = ["enable", "disable", "update", "remove"]
 confirm_actions = ["update", "remove"]
 update_preserves_enabled_state = true
@@ -442,7 +635,6 @@ target_os = ["windows", "macos", "linux"]
 minimum_client_area = [1280, 480]
 navigation = "topbar"
 topbar_min_height = 56
-control_radius = "none"
 main_padding = "s8"
 page_padding_top = "s6"
 page_padding_bottom = "s8"
@@ -464,7 +656,6 @@ fallback_below_width_dp = 600
 layout_uses_safe_viewport = true
 overview_split_workspace_dp = 600
 account_inline_workspace_dp = 552
-compact_workspace_scale = 0.8
 field_stroke_dp = 1.5
 topbar_min_height_dp = 38
 topbar_button_dp = 28
@@ -490,11 +681,6 @@ release_checks = [
   "talkback_semantics_activation_and_focus",
   "on_device_instance_edit_and_download_status",
 ]
-
-[android.scrollbar]
-thumb_width_dp = 6
-drag_width_dp = 24
-inset_dp = 2
 
 [rules]
 max_emphasized_actions_per_task_group = 1

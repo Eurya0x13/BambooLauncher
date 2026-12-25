@@ -25,12 +25,17 @@ impl MarkerFrame {
         bounds: [f32; 2],
         active: bool,
         c: Palette,
-        content: impl FnOnce(f32) -> Div + 'static,
+        content: impl FnOnce(super::ButtonMotion) -> Div + 'static,
     ) -> Button {
         let curve = self.curve;
         let cover = self.coverage(bounds[0], bounds[1]);
 
-        Button::animated(id, label, 340, move |f| {
+        let duration = if cfg!(target_os = "android") {
+            340
+        } else {
+            super::ICON_HOVER_MS
+        };
+        Button::animated(id, label, duration, move |f| {
             let rest = c.text_muted.blend(c.text.opacity(f.tint));
 
             // G2 appends its paint layer. Install it before the label and glyph.
@@ -39,8 +44,9 @@ impl MarkerFrame {
                 .bg(c.surface_hover.opacity(f.hover * (1. - cover)))
                 .g2(curve)
                 .text_color(rest.blend(c.canvas.opacity(cover)))
-                .child(content(f.depth))
+                .child(content(f))
         })
+        .focus_curve(curve)
         .selected_in_content(active)
     }
 
@@ -95,8 +101,13 @@ impl Ink {
         if let Some(last) = last
             && !snap
         {
+            let timing = if cfg!(target_os = "android") {
+                [420, 340]
+            } else {
+                [260, 200]
+            };
             return Self(std::array::from_fn(|i| {
-                let duration = Duration::from_millis([420, 340][i]);
+                let duration = Duration::from_millis(timing[i]);
                 last.0[i].aim(goal[i], now, duration)
             }));
         }
@@ -122,6 +133,24 @@ mod tests {
         assert_eq!(frame.coverage(244., 120.), 0.);
     }
 
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn marker_width_settles_before_the_position_after_reversal() {
+        let start = Instant::now();
+        let goal = [0., 86.];
+        let home = Ink::change(None, goal, start, false);
+        let next = Ink::change(Some(home), [320., 128.], start, false);
+        let reverse = start + Duration::from_millis(42);
+        let back = Ink::change(Some(next), goal, reverse, false);
+        for (before, after) in next.0.into_iter().zip(back.0) {
+            assert_eq!(before.sample(reverse), after.sample(reverse));
+        }
+        let fit = reverse + Duration::from_millis(200);
+        assert!(!back.0[1].moving(fit));
+        assert!(back.0[0].moving(fit));
+        assert_eq!(back.sample(reverse + Duration::from_millis(260)), goal);
+    }
+
     #[test]
     fn retarget_preserves_position_and_width() {
         let start = Instant::now();
@@ -134,7 +163,12 @@ mod tests {
         let target = [75., 38.];
         let next = Ink::change(Some(last), target, mid, false);
         assert_eq!(next.sample(mid), current);
-        assert_eq!(next.sample(mid + Duration::from_millis(420)), target);
+        let travel = if cfg!(target_os = "android") {
+            420
+        } else {
+            260
+        };
+        assert_eq!(next.sample(mid + Duration::from_millis(travel)), target);
         assert_eq!(
             Ink::change(Some(last), target, mid, true).sample(mid),
             target

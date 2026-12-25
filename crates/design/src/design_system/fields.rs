@@ -5,23 +5,22 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, ElementId, Entity, FocusHandle,
-    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, point, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, px,
     transparent_black,
 };
 
 use super::motion::selection_amount;
 use super::tokens::{
-    BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_CONTROL, RADIUS_NONE, SPACE_S1, STROKE_DIVIDER,
-    TEXT_BODY, TEXT_LABEL, TEXT_MONO, ui_length,
+    BUTTON_DESKTOP_PADDING, BUTTON_LARGE, BUTTON_MEDIUM, ICON_INLINE, ICON_SMALL, RADIUS_CONTROL,
+    RADIUS_NONE, SPACE_MICRO, SPACE_S1, SPACE_S3, SPACE_TIGHT, STROKE_FIELD, STROKE_FOCUS,
+    TEXT_ACTION, TEXT_BODY, TEXT_H3, TEXT_LABEL, TEXT_MONO, TOOLBAR_FIELD_HEIGHT, ui_length,
 };
 use super::{Continuous, Curve};
 use super::{IconName, StatusTone, control_glyph, palette, status};
 use crate::i18n::LanguageChanged;
 use std::{cell::Cell, f32::consts::TAU, time::Instant};
-
-const STROKE_FIELD_ACTIVE: Pixels = px(2.);
 
 pub fn localized_placeholder(
     message: &'static str,
@@ -84,8 +83,17 @@ impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        TEXT_BODY.apply(div().child(self.title()))
+        choice_label(self.title()).into_any_element()
     }
+}
+
+/// The same label sits inside Kit selects and buttons in desktop choice popovers.
+pub fn choice_label(label: SharedString) -> impl IntoElement {
+    TEXT_BODY
+        .apply(div().min_w_0().truncate().child(label))
+        .font_weight(FontWeight::MEDIUM)
+        .when(cfg!(target_os = "android"), |label| label.pl(SPACE_S1))
+        .py(ui_length(SPACE_MICRO))
 }
 
 pub type SelectFieldState<T> = SelectState<Vec<Choice<T>>>;
@@ -126,18 +134,23 @@ pub fn text_field_on(
     field(
         id,
         label,
-        FieldFrame::new(
-            id,
-            FieldKind::Input,
-            Some(background),
-            input,
-            state,
-            error.is_some(),
-            cx,
-        ),
+        FieldFrame::new(id, Some(background), input, state, error.is_some(), cx),
         error,
         cx,
     )
+}
+
+/// Use when the row already explains the input. Keep the accessible name and
+/// the standard field height without repeating the label above the control.
+pub fn inline_text_field(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    background: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    let input = standard_input(id, label.into(), state, cx).cleanable(true);
+    FieldFrame::toolbar(id, background, input, state, cx)
 }
 
 pub fn search_field(
@@ -147,7 +160,14 @@ pub fn search_field(
     state: &Entity<InputState>,
     cx: &App,
 ) -> impl IntoElement {
-    search_field_on(id, label, visible_label, state, palette(cx).surface, cx)
+    let colors = palette(cx);
+    let background = if cfg!(target_os = "android") {
+        colors.floating_surface()
+    } else {
+        colors.control_surface()
+    };
+
+    search_field_on(id, label, visible_label, state, background, cx)
 }
 
 pub fn search_field_on(
@@ -158,29 +178,54 @@ pub fn search_field_on(
     background: Hsla,
     cx: &App,
 ) -> impl IntoElement {
-    let input = standard_input(id, label.into(), state, cx)
-        .px(px(6.))
-        .prefix(
-            div()
-                .text_color(palette(cx).text_muted)
-                .child(control_glyph(IconName::Search, ICON_SMALL).with_size(ICON_SMALL)),
-        )
-        .cleanable(true);
+    let input = search_input(id, label, state, cx);
 
     div()
         .flex()
         .flex_col()
         .gap(SPACE_S1)
         .children(visible_label.then(|| TEXT_LABEL.apply(div().child(label))))
-        .child(FieldFrame::new(
+        .child(FieldFrame::toolbar(id, background, input, state, cx))
+}
+
+impl super::PickerBar {
+    pub fn search(
+        id: &'static str,
+        label: &'static str,
+        state: &Entity<InputState>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let height = ui_length(Self::height());
+        let input = search_input(id, label, state, cx).h(height).min_h(height);
+        FieldFrame::new(
             id,
-            FieldKind::Input,
-            Some(background),
+            Some(palette(cx).control_surface()),
             input,
             state,
             false,
             cx,
-        ))
+        )
+    }
+}
+
+fn search_input(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<InputState>,
+    cx: &App,
+) -> Input {
+    standard_input(id, label.into(), state, cx)
+        .when(cfg!(target_os = "android"), |input| input.px(SPACE_TIGHT))
+        .prefix(
+            div()
+                .text_color(palette(cx).text_muted)
+                .child(if cfg!(target_os = "android") {
+                    control_glyph(IconName::Search, ICON_SMALL).with_size(ICON_SMALL)
+                } else {
+                    control_glyph(IconName::Search, ICON_INLINE)
+                }),
+        )
+        .cleanable(true)
 }
 
 fn standard_input(
@@ -218,15 +263,7 @@ pub fn technical_field(
     field(
         id,
         label,
-        FieldFrame::new(
-            id,
-            FieldKind::Input,
-            None,
-            TEXT_MONO.apply(control),
-            state,
-            false,
-            cx,
-        ),
+        FieldFrame::new(id, None, TEXT_MONO.apply(control), state, false, cx),
         None,
         cx,
     )
@@ -254,15 +291,7 @@ pub fn select_field_on<T: Clone + PartialEq + 'static>(
     field(
         id,
         label,
-        FieldFrame::new(
-            id,
-            FieldKind::Select,
-            Some(background),
-            select,
-            state,
-            false,
-            cx,
-        ),
+        FieldFrame::new(id, Some(background), select, state, false, cx).menu(),
         None,
         cx,
     )
@@ -278,13 +307,13 @@ pub fn menu_field<T: Clone + PartialEq + 'static>(
 ) -> impl IntoElement {
     FieldFrame::new(
         id,
-        FieldKind::Select,
         None,
         menu_control(id, label, state, placeholder, popup_width, cx),
         state,
         false,
         cx,
     )
+    .menu()
 }
 
 fn menu_control<T: Clone + PartialEq + 'static>(
@@ -303,10 +332,10 @@ fn menu_control<T: Clone + PartialEq + 'static>(
             .appearance(false)
             .when_some(popup_width, |select, width| select.menu_width(width))
             .with_size(Size::Large)
-            // GPUI Kit shares the size between the field and its menu rows.
             .px(Size::Medium.input_px()),
         cx,
     )
+    .font_weight(FontWeight::MEDIUM)
 }
 
 fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
@@ -320,14 +349,19 @@ fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
 }
 
 fn single_line<T: Styled>(control: T, cx: &App) -> T {
-    TEXT_BODY.apply(
-        // Kit gives inputs a desktop height. Apply the same scaled outer
-        // height as adjacent buttons and selects.
-        edit_surface(control, cx)
-            .h(ui_length(BUTTON_MEDIUM))
-            .min_h(ui_length(BUTTON_MEDIUM))
-            .py(SPACE_S1),
-    )
+    // Kit sets a fixed input height. Match the adjacent buttons at every UI scale.
+    let control = edit_surface(control, cx)
+        .h(ui_length(BUTTON_MEDIUM))
+        .min_h(ui_length(BUTTON_MEDIUM));
+    if cfg!(target_os = "android") {
+        TEXT_ACTION.apply(control.py(SPACE_S1))
+    } else {
+        TEXT_ACTION.apply(
+            control
+                .px(ui_length(BUTTON_DESKTOP_PADDING))
+                .py(ui_length(SPACE_S1)),
+        )
+    }
 }
 
 fn accessible_label(label: &'static str, error: Option<&'static str>) -> SharedString {
@@ -337,7 +371,7 @@ fn accessible_label(label: &'static str, error: Option<&'static str>) -> SharedS
     }
 }
 
-/// Illustrated forms use a roomier input with the shared soft-fill frame.
+/// Illustrated forms use a roomier input and a soft halo in place of the focus ring.
 pub struct SheetFields {
     pub compact: bool,
     pub background: Hsla,
@@ -352,36 +386,43 @@ impl SheetFields {
         invalid: bool,
         cx: &App,
     ) -> impl IntoElement + use<> {
+        let height = if cfg!(target_os = "android") {
+            px(44.)
+        } else {
+            BUTTON_LARGE
+        };
         let input = standard_input(id, label.into(), state, cx)
-            .text_size(ui_length(px(16.)))
-            .h(ui_length(px(44.)))
-            .min_h(ui_length(px(44.)))
-            .px(ui_length(px(12.)));
+            .text_size(ui_length(TEXT_H3.size))
+            .h(ui_length(height))
+            .min_h(ui_length(height))
+            .when(cfg!(target_os = "android"), |input| {
+                input.px(ui_length(SPACE_S3))
+            });
 
-        FieldFrame::new(
-            id,
-            FieldKind::Input,
-            Some(self.background),
-            input,
-            state,
-            invalid,
-            cx,
-        )
+        FieldFrame::new(id, Some(self.background), input, state, invalid, cx).illustrated()
     }
 
     fn frame(
         &self,
         id: &'static str,
-        kind: FieldKind,
         control: impl IntoElement + Styled,
         state: &impl Focusable,
         error: bool,
         cx: &App,
     ) -> FieldFrame {
-        let height = px(if self.compact { 35. } else { 41. });
-        let control = control.h(height).min_h(height).px(px(12.));
+        let control = if cfg!(target_os = "android") {
+            let height = px(if self.compact { 35. } else { 41. });
+            control.h(height).min_h(height).px(SPACE_S3)
+        } else {
+            let height = ui_length(if self.compact {
+                BUTTON_MEDIUM
+            } else {
+                BUTTON_LARGE
+            });
+            control.h(height).min_h(height)
+        };
 
-        FieldFrame::new(id, kind, Some(self.background), control, state, error, cx)
+        FieldFrame::new(id, Some(self.background), control, state, error, cx).illustrated()
     }
 
     pub fn text(
@@ -396,7 +437,7 @@ impl SheetFields {
         field(
             id,
             label,
-            self.frame(id, FieldKind::Input, input, state, error.is_some(), cx),
+            self.frame(id, input, state, error.is_some(), cx),
             error,
             cx,
         )
@@ -414,24 +455,19 @@ impl SheetFields {
         field(
             id,
             label,
-            self.frame(id, FieldKind::Select, select, state, false, cx),
+            self.frame(id, select, state, false, cx).menu(),
             None,
             cx,
         )
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FieldKind {
-    Input,
-    Select,
-}
-
 #[derive(IntoElement)]
 struct FieldFrame {
     id: &'static str,
-    kind: FieldKind,
     background: Option<Hsla>,
+    illustrated: bool,
+    menu: bool,
     error: bool,
     content: AnyElement,
     focus: FocusHandle,
@@ -440,7 +476,6 @@ struct FieldFrame {
 impl FieldFrame {
     fn new(
         id: &'static str,
-        kind: FieldKind,
         background: Option<Hsla>,
         content: impl IntoElement + Styled,
         state: &impl Focusable,
@@ -449,12 +484,37 @@ impl FieldFrame {
     ) -> Self {
         Self {
             id,
-            kind,
             background,
+            illustrated: false,
+            menu: false,
             error,
             content: content.into_any_element(),
             focus: state.focus_handle(cx),
         }
+    }
+
+    fn toolbar(
+        id: &'static str,
+        background: Hsla,
+        input: Input,
+        state: &Entity<InputState>,
+        cx: &App,
+    ) -> Self {
+        let height = ui_length(TOOLBAR_FIELD_HEIGHT);
+        let input = input.h(height).min_h(height);
+
+        Self::new(id, Some(background), input, state, false, cx)
+    }
+
+    fn illustrated(mut self) -> Self {
+        self.illustrated = true;
+        self
+    }
+
+    /// A select keeps its tint while focused, which includes the time its popup is open.
+    fn menu(mut self) -> Self {
+        self.menu = true;
+        self
     }
 }
 
@@ -499,66 +559,50 @@ impl RenderOnce for FieldFrame {
         }
         shake_state.read(cx).set((self.error, started));
 
-        let rest_fill = match self.background {
-            Some(bg) if bg.a < 1. => colors.surface_raised.opacity(bg.a),
-            Some(bg) if bg == colors.surface => colors.surface_raised,
-            Some(bg) => bg,
-            None => colors.surface_raised,
-        };
-        let hover_fill = if dark {
-            rest_fill.blend(colors.surface_pressed.opacity(0.55))
+        let rest_fill = colors.field_surface(self.background);
+        let tint = if self.menu {
+            hover_t.max(focus_t)
         } else {
-            rest_fill.blend(colors.surface_hover.opacity(0.95))
+            hover_t * (1. - focus_t)
         };
-        let focus_fill = if dark {
-            colors
-                .surface
-                .blend(colors.surface_raised.opacity(0.45))
-                .opacity(rest_fill.a)
-        } else {
-            colors.surface.opacity(rest_fill.a)
-        };
-        let mut fill = rest_fill
-            .blend(hover_fill.opacity(hover_t * (1. - focus_t)))
-            .blend(focus_fill.opacity(focus_t));
+        let mut fill = colors.state_layer(rest_fill, tint, 0.);
         if self.error {
             fill = fill.blend(colors.danger.opacity(if dark { 0.11 } else { 0.07 }));
         }
 
-        let active_stroke = if self.error {
-            Some(colors.danger)
-        } else if focus_t > 0.01 {
-            Some(colors.accent.opacity(focus_t))
+        let border = if self.error {
+            colors.danger
         } else {
-            None
+            transparent_black()
         };
-        let select_edge =
-            (self.kind == FieldKind::Select && !self.error && focus_t < 0.99).then(|| {
-                colors
-                    .border
-                    .blend(colors.border_control.opacity(0.45 * hover_t))
-                    .opacity(0.85 * (1. - focus_t))
-            });
-        let shadow_alpha = if dark || self.error {
-            0.
-        } else if self.kind == FieldKind::Select {
-            0.16 + 0.14 * focus_t
-        } else {
-            0.28 * focus_t
-        };
+        let surface = div()
+            .absolute()
+            .inset_0()
+            .bg(fill)
+            .border(STROKE_FIELD)
+            .border_color(border)
+            .g2_stroke(Curve::Control, STROKE_FIELD);
 
-        let mut surface = div().absolute().inset_0().bg(fill);
-        if shadow_alpha > 0.01 {
-            surface = surface.shadow(vec![BoxShadow {
-                color: colors.shadow.opacity(shadow_alpha),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(3.),
-                spread_radius: px(0.),
-                inset: false,
-            }]);
-        }
+        // A pointer-opened menu already shows its active tint. Keep the ring for keyboard
+        // navigation and assistive technology, just like the button-backed choice menus.
+        let show_ring = !self.menu
+            || self.illustrated
+            || window.last_input_was_keyboard()
+            || window.is_a11y_active();
+        let focus_mark = (show_ring && focus_t > 0.01).then(|| {
+            let inset = if self.error {
+                STROKE_FIELD
+            } else {
+                Pixels::ZERO
+            };
 
-        let surface = surface.rounded(RADIUS_CONTROL).g2(Curve::Control);
+            div()
+                .absolute()
+                .inset(inset)
+                .border(STROKE_FOCUS)
+                .border_color(colors.focus_ring.opacity(focus_t))
+                .g2_stroke(Curve::Uniform(RADIUS_CONTROL - inset), STROKE_FOCUS)
+        });
 
         div()
             .id((base_id, "frame"))
@@ -574,25 +618,8 @@ impl RenderOnce for FieldFrame {
                 });
             })
             .child(surface)
-            .when_some(select_edge, |frame, color| {
-                let edge = div()
-                    .absolute()
-                    .inset_0()
-                    .border(STROKE_DIVIDER)
-                    .border_color(color);
-
-                frame.child(edge.g2_stroke(Curve::Control, STROKE_DIVIDER))
-            })
             .child(self.content)
-            .when_some(active_stroke, |frame, color| {
-                let border = div()
-                    .absolute()
-                    .inset_0()
-                    .border(STROKE_FIELD_ACTIVE)
-                    .border_color(color);
-
-                frame.child(border.g2_stroke(Curve::Control, STROKE_FIELD_ACTIVE))
-            })
+            .children(focus_mark)
     }
 }
 

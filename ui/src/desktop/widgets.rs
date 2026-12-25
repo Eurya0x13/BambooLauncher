@@ -4,7 +4,7 @@ pub(super) use bamboo_ui_widgets::*;
 
 use gpui_kit::{
     App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div,
 };
 
 use super::{
@@ -48,8 +48,8 @@ impl AppShell {
                 .w_full()
                 .items_center()
                 .gap(SPACE_S3)
-                .pt(ui_length(px(120.)))
-                .child(muted("", cx).child(sized_icon(glyph, px(40.))))
+                .pt(ui_length(METRIC_PLACEHOLDER_EMPTY))
+                .child(muted("", cx).child(sized_icon(glyph, ICON_EMPTY)))
                 .child(TEXT_BODY.apply(muted(message, cx).id("detail-empty").role(Role::Status)));
         }
 

@@ -2,10 +2,9 @@
 use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, Bounds, ElementId, HitboxBehavior, LongPressEvent, MouseButton, Pixels, Point,
-    RenderOnce, TouchPhase, WeakEntity, anchored,
+    Anchor, Bounds, ElementId, MouseButton, Pixels, Point, RenderOnce, WeakEntity, anchored,
     base::{POPUP_PRIORITY, PopoverState},
-    canvas, deferred,
+    deferred,
 };
 
 type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &mut Window, &mut App) -> AnyElement>;
@@ -57,45 +56,7 @@ impl RenderOnce for PointerMenu {
                 }
             })
             .when(cfg!(target_os = "android"), |trigger| {
-                // Let GPUI arbitrate taps, scrolling and long presses. Claiming
-                // Started prevents release from activating the underlying row.
-                let state = state.clone();
-
-                trigger.child(
-                    canvas(
-                        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                        move |_, hitbox, window, _| {
-                            window.on_mouse_event(
-                                move |event: &LongPressEvent, phase, window, cx| {
-                                    if !phase.bubble() {
-                                        return;
-                                    }
-
-                                    if event.phase == TouchPhase::Started {
-                                        if window.default_prevented() || !hitbox.is_hovered(window)
-                                        {
-                                            return;
-                                        }
-
-                                        window.capture_long_press(&state);
-                                        #[cfg(target_os = "android")]
-                                        bamboo_design::android::long_press_feedback(cx);
-                                        show(event.start_position, window, cx);
-                                    } else if !window.has_long_press_capture(&state) {
-                                        return;
-                                    }
-
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                },
-                            );
-                        },
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
+                trigger.child(on_hold("pointer-menu-hold", show))
             });
 
         if !open {

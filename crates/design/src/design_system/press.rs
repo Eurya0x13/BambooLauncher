@@ -26,15 +26,35 @@ pub struct ButtonMotion {
     pub tint: f32,
     pub depth: f32,
     pub held: bool,
+    /// Geometry is separate from the surface tint. A released icon can overshoot
+    /// without overshooting the background or resizing its hit target.
+    pub icon_depth: f32,
+    pub icon_hover: f32,
     /// Milliseconds since entry, only while hovered (or touched).
     pub entered: Option<f32>,
 }
+
+impl ButtonMotion {
+    pub fn icon_scale(self) -> f32 {
+        let compression = if cfg!(target_os = "android") {
+            0.14
+        } else {
+            0.22
+        };
+        1. - compression * self.icon_depth
+    }
+}
+
+const PRESS_IN: Duration = Duration::from_millis(70);
+const REBOUND: Duration = Duration::from_millis(280);
 
 #[derive(Clone, Copy)]
 struct Press {
     started: Instant,
     release: Option<Instant>,
     from: f32,
+    icon_from: f32,
+    cancelled: bool,
     touch: bool,
     shape: Option<Spring>,
     duration: Duration,
@@ -46,6 +66,8 @@ impl Press {
             started: now,
             release: None,
             from: previous.map_or(0., |p| p.value(now)),
+            icon_from: previous.map_or(0., |p| p.icon_value(now)),
+            cancelled: false,
             touch,
             shape: None,
             duration: Duration::ZERO,
@@ -66,12 +88,34 @@ impl Press {
     fn end(&mut self, now: Instant) {
         // Preserve a visible press even when down and up arrive in one frame.
         let minimum = if self.shape.is_some() {
-            Duration::from_millis(70)
+            PRESS_IN
         } else {
             MOTION_FAST / 3
         };
         let release = now.max(self.started + minimum);
         self.release = Some(self.release.map_or(release, |r| r.min(release)));
+    }
+
+    fn icon_value(self, now: Instant) -> f32 {
+        if self.cancelled {
+            return self.value(now);
+        }
+
+        if let Some(release) = self.release
+            && now >= release
+        {
+            let duration = self.duration.min(REBOUND);
+            if duration.is_zero() {
+                return self.value(now);
+            }
+
+            let t = (now.duration_since(release).as_secs_f32() / duration.as_secs_f32()).min(1.);
+            let pulse = 4. * t * (1. - t);
+            return settle_offset(t) - 0.25 * pulse * pulse;
+        }
+
+        let t = now.duration_since(self.started).as_secs_f32() / PRESS_IN.as_secs_f32();
+        self.icon_from + (1. - self.icon_from) * spring_progress(t)
     }
 
     fn value(self, now: Instant) -> f32 {
@@ -126,6 +170,25 @@ impl State {
         true
     }
 
+    // A drag off the face, a new occluding menu or a lost mouse-up cancels the
+    // press immediately. Returning the pointer must not replay a successful release.
+    fn pointer(&mut self, inside: bool, down: bool, now: Instant, duration: Duration) -> bool {
+        let mut changed = self.enter(inside, now, duration);
+        if !cfg!(target_os = "android")
+            && (!inside || !down)
+            && let Some(press) = &mut self.press
+            && !press.touch
+            && press.release.is_none()
+        {
+            press.shape = Some(Spring::rest(press.icon_value(now), now));
+            press.release = Some(now);
+            press.duration = MOTION_FAST;
+            press.cancelled = true;
+            changed = true;
+        }
+        changed
+    }
+
     fn begin(&mut self, now: Instant, touch: bool, duration: Duration) {
         let mut press = Press::begin(now, self.press, touch);
         if !duration.is_zero() {
@@ -138,7 +201,7 @@ impl State {
                     _ => shape,
                 };
             }
-            press.shape = Some(track.aim(1., now, Duration::from_millis(70)));
+            press.shape = Some(track.aim(1., now, PRESS_IN));
             press.duration = duration;
         }
         self.press = Some(press);
@@ -165,10 +228,10 @@ impl State {
         let mut moving = false;
 
         if let Some(press) = self.press {
-            let rest = if duration.is_zero() {
+            let rest = if press.duration.is_zero() {
                 MOTION_NORMAL
             } else {
-                duration
+                press.duration
             };
             if press.release.is_some_and(|r| now >= r + rest) {
                 self.press = None;
@@ -179,7 +242,12 @@ impl State {
                 } else {
                     press.value(now)
                 };
-                moving = press.release.is_some() || motion.depth < 1.;
+                if !reduce && !cfg!(target_os = "android") {
+                    motion.icon_depth = press.icon_value(now);
+                }
+                moving = press.release.is_some()
+                    || motion.depth < 1.
+                    || (!cfg!(target_os = "android") && motion.icon_depth < 1.);
             }
         }
 
@@ -198,6 +266,12 @@ impl State {
             }
         }
 
+        if cfg!(target_os = "android") {
+            motion.icon_depth = motion.depth;
+            motion.icon_hover = motion.hover;
+        } else if !reduce {
+            motion.icon_hover = motion.hover;
+        }
         (motion, moving && !reduce)
     }
 }
@@ -248,12 +322,32 @@ pub(super) fn feedback(
         move |_, hitbox, window, _| {
             let view = window.current_view();
             if !duration.is_zero() {
+                // GPUI recomputes the hit test before paint even when the mouse
+                // hasn't moved. Retire stale hover after a route or overlay change.
+                if !cfg!(target_os = "android")
+                    && state.get().hover.is_some_and(|hover| hover.entered)
+                    && !hitbox.is_hovered(window)
+                {
+                    let mut current = state.get();
+                    current.pointer(false, false, Instant::now(), duration);
+                    state.set(current);
+                    window.request_animation_frame();
+                }
+
                 let over = state.clone();
                 let hit = hitbox.clone();
-                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture() && !window.last_input_was_touch() {
                         let mut current = over.get();
-                        if current.enter(hit.is_hovered(window), Instant::now(), duration) {
+                        let inside = hit.is_hovered(window);
+                        if current.press.is_none()
+                            && current.hover.is_some_and(|h| h.entered) == inside
+                        {
+                            return;
+                        }
+
+                        let down = event.pressed_button == Some(MouseButton::Left);
+                        if current.pointer(inside, down, Instant::now(), duration) {
                             over.set(current);
                             cx.notify(view);
                         }
@@ -262,7 +356,7 @@ pub(super) fn feedback(
                 let exit = state.clone();
                 window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                     let mut current = exit.get();
-                    if phase.capture() && current.enter(false, Instant::now(), duration) {
+                    if phase.capture() && current.pointer(false, false, Instant::now(), duration) {
                         exit.set(current);
                         cx.notify(view);
                     }
@@ -285,10 +379,21 @@ pub(super) fn feedback(
             });
 
             let up = state.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+            let hit = hitbox.clone();
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                 if phase.capture() && e.button == MouseButton::Left {
                     let mut current = up.get();
-                    if current.end(Instant::now(), duration) {
+                    if current.press.is_none_or(|press| press.release.is_some()) {
+                        return;
+                    }
+
+                    let now = Instant::now();
+                    let changed = if !cfg!(target_os = "android") && !hit.is_hovered(window) {
+                        current.pointer(false, false, now, duration)
+                    } else {
+                        current.end(now, duration)
+                    };
+                    if changed {
                         up.set(current);
                         cx.notify(view);
                     }
@@ -350,6 +455,88 @@ pub(super) fn feedback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn desktop_icon_holds_and_rebounds_once_even_for_a_quick_click() {
+        let start = Instant::now();
+        let duration = Duration::from_millis(550);
+        for hold in [Duration::ZERO, Duration::from_secs(2)] {
+            let mut state = State::default();
+            state.begin(start, false, duration);
+            let up = start + hold;
+            if !hold.is_zero() {
+                let (motion, moving) = state.sample(up, duration, false);
+                assert!(!moving);
+                assert!(motion.held);
+                assert!(motion.icon_scale() < 0.8);
+            }
+            assert!(state.end(up, duration));
+
+            let release = start + hold.max(PRESS_IN);
+            let down = state.sample(release, duration, false).0;
+            assert!(down.icon_scale() < 0.8);
+            let peak = release + REBOUND / 2;
+            let spring = state.sample(peak, duration, false).0;
+            assert!((1.04..1.09).contains(&spring.icon_scale()));
+            assert!(spring.depth >= 0.);
+
+            let mut repeated = state;
+            repeated.begin(peak, false, duration);
+            let next = repeated.sample(peak, duration, false).0;
+            assert!((next.icon_scale() - spring.icon_scale()).abs() < 1e-5);
+            let (idle, moving) = state.sample(release + duration, duration, false);
+            assert!(!moving);
+            assert_eq!(idle.icon_scale(), 1.);
+            assert_eq!(idle.icon_hover, 1.);
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn leaving_or_losing_the_button_cancels_without_rebound() {
+        let start = Instant::now();
+        let duration = Duration::from_millis(550);
+        for (inside, down) in [(false, true), (false, false), (true, false)] {
+            let mut state = State::default();
+            state.begin(start, false, duration);
+            let cancel = start + PRESS_IN / 2;
+            let before = state.sample(cancel, duration, false).0;
+            assert!(state.pointer(inside, down, cancel, duration));
+            let after = state.sample(cancel, duration, false).0;
+            assert_eq!(before.icon_scale(), after.icon_scale());
+            assert!(!after.held);
+            assert!(!state.end(cancel, duration));
+            let halfway = state.sample(cancel + MOTION_FAST / 2, duration, false).0;
+            assert!((after.icon_scale()..=1.).contains(&halfway.icon_scale()));
+
+            let (idle, moving) = state.sample(cancel + duration, duration, false);
+            assert!(!moving);
+            assert_eq!(idle.icon_scale(), 1.);
+            assert_eq!(idle.icon_hover, f32::from(inside));
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn reduced_motion_preserves_color_but_never_moves_the_icon() {
+        let start = Instant::now();
+        let duration = Duration::from_millis(550);
+        let mut state = State::default();
+        state.begin(start, false, duration);
+        for held in [true, false] {
+            let (motion, moving) = state.sample(start + duration, duration, true);
+            assert!(!moving);
+            assert_eq!(motion.held, held);
+            assert_eq!(motion.tint, 1.);
+            assert_eq!(motion.depth, f32::from(held));
+            assert_eq!(motion.icon_scale(), 1.);
+            assert_eq!(motion.icon_hover, 0.);
+            if held {
+                state.end(start + duration, duration);
+            }
+        }
+    }
 
     #[test]
     fn a_brief_hover_does_not_jump_to_the_end_on_exit_or_reentry() {

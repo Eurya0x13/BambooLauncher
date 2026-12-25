@@ -3,6 +3,8 @@ extern crate bamboo_i18n;
 
 use bamboo_design::design_system;
 
+mod hold;
+pub use hold::{dragged, on_hold};
 pub mod menu;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
@@ -70,7 +72,7 @@ pub fn panel_on(surface: Hsla, cx: &App) -> Div {
         .bg(surface)
         .p(SPACE_S4)
         .border(STROKE_DIVIDER)
-        .border_color(palette(cx).border)
+        .border_color(palette(cx).divider())
         .rounded(RADIUS_PANEL)
         .g2(Curve::Panel)
 }
@@ -138,7 +140,7 @@ fn field_row_element(label: &'static str, value: AnyElement, cx: &App) -> Div {
             .flex_wrap()
             .py(SPACE_S1)
             .border_b(STROKE_DIVIDER)
-            .border_color(palette(cx).border)
+            .border_color(palette(cx).divider())
             .child(muted(label, cx))
             .child(value),
     )
@@ -154,7 +156,7 @@ fn configuration_row_element(label: &'static str, value: AnyElement, cx: &App) -
             .min_h(BUTTON_MEDIUM)
             .py(SPACE_S1)
             .border_b(STROKE_DIVIDER)
-            .border_color(palette(cx).border)
+            .border_color(palette(cx).divider())
             .child(muted(label, cx).flex_shrink_0())
             .child(div().flex_1().min_w_0().text_right().child(value)),
     )

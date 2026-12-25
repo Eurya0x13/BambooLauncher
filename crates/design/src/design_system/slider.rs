@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use std::time::Duration;
 
-use super::{Appearance, controls::focus_outline, palette, press, tokens::*};
+use super::{Appearance, Continuous, Curve, controls::focus_outline, palette, press, tokens::*};
 
 pub fn square_slider(
     state: &Entity<SliderState>,
@@ -19,7 +19,10 @@ pub fn square_slider(
 ) -> SquareSlider {
     SquareSlider {
         state: state.clone(),
+        #[cfg(target_os = "android")]
         focus: focus.clone(),
+        #[cfg(not(target_os = "android"))]
+        focus: focus.clone().tab_stop(true),
         label: label.into(),
         disabled: false,
     }
@@ -94,8 +97,11 @@ impl RenderOnce for SquareSlider {
             .top((height - grip) / 2.)
             .w(thumb_size)
             .h(grip)
-            .rounded(px(3.))
+            .rounded(RADIUS_GRIP)
             .bg(paint(colors.text))
+            .when(!cfg!(target_os = "android"), |thumb| {
+                thumb.g2(Curve::Uniform(RADIUS_GRIP))
+            })
             .when(lift > 0.02, |thumb| {
                 thumb.shadow(vec![BoxShadow {
                     color: colors.shadow.opacity(0.18 * lift),
@@ -106,14 +112,24 @@ impl RenderOnce for SquareSlider {
                 }])
             })
             .when(focused, |thumb| {
-                thumb.child(focus_outline(colors.focus_ring).rounded_full())
+                let ring = focus_outline(colors.focus_ring).when_else(
+                    cfg!(target_os = "android"),
+                    |ring| ring.rounded_full(),
+                    |ring| ring.g2_stroke(Curve::Uniform(RADIUS_GRIP).focus_ring(), STROKE_FOCUS),
+                );
+                thumb.child(ring)
             });
-        let track = div()
+        let band = |color| {
+            div().bg(paint(color)).when_else(
+                cfg!(target_os = "android"),
+                |band| band.rounded(RADIUS_TRACK),
+                |band| band.g2(Curve::Uniform(RADIUS_TRACK)),
+            )
+        };
+        let track = band(track_color)
             .absolute()
             .inset_0()
-            .rounded(px(4.))
-            .bg(paint(track_color))
-            .child(div().h_full().w(position).rounded(px(4.)).bg(paint(fill)));
+            .child(band(fill).h_full().w(position));
         let indicator = SliderIndicator::new(&self.state)
             .relative()
             .w_full()
@@ -142,11 +158,11 @@ impl RenderOnce for SquareSlider {
                                 }
                             })
                     })
-                    .h(if is_mobile() {
-                        CONTROL_ANDROID_MIN_TARGET_DP
-                    } else {
-                        BUTTON_MEDIUM
-                    })
+                    .when_else(
+                        is_mobile(),
+                        |track| track.h(CONTROL_ANDROID_MIN_TARGET_DP),
+                        |track| track.h(ui_length(BUTTON_MEDIUM)),
+                    )
                     .child(sensor)
                     .child(indicator),
             )

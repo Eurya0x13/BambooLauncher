@@ -14,11 +14,12 @@ use gpui_kit::{
 use super::motion::selection_amount;
 use super::theme::palette;
 use super::tokens::{
-    BUTTON_MEDIUM, BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH, ICON_INLINE,
-    ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_CONTROL,
-    RADIUS_NONE, SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT,
-    SHELL_TOPBAR_ICON_TARGET_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER,
-    STROKE_FOCUS, STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_H3, TEXT_LABEL, ui_length,
+    BUTTON_DESKTOP_PADDING, BUTTON_MEDIUM, BUTTON_MIN_WIDTH_MEDIUM, BUTTON_MIN_WIDTH_SMALL,
+    BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH, ICON_INLINE, ICON_LAUNCH,
+    ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_CONTROL, RADIUS_NONE,
+    SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT, SHELL_TOPBAR_ICON_TARGET_WIDTH, SPACE_S0, SPACE_S1,
+    SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER, STROKE_FOCUS, STROKE_FOCUS_OFFSET,
+    STROKE_SELECTION, TEXT_ACTION, TEXT_H3, TEXT_LABEL, ui_length,
 };
 use super::{Continuous, Curve};
 use gpui_kit::assets::IconName;
@@ -73,7 +74,6 @@ pub enum ButtonState {
 struct ButtonColors {
     background: Hsla,
     foreground: Hsla,
-    border: Hsla,
     hover: Hsla,
     pressed: Hsla,
 }
@@ -85,21 +85,18 @@ impl ButtonColors {
             ButtonVariant::Primary => Self {
                 background: colors.accent,
                 foreground: colors.on_accent,
-                border: transparent,
                 hover: colors.accent_hover,
                 pressed: colors.accent_pressed,
             },
             ButtonVariant::Warning => Self {
                 background: colors.warning_fill,
                 foreground: colors.on_warning,
-                border: colors.warning,
                 hover: colors.warning_fill_hover,
                 pressed: colors.warning_fill_pressed,
             },
             ButtonVariant::Danger => Self {
                 background: colors.danger,
                 foreground: colors.on_danger,
-                border: transparent,
                 hover: colors.danger_hover,
                 pressed: colors.danger_pressed,
             },
@@ -111,35 +108,25 @@ impl ButtonColors {
                 foreground: colors.accent,
                 ..Self::resolve(ButtonVariant::Ghost, colors)
             },
-            ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost => {
-                let (hover, pressed) = if cfg!(target_os = "android") {
-                    (colors.surface_hover, colors.surface_pressed)
-                } else {
-                    (
-                        colors.surface.blend(colors.accent.opacity(0.08)),
-                        colors.surface.blend(colors.accent.opacity(0.12)),
-                    )
-                };
-
-                Self {
-                    background: match variant {
-                        ButtonVariant::Secondary => colors.surface_raised,
-                        _ => transparent,
-                    },
-                    foreground: colors.text,
-                    border: match variant {
-                        ButtonVariant::Secondary | ButtonVariant::Ghost => transparent,
-                        _ => colors.border_control,
-                    },
-                    hover,
-                    pressed,
-                }
-            }
+            ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost => Self {
+                background: match variant {
+                    ButtonVariant::Ghost => transparent,
+                    _ => colors.control_surface(),
+                },
+                foreground: colors.text,
+                hover: colors.surface_hover,
+                pressed: colors.surface_pressed,
+            },
         }
     }
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+enum LabelGlyph {
+    Fixed(AnyElement),
+    Action(IconName),
+}
 
 enum ButtonContent {
     Animated {
@@ -149,7 +136,7 @@ enum ButtonContent {
     Text,
     Icon(IconName),
     Labeled {
-        glyph: AnyElement,
+        glyph: LabelGlyph,
         glyph_width: Pixels,
     },
     Custom(AnyElement),
@@ -160,6 +147,36 @@ enum SelectionStyle {
     Outline,
     Row,
     Content,
+}
+
+pub const ICON_HOVER_MS: u64 = 550;
+pub const ICON_HOVER_DEGREES: f32 = -16.;
+
+/// Match the theme switch while keeping both the hit box and the icon's layout fixed.
+pub fn animated_icon(
+    name: IconName,
+    side: Pixels,
+    motion: super::press::ButtonMotion,
+) -> AnyElement {
+    if !cfg!(target_os = "android") && matches!(name, IconName::Ellipsis | IconName::Play) {
+        return super::action_glyph(name, ui_length(side), motion);
+    }
+
+    let glyph = control_glyph(name, side);
+    if cfg!(target_os = "android") || (motion.icon_hover == 0. && motion.icon_depth == 0.) {
+        return glyph.into_any_element();
+    }
+
+    let angle = (ICON_HOVER_DEGREES * motion.icon_hover).to_radians();
+    let scale = motion.icon_scale();
+    let transform = gpui_kit::Transformation::rotate(gpui_kit::radians(angle))
+        .with_scaling(gpui_kit::size(scale, scale));
+
+    div()
+        .relative()
+        .top(gpui_kit::px(motion.icon_depth))
+        .child(glyph.transform(transform))
+        .into_any_element()
 }
 
 /// Keep the original SVG stroke and view box at every control size.
@@ -216,10 +233,11 @@ pub struct Button {
     label: SharedString,
     content: ButtonContent,
     focus: Option<FocusHandle>,
+    focus_face: Option<(Curve, bool)>,
     selection: Option<(bool, SelectionStyle)>,
     selection_panel: Option<Hsla>,
     full_width: bool,
-    minimum_width: Pixels,
+    minimum_width: Option<Pixels>,
     padding: Option<(Pixels, Pixels)>,
     layout_scale: f32,
     fill_height: Option<Pixels>,
@@ -244,10 +262,11 @@ impl Button {
             label,
             content,
             focus: None,
+            focus_face: None,
             selection: None,
             selection_panel: None,
             full_width: false,
-            minimum_width: CONTROL_DESKTOP_MIN_TARGET,
+            minimum_width: None,
             padding: None,
             layout_scale: 1.0,
             fill_height: None,
@@ -279,8 +298,7 @@ impl Button {
 
     pub fn topbar(mut self) -> Self {
         self.compact_topbar = cfg!(target_os = "android");
-        self.layout_scale(SHELL_SCALE)
-            .variant(ButtonVariant::Outline)
+        self.variant(ButtonVariant::Outline)
     }
 
     pub fn with_content(
@@ -310,7 +328,7 @@ impl Button {
 
         Self::from_parts(id.into(), label.into(), content)
             .tile()
-            .padding(gpui_kit::px(0.), gpui_kit::px(0.))
+            .padding(SPACE_S0, SPACE_S0)
             .variant(ButtonVariant::Ghost)
     }
 
@@ -330,6 +348,14 @@ impl Button {
     ) -> Self {
         let width = ICON_INLINE * scale;
 
+        if !cfg!(target_os = "android") && matches!(glyph, IconName::Download | IconName::Plus) {
+            let content = ButtonContent::Labeled {
+                glyph: LabelGlyph::Action(glyph),
+                glyph_width: width,
+            };
+            return Self::from_parts(id.into(), label.into(), content).layout_scale(scale);
+        }
+
         Self::labeled_glyph(id, label, control_glyph(glyph, width), width).layout_scale(scale)
     }
 
@@ -343,7 +369,7 @@ impl Button {
             id.into(),
             label.into(),
             ButtonContent::Labeled {
-                glyph: glyph.into_any_element(),
+                glyph: LabelGlyph::Fixed(glyph.into_any_element()),
                 glyph_width,
             },
         )
@@ -394,6 +420,18 @@ impl Button {
         self
     }
 
+    /// Match the focus ring to the curve painted by an animated child.
+    pub fn focus_curve(mut self, face: Curve) -> Self {
+        self.focus_face = Some((face, false));
+        self
+    }
+
+    /// Keep the focus ring inside the hit area, for rows in a clipped list.
+    pub fn focus_inside(mut self, face: Curve) -> Self {
+        self.focus_face = Some((face, true));
+        self
+    }
+
     pub fn selected(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Outline));
         self
@@ -430,7 +468,7 @@ impl Button {
     }
 
     pub fn min_width(mut self, width: Pixels) -> Self {
-        self.minimum_width = width.max(CONTROL_DESKTOP_MIN_TARGET);
+        self.minimum_width = Some(width.max(CONTROL_DESKTOP_MIN_TARGET));
         self
     }
 
@@ -494,11 +532,32 @@ impl RenderOnce for Button {
                 self.variant,
                 ButtonVariant::Ghost | ButtonVariant::AccentGhost
             );
-        let curved = !custom
-            && !flush
-            && !self.compact_topbar
-            && matches!(self.selection, None | Some((_, SelectionStyle::Outline)));
-        let duration = if curved {
+        let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
+        let content_selection = matches!(self.selection, Some((_, SelectionStyle::Content)));
+        // Android also paints touch feedback behind content that shows its own selection.
+        let curved =
+            !custom && !self.compact_topbar && (cfg!(target_os = "android") || !content_selection);
+        // Lists share a continuous surface. Keep the baseline, separators and
+        // selection rail stationary even while the press spring settles.
+        let list_row =
+            row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
+        let still = if cfg!(target_os = "android") {
+            list_row
+        } else {
+            flush || row
+        };
+        let icon_only = matches!(self.content, ButtonContent::Icon(_));
+        let desktop_icon = icon_only && !cfg!(target_os = "android");
+        let action = matches!(
+            self.content,
+            ButtonContent::Labeled {
+                glyph: LabelGlyph::Action(_),
+                ..
+            }
+        );
+        let duration = if desktop_icon || action {
+            std::time::Duration::from_millis(ICON_HOVER_MS)
+        } else if curved {
             super::tokens::MOTION_FAST
         } else {
             duration
@@ -511,12 +570,41 @@ impl RenderOnce for Button {
         } else {
             (Default::default(), None)
         };
-        let depth = if custom { 0. } else { motion.depth };
+        let depth = if custom || desktop_icon || (action && reduce) || (curved && still) {
+            0.
+        } else {
+            motion.depth
+        };
 
-        let compression = depth.max(0.);
+        let compression = if custom { 0. } else { motion.depth.max(0.) };
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
-        let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
-        let content_selection = matches!(self.selection, Some((_, SelectionStyle::Content)));
+        let (ring_curve, ring_inset) = match self.focus_face {
+            Some((face, true)) => (Some(face), Pixels::ZERO),
+            Some((face, false)) => (Some(face.focus_ring()), -ring_outset),
+            None if self.compact_topbar => (None, SPACE_S1),
+            None => {
+                let continuous = curved || cfg!(target_os = "android");
+                (continuous.then_some(Curve::Focus), -ring_outset)
+            }
+        };
+
+        // The animated face paints its own fill, so its label follows the same tint.
+        let accent_icon = desktop_icon
+            && matches!(
+                self.variant,
+                ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::Secondary
+            );
+        let foreground = if accent_icon {
+            style.foreground.blend(colors.accent.opacity(motion.hover))
+        } else if curved
+            && !cfg!(target_os = "android")
+            && matches!(self.variant, ButtonVariant::AccentGhost)
+        {
+            let amount = motion.tint.max(motion.depth).clamp(0., 1.);
+            style.foreground.blend(colors.on_selected.opacity(amount))
+        } else {
+            style.foreground
+        };
         let selected_row = matches!(self.selection, Some((true, SelectionStyle::Row)));
         let selected = self.selection.is_some_and(|(selected, _)| selected);
 
@@ -546,11 +634,19 @@ impl RenderOnce for Button {
             .opacity(self.surface_opacity)
         };
 
-        // Lists share a continuous surface. Keep the baseline, separators and
-        // selection rail stationary even while the press spring settles.
-        let list_row =
-            row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
         let row_press = list_row && compression > 0.;
+        let touch_row = cfg!(target_os = "android") && row;
+        // Hover and keyboard focus preview the selection of an Android row.
+        let shown = if touch_row && ready && !row_press {
+            selection.max(motion.hover).max(f32::from(show_focus))
+        } else {
+            selection
+        };
+        let foreground = if touch_row {
+            foreground.blend(colors.on_selected.opacity(shown))
+        } else {
+            foreground
+        };
 
         let selected_background = if row_press {
             let base = selection_background(selection);
@@ -564,7 +660,7 @@ impl RenderOnce for Button {
                 style.pressed.opacity(compression * self.surface_opacity)
             }
         } else {
-            selection_background(selection)
+            selection_background(shown)
         };
 
         let preview = |state: StyleRefinement| {
@@ -572,19 +668,48 @@ impl RenderOnce for Button {
                 .bg(selection_background(1.))
                 .text_color(colors.on_selected)
         };
-        let icon_only = matches!(self.content, ButtonContent::Icon(_));
         let compact_topbar = self.compact_topbar;
         let scale = self.layout_scale;
-
         let min_height = if compact_topbar {
             SHELL_TOPBAR_HEIGHT - STROKE_DIVIDER
         } else {
             self.size.min_height() * scale
         };
 
+        // Keep explicit widths, inline actions, and custom artwork in their own grids.
+        let minimum_width = self.minimum_width.unwrap_or_else(|| {
+            if !cfg!(target_os = "android")
+                && curved
+                && !row
+                && !self.full_width
+                && matches!(
+                    self.content,
+                    ButtonContent::Text | ButtonContent::Labeled { .. }
+                )
+                && !matches!(
+                    self.variant,
+                    ButtonVariant::Ghost | ButtonVariant::AccentGhost
+                )
+            {
+                match self.size {
+                    ControlSize::Small => BUTTON_MIN_WIDTH_SMALL,
+                    ControlSize::Medium => BUTTON_MIN_WIDTH_MEDIUM,
+                }
+            } else {
+                CONTROL_DESKTOP_MIN_TARGET
+            }
+        });
         let target = min_height.max(CONTROL_DESKTOP_MIN_TARGET * scale);
+        let regular = matches!(self.size, ControlSize::Medium)
+            && !row
+            && !flush
+            && !self.full_width
+            && self.padding.is_none();
+        let label_style = if regular { TEXT_ACTION } else { TEXT_LABEL };
         let padding = self.padding.unwrap_or(if row {
             (LIST_ACTION_PADDING, LIST_ACTION_PADDING)
+        } else if regular {
+            (BUTTON_DESKTOP_PADDING, SPACE_S1)
         } else {
             (SPACE_S3, SPACE_S1)
         });
@@ -597,7 +722,7 @@ impl RenderOnce for Button {
 
         let glyph_scale = scale * (1. - 0.08 * depth);
         let content = match self.content {
-            ButtonContent::Text => TEXT_LABEL
+            ButtonContent::Text => label_style
                 .centered_label(div().min_w_0().text_center(), self.label.clone(), scale)
                 .into_any_element(),
             ButtonContent::Icon(name) if compact_topbar => {
@@ -605,11 +730,18 @@ impl RenderOnce for Button {
                     .with_size(ICON_SMALL * glyph_scale)
                     .into_any_element()
             }
+            ButtonContent::Icon(name) if desktop_icon => {
+                animated_icon(name, ICON_MEDIUM * scale, motion)
+            }
             ButtonContent::Icon(name) => scaled_icon(name, glyph_scale).into_any_element(),
             ButtonContent::Labeled { glyph, glyph_width } => div()
                 .flex()
                 .items_center()
-                .gap(SPACE_S2 * scale)
+                .when_else(
+                    regular,
+                    |el| el.gap(ui_length(SPACE_S2 * scale)),
+                    |el| el.gap(SPACE_S2 * scale),
+                )
                 .child(
                     div()
                         .w(ui_length(glyph_width))
@@ -617,14 +749,19 @@ impl RenderOnce for Button {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(glyph),
+                        .child(match glyph {
+                            LabelGlyph::Fixed(element) => element,
+                            LabelGlyph::Action(name) => {
+                                super::action_glyph(name, ui_length(glyph_width), motion)
+                            }
+                        }),
                 )
-                .child(TEXT_LABEL.centered_label(
+                .child(label_style.centered_label(
                     div().min_w_0().text_center(),
                     self.label.clone(),
                     scale,
                 ))
-                .when(!self.full_width, |content| {
+                .when(!self.full_width && !regular, |content| {
                     content.child(div().w(SPACE_S2 * scale).flex_shrink_0())
                 })
                 .into_any_element(),
@@ -643,11 +780,7 @@ impl RenderOnce for Button {
                 })
                 .when(!icon_only, |face| face.px(SPACE_S2 * scale))
                 .border(STROKE_CONTROL)
-                .border_color(if selected {
-                    colors.accent
-                } else {
-                    style.border
-                })
+                .border_color(transparent_black())
                 .bg(if selection > 0. {
                     selection_color
                         .opacity(selection)
@@ -686,7 +819,7 @@ impl RenderOnce for Button {
             .accessibility_label(self.label.clone())
             .disabled(!ready)
             .relative()
-            .min_w(ui_length(self.minimum_width * scale))
+            .min_w(ui_length(minimum_width * scale))
             .when_else(
                 compact_topbar,
                 |button| button.min_h(min_height),
@@ -698,7 +831,11 @@ impl RenderOnce for Button {
                     .min_h(ui_length((minimum * scale).max(min_height)))
             })
             .when(icon_only && !compact_topbar, |button| {
-                button.size(ui_length(target))
+                button
+                    .size(ui_length(target))
+                    .when(!cfg!(target_os = "android"), |button| {
+                        button.flex_shrink_0()
+                    })
             })
             .when(icon_only && compact_topbar, |button| {
                 button.w(SHELL_TOPBAR_ICON_TARGET_WIDTH)
@@ -710,7 +847,7 @@ impl RenderOnce for Button {
             })
             .rounded(radius)
             .when(
-                !row && !compact_topbar && !content_selection && !custom,
+                !regular && !row && !compact_topbar && !content_selection && !custom,
                 |button| button.border(STROKE_CONTROL),
             )
             .bg(if compact_topbar {
@@ -718,8 +855,8 @@ impl RenderOnce for Button {
             } else {
                 painted(selected_background)
             })
-            .border_color(painted(style.border))
-            .text_color(style.foreground)
+            .border_color(transparent_black())
+            .text_color(foreground)
             .when(self.full_width && !icon_only, |button| {
                 button.w_full().justify_start()
             })
@@ -740,7 +877,6 @@ impl RenderOnce for Button {
                                 style.bg(painted(selected_background))
                             })
                             .text_color(colors.on_selected)
-                            .when(!row, |style| style.border_color(painted(colors.accent)))
                     })
                     .disabled(|disabled| {
                         disabled.when(!loading, |disabled| {
@@ -754,15 +890,6 @@ impl RenderOnce for Button {
                     })
             })
             .when(ready, |button| button.cursor_pointer())
-            .when(
-                cfg!(target_os = "android")
-                    && ready
-                    && selectable
-                    && !compact_topbar
-                    && !inset_face
-                    && !row_press,
-                |button| button.hover(preview).focus_visible(preview),
-            )
             .when(
                 ready && !inset_face && !custom && (!selected || content_selection),
                 |button| {
@@ -778,19 +905,15 @@ impl RenderOnce for Button {
                     };
 
                     button
-                        .when(
-                            self.selection.is_none()
-                                || (cfg!(target_os = "android") && content_selection),
-                            |button| {
-                                let hover = if row_press {
-                                    style.hover.blend(style.pressed.opacity(compression))
-                                } else {
-                                    style.hover
-                                };
+                        .when(self.selection.is_none(), |button| {
+                            let hover = if row_press {
+                                style.hover.blend(style.pressed.opacity(compression))
+                            } else {
+                                style.hover
+                            };
 
-                                button.hover(|state| feedback(state, hover))
-                            },
-                        )
+                            button.hover(|state| feedback(state, hover))
+                        })
                         .when(!list_row || cx.reduce_motion(), |button| {
                             button.active(|state| feedback(state, style.pressed))
                         })
@@ -802,7 +925,7 @@ impl RenderOnce for Button {
             .when(inset_face, |button| {
                 // Keep the base button and its text at their measured size. Only
                 // inset the paint layer, so adjacent controls never move.
-                let bordered = !row && !content_selection;
+                let bordered = !regular && !row && !content_selection;
                 let stroke = if bordered {
                     STROKE_CONTROL
                 } else {
@@ -814,17 +937,24 @@ impl RenderOnce for Button {
 
                 let fill = if curved && !ready && !loading {
                     colors.surface_disabled.opacity(self.surface_opacity)
+                } else if curved && row {
+                    selected_background
                 } else if curved && selection > 0. {
                     let state = colors.accent.opacity(0.08 * motion.tint.clamp(0., 1.));
                     selected_background
                         .blend(state)
                         .blend(colors.accent.opacity(0.12 * compression))
                 } else if curved {
-                    let amount = motion.tint.clamp(0., 1.);
-                    let over = if style.background.a == 0. {
-                        style.hover.opacity(amount)
+                    let amount = if accent_icon {
+                        motion.hover
                     } else {
-                        style.background.blend(style.hover.opacity(amount))
+                        motion.tint
+                    };
+                    let hover = style.hover.opacity(amount);
+                    let over = if style.background.a == 0. {
+                        hover
+                    } else {
+                        style.background.blend(hover)
                     };
                     over.blend(style.pressed.opacity(compression))
                         .opacity(self.surface_opacity)
@@ -839,7 +969,7 @@ impl RenderOnce for Button {
                         .opacity(self.surface_opacity)
                 };
 
-                button.opacity(1. - 0.12 * compression).child(
+                button.opacity(1. - 0.12 * depth.max(0.)).child(
                     div()
                         .absolute()
                         .left(x)
@@ -848,15 +978,9 @@ impl RenderOnce for Button {
                         .bottom(y)
                         .rounded(radius)
                         .border(stroke)
-                        .border_color(if curved && !ready && !loading {
-                            transparent_black()
-                        } else if selected && bordered {
-                            colors.accent
-                        } else {
-                            style.border
-                        })
+                        .border_color(transparent_black())
                         .bg(fill)
-                        .when(curved, |face| face.g2(Curve::Control)),
+                        .when(curved, |face| face.g2_stroke(Curve::Control, stroke)),
                 )
             })
             .child(content)
@@ -876,11 +1000,7 @@ impl RenderOnce for Button {
                 button.child(
                     div()
                         .absolute()
-                        .inset(if compact_topbar {
-                            SPACE_S1
-                        } else {
-                            -ring_outset
-                        })
+                        .inset(ring_inset)
                         .rounded(if radius == RADIUS_NONE {
                             radius
                         } else {
@@ -888,7 +1008,9 @@ impl RenderOnce for Button {
                         })
                         .border(STROKE_FOCUS)
                         .border_color(colors.focus_ring)
-                        .when(curved, |ring| ring.g2_stroke(Curve::Focus, STROKE_FOCUS)),
+                        .when_some(ring_curve, |ring, curve| {
+                            ring.g2_stroke(curve, STROKE_FOCUS)
+                        }),
                 )
             });
 
@@ -902,6 +1024,12 @@ impl RenderOnce for Button {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DismissedHint {
+    Click(gpui_kit::Point<Pixels>),
+    UntilFocusLeaves,
+}
+
 fn icon_tooltip(
     button: BaseButton,
     id: ElementId,
@@ -913,22 +1041,36 @@ fn icon_tooltip(
     let dismissed = window
         .with_element_namespace(id, |window| {
             window.use_keyed_state("icon-tooltip-dismissed", cx, |_, _| {
-                Rc::new(Cell::new(false))
+                Rc::new(Cell::new(None))
             })
         })
         .read(cx)
         .clone();
 
-    let hover_label = label.clone();
-    let button = button
-        .hoverable_tooltip(move |window, cx| Tooltip::new(hover_label.clone()).build(window, cx));
-
-    if !focus.is_focused(window) || !window.last_input_was_keyboard() {
-        dismissed.set(false);
-        return button;
+    // Dropping the tooltip builder cancels GPUI's pending hover timer. Keep it
+    // disarmed while the pointer is stationary under a newly opened dialog.
+    let pressed = dismissed.clone();
+    let button = button.on_mouse_down(gpui_kit::MouseButton::Left, move |event, _, _| {
+        pressed.set(Some(DismissedHint::Click(event.position)));
+    });
+    let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
+    match dismissed.get() {
+        Some(DismissedHint::Click(at)) if at == window.mouse_position() => {
+            // Restoring the trigger's focus on Escape must not consume another Escape.
+            if keyboard {
+                dismissed.set(Some(DismissedHint::UntilFocusLeaves));
+            }
+            return button;
+        }
+        Some(DismissedHint::UntilFocusLeaves) if keyboard => return button,
+        _ => dismissed.set(None),
     }
 
-    if dismissed.get() {
+    let hover_label = label.clone();
+    let button =
+        button.tooltip(move |window, cx| Tooltip::new(hover_label.clone()).build(window, cx));
+
+    if !keyboard {
         return button;
     }
 
@@ -937,9 +1079,23 @@ fn icon_tooltip(
             if window.is_window_active() && window.content_mask().bounds.contains(&bounds.center())
             {
                 let view = Tooltip::new(label).build(window, cx);
+                // GPUI flips around a pointer. A keyboard hint must clear the entire button.
+                let height = view
+                    .clone()
+                    .into_any_element()
+                    .layout_as_root(gpui_kit::AvailableSpace::min_size(), window, cx)
+                    .height;
+                let offset = gpui_kit::px(1.);
+                let below = bounds.bottom() + SPACE_S1;
+                let y = if below + height + offset <= window.viewport_size().height {
+                    below
+                } else {
+                    (bounds.top() - SPACE_S1 - height - offset).max(Pixels::ZERO)
+                };
+
                 window.set_tooltip(AnyTooltip {
                     view,
-                    mouse_position: point(bounds.left(), bounds.bottom() + SPACE_S1),
+                    mouse_position: point(bounds.left(), y),
                     check_visible_and_update: Rc::new(move |_, window, _| {
                         focus.is_focused(window) && window.last_input_was_keyboard()
                     }),
@@ -948,7 +1104,7 @@ fn icon_tooltip(
         })
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
-                dismissed.set(true);
+                dismissed.set(Some(DismissedHint::UntilFocusLeaves));
                 window.refresh();
                 cx.stop_propagation();
             }

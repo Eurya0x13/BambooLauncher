@@ -73,6 +73,7 @@ pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f3
 #[derive(Clone, Copy)]
 pub struct Slide {
     started: Instant,
+    duration: Duration,
     from: Pixels,
     speed: f32,
     cue: Pixels,
@@ -80,15 +81,20 @@ pub struct Slide {
 
 impl Slide {
     pub fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
+        Self::timed(previous, offset, now, MOTION_NORMAL)
+    }
+
+    pub(crate) fn timed(
+        previous: Option<Self>,
+        offset: Pixels,
+        now: Instant,
+        duration: Duration,
+    ) -> Self {
         match previous.and_then(|s| s.pose(now)) {
-            Some((from, speed)) => Self {
-                started: now,
-                from,
-                speed,
-                cue: offset * 0.35,
-            },
+            Some((from, speed)) => Self::redirect(from, speed, offset, now, duration),
             None => Self {
                 started: now,
+                duration,
                 from: offset,
                 speed: 0.,
                 cue: Pixels::ZERO,
@@ -96,8 +102,25 @@ impl Slide {
         }
     }
 
+    // Speed is the derivative with respect to normalized time.
+    pub(crate) fn redirect(
+        from: Pixels,
+        speed: f32,
+        offset: Pixels,
+        now: Instant,
+        duration: Duration,
+    ) -> Self {
+        Self {
+            started: now,
+            duration,
+            from,
+            speed,
+            cue: offset * 0.35,
+        }
+    }
+
     fn pose(self, now: Instant) -> Option<(Pixels, f32)> {
-        let t = now.duration_since(self.started).as_secs_f32() / MOTION_NORMAL.as_secs_f32();
+        let t = now.duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32();
         if t >= 1. {
             return None;
         }

@@ -16,7 +16,7 @@ use gpui_kit::{
 use super::{
     Continuous, Curve, Spring, control_glyph,
     motion::{Transition, selection_amount},
-    palette,
+    palette, press,
     tokens::*,
 };
 
@@ -69,50 +69,62 @@ pub fn tabs(
             let is_selected = index == selected;
             let measured = Rc::clone(&measured);
 
-            TEXT_LABEL
-                .apply(
-                    Tab::new(index)
-                        .accessibility_label(label)
-                        .set_position(index + 1, labels.len())
-                        .selected(is_selected)
-                        .min_h(if cfg!(target_os = "android") {
-                            BUTTON_LARGE
-                        } else {
-                            BUTTON_MEDIUM
+            TEXT_ACTION.apply(
+                Tab::new(index)
+                    .accessibility_label(label)
+                    .set_position(index + 1, labels.len())
+                    .selected(is_selected)
+                    .when_else(
+                        android,
+                        |tab| tab.min_h(BUTTON_LARGE),
+                        |tab| tab.min_h(ui_length(BUTTON_MEDIUM)),
+                    )
+                    // Desktop labels share the page's left edge with its title.
+                    .px(if android { SPACE_S3 } else { Pixels::ZERO })
+                    .when(cfg!(target_os = "android"), |tab| {
+                        tab.flex_shrink_0().whitespace_nowrap()
+                    })
+                    .when_else(
+                        android,
+                        |tab| tab.border_b(STROKE_FOCUS),
+                        |tab| {
+                            tab.border(STROKE_FOCUS)
+                                .g2_stroke(Curve::Control, STROKE_FOCUS)
+                        },
+                    )
+                    .border_color(transparent_black())
+                    .text_color(colors.text_muted)
+                    .cursor_pointer()
+                    .when(!is_selected, |tab| {
+                        tab.hover(move |style| {
+                            if android {
+                                style.text_color(colors.accent).bg(hover)
+                            } else {
+                                style.text_color(colors.text)
+                            }
                         })
-                        // Desktop labels share the page's left edge with its title.
-                        .px(if android { SPACE_S3 } else { Pixels::ZERO })
-                        .when(cfg!(target_os = "android"), |tab| {
-                            tab.flex_shrink_0().whitespace_nowrap()
-                        })
-                        .border_b(STROKE_FOCUS)
-                        .border_color(transparent_black())
-                        .text_color(colors.text_muted)
-                        .cursor_pointer()
-                        .when(!is_selected, |tab| {
-                            tab.hover(move |style| {
-                                let style = style.text_color(colors.accent);
-                                if android { style.bg(hover) } else { style }
-                            })
-                        })
-                        .focus_visible(move |style| {
-                            style.shadow(vec![BoxShadow {
-                                color: colors.focus_ring,
-                                offset: point(Pixels::ZERO, Pixels::ZERO),
-                                blur_radius: Pixels::ZERO,
-                                spread_radius: STROKE_FOCUS,
-                                inset: android,
-                            }])
-                        })
-                        .styles(|styles| styles.selected(|style| style.text_color(colors.accent)))
-                        .when(is_selected, |tab| {
-                            tab.relative()
-                                .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
-                        })
-                        .on_click(move |_, window, cx| on_select(&index, window, cx))
-                        .child(label),
-                )
-                .when(!android, |tab| tab.text_size(ui_length(gpui_kit::px(15.))))
+                    })
+                    .focus_visible(move |style| {
+                        if !android {
+                            return style.border_color(colors.focus_ring);
+                        }
+
+                        style.shadow(vec![BoxShadow {
+                            color: colors.focus_ring,
+                            offset: point(Pixels::ZERO, Pixels::ZERO),
+                            blur_radius: Pixels::ZERO,
+                            spread_radius: STROKE_FOCUS,
+                            inset: android,
+                        }])
+                    })
+                    .styles(|styles| styles.selected(|style| style.text_color(colors.accent)))
+                    .when(is_selected, |tab| {
+                        tab.relative()
+                            .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
+                    })
+                    .on_click(move |_, window, cx| on_select(&index, window, cx))
+                    .child(label),
+            )
         }));
 
     UnderlinedTabs {
@@ -304,6 +316,7 @@ pub fn checkbox(
         checked,
         mixed,
         disabled,
+        tile: false,
         on_change: Rc::new(on_change),
         style: StyleRefinement::default(),
         children: Vec::new(),
@@ -323,9 +336,24 @@ pub struct CheckBox {
     checked: bool,
     mixed: bool,
     disabled: bool,
+    tile: bool,
     on_change: CheckHandler,
     style: StyleRefinement,
     children: Vec<AnyElement>,
+}
+
+impl CheckBox {
+    /// Fill the entire option row while retaining a single keyboard and pointer target.
+    pub fn tile(mut self) -> Self {
+        self.tile = true;
+        self.flex_1()
+            .min_w_0()
+            .min_h(ui_length(BUTTON_MEDIUM))
+            .px(ui_length(SPACE_S3))
+            .py(ui_length(SPACE_S1))
+            .gap(ui_length(SPACE_S2))
+            .justify_start()
+    }
 }
 
 impl gpui_kit::Styled for CheckBox {
@@ -422,7 +450,8 @@ impl RenderOnce for CheckBox {
                 ink,
             ))
             .when(show_focus, |box_el| {
-                box_el.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
+                let ring = Curve::Thumb.focus_ring();
+                box_el.child(focus_outline(colors.focus_ring).g2_stroke(ring, STROKE_FOCUS))
             });
         let next = !self.checked;
         let on_click = Rc::clone(&self.on_change);
@@ -436,9 +465,33 @@ impl RenderOnce for CheckBox {
         } else {
             Toggled::False
         };
+        let tile = self.tile.then(|| {
+            let (f, sensor) =
+                press::feedback(self.id.clone(), MOTION_FAST, cx.reduce_motion(), window, cx);
+            let base = colors.canvas.blend(colors.surface_selected.opacity(amount));
+            let (fill, ink) = if disabled {
+                (colors.surface_disabled, colors.text_disabled)
+            } else if active {
+                (
+                    colors.accent_layer(base, f.tint, f.depth),
+                    colors.on_selected,
+                )
+            } else {
+                (colors.state_layer(base, f.tint, f.depth), colors.text)
+            };
+
+            (fill, ink, sensor)
+        });
         let mut root = div()
             .id(self.id)
             .role(Role::CheckBox)
+            .when_some(tile, |el, (fill, ink, sensor)| {
+                el.relative()
+                    .bg(fill)
+                    .g2(Curve::Control)
+                    .text_color(ink)
+                    .child(sensor)
+            })
             .aria_label(self.label)
             .aria_toggled(toggled)
             .flex()
@@ -472,7 +525,11 @@ pub fn labeled_checkbox(
     let label = label.into();
 
     checkbox(id, label.clone(), checked, false, disabled, on_change)
-        .min_h(BUTTON_MEDIUM)
+        .when_else(
+            cfg!(target_os = "android"),
+            |el| el.min_h(BUTTON_MEDIUM),
+            |el| el.min_h(ui_length(BUTTON_MEDIUM)),
+        )
         .justify_start()
         .gap(SPACE_S1)
         .child(TEXT_LABEL.centered_label(div(), label, 1.0))
@@ -540,19 +597,29 @@ impl RenderOnce for Toggle {
         let show_focus = focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
         let amount = selection_amount(self.id.clone(), self.checked, window, cx);
-        let (surface, border, thumb) = if self.disabled {
+        let (motion, sensor) =
+            press::feedback(self.id.clone(), MOTION_FAST, cx.reduce_motion(), window, cx);
+        let (surface, border, thumb, mark) = if self.disabled {
             (
                 colors.surface_disabled,
                 colors.border_control,
                 colors.text_disabled,
+                colors.surface_disabled,
             )
         } else {
+            let off = colors.state_layer(colors.surface, motion.tint, motion.depth);
+            let on = colors
+                .accent
+                .blend(colors.accent_hover.opacity(motion.tint.clamp(0., 1.)))
+                .blend(colors.accent_pressed.opacity(motion.depth.clamp(0., 1.)));
+
             (
-                colors.surface.blend(colors.accent.opacity(amount)),
-                colors.border_control.blend(colors.accent.opacity(amount)),
+                off.blend(on.opacity(amount)),
+                colors.border_control.blend(on.opacity(amount)),
                 colors
                     .border_control
                     .blend(colors.on_accent.opacity(amount)),
+                colors.accent,
             )
         };
         let stretch = SPACE_S1 * (4. * amount * (1. - amount));
@@ -574,7 +641,7 @@ impl RenderOnce for Toggle {
                     .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount - stretch * 0.5)
                     .bg(thumb)
                     .g2(Curve::Thumb)
-                    .child(check_glyph(SWITCH_THUMB_SIZE, amount, false, colors.accent)),
+                    .child(check_glyph(SWITCH_THUMB_SIZE, amount, false, mark)),
             );
         let track = div().relative().child(track).when(show_focus, |track| {
             track.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
@@ -585,16 +652,18 @@ impl RenderOnce for Toggle {
             .checked(self.checked)
             .disabled(self.disabled)
             .track_focus(&focus)
+            .relative()
             .flex()
             .items_center()
             .justify_center()
             .when_else(
                 cfg!(target_os = "android"),
                 |switch| switch.size(CONTROL_ANDROID_MIN_TARGET_DP),
-                |switch| switch.w(SWITCH_TRACK_WIDTH).h(CONTROL_DESKTOP_MIN_TARGET),
+                |switch| switch.w(SWITCH_TRACK_WIDTH).h(ui_length(BUTTON_MEDIUM)),
             )
             .flex_shrink_0()
             .when(!self.disabled, |switch| switch.cursor_pointer())
+            .child(sensor)
             .child(track)
             .on_change(move |next, _, window, cx| (self.on_change)(&next, window, cx))
     }
@@ -706,6 +775,21 @@ impl RenderOnce for ProgressFill {
     }
 }
 
+// Animate each region once, never each bar or list item.
+pub fn skeleton_pulse(id: &'static str, content: Div, cx: &App) -> AnyElement {
+    if cx.reduce_motion() {
+        return content.into_any_element();
+    }
+
+    content
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1500)).repeat(),
+            |group, t| group.opacity(0.6 + 0.4 * super::spring_phase((2. * t - 1.).abs())),
+        )
+        .into_any_element()
+}
+
 pub fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
     Spinner::new()
         .icon(Icon::new(IconName::LoaderCircle))
@@ -812,8 +896,8 @@ pub fn tag(
             .items_center()
             .gap(SPACE_S1)
             .px(SPACE_S2)
-            .rounded(RADIUS_CHIP)
             .bg(background)
+            .g2(Curve::Chip)
             .text_color(foreground)
             .children(glyph)
             .child(label.into()),

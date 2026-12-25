@@ -5,6 +5,55 @@ use toml::Table;
 
 const DESIGN_SPEC: &str = "../../ui/assets/design/tokens.toml";
 
+fn role_name(key: &str) -> Result<String, String> {
+    if key.is_empty()
+        || !key.starts_with(|c: char| c.is_ascii_lowercase())
+        || !key
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    {
+        return Err(format!("invalid design token name {key}"));
+    }
+
+    Ok(key.to_ascii_uppercase())
+}
+
+/// Keep the constants used for layout arithmetic and GPUI lengths in sync.
+fn write_geometry(spec: &Table, output: &mut String) -> Result<(), Box<dyn std::error::Error>> {
+    let mut logical = String::new();
+    for (section, prefix, pixels) in [
+        ("space", "SPACE", true),
+        ("radius", "RADIUS", true),
+        ("stroke", "STROKE", true),
+        ("icon", "ICON", true),
+        ("component_size", "METRIC", true),
+        ("breakpoints", "BREAKPOINT", false),
+        ("layout_measure", "MEASURE", false),
+    ] {
+        let table = spec[section].as_table().ok_or("invalid geometry table")?;
+        for (name, token) in table {
+            let allow_zero = matches!(
+                (section, name.as_str()),
+                ("space", "s0") | ("radius", "none")
+            );
+            let value = token
+                .as_integer()
+                .filter(|n| if allow_zero { *n == 0 } else { *n > 0 })
+                .ok_or_else(|| format!("invalid length token {section}.{name}"))?;
+            let key = format!("{prefix}_{}", role_name(name)?);
+            if pixels {
+                writeln!(logical, "pub const {key}: f32 = {value}f32;")?;
+                writeln!(output, "pub const {key}: Pixels = px(logical::{key});")?;
+            } else {
+                writeln!(output, "pub const {key}: f32 = {value}f32;")?;
+            }
+        }
+    }
+
+    writeln!(output, "pub mod logical {{\n{logical}}}")?;
+    Ok(())
+}
+
 const COLORS: &[&str] = &[
     "canvas",
     "surface",
@@ -48,18 +97,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let android = &spec["android"];
     let is_android = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
 
-    let android_scale = |key: &str| {
-        if is_android {
-            android[key]
-                .as_float()
-                .filter(|scale| *scale > 0.0 && *scale <= 1.0)
-                .ok_or_else(|| format!("invalid Android scale {key}"))
-        } else {
-            Ok(1.0)
-        }
-    };
-
-    let workspace_scale = android_scale("compact_workspace_scale")?;
     let mut generated = String::new();
     let wallpaper_control_opacity = spec["theme"]["wallpaper_control_opacity"]
         .as_float()
@@ -69,10 +106,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     writeln!(
         generated,
         "pub const WALLPAPER_CONTROL_OPACITY: f32 = {wallpaper_control_opacity}f32;"
-    )?;
-    writeln!(
-        generated,
-        "pub const SHELL_SCALE: f32 = 1.0 / {workspace_scale}f32;"
     )?;
 
     // Generate every specified color role, including roles without a caller yet.
@@ -121,26 +154,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     writeln!(generated, "_ => return false, }} true }}")?;
     writeln!(generated, "}}")?;
 
+    write_geometry(&spec, &mut generated)?;
     for (prefix, table, names) in [
         (
-            "SPACE",
-            &spec["space"],
-            &["s1", "s2", "s3", "s4", "s6", "s8", "s12"][..],
-        ),
-        (
-            "RADIUS",
-            &spec["radius"],
-            &["none", "md", "sm", "chip", "control", "panel", "floating"],
-        ),
-        (
-            "STROKE",
-            &spec["stroke"],
-            &["divider", "control", "focus", "focus_offset", "selection"],
-        ),
-        (
             "BUTTON",
-            &spec["controls"]["desktop_height"],
-            &["small", "medium", "large", "list_row"],
+            &spec["controls"]["height"],
+            &["small", "medium", "large", "list_row"][..],
+        ),
+        (
+            "BUTTON_MIN_WIDTH",
+            &spec["components"]["button"]["desktop_min_width"],
+            &["small", "medium"],
         ),
         (
             "CONTROL",
@@ -166,16 +190,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["track_width", "track_height", "thumb_size"],
         ),
         (
-            "ICON",
-            &spec["icon"],
-            &["small", "medium", "large", "inline", "launch"],
-        ),
-        (
             "SETTINGS",
             &spec["layout"]["settings"],
             &["record_min_height", "directory_size_width"],
         ),
         ("LAYOUT", &spec["layout"], &["dialog_width"]),
+        (
+            "RESOURCE_FILTER",
+            &spec["layout"]["resource_toolbar"],
+            &["min_column_width"],
+        ),
         ("HOME", &spec["layout"]["home"], &["recent_tile_min_height"]),
         (
             "FOOTER_ACTION",
@@ -198,16 +222,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &["desktop_max_width", "task_row_height", "tile_meter_height"],
         ),
         ("DESKTOP", desktop, &["inspector_width"]),
+        (
+            "BUTTON",
+            &spec["components"]["button"],
+            &["desktop_padding"],
+        ),
     ] {
         for name in names {
-            let value = table[*name]
+            let length = table[*name]
                 .as_integer()
                 .ok_or_else(|| format!("invalid length token {prefix}.{name}"))?;
-            let scale = match (prefix, *name) {
-                ("RADIUS" | "STROKE" | "DESKTOP", _) | ("CONTROL", "android_min_target_dp") => 1.0,
-                _ => workspace_scale,
-            };
-            let length = value as f64 * scale;
             let name = name.to_ascii_uppercase();
 
             writeln!(
@@ -233,40 +257,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pub const STROKE_FIELD: Pixels = {field_stroke};"
     )?;
 
-    if is_android {
-        for (name, key) in [
-            ("THUMB_WIDTH", "thumb_width_dp"),
-            ("DRAG_WIDTH", "drag_width_dp"),
-            ("INSET", "inset_dp"),
-        ] {
-            let value = android["scrollbar"][key]
-                .as_integer()
-                .ok_or_else(|| format!("invalid Android scrollbar token {key}"))?;
-            writeln!(
-                generated,
-                "pub const ANDROID_SCROLLBAR_{name}: Pixels = px({value}f32);"
-            )?;
-        }
+    for key in ["news_limit", "recent_min_slots", "recent_tile_limit"] {
+        let value = spec["layout"]["home"][key]
+            .as_integer()
+            .and_then(|limit| usize::try_from(limit).ok())
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| format!("invalid layout.home.{key}"))?;
+        let name = role_name(key)?;
+        writeln!(generated, "pub const HOME_{name}: usize = {value};")?;
     }
-
-    let news_limit = spec["layout"]["home"]["news_limit"]
-        .as_integer()
-        .and_then(|limit| usize::try_from(limit).ok())
-        .ok_or("invalid news limit")?;
-    writeln!(
-        generated,
-        "pub const HOME_NEWS_LIMIT: usize = {news_limit};"
-    )?;
-
-    let resource_toolbar = &spec["layout"]["resource_toolbar"];
-    let width = resource_toolbar["min_column_width"]
-        .as_integer()
-        .ok_or("invalid resource filter minimum column width")? as f64
-        * workspace_scale;
-    writeln!(
-        generated,
-        "pub const RESOURCE_FILTER_MIN_COLUMN_WIDTH: Pixels = px({width}f32);"
-    )?;
 
     for layer in ["modal", "popover"] {
         let elevation = spec["elevation"][layer]
@@ -451,20 +450,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
 
-    for role in [
-        "display", "h1", "h2", "h3", "detail", "body", "label", "caption", "mono",
-    ] {
-        let token = &spec["typography"][role];
-        let size = token["desktop_px"][0]
-            .as_integer()
-            .ok_or("invalid font size")? as f64
-            * workspace_scale;
-        let line_height = token["desktop_px"][1]
-            .as_integer()
-            .ok_or("invalid line height")? as f64
-            * workspace_scale;
+    let typography = spec["typography"].as_table().ok_or("invalid typography")?;
+    for (role, token) in typography {
+        if role == "inline_center" {
+            continue;
+        }
+
+        // Text and component geometry share the window's UI scale.
+        let metrics = token["metrics"]
+            .as_array()
+            .filter(|pair| pair.len() == 2)
+            .ok_or("expected font size and line height")?;
+        let size = metrics[0].as_integer().ok_or("invalid font size")?;
+        let line_height = metrics[1].as_integer().ok_or("invalid line height")?;
         let weight = token["weight"].as_integer().ok_or("invalid font weight")?;
-        let constant = role.to_ascii_uppercase();
+        if size < 1 || line_height < size || !(100..=900).contains(&weight) {
+            return Err(format!("invalid typography.{role}").into());
+        }
+
+        let constant = role_name(role)?;
 
         writeln!(
             generated,
