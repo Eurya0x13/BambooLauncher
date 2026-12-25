@@ -599,58 +599,6 @@ fn menu_button(
     }
 }
 
-/// The one action a panel ends with. It spans the panel.
-pub(super) fn stage_action(
-    id: &'static str,
-    label: &'static str,
-    done: bool,
-    ready: bool,
-    cx: &App,
-) -> Button {
-    let c = palette(cx);
-    let curve = if cfg!(target_os = "android") {
-        Curve::Control
-    } else {
-        Curve::Panel
-    };
-
-    Button::animated(id, label, 260, move |f| {
-        let (fill, ink) = if ready {
-            let fill = c
-                .accent
-                .blend(c.accent_hover.opacity(f.hover))
-                .blend(c.accent_pressed.opacity(f.depth.clamp(0., 1.)));
-            (fill, c.on_accent)
-        } else {
-            (c.surface_disabled, c.text_disabled)
-        };
-        let glyph = if done {
-            IconName::Check
-        } else {
-            IconName::Plus
-        };
-
-        div()
-            .relative()
-            .top(px(f.depth))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(ui_length(SPACE_S2))
-            .w_full()
-            .h(ui_length(METRIC_MENU_ROW))
-            .bg(fill)
-            .g2(curve)
-            .text_size(ui_length(TEXT_H3.size))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink)
-            .child(sized_icon(glyph, ICON_SMALL))
-            .child(label)
-    })
-    .full_width()
-    .focus_curve(curve)
-}
-
 /// Shrink a long name before cutting it.
 pub(super) fn fit_title(
     name: &str,

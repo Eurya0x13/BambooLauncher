@@ -1,5 +1,4 @@
 use super::*;
-use crate::design_system::ButtonState;
 use crate::minecraft::account::external::{self, Choices, Login};
 use gpui_kit::AppContext;
 
@@ -72,13 +71,16 @@ impl AppShell {
                 .children(choices.profiles.iter().enumerate().map(|(index, p)| {
                     let id = p.id;
 
-                    Button::new(("choose-profile", index), p.name.clone())
-                        .tile()
-                        .full_width()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.submit_external(Some(id), window, cx)
-                        }))
+                    dialog_item(
+                        ("choose-profile", index),
+                        IconName::UserRound,
+                        p.name.clone(),
+                        None,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.submit_external(Some(id), window, cx)
+                    }))
                 }))
                 .into_any_element();
         }
@@ -114,17 +116,11 @@ impl AppShell {
             None,
             cx,
         ))
-        .child(
-            row().justify_end().child(
-                Button::new("external-submit", tr!("登录"))
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .state(ButtonState::disabled_if(form.busy))
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.submit_external(None, window, cx)),
-                    ),
+        .child(Self::account_submit(
+            Button::new("external-submit", tr!("登录")).on_click(
+                cx.listener(|view, _, window, cx| view.submit_external(None, window, cx)),
             ),
-        )
+        ))
         .into_any_element()
     }
 

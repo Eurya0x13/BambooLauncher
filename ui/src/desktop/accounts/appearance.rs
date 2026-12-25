@@ -3,7 +3,6 @@ mod menu;
 mod stage;
 use super::*;
 use crate::design_system::ButtonState;
-use crate::desktop::app_shell::Route;
 use crate::minecraft::account::skin::{self, Change, Model, Wardrobe};
 pub(super) use bamboo_ui_accounts::invalidate;
 use bamboo_ui_player::{
@@ -34,7 +33,6 @@ pub(super) struct Form {
     pub(super) import: Option<SkinImport>,
     key: Arc<()>,
     uuid: Uuid,
-    name: String,
     pub(super) online: bool,
     data: Option<Data>,
     current: Option<Preview>,
@@ -211,19 +209,6 @@ fn model_label(model: Model) -> &'static str {
 }
 
 impl AppShell {
-    pub(super) fn open_appearance(
-        &mut self,
-        id: ItemId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.prepare_appearance(id, window, cx) {
-            self.accounts.subject = Some(id);
-            self.navigate(Route::Skins, window, cx);
-            self.prime_appearance(cx);
-        }
-    }
-
     fn prepare_appearance(
         &mut self,
         id: ItemId,
@@ -243,7 +228,6 @@ impl AppShell {
             import: None,
             key: Arc::new(()),
             uuid: account.uuid,
-            name: account.name.clone(),
             online: account.kind == AccountKind::Microsoft,
             data: None,
             current: None,
@@ -275,17 +259,8 @@ impl AppShell {
 
     pub(in crate::desktop) fn close_skins(&mut self) {
         self.accounts.appearance = None;
-        self.accounts.subject = None;
-        self.accounts.listing = false;
-    }
-
-    pub(in crate::desktop) fn leave_skins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let uuid = self.accounts.appearance.as_ref().map(|form| form.uuid);
-        self.navigate_back(Route::Accounts, window, cx);
-
-        if let Some(uuid) = uuid {
-            self.focus_account(uuid, window, cx);
-        }
+        self.accounts.view = AccountView::Current;
+        self.accounts.workspace = ScrollHandle::new();
     }
 
     fn skin_form(&mut self) -> Option<&mut Form> {
@@ -1063,185 +1038,6 @@ impl AppShell {
                 cx.notify();
             },
         );
-    }
-
-    pub(in crate::desktop) fn skins_page(
-        &self,
-        layout: WorkspaceLayout,
-        gutter: Pixels,
-        safe_height: Pixels,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let mut page = PageScaffold::new("skin-library", tr!("皮肤库"), DESKTOP_MAIN_PADDING);
-        page.place_back(
-            Button::back("skins-back", tr!("账户管理"))
-                .on_click(cx.listener(|view, _, window, cx| view.leave_skins(window, cx))),
-        );
-        let Some(form) = self.accounts.appearance.as_ref() else {
-            return page;
-        };
-
-        let mut body = column().gap(SPACE_S4).children(
-            form.error
-                .clone()
-                .map(|e| status(e, StatusTone::Danger, cx)),
-        );
-
-        if form.stale && !form.refreshing {
-            body = body.child(
-                Button::new("reload-skin", tr!("重试"))
-                    .tile()
-                    .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx))),
-            );
-        }
-
-        let current = match &form.data {
-            Some(Data::Offline(model)) => *model,
-            Some(Data::Online(wardrobe)) => wardrobe.active_model(),
-            None => None,
-        };
-        let write_locked = form.write_locked() || form.loading_gallery;
-        let pending = form.pending.and_then(|idx| form.tiles.get(idx));
-        let preview = pending.map(|tile| &tile.preview).or(form.current.as_ref());
-
-        let label = if let Some(tile) = pending {
-            tile.name.as_str()
-        } else if form.refreshing {
-            tr!("正在同步外观…")
-        } else if form.stale && form.current.is_some() {
-            tr!("上次同步")
-        } else if current.is_some() {
-            tr!("当前皮肤")
-        } else {
-            tr!("默认皮肤")
-        };
-
-        let width = f32::from(layout.width) / self.appearance.ui_scale();
-        let height = f32::from(safe_height) / self.appearance.ui_scale();
-        let short = height < 620.;
-        let stacked = width < if short { 560. } else { 720. };
-
-        let left_width = (width * if height < 440. { 0.38 } else { 0.4 })
-            .clamp(if short { 210. } else { 290. }, 420.);
-
-        if short {
-            page = page
-                .header_padding(SPACE_S2, SPACE_S2)
-                .body_bottom(SPACE_S1);
-        }
-
-        let colors = palette(cx);
-        let mut left = self
-            .workspace_panel(cx)
-            .when(short, |panel| panel.p(SPACE_S2).gap(SPACE_S1))
-            .when_else(
-                stacked,
-                |d| d.w_full(),
-                |d| d.w(ui_length(px(left_width))).flex_shrink_0(),
-            )
-            .child(
-                self.detail_section(IconName::User, tr!("角色预览"), cx)
-                    .flex_nowrap()
-                    .child(
-                        TEXT_LABEL.apply(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(colors.accent)
-                                .child(label.to_owned()),
-                        ),
-                    ),
-            )
-            .child(
-                column()
-                    .w_full()
-                    .items_center()
-                    .gap(SPACE_S2)
-                    .children(preview.map(|_| {
-                        div()
-                            .w_full()
-                            .max_w(ui_length(METRIC_OPTION_MAX))
-                            .child(form.player.clone())
-                    }))
-                    .when(preview.is_none(), |d| {
-                        let placeholder = div()
-                            .w_full()
-                            .h(ui_length(px(player::stage_height(height) + 36.)))
-                            .flex()
-                            .items_center()
-                            .justify_center();
-
-                        d.child(if form.refreshing {
-                            placeholder.child(loading_spinner(ICON_MEDIUM, cx))
-                        } else {
-                            placeholder.child(muted(tr!("暂时无法预览皮肤"), cx))
-                        })
-                    }),
-            )
-            .child(
-                TEXT_CAPTION.apply(
-                    muted(
-                        if form.online {
-                            tr!("上传会修改此微软账户的 Minecraft 皮肤。")
-                        } else {
-                            tr!("仅本机可见，下次启动时生效。")
-                        },
-                        cx,
-                    )
-                    .whitespace_normal(),
-                ),
-            );
-
-        if pending.is_some() {
-            left = left.child(
-                Button::new(
-                    "apply-skin",
-                    if form.online {
-                        tr!("上传皮肤")
-                    } else {
-                        tr!("保存皮肤")
-                    },
-                )
-                .tile()
-                .variant(ButtonVariant::Primary)
-                .state(ButtonState::disabled_if(write_locked))
-                .on_click(cx.listener(|view, _, _, cx| {
-                    if let Some(skin) = view
-                        .skin_form()
-                        .and_then(|f| f.pending.and_then(|i| f.tiles.get(i)))
-                        .map(|t| t.preview.skin.clone())
-                    {
-                        view.load_appearance(Some(Change::Upload(skin)), cx);
-                    }
-                })),
-            );
-        } else if current.is_some() {
-            left = left.child(
-                Button::new("reset-skin", tr!("恢复默认皮肤"))
-                    .state(ButtonState::disabled_if(write_locked))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .on_click(
-                        cx.listener(|view, _, _, cx| view.load_appearance(Some(Change::Reset), cx)),
-                    ),
-            );
-        }
-
-        let available =
-            width - 2. * f32::from(gutter) - if stacked { 0. } else { left_width + 16. };
-
-        let right = self.libraries(form, available, height, stacked, cx);
-        body = body.child(
-            div()
-                .flex()
-                .gap(SPACE_S4)
-                .items_start()
-                .when(stacked, |d| d.flex_col())
-                .child(left)
-                .child(right),
-        );
-
-        page.body(body)
     }
 }
 

@@ -193,6 +193,9 @@ android_min_target_dp = 48
 
 # 窗口逻辑宽高。窗口、内容区与面板尺寸分开判断。
 [breakpoints]
+account_split = 552
+account_compact = 960
+account_short = 440
 install_split = 600
 install_short = 480
 install_min_body = 244
@@ -355,6 +358,18 @@ back_row = 28
 tags_row = 26
 account_strip = 90
 account_slot = 166
+account_identity = 340
+account_heading = 66
+account_list_min = 276
+account_list_ideal = 380
+account_list_max = 480
+account_portrait_max = 680
+account_stack_preview = 236
+wardrobe_cell_min = 82
+wardrobe_cell_height = 100
+wardrobe_cell_short = 68
+wardrobe_cell_max = 176
+wardrobe_row = 148
 navigation = 182
 grid_reserved_short = 278
 grid_reserved_scene = 270

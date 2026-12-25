@@ -3,9 +3,8 @@ use std::{collections::HashMap, fs::File, io::BufReader, path::Path};
 use super::{
     app_shell::{AppShell, Route},
     model::ItemId,
-    page_scaffold::{PageMotion, PageScaffold},
     store,
-    widgets::{input, reset_scroll},
+    widgets::input,
 };
 use crate::{
     design_system::{Choice, new_select},
@@ -19,9 +18,23 @@ mod rooms;
 mod stage;
 
 pub(super) use bamboo_ui_multiplayer::Multiplayer;
-use bamboo_ui_multiplayer::{Action, MultiplayerTab, Page, Ping, SavedServer};
+use bamboo_ui_multiplayer::{Ping, SavedServer};
 use bamboo_ui_widgets::Dispatch;
 pub(super) use stage::Lounge;
+
+#[derive(Clone)]
+enum Action {
+    Copy(String),
+    Add,
+    Close,
+    Save,
+    Connect(Option<ItemId>, ServerAddress),
+    Ping(Uuid),
+    Remove(Uuid),
+    Host,
+    Join,
+    Leave,
+}
 
 pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplayer {
     let instance = new_select(Vec::new(), None, window, cx);
@@ -39,7 +52,6 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
     .detach();
 
     Multiplayer {
-        tab: MultiplayerTab::initial(),
         scroll: ScrollHandle::new(),
         adding_to: None,
         add_focus: cx.focus_handle(),
@@ -122,6 +134,7 @@ impl AppShell {
         self.multiplayer.read_error = result.as_ref().err().map(|error| format!("{error:#}"));
         self.multiplayer.servers = result.ok().flatten().unwrap_or_default();
         self.multiplayer.pings.clear();
+        self.check_new_servers(cx);
         cx.notify();
     }
 
@@ -155,6 +168,7 @@ impl AppShell {
                     .retain(|id, _| changed.iter().any(|server| server.id == *id));
                 self.multiplayer.servers = changed;
                 self.multiplayer.read_error = None;
+                self.check_new_servers(cx);
                 cx.notify();
                 true
             }
@@ -240,6 +254,19 @@ impl AppShell {
         cx.notify();
     }
 
+    fn check_new_servers(&mut self, cx: &mut Context<Self>) {
+        let unknown: Vec<_> = self
+            .multiplayer
+            .servers
+            .iter()
+            .map(|server| server.id)
+            .filter(|id| !self.multiplayer.pings.contains_key(id))
+            .collect();
+        for id in unknown {
+            self.ping_server(id, cx);
+        }
+    }
+
     fn ping_server(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let Some(server) = self
             .multiplayer
@@ -277,42 +304,24 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn multiplayer_page(&self, cx: &Context<Self>) -> PageScaffold {
-        let selected = self.multiplayer_instance(cx);
-        Page {
-            multiplayer: &self.multiplayer,
-            selected,
-            blocked: selected.is_none_or(|id| self.launch_blocked(id)),
-            running: selected.is_some_and(|id| self.game_launch.uses(id, None)),
-            surface: self.appearance.workspace_surface(cx),
-            opacity: self.appearance.workspace_surface_opacity(),
-            backdrop: self.appearance.has_backdrop(),
-            actions: Dispatch::new(cx, Self::multiplayer_action),
-        }
-        .render(cx)
+    fn show_join_panel(&self) -> bool {
+        self.multiplayer.room.stop.is_none() && multiplayer::terracotta::supported()
     }
 
     fn multiplayer_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::Tab(next) => {
-                let prev = self.multiplayer.tab;
-                if prev != next {
-                    self.multiplayer.tab = next;
-                    reset_scroll(&self.multiplayer.scroll);
-                    self.page_motion = Some(PageMotion::between_tabs(prev as usize, next as usize));
-                    cx.notify();
-                }
+            Action::Copy(value) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(value));
+                self.notify_success(tr!("已复制"), cx);
             }
             Action::Add => {
                 self.multiplayer.adding_to = self.multiplayer_instance(cx);
 
-                if cfg!(target_os = "android") && self.appearance.staged {
-                    let join = self.multiplayer.room.stop.is_none()
-                        && multiplayer::terracotta::supported();
-                    self.multiplayer
-                        .scroll
-                        .scroll_to_top_of_item(1 + usize::from(join));
-                } else if !cfg!(target_os = "android") {
+                // The room and optional join panel precede the server form in every layout.
+                self.multiplayer
+                    .scroll
+                    .scroll_to_top_of_item(1 + usize::from(self.show_join_panel()));
+                if !cfg!(target_os = "android") {
                     self.multiplayer.name.focus_handle(cx).focus(window, cx);
                 }
 

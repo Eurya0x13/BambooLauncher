@@ -3,6 +3,15 @@ use super::*;
 use crate::design_system::{icon, list_scrollbar};
 use gpui_kit::{Animation, AnimationExt as _, Div, WeakEntity, uniform_list};
 use gpui_kit::{MouseButton, TouchPhase};
+
+/// Enough room for both library headings and one complete row of each.
+pub(super) fn minimum_pair_height() -> f32 {
+    let heading = f32::from(BUTTON_SMALL + SPACE_S1);
+    let row = MEASURE_WARDROBE_CELL_SHORT + logical::SPACE_S2;
+
+    2. * (heading + row) + logical::SPACE_S2
+}
+
 #[derive(Clone, Copy)]
 struct Grid {
     columns: usize,
@@ -10,7 +19,6 @@ struct Grid {
     height: f32,
     skin_rows: usize,
     cape_rows: usize,
-    compact: bool,
     short: bool,
 }
 
@@ -20,7 +28,7 @@ impl Grid {
 
         row()
             .gap(ui_length(SPACE_S2))
-            .h(ui_length(px(self.height + 8.)))
+            .h(ui_length(px(self.height + logical::SPACE_S2)))
             .children((0..count.min(self.columns)).map(|_| {
                 column()
                     .w(ui_length(px(self.width)))
@@ -43,53 +51,38 @@ impl Grid {
             }))
     }
 
-    /// Three tiles span the scene panel. Its height decides the rows.
-    fn stage(width: f32, height: f32) -> Self {
-        let budget = height - 96.;
-        let rows = (budget / 148.).floor().clamp(2., 5.) as usize;
-
-        Self {
-            columns: 3,
-            width: ((width - 16.) / 3.).floor(),
-            height: (budget / rows as f32 - 8.).floor().clamp(100., 176.),
-            skin_rows: rows.div_ceil(2),
-            cape_rows: rows / 2,
-            compact: false,
-            short: false,
-        }
-    }
-
     fn image_height(self) -> f32 {
-        self.height - if self.short { 44. } else { 56. }
+        self.height
+            - if self.short {
+                f32::from(TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_S2)
+            } else {
+                logical::METRIC_ACCOUNT_ROW
+            }
     }
 
     fn new(width: f32, height: f32) -> Self {
-        // Leave room for both headings, page chrome, padding and the scroll thumb.
-        let compact = height < 620. || width < 370.;
-        let short = height < 440.;
-        let space = width - if compact { 30. } else { 46. };
-
-        let columns = ((space + 8.) / if short { 94. } else { 112. })
+        let columns = ((width + logical::SPACE_S2)
+            / (MEASURE_WARDROBE_CELL_MIN + logical::SPACE_S2))
             .floor()
-            .clamp(1., 8.) as usize;
-        let width = (((space + 8.) / columns as f32) - 8.)
+            .clamp(1., 3.) as usize;
+        let width = ((width + logical::SPACE_S2) / columns as f32 - logical::SPACE_S2)
             .floor()
-            .clamp(if short { 86. } else { 92. }, 148.);
-
-        let budget = height
-            - if short {
-                182.
-            } else if compact {
-                264.
-            } else {
-                344.
-            };
-
-        let rows = (budget / 140.).floor().clamp(2., 5.) as usize;
-        let height = (budget / rows as f32 - 8.).floor().clamp(
-            if short { 68. } else { 100. },
-            if short { 100. } else { 152. },
-        );
+            .max(1.);
+        let short = height < BREAKPOINT_ACCOUNT_SHORT;
+        let heading = if short { BUTTON_SMALL } else { BUTTON_MEDIUM };
+        let gap = if short { SPACE_S1 } else { SPACE_S2 };
+        let space = if short { SPACE_S2 } else { SPACE_S4 };
+        let budget = height - f32::from((heading + gap) * 2. + space);
+        let rows = (budget / MEASURE_WARDROBE_ROW).floor().clamp(2., 5.) as usize;
+        // The outer wardrobe scrolls if even the minimum two rows do not fit.
+        let min = if short {
+            MEASURE_WARDROBE_CELL_SHORT
+        } else {
+            MEASURE_WARDROBE_CELL_HEIGHT
+        };
+        let height = (budget / rows as f32 - logical::SPACE_S2)
+            .floor()
+            .clamp(min, MEASURE_WARDROBE_CELL_MAX);
 
         Self {
             columns,
@@ -97,7 +90,6 @@ impl Grid {
             height,
             skin_rows: rows.div_ceil(2),
             cape_rows: rows / 2,
-            compact,
             short,
         }
     }
@@ -154,7 +146,7 @@ impl Library {
                     div()
                         .flex()
                         .gap(ui_length(SPACE_S2))
-                        .h(ui_length(px(grid.height + 8.)))
+                        .h(ui_length(px(grid.height + logical::SPACE_S2)))
                         .children((start..count.min(start + grid.columns)).map(|i| {
                             let tile =
                                 match self {
@@ -228,7 +220,9 @@ impl Library {
             .child(
                 list_scrollbar(list, scroll)
                     .w_full()
-                    .h(ui_length(px((grid.height + 8.) * visible as f32))),
+                    .h(ui_length(px(
+                        (grid.height + logical::SPACE_S2) * visible as f32
+                    ))),
             )
     }
 }
@@ -248,11 +242,7 @@ fn more(item: Item, form: &Form, cx: &Context<AppShell>) -> AnyElement {
         Item::Skin(_) => "skin-more",
         Item::Cape(_) => "cape-more",
     };
-    #[cfg(not(target_os = "android"))]
-    let trigger = Button::icon_only(id, tr!("素材操作"), IconName::Ellipsis);
-    #[cfg(target_os = "android")]
-    let trigger = Button::with_content(id, tr!("素材操作"), icon(IconName::Ellipsis));
-    let trigger = trigger
+    let trigger = Button::icon_only(id, tr!("素材操作"), IconName::Ellipsis)
         .size(ControlSize::Small)
         .padding(SPACE_S2, SPACE_S1)
         .min_width(BUTTON_SMALL)
@@ -484,37 +474,30 @@ impl AppShell {
         form: &Form,
         width: f32,
         height: f32,
-        stacked: bool,
+        inline_hint: Option<&'static str>,
         cx: &Context<Self>,
     ) -> Div {
-        let staged = self.appearance.staged;
-        let grid = if staged {
-            Grid::stage(width, height)
-        } else {
-            Grid::new(width, height)
-        };
+        let grid = Grid::new(width, height);
         form.columns.set(grid.columns);
         let panel = || {
-            if staged {
-                return column().gap(SPACE_S2);
-            }
-
-            self.workspace_panel(cx)
-                .when(grid.compact, |d| d.p(SPACE_S2).pb(SPACE_S1).gap(SPACE_S1))
-                .when(grid.short, |d| d.pt(SPACE_S1).pb_0())
+            column()
+                .flex_none()
+                .gap(ui_length(if grid.short { SPACE_S1 } else { SPACE_S2 }))
         };
-        let heading = |glyph, title| {
-            if staged {
-                return row().justify_between().h(ui_length(BUTTON_MEDIUM)).child(
+        let heading = |title: &'static str| {
+            row()
+                .justify_between()
+                .flex_none()
+                .h(ui_length(if grid.short {
+                    BUTTON_SMALL
+                } else {
+                    BUTTON_MEDIUM
+                }))
+                .child(
                     TEXT_LABEL
                         .apply(div().child(title))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD),
-                );
-            }
-
-            self.detail_section(glyph, title, cx).when(grid.short, |h| {
-                h.min_h(BUTTON_SMALL + SPACE_S1).pb(SPACE_S1)
-            })
+                )
         };
         let waiting = form.gallery_pending();
         let equipped = form.equipped_skin();
@@ -523,22 +506,25 @@ impl AppShell {
         let skin = form.pending.or(equipped).map(Item::Skin);
         let skins = panel()
             .child(
-                heading(IconName::Shirt, tr!("皮肤库")).flex_nowrap().child(
-                    row()
-                        .min_w_0()
-                        .gap(SPACE_S1)
-                        .children((!staged).then(|| {
-                            TEXT_LABEL.apply(div().min_w_0().truncate().child(form.name.clone()))
-                        }))
-                        .children(
-                            (!waiting && count + 1 > grid.columns * grid.skin_rows)
-                                .then(|| jump("skin-end", count, &form.skin_scroll)),
-                        )
-                        .children(
-                            skin.filter(|item| item.local(form))
-                                .map(|item| more(item, form, cx)),
-                        ),
-                ),
+                heading(tr!("皮肤库"))
+                    .flex_nowrap()
+                    .gap(ui_length(SPACE_S2))
+                    .children(inline_hint.map(|hint| {
+                        TEXT_CAPTION.apply(muted(hint, cx).flex_1().min_w_0().truncate())
+                    }))
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap(SPACE_S1)
+                            .children(
+                                (!waiting && count + 1 > grid.columns * grid.skin_rows)
+                                    .then(|| jump("skin-end", count, &form.skin_scroll)),
+                            )
+                            .children(
+                                skin.filter(|item| item.local(form))
+                                    .map(|item| more(item, form, cx)),
+                            ),
+                    ),
             )
             .when_else(
                 waiting,
@@ -554,29 +540,24 @@ impl AppShell {
                 },
             );
         let right = column()
-            .gap(if grid.short { SPACE_S2 } else { SPACE_S4 })
-            .when_else(stacked, |d| d.w_full(), |d| d.flex_1())
+            .gap(ui_length(if grid.short { SPACE_S2 } else { SPACE_S4 }))
+            .w_full()
             .child(skins);
         let count = match &form.data {
             Some(Data::Online(w)) => w.capes.len(),
             Some(Data::Offline(_)) if !form.loading_local_capes => form.local_capes.len(),
             _ => {
-                return right.child(
-                    panel()
-                        .child(heading(IconName::Flag, tr!("披风库")))
-                        .children(
-                            (form.refreshing || form.loading_local_capes)
-                                .then(|| grid.placeholder(4, cx)),
-                        ),
-                );
+                return right.child(panel().child(heading(tr!("披风库"))).children(
+                    (form.refreshing || form.loading_local_capes).then(|| grid.placeholder(4, cx)),
+                ));
             }
         };
         // The scene panel saves a tried cape together with the skin.
         let choice = form
             .saving_cape
             .or(form.selected_cape())
-            .filter(|id| !staged || form.cape == Some(*id));
-        let heading = heading(IconName::Flag, tr!("披风库")).child(
+            .filter(|id| form.cape == Some(*id));
+        let heading = heading(tr!("披风库")).child(
             row()
                 .gap(SPACE_S1)
                 .children(
@@ -589,23 +570,16 @@ impl AppShell {
                         .map(|id| more(Item::Cape(id), form, cx)),
                 )
                 .children(choice.map(|id| {
-                    Button::new(
-                        "toggle-cape",
-                        if form.cape == Some(id) {
-                            tr!("隐藏披风")
+                    Button::new("toggle-cape", tr!("隐藏披风"))
+                        .variant(ButtonVariant::Outline)
+                        .tile()
+                        .size(ControlSize::Small)
+                        .state(if form.saving_cape.is_some() {
+                            ButtonState::Loading
                         } else {
-                            tr!("穿戴披风")
-                        },
-                    )
-                    .variant(ButtonVariant::Outline)
-                    .tile()
-                    .size(ControlSize::Small)
-                    .state(if form.saving_cape.is_some() {
-                        ButtonState::Loading
-                    } else {
-                        ButtonState::disabled_if(locked)
-                    })
-                    .on_click(cx.listener(move |v, _, _, cx| v.toggle_cape(id, cx)))
+                            ButtonState::disabled_if(locked)
+                        })
+                        .on_click(cx.listener(move |v, _, _, cx| v.toggle_cape(id, cx)))
                 })),
         );
         let capes = panel().child(heading);
@@ -653,13 +627,25 @@ mod tests {
     }
 
     #[test]
+    fn both_rows_fit_at_the_header_breakpoint() {
+        let height = minimum_pair_height();
+        let grid = Grid::new(302., height);
+        let used = 2. * (f32::from(BUTTON_SMALL + SPACE_S1) + grid.height + logical::SPACE_S2)
+            + logical::SPACE_S2;
+
+        assert_eq!(grid.height, MEASURE_WARDROBE_CELL_SHORT);
+        assert!(used <= height);
+    }
+
+    #[test]
     fn phone_libraries_fit_three_tiles_and_keep_one_scroll_owner() {
-        for height in [336., 360., 390., 420.] {
-            let grid = Grid::new(324., height);
+        // The budget is the space between the shared wardrobe title and footer.
+        for height in [160., 206., 232., 270.] {
+            let grid = Grid::new(302., height);
             assert_eq!(grid.columns, 3);
-            assert!(grid.width * 3. + 16. <= 294.);
+            assert!(grid.width * 3. + 16. <= 302.);
             assert!(grid.image_height() >= 24.);
-            assert!(2. * (grid.height + 8.) + 182. <= height);
+            assert_eq!((grid.skin_rows, grid.cape_rows), (1, 1));
         }
 
         assert_eq!(page_edge(px(0.), px(90.), px(-20.)), None);
@@ -670,18 +656,20 @@ mod tests {
 
     #[test]
     fn both_libraries_fit_independently_of_item_count() {
-        for width in [240., 310., 369., 370., 548., 720., 1600.] {
-            for height in [480., 502., 540., 619., 620., 720., 844., 965., 1200.] {
+        for width in [160., 240., 260., 302., 369., 370., 440.] {
+            for height in [182., 244., 398., 480., 502., 620., 720., 844., 965., 1200.] {
                 let grid = Grid::new(width, height);
-                let gutters = if grid.compact { 30. } else { 46. };
-
-                assert!((92. ..=148.).contains(&grid.width));
-                assert!((100. ..=152.).contains(&grid.height));
-                assert!((grid.width + 8.) * grid.columns as f32 - 8. <= width - gutters);
+                let used = (grid.width + 8.) * grid.columns as f32 - 8.;
+                assert!(used <= width);
+                assert!(width - used < grid.columns as f32);
                 assert!((1..=3).contains(&grid.skin_rows));
                 assert!((1..=2).contains(&grid.cape_rows));
-                let used = (grid.skin_rows + grid.cape_rows) as f32 * (grid.height + 8.);
-                assert!(used <= height - if grid.compact { 264. } else { 344. });
+                assert!((1..=3).contains(&grid.columns));
+                assert!(grid.image_height() >= 24.);
+                let total = (grid.skin_rows + grid.cape_rows) as f32 * (grid.height + 8.);
+                if height >= 244. {
+                    assert!(total + if grid.short { 80. } else { 108. } <= height);
+                }
             }
         }
     }

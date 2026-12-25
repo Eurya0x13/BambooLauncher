@@ -26,24 +26,19 @@ impl AppShell {
     #[cfg(target_os = "android")]
     pub(in crate::desktop) fn settings_activity(
         &self,
-        mut page: crate::desktop::page_scaffold::PageScaffold,
-    ) -> crate::desktop::page_scaffold::PageScaffold {
+    ) -> Option<crate::desktop::page_scaffold::PageActivity> {
         use crate::desktop::page_scaffold::PageActivity;
 
-        if self.settings_tab == SettingsTab::Java
-            && let Some(activity) = self.java_settings.activity()
-        {
-            page.add_activity(PageActivity::new("java-work", activity));
+        match self.settings_tab {
+            SettingsTab::Java => self
+                .java_settings
+                .activity()
+                .map(|message| PageActivity::new("java-work", message)),
+            SettingsTab::About if matches!(self.updates, super::update::State::Checking) => Some(
+                PageActivity::new("launcher-update-check", tr!("正在检查启动器更新")),
+            ),
+            _ => None,
         }
-        if self.settings_tab == SettingsTab::About
-            && matches!(self.updates, super::update::State::Checking)
-        {
-            page.add_activity(PageActivity::new(
-                "launcher-update-check",
-                tr!("正在检查启动器更新"),
-            ));
-        }
-        page
     }
 
     pub(in crate::desktop) fn settings_stage(

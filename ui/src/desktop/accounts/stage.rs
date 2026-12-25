@@ -3,93 +3,150 @@
 use super::*;
 use crate::design_system::{Continuous as _, Curve, search_field_on, sized_icon};
 use crate::desktop::staging::stage_hover;
-use crate::desktop::staging::{BOTTOM, TOP, chip, face, fit_title, stage_panel, units};
+use crate::desktop::staging::{chip, face, fit_title, line_width, stage_panel, units};
 use crate::desktop::{home::Wings, widgets::empty, widgets::menu};
-use bamboo_ui_home::layout::Layout;
+use bamboo_ui_accounts::layout::Layout;
+use bamboo_ui_home::layout::Layout as Chrome;
 use gpui_kit::{Div, FontWeight, MouseButton, px};
-
-const STRIP: f32 = MEASURE_ACCOUNT_STRIP;
-const SLOT: f32 = MEASURE_ACCOUNT_SLOT;
-const PAD: f32 = logical::SPACE_S5;
 
 /// The first slots of the strip. The current account always takes one.
 fn quick(accounts: &[Account], active: Option<ItemId>, room: usize) -> Vec<&Account> {
     let current = accounts.iter().find(|item| Some(item.id) == active);
     let rest = accounts.iter().filter(|item| Some(item.id) != active);
 
-    current.into_iter().chain(rest).take(room.max(1)).collect()
+    current.into_iter().chain(rest).take(room).collect()
 }
 
 impl AppShell {
     pub(in crate::desktop) fn accounts_stage(
         &self,
         wings: Wings,
-        chrome: Layout,
+        chrome: Chrome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let scale = wings.scale;
-        let room = (chrome.height - chrome.header) / scale - TOP - BOTTOM;
-        let open = (chrome.width - wings.inset * 2. - wings.right) / scale - 17.;
-        let figure = (room - STRIP + 30.).min(680.);
-        let center = (open + 160.) * 0.5;
-        let character = self.stage_character(figure, window, cx);
-        let identity = self.account_identity(wings, window, cx);
-        let strip = self.account_strip(open, window, cx);
-        let panel = stage_panel(cx).overflow_hidden();
-        let panel = if self.accounts.listing {
-            self.account_panel(panel, window, cx)
-        } else {
-            self.wardrobe_panel(panel, wings, room, cx)
-        };
-        let left = div()
-            .absolute()
-            .inset_0()
+        let scale = self.appearance.ui_scale();
+        let width = (chrome.width - wings.inset * 2.) / scale;
+        let metrics = Layout::new(width, (chrome.height - chrome.header) / scale);
+        let character = self.stage_character(metrics.figure, window, cx);
+        let identity = self.account_identity(metrics, window, cx);
+        let strip = self.account_strip(metrics, window, cx);
+        let preview = div()
+            .relative()
+            .flex_none()
+            .w(units(metrics.left))
+            .h(units(metrics.preview))
             .child(
                 character
                     .absolute()
-                    .left(px(wings.inset + (center - figure * 0.5) * scale))
-                    .bottom(units(BOTTOM + STRIP - 24.)),
+                    .left(units(metrics.figure_left))
+                    .bottom(units(
+                        metrics.strip
+                            - if metrics.compact {
+                                0.
+                            } else {
+                                logical::SPACE_S6
+                            },
+                    )),
             )
             .child(
-                identity
+                div()
+                    .id("account-identity")
                     .absolute()
-                    .left(px(wings.inset))
-                    .top(units(TOP))
-                    .w(px(wings.left)),
+                    .top_0()
+                    .bottom(units(metrics.strip + logical::SPACE_S1))
+                    .w(units(metrics.identity))
+                    .overflow_y_scroll()
+                    .child(identity),
             )
-            .child(
-                strip
-                    .absolute()
-                    .left(px(wings.inset))
-                    .bottom(units(BOTTOM))
-                    .w(units(open))
-                    .h(units(STRIP)),
-            );
+            .child(strip.absolute().bottom_0().w_full().h(units(metrics.strip)));
+
+        let panel = stage_panel(cx).overflow_hidden();
+        let panel = if self.accounts.view == AccountView::List {
+            self.account_panel(panel, metrics, window, cx)
+        } else {
+            self.wardrobe_panel(panel, metrics, cx)
+        };
         let (slide, fade) = crate::desktop::page_scaffold::PageTurn::section(
             "accounts-section",
-            self.accounts.listing,
+            self.accounts.view == AccountView::List,
             window,
             cx,
         );
-        let right = div().absolute().inset_0().child(
-            panel
-                .absolute()
-                .opacity(1. - 0.28 * fade)
-                .right(px(wings.inset - 14. * scale * slide))
-                .top(units(TOP))
-                .w(px(wings.right))
-                .h(units(room)),
-        );
-
-        div()
+        let panel = panel
             .relative()
-            .size_full()
+            .flex_none()
+            .opacity(1. - 0.28 * fade)
+            .left(ui_length(SPACE_S3 * slide))
+            .w(units(metrics.panel))
+            .h(units(metrics.panel_height));
+        let frame = div().relative().size_full().overflow_hidden();
+        if metrics.stacked {
+            return frame.child(
+                column()
+                    .id("accounts-workspace")
+                    .track_scroll(&self.accounts.workspace)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px(px(wings.inset))
+                    .py(units(metrics.top))
+                    .gap(ui_length(SPACE_S3))
+                    .child(preview)
+                    .child(panel),
+            );
+        }
+
+        let left = div()
+            .absolute()
+            .left(px(wings.inset))
+            .top(units(metrics.top))
+            .child(preview);
+        let right = div()
+            .absolute()
+            .right(px(wings.inset))
+            .top(units(metrics.top))
+            .child(panel);
+        frame
             .child(self.enter_from(left, -1., cx))
             .child(self.enter_from(right, 1., cx))
     }
 
-    fn account_identity(&self, wings: Wings, window: &Window, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop) fn step_back_account(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.accounts.view.back() else {
+            return false;
+        };
+        self.set_account_view(panel, window, cx);
+        true
+    }
+
+    pub(super) fn set_account_view(
+        &mut self,
+        panel: AccountView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = std::mem::replace(&mut self.accounts.view, panel);
+        let list = panel == AccountView::List;
+        self.accounts
+            .workspace
+            .scroll_to_top_of_item(usize::from(list));
+
+        if list
+            && let AccountView::Preview(id) = previous
+            && let Some(account) = self.library.accounts.iter().find(|item| item.id == id)
+        {
+            self.focus_account(account.uuid, window, cx);
+        } else {
+            self.page_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn account_identity(&self, metrics: Layout, window: &Window, cx: &Context<Self>) -> Div {
         let c = palette(cx);
         let Some(account) = self.stage_account() else {
             return column().child(muted(tr!("还没有账户"), cx));
@@ -118,11 +175,17 @@ impl AppShell {
         let labels = [account.description()]
             .into_iter()
             .chain(self.look_labels());
+        let scale = self.appearance.ui_scale();
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::MEDIUM;
         let action = |key: &'static str, label: &'static str, glyph: IconName| {
+            let text = line_width(label, TEXT_BODY.size * scale, &style, window) / scale;
+            let padding = BUTTON_DESKTOP_PADDING * 2. + ICON_SMALL + SPACE_S2;
+            let width = (text.ceil() + f32::from(padding)).min(metrics.identity);
             face(
                 key,
                 label,
-                (label_width(label), 38.),
+                (width, BUTTON_MEDIUM.into()),
                 false,
                 cx,
                 move |_, _, _| {
@@ -165,8 +228,12 @@ impl AppShell {
             .child(eyebrow)
             .child(fit_title(
                 &account.name,
-                wings.left / wings.scale,
-                66.,
+                metrics.identity,
+                if metrics.compact {
+                    TEXT_HERO.line_height.into()
+                } else {
+                    MEASURE_ACCOUNT_HEADING
+                },
                 window,
                 cx,
             ))
@@ -175,7 +242,7 @@ impl AppShell {
                     .flex_wrap()
                     .gap(ui_length(SPACE_S2))
                     .pt(ui_length(SPACE_S2))
-                    .children(labels.map(|label| chip(cx).child(label)))
+                    .children(labels.map(|label| chip(cx).max_w_full().truncate().child(label)))
                     .children(session.map(|state| {
                         let (label, tone) = state.label();
                         status(label, tone, cx)
@@ -185,7 +252,7 @@ impl AppShell {
                 row()
                     .flex_wrap()
                     .gap(ui_length(SPACE_S2))
-                    .pt(ui_length(SPACE_S4))
+                    .pt(ui_length(if metrics.compact { SPACE_S2 } else { SPACE_S4 }))
                     .children(select)
                     .children(login)
                     .children(retry)
@@ -194,12 +261,23 @@ impl AppShell {
             )
     }
 
-    fn account_strip(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn account_strip(&self, metrics: Layout, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = palette(cx);
         let accounts = &self.library.accounts;
         let total = accounts.len();
-        let free = width - 28. - 114. - 62.;
-        let slots = (free / (SLOT + 9.)).floor() as usize;
+        let button = if metrics.compact {
+            f32::from(BUTTON_MEDIUM)
+        } else {
+            logical::METRIC_ACCOUNT_TILE
+        };
+        let all_width = logical::METRIC_ACCOUNT_NAME;
+        let add_width = if metrics.compact {
+            logical::SPACE_S10
+        } else {
+            logical::METRIC_ACCOUNT_ROW
+        };
+        let (slots, slot) = metrics.slots(all_width + add_width, total);
+        let portraits = slot < MEASURE_ACCOUNT_SLOT;
         let picks: Vec<_> = quick(accounts, self.library.active_account, slots);
         let shown = self.stage_account().map(|account| account.id);
         let dispatch = Dispatch::new(cx, Self::account_action);
@@ -208,7 +286,17 @@ impl AppShell {
             .map(|account| {
                 let active = shown == Some(account.id);
                 let current = self.library.active_account == Some(account.id);
-                let avatar = bamboo_ui_accounts::head(account, px(36.), window, cx);
+                let size = if metrics.compact {
+                    METRIC_AVATAR_SMALL
+                } else {
+                    METRIC_TILE_ART
+                };
+                let avatar = bamboo_ui_accounts::head(
+                    account,
+                    size * self.appearance.ui_scale(),
+                    window,
+                    cx,
+                );
                 let name = account.name.clone();
                 let kind = account.kind.label();
                 let label = tr_format!("切换到{}，{}", account.name, account.description());
@@ -223,10 +311,13 @@ impl AppShell {
                     row()
                         .relative()
                         .top(px(f.depth))
-                        .w(units(SLOT))
-                        .h(ui_length(METRIC_ACCOUNT_TILE))
-                        .px(ui_length(SPACE_S3))
-                        .gap(ui_length(SPACE_S3))
+                        .w(units(slot))
+                        .h(units(button))
+                        .when_else(
+                            portraits,
+                            |row| row.justify_center().gap_0(),
+                            |row| row.px(ui_length(SPACE_S3)).gap(ui_length(SPACE_S2)),
+                        )
                         .bg(if active && !cfg!(target_os = "android") {
                             rest
                         } else {
@@ -234,29 +325,31 @@ impl AppShell {
                         })
                         .g2(Curve::Panel)
                         .child(div().flex_shrink_0().child(avatar))
-                        .child(
-                            column()
-                                .gap_0()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(ui_length(TEXT_BODY.size))
-                                        .line_height(ui_length(TEXT_BODY.line_height))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(name),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(ui_length(TEXT_CAPTION.size))
-                                        .line_height(ui_length(TEXT_CAPTION.line_height))
-                                        .text_color(c.text_muted)
-                                        .child(kind),
-                                ),
-                        )
-                        .children(current.then(|| {
+                        .when(!portraits, |body| {
+                            body.child(
+                                column()
+                                    .gap_0()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(ui_length(TEXT_BODY.size))
+                                            .line_height(ui_length(TEXT_BODY.line_height))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(ui_length(TEXT_CAPTION.size))
+                                            .line_height(ui_length(TEXT_CAPTION.line_height))
+                                            .text_color(c.text_muted)
+                                            .child(kind),
+                                    ),
+                            )
+                        })
+                        .children((current && !portraits).then(|| {
                             div()
                                 .flex_shrink_0()
                                 .text_color(c.accent)
@@ -267,12 +360,12 @@ impl AppShell {
                 .on_click(dispatch.click(Action::Select(account.id)))
             })
             .collect();
-        let listing = self.accounts.listing;
+        let listing = self.accounts.view == AccountView::List;
         let everyone = tr_format!("全部 {total}", total = total);
         let all = face(
             "all-accounts",
             everyone.clone(),
-            (105., 62.),
+            (all_width, button),
             listing,
             cx,
             move |_, _, _| {
@@ -285,14 +378,18 @@ impl AppShell {
                     .child(everyone)
             },
         )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.accounts.listing = !view.accounts.listing;
-            cx.notify();
+        .on_click(cx.listener(move |view, _, window, cx| {
+            let next = if listing {
+                AccountView::Current
+            } else {
+                AccountView::List
+            };
+            view.set_account_view(next, window, cx);
         }));
         let add = face(
             "add-account-quick",
             tr!("添加账户"),
-            (53., 62.),
+            (add_width, button),
             false,
             cx,
             |_, _, _| {
@@ -311,36 +408,50 @@ impl AppShell {
             .items_center()
             .px(ui_length(SPACE_S3))
             .gap(ui_length(SPACE_S2))
-            .children(picks)
-            .child(div().flex_1())
+            .child(
+                row()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(ui_length(SPACE_S2))
+                    .children(picks),
+            )
             .child(all)
             .child(add)
     }
 
-    fn account_panel(&self, panel: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn account_panel(
+        &self,
+        panel: Div,
+        metrics: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = palette(cx);
         let accounts = &self.library.accounts;
         let dispatch = Dispatch::new(cx, Self::account_action);
         let close = Button::icon_only("close-account-list", tr!("返回衣柜"), IconName::Close)
             .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.accounts.listing = false;
-                cx.notify();
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.step_back_account(window, cx);
             }));
         let add = Button::labeled_icon("add-account", tr!("添加账户"), IconName::Plus)
             .tile()
             .variant(ButtonVariant::Primary)
             .track_focus(&self.accounts.add_focus)
             .on_click(dispatch.click(Action::Add));
+        let gap = if metrics.compact { SPACE_S2 } else { SPACE_S3 };
+        let padding = if metrics.compact { SPACE_S3 } else { SPACE_S5 };
         let heading = row()
-            .gap(ui_length(SPACE_COMPACT))
+            .gap(ui_length(SPACE_S1))
             .child(
                 div()
                     .text_size(ui_length(TEXT_H2.size))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("账户")),
             )
-            .child(TEXT_DETAIL.apply(muted(tr_format!("{} 个", accounts.len()), cx)))
+            .when(!metrics.compact, |r| {
+                r.child(TEXT_DETAIL.apply(muted(tr_format!("{} 个", accounts.len()), cx)))
+            })
             .child(div().flex_1())
             .child(add)
             .child(close);
@@ -384,7 +495,7 @@ impl AppShell {
                     .relative()
                     .top(px(f.depth))
                     .h(ui_length(BUTTON_SMALL))
-                    .px(ui_length(SPACE_S3))
+                    .px(ui_length(if metrics.compact { SPACE_S2 } else { SPACE_S3 }))
                     .bg(fill)
                     .g2(Curve::Control)
                     .text_size(ui_length(TEXT_BODY.size))
@@ -402,37 +513,31 @@ impl AppShell {
         });
         let filters: Vec<_> = filters.collect();
         let query = self.accounts.query.read(cx).value().trim().to_lowercase();
-        let visible: Vec<_> = accounts
+        let visible = accounts
             .iter()
-            .filter(|item| self.accounts.filter.is_none_or(|kind| item.kind == kind))
-            .filter(|item| item.name.to_lowercase().contains(&query))
-            .collect();
+            .filter(|item| self.accounts.matches(item, &query));
         let message = if accounts.is_empty() {
             tr!("暂无账户，点击「添加账户」选择登录方式。")
         } else {
             tr!("没有符合条件的账户。")
         };
-        let blank = visible
-            .is_empty()
-            .then(|| empty(message, cx).into_any_element());
         let rows: Vec<_> = visible
-            .iter()
-            .map(|account| self.account_line(account, window, cx))
+            .map(|account| self.account_line(account, metrics.compact, window, cx))
             .collect();
+        let blank = rows.is_empty().then(|| empty(message, cx));
 
         panel
             .flex()
             .flex_col()
-            .gap(ui_length(SPACE_S3))
-            .pt(units(PAD))
+            .gap(ui_length(gap))
+            .pt(ui_length(padding))
             .child(
                 column()
                     .flex_shrink_0()
-                    .gap(ui_length(SPACE_S3))
-                    .px(units(PAD))
+                    .gap(ui_length(gap))
+                    .px(ui_length(padding))
                     .child(heading)
-                    .child(search)
-                    .child(row().gap(ui_length(SPACE_S2)).children(filters)),
+                    .when(!accounts.is_empty(), |body| body.child(search)),
             )
             .child(
                 column()
@@ -443,20 +548,41 @@ impl AppShell {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(ui_length(SPACE_S3))
-                    .pb(ui_length(SPACE_S3))
+                    .px(ui_length(padding))
+                    .pb(ui_length(padding))
+                    .when(filters.len() > 1, |body| {
+                        body.child(
+                            row()
+                                .flex_none()
+                                .flex_wrap()
+                                .gap(ui_length(SPACE_S1))
+                                .pb(ui_length(gap))
+                                .children(filters),
+                        )
+                    })
                     .children(blank)
                     .children(rows),
             )
     }
 
-    fn account_line(&self, account: &Account, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn account_line(
+        &self,
+        account: &Account,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = palette(cx);
         let id = account.id;
         let current = self.library.active_account == Some(id);
         let session = self.accounts.sessions.get(&id).copied();
         let dispatch = Dispatch::new(cx, Self::account_action);
-        let avatar = bamboo_ui_accounts::head(account, px(34.), window, cx);
+        let avatar = bamboo_ui_accounts::head(
+            account,
+            METRIC_TILE_ART * self.appearance.ui_scale(),
+            window,
+            cx,
+        );
         let name = account.name.clone();
         let (detail, tone) = match session {
             Some(state) if state != SessionState::Ready => {
@@ -467,21 +593,12 @@ impl AppShell {
         };
         let label = tr_format!("切换到{}，{}", account.name, account.description());
         let choose = Button::animated(("choose-account", id), label, 160, move |f| {
-            let fill = if current {
-                c.surface_selected
-            } else {
-                c.surface_hover.opacity(f.hover)
-            };
+            let fill = c.surface_hover.opacity(f.hover);
 
             row()
                 .w_full()
                 .h(ui_length(METRIC_ACCOUNT_ROW))
                 .px(ui_length(SPACE_COMPACT))
-                .pr(ui_length(if current {
-                    METRIC_ACCOUNT_CURRENT
-                } else {
-                    SPACE_S12
-                }))
                 .gap(ui_length(SPACE_S3))
                 .bg(fill)
                 .g2(Curve::Control)
@@ -514,7 +631,7 @@ impl AppShell {
         .track_focus(&self.accounts.row_focus[&id])
         .on_click(dispatch.click(Action::Select(id)));
         let login = Action::Login(id, account.uuid, account.server.clone());
-        let renew = (session == Some(SessionState::Reauthorize)).then(|| {
+        let renew = (!compact && session == Some(SessionState::Reauthorize)).then(|| {
             Button::new(("renew-account", id), tr!("重新登录"))
                 .tile()
                 .size(ControlSize::Small)
@@ -526,7 +643,7 @@ impl AppShell {
                 .text_size(ui_length(TEXT_LABEL.size))
                 .text_color(c.accent)
                 .child(sized_icon(IconName::Check, ICON_INLINE))
-                .child(tr!("使用中"))
+                .when(!compact, |row| row.child(tr!("使用中")))
         });
         let more = Button::icon_only(("account-actions", id), tr!("更多操作"), IconName::Ellipsis)
             .size(ControlSize::Small)
@@ -579,43 +696,30 @@ impl AppShell {
             },
         );
 
-        div()
-            .relative()
-            .flex_shrink_0()
-            .py(ui_length(SPACE_MICRO))
-            .child(choose)
-            .child(
-                row()
-                    .absolute()
-                    .right(units(8.))
-                    .top_0()
-                    .h_full()
-                    .gap(ui_length(SPACE_S2))
-                    .children(used)
-                    .child(
-                        row()
-                            .gap(ui_length(SPACE_S2))
-                            .block_mouse_except_scroll()
-                            .children(renew)
-                            .child(more),
-                    ),
-            )
+        div().flex_none().py(ui_length(SPACE_MICRO)).child(
+            row()
+                .gap(ui_length(SPACE_S1))
+                .pr(ui_length(SPACE_S1))
+                .when(current, |row| row.bg(c.surface_selected).g2(Curve::Control))
+                .child(div().flex_1().min_w_0().child(choose))
+                .children(used)
+                .children(renew)
+                .child(more),
+        )
     }
-}
-
-/// Faces need a fixed width. Chinese labels are square, Latin ones are narrower.
-fn label_width(label: &str) -> f32 {
-    let text: f32 = label
-        .chars()
-        .map(|c| if c.is_ascii() { 7.8 } else { 14. })
-        .sum();
-
-    text + 52.
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_returns_to_the_list_before_leaving_the_account_page() {
+        let preview = AccountView::Preview(7);
+        assert_eq!(preview.back(), Some(AccountView::List));
+        assert_eq!(AccountView::List.back(), Some(AccountView::Current));
+        assert!(AccountView::Current.back().is_none());
+    }
 
     #[test]
     fn strip_keeps_the_current_account_first() {
@@ -635,6 +739,6 @@ mod tests {
         };
 
         assert_eq!(names(3, 3), ["3", "0", "1"]);
-        assert_eq!(names(0, 0), ["0"]);
+        assert!(names(0, 0).is_empty());
     }
 }

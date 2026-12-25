@@ -137,7 +137,8 @@ pub(super) fn bar_title(route: Route) -> Option<&'static str> {
         | Route::Create
         | Route::Resources
         | Route::Multiplayer
-        | Route::Settings => Some(route.title()),
+        | Route::Settings
+        | Route::Accounts => Some(route.title()),
         _ => None,
     }
 }

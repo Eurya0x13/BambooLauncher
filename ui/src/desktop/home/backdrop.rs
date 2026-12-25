@@ -297,10 +297,8 @@ impl Wings {
         }
     }
 
-    fn accounts(width: f32, scale: f32) -> Self {
-        Self::split(width, scale, |free| {
-            (340., (free * 0.324).clamp(380., 480.))
-        })
+    pub(in crate::desktop) fn accounts(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, bamboo_ui_accounts::layout::panes)
     }
 
     fn multiplayer(width: f32, scale: f32) -> Self {
@@ -434,9 +432,17 @@ impl AppShell {
         #[cfg(not(target_os = "android"))]
         let (width, fits) = {
             let size = window.viewport_size();
-            let single = matches!(self.route, Route::Resources | Route::Multiplayer)
-                && f32::from(size.width) >= 880. * scale
-                && f32::from(size.height) >= 480. * scale;
+            let single = match self.route {
+                Route::Accounts => {
+                    size.width > size.height
+                        && f32::from(size.width) >= BREAKPOINT_LANDSCAPE_WIDTH * scale
+                        && f32::from(size.height) >= BREAKPOINT_LANDSCAPE_HEIGHT * scale
+                }
+                Route::Resources | Route::Multiplayer => {
+                    f32::from(size.width) >= 880. * scale && f32::from(size.height) >= 480. * scale
+                }
+                _ => false,
+            };
             (f32::from(size.width), single || self.fits_stage(window))
         };
         #[cfg(target_os = "android")]
@@ -444,7 +450,9 @@ impl AppShell {
             let (_, _, width, _) = crate::desktop::app_shell::mobile_viewport(window);
             let fits = match self.route {
                 Route::Detail(_) => self.mobile_detail_fits(window),
-                Route::Resources | Route::Multiplayer => self.mobile_stage_fits(window),
+                Route::Resources | Route::Multiplayer | Route::Accounts => {
+                    self.mobile_stage_fits(window)
+                }
                 _ => false,
             };
             (width, fits)
@@ -519,7 +527,7 @@ impl AppShell {
                 Shot::Cabin,
                 Wings::multiplayer(width, scale),
             ),
-            Route::Accounts | Route::Skins => (
+            Route::Accounts => (
                 Set::Accounts,
                 backdrop(None, World::Frost),
                 Shot::Cabin,
@@ -554,10 +562,7 @@ impl AppShell {
         let scale = self.appearance.ui_scale();
         let layout = Layout::new(width.max(1.), height.max(1.), scale, true);
         let fits = super::bar::PhoneBar::new(layout).is_some();
-        // The plain multiplayer page always shows its own heading.
-        let plain = self.route == Route::Multiplayer && !self.mobile_stage_fits(window);
-
-        self.home.tide.titled = fits && !plain && super::bar::bar_title(self.route).is_some();
+        self.home.tide.titled = fits && super::bar::bar_title(self.route).is_some();
     }
 
     pub(in crate::desktop) fn island_content(&self) -> f32 {
@@ -582,10 +587,6 @@ impl AppShell {
             tide.flight = None;
         } else if let Some(from) = previous
             && from != self.route
-            && !matches!(
-                (from, self.route),
-                (Route::Accounts, Route::Skins) | (Route::Skins, Route::Accounts)
-            )
         {
             let scene = self.home.scene.read(cx);
             let start = scene.visible().then(|| scene.slot());
@@ -630,8 +631,11 @@ impl AppShell {
             self.release_scene(window, cx);
         }
         // Phone settings and narrow resources use enter_from without a scene.
-        let phone_panel =
-            cfg!(target_os = "android") && matches!(self.route, Route::Settings | Route::Resources);
+        let phone_panel = cfg!(target_os = "android")
+            && matches!(
+                self.route,
+                Route::Settings | Route::Resources | Route::Accounts
+            );
         let entering_panel = phone_panel && !staged && self.home.tide.route != Some(self.route);
         self.update_flight(staged, window, cx);
         let changed = next.map(|s| s.set) != self.home.tide.current.map(|s| s.set);

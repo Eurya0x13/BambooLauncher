@@ -9,12 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bamboo_ui_accounts::{AccountList, Action, SessionState};
+use bamboo_ui_accounts::{Action, SessionState};
 use bamboo_ui_widgets::Dispatch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
+    div,
 };
 use uuid::Uuid;
 
@@ -32,7 +33,6 @@ use crate::{
 use super::{
     app_shell::AppShell,
     model::{Account, AccountKind, ItemId},
-    page_scaffold::{PageScaffold, WorkspaceLayout},
     widgets::{column, dialog_item, focus_text_on_desktop, input, muted, row},
 };
 
@@ -73,7 +73,7 @@ struct AccountEditor {
     error: Option<&'static str>,
     focus: FocusHandle,
     return_focus: FocusHandle,
-    method_focus: [FocusHandle; 3],
+    method_focus: [FocusHandle; METHODS.len()],
     microsoft: MicrosoftLogin,
     microsoft_action: FocusHandle,
     reauth: Option<Uuid>,
@@ -151,6 +151,25 @@ enum SignInEvent {
     Finished(anyhow::Result<microsoft::Account>),
 }
 
+/// The switcher and the wardrobe are panels on the same page. Previewing
+/// another account does not change the account used to launch the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccountView {
+    Current,
+    List,
+    Preview(ItemId),
+}
+
+impl AccountView {
+    fn back(self) -> Option<Self> {
+        match self {
+            Self::Preview(_) => Some(Self::List),
+            Self::List => Some(Self::Current),
+            Self::Current => None,
+        }
+    }
+}
+
 pub(super) struct AccountPage {
     appearance: Option<appearance::Form>,
     editor: Option<AccountEditor>,
@@ -159,13 +178,16 @@ pub(super) struct AccountPage {
     sessions: HashMap<ItemId, SessionState>,
     query: Entity<InputState>,
     filter: Option<AccountKind>,
-    /// The scene panel shows every account instead of the wardrobe.
-    listing: bool,
-    /// The account on the scene. The active account stands there by default.
-    subject: Option<ItemId>,
+    view: AccountView,
+    workspace: ScrollHandle,
 }
 
 impl AccountPage {
+    fn matches(&self, account: &Account, query: &str) -> bool {
+        self.filter.is_none_or(|kind| account.kind == kind)
+            && account.name.to_lowercase().contains(query)
+    }
+
     pub(super) fn new(
         accounts: &[Account],
         window: &mut Window,
@@ -174,8 +196,8 @@ impl AccountPage {
         Self {
             query: input("搜索玩家名称", window, cx, |_, _| {}),
             filter: None,
-            listing: false,
-            subject: None,
+            view: AccountView::Current,
+            workspace: ScrollHandle::new(),
             editor: None,
             appearance: None,
             add_focus: cx.focus_handle(),
@@ -189,39 +211,18 @@ impl AccountPage {
 }
 
 impl AppShell {
-    pub(super) fn accounts_page(
-        &self,
-        layout: WorkspaceLayout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PageScaffold {
-        AccountList {
-            items: &self.library.accounts,
-            active: self.library.active_account,
-            add_focus: &self.accounts.add_focus,
-            row_focus: &self.accounts.row_focus,
-            sessions: &self.accounts.sessions,
-            surface: self.appearance.workspace_surface(cx),
-            backdrop: self.appearance.has_backdrop(),
-            scale: self.appearance.ui_scale(),
-            actions: Dispatch::new(cx, Self::account_action),
-        }
-        .render(layout, window, cx)
-    }
-
     fn account_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Add => self.open_account_editor(window, cx),
             Action::Select(id) => {
-                self.accounts.subject = None;
+                if let AccountView::Preview(_) = self.accounts.view {
+                    self.set_account_view(AccountView::Current, window, cx);
+                }
                 self.select_account(id, cx);
             }
-            Action::Appearance(id) if self.appearance.staged => {
-                self.accounts.subject = Some(id);
-                self.accounts.listing = false;
-                cx.notify();
+            Action::Appearance(id) => {
+                self.set_account_view(AccountView::Preview(id), window, cx);
             }
-            Action::Appearance(id) => self.open_appearance(id, window, cx),
             Action::Rename(id) => self.rename_account(id, window, cx),
             Action::Retry(id) => self.restore_account_session(id, cx),
             Action::Remove(id) => self.remove_account(id, window, cx),
@@ -229,7 +230,9 @@ impl AppShell {
                 self.open_account_editor(window, cx);
 
                 if let Some(editor) = &mut self.accounts.editor {
-                    editor.return_focus = self.accounts.row_focus[&id].clone();
+                    if self.accounts.view == AccountView::List {
+                        editor.return_focus = self.accounts.row_focus[&id].clone();
+                    }
                     editor.reauth = Some(uuid);
                 }
 
@@ -273,11 +276,10 @@ impl AppShell {
 
         match step {
             AccountStep::Methods => {
-                let index = match previous {
-                    AccountStep::Offline => 1,
-                    AccountStep::External => 2,
-                    _ => 0,
-                };
+                let index = METHODS
+                    .iter()
+                    .position(|(method, ..)| *method == previous)
+                    .unwrap_or(0);
                 editor.method_focus[index].focus(window, cx);
             }
             AccountStep::Offline => focus_text_on_desktop(&editor.name, &editor.focus, window, cx),
@@ -523,7 +525,7 @@ impl AppShell {
                         .child(
                             Button::new("copy-microsoft-code", tr!("复制登录码"))
                                 .tile()
-                                .variant(ButtonVariant::Outline)
+                                .variant(ButtonVariant::Ghost)
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
                                 }),
@@ -536,7 +538,7 @@ impl AppShell {
                         .child(
                             Button::new("copy-microsoft-link", tr!("复制登录链接"))
                                 .tile()
-                                .variant(ButtonVariant::Outline)
+                                .variant(ButtonVariant::Ghost)
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         copy_uri.clone(),
@@ -589,6 +591,7 @@ impl AppShell {
         }
     }
 
+    #[cfg(target_os = "android")]
     pub(super) fn has_account_dialog(&self) -> bool {
         self.accounts.editor.is_some()
             || self
@@ -787,14 +790,16 @@ impl AppShell {
     }
 
     fn focus_account(&self, uuid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(account) = self
-            .library
-            .accounts
-            .iter()
-            .find(|account| account.uuid == uuid)
-        {
-            self.accounts.row_focus[&account.id].focus(window, cx);
-        }
+        let query = self.accounts.query.read(cx).value().trim().to_lowercase();
+        let target = self.library.accounts.iter().find(|account| {
+            self.accounts.view == AccountView::List
+                && account.uuid == uuid
+                && self.accounts.matches(account, &query)
+        });
+        let focus = target
+            .and_then(|account| self.accounts.row_focus.get(&account.id))
+            .unwrap_or(&self.accounts.add_focus);
+        focus.focus(window, cx);
     }
 
     fn rename_account(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
@@ -913,7 +918,11 @@ impl AppShell {
                     editor.error,
                     cx,
                 ))
-                .child(self.account_submit(tr!("添加账户"), cx))
+                .child(Self::account_submit(
+                    Button::new("submit-account", tr!("添加账户")).on_click(
+                        cx.listener(|view, _, window, cx| view.submit_account(window, cx)),
+                    ),
+                ))
                 .into_any_element(),
             AccountStep::External => self.external_form(editor.external.as_ref()?, cx),
         };
@@ -949,13 +958,11 @@ impl AppShell {
         )
     }
 
-    fn account_submit(&self, label: &'static str, cx: &Context<Self>) -> impl IntoElement {
-        row().justify_end().pt(SPACE_S2).child(
-            Button::new("submit-account", label)
-                .tile()
-                .variant(ButtonVariant::Primary)
-                .on_click(cx.listener(|view, _, window, cx| view.submit_account(window, cx))),
-        )
+    fn account_submit(button: Button) -> impl IntoElement {
+        row()
+            .justify_end()
+            .pt(SPACE_S2)
+            .child(button.tile().variant(ButtonVariant::Primary))
     }
 }
 

@@ -1,6 +1,3 @@
-#[macro_use]
-extern crate bamboo_i18n;
-
 use bamboo_account::account::skin;
 #[cfg(test)]
 use skin::Skin;

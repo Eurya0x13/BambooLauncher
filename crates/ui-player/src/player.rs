@@ -2,8 +2,8 @@ use super::{
     model::{self, Pose},
     skin::{self, Model},
 };
-use bamboo_design::design_system::{Button, ButtonVariant, ControlSize, spring_phase, tokens::*};
-use bamboo_ui_widgets::{column, muted, row};
+use bamboo_design::design_system::{spring_phase, tokens::*};
+use bamboo_ui_widgets::column;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, Window,
     div, img, px,
@@ -13,21 +13,13 @@ use gpui_kit::{
     TouchDragEvent, TouchPhase, canvas,
 };
 use std::{
+    f32::consts::{FRAC_PI_2, PI, TAU},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 pub const DEFAULT_VIEW: (f32, f32) = (0., 0.);
 
-pub fn stage_height(height: f32) -> f32 {
-    if height < 400. {
-        return (height - 230.).clamp(88., 128.);
-    }
-
-    (height - if height < 620. { 314. } else { 282. }).clamp(128., 284.)
-}
-
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const BACK: (f32, f32) = (PI, 0.);
 
 struct Turn {
@@ -117,8 +109,7 @@ pub struct Player {
     drag: Option<Point<Pixels>>,
     frame: Option<Arc<RenderImage>>,
     dirty: bool,
-    /// The side of a large figure without its caption row.
-    portrait: Option<f32>,
+    portrait: f32,
     rendered_size: u32,
 }
 
@@ -157,18 +148,17 @@ impl Player {
             drag: None,
             frame: None,
             dirty: true,
-            portrait: None,
+            portrait: 0.,
             rendered_size: 0,
         }
     }
 
-    pub fn set_portrait(&mut self, side: Option<f32>, cx: &mut Context<Self>) {
+    pub fn set_portrait(&mut self, side: f32, cx: &mut Context<Self>) {
         if self.portrait == side {
             return;
         }
 
-        self.dirty |= self.portrait.is_some() != side.is_some()
-            || side.is_some_and(|next| self.portrait.is_none_or(|prev| (prev - next).abs() > 24.));
+        self.dirty |= (self.portrait - side).abs() > 24.;
         self.portrait = side;
         cx.notify();
     }
@@ -358,9 +348,7 @@ impl Player {
             self.finish_motion();
         }
 
-        let target_size = self
-            .portrait
-            .map_or(384, |side| portrait_resolution(side, window.scale_factor()));
+        let target_size = portrait_resolution(self.portrait, window.scale_factor());
         let needs_upgrade = self.frame.is_some() && self.rendered_size != target_size;
 
         if !self.dirty && !needs_upgrade && self.turn.is_none() && self.blink.is_none() {
@@ -507,8 +495,7 @@ impl Render for Player {
 
         self.update_frame(window, cx);
         let player = cx.weak_entity();
-        let height = f32::from(window.viewport_size().height) * 16. / f32::from(window.rem_size());
-        let side = ui_length(px(self.portrait.unwrap_or_else(|| stage_height(height))));
+        let side = ui_length(px(self.portrait));
         let stage = div()
             .id("player-stage")
             .w_full()
@@ -617,22 +604,7 @@ impl Render for Player {
                 }
             }));
 
-        if self.portrait.is_some() {
-            return column().w_full().child(stage);
-        }
-
-        column().w_full().gap(SPACE_S1).child(stage).child(
-            row()
-                .justify_between()
-                .child(TEXT_CAPTION.apply(muted(tr!("拖动旋转"), cx)))
-                .child(
-                    Button::new("player-reset", tr!("重置视角"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
-                ),
-        )
+        column().w_full().child(stage)
     }
 }
 

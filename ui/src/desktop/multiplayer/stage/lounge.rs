@@ -200,21 +200,6 @@ impl AppShell {
     }
 
     pub(in crate::desktop) fn sync_company(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_players(window, cx);
-
-        let unknown: Vec<_> = self
-            .multiplayer
-            .servers
-            .iter()
-            .map(|server| server.id)
-            .filter(|id| !self.multiplayer.pings.contains_key(id))
-            .collect();
-        for id in unknown {
-            self.ping_server(id, cx);
-        }
-    }
-
-    fn sync_players(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.library.selected_account();
         let local = own.map(|a| a.name.as_str());
         let members = match &self.multiplayer.room.state {

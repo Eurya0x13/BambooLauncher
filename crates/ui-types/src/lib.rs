@@ -53,7 +53,6 @@ pub enum Route {
     Launch(ItemId),
     Settings,
     Accounts,
-    Skins,
 }
 
 impl Route {
@@ -71,7 +70,6 @@ impl Route {
             Self::Launch(_) => tr!("游戏启动"),
             Self::Settings => tr!("设置"),
             Self::Accounts => tr!("账户管理"),
-            Self::Skins => tr!("皮肤库"),
         }
     }
 

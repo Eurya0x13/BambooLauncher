@@ -359,6 +359,10 @@ impl AppShell {
             return true;
         }
 
+        if self.route == Route::Accounts && self.step_back_account(window, cx) {
+            return true;
+        }
+
         if self.route == Route::Settings && self.settings_nav.search.active(cx) {
             self.clear_settings_search(window, cx);
             self.page_focus.focus(window, cx);
@@ -370,10 +374,6 @@ impl AppShell {
             Route::Home => self.home_back(window, cx),
             Route::Detail(_) => {
                 self.step_back_detail(window, cx);
-                true
-            }
-            Route::Skins => {
-                self.leave_skins(window, cx);
                 true
             }
             Route::Create => {
@@ -412,7 +412,6 @@ impl AppShell {
 
     pub(super) fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let motion = match (self.route, route) {
-            (_, Route::Skins) => Some(PageMotion::slide_from(SPACE_S2)),
             (Route::Download(_), Route::Download(_)) | (Route::Launch(_), Route::Launch(_)) => None,
             (Route::Detail(_), Route::Resources) if self.resources.has_detail_origin() => {
                 Some(PageMotion::Forward)
@@ -452,13 +451,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let motion = if self.route == Route::Skins {
-            PageMotion::slide_from(-SPACE_S2)
-        } else {
-            PageMotion::Back
-        };
-
-        self.change_route(route, Some(motion), window, cx);
+        self.change_route(route, Some(PageMotion::Back), window, cx);
     }
 
     fn change_route(
@@ -481,11 +474,7 @@ impl AppShell {
                 self.return_scene(cx);
                 self.home.enter();
             }
-            let accounts = |route| matches!(route, Route::Accounts | Route::Skins);
-            if accounts(self.route)
-                && !(accounts(route) && self.appearance.staged)
-                && !(route == Route::Skins)
-            {
+            if self.route == Route::Accounts {
                 self.close_skins();
             }
 
@@ -595,7 +584,6 @@ impl AppShell {
             | Route::Launch(_)
             | Route::ExportInstances
             | Route::PackUpdate(_) => Route::Instances,
-            Route::Skins => Route::Accounts,
             route => route,
         }
     }
@@ -726,74 +714,18 @@ impl Render for AppShell {
         );
         let gutter = px(chrome.inset / self.appearance.ui_scale());
         let wings = scenery.map_or_else(
-            || Wings::new(chrome.width, chrome.scale),
+            || match self.route {
+                Route::Accounts => Wings::accounts(chrome.width, chrome.scale),
+                _ => Wings::new(chrome.width, chrome.scale),
+            },
             |scenery| scenery.wings,
         );
-        let compact_header = layout.compact;
-        let workspace_width = layout.width;
         let stage_resources = self.route == Route::Resources;
 
-        if staged {
+        if self.route == Route::Accounts {
             self.sync_character(window, cx);
         }
 
-        let mut page = match self.route {
-            Route::Home => PageScaffold::new("home-page", "", px(0.)),
-            Route::Instances => {
-                self.instances_page(workspace_width, compact_header, safe_height, window, cx)
-            }
-            Route::ExportInstances => self.instance_export_page(cx),
-            Route::PackUpdate(id) => self.pack_update_page(id, cx),
-            Route::Detail(id) if staged => self.instance_panel(id, wings, chrome, cx),
-            Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
-            Route::Create => self.create_page(window, chrome, cx),
-            Route::Resources => PageScaffold::new("resources-page", "", px(0.)),
-            Route::Multiplayer if staged => PageScaffold::new("multiplayer", "", px(0.)),
-            Route::Multiplayer => self.multiplayer_page(cx),
-            Route::Download(id) => self.download_page(id, chrome, window, cx),
-            Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
-            Route::Launch(id) => self.missing_launch_page(id, cx),
-            Route::Settings => {
-                let page = PageScaffold::new("settings-page", "", px(0.));
-                #[cfg(target_os = "android")]
-                let page = self.settings_activity(page);
-                page
-            }
-            Route::Skins | Route::Accounts if staged => {
-                PageScaffold::new("accounts-page", "", px(0.))
-            }
-            Route::Skins => self.skins_page(layout, gutter, safe_height, cx),
-            Route::Accounts => self.accounts_page(layout, window, cx),
-        };
-
-        if matches!(
-            self.route,
-            Route::Instances
-                | Route::Resources
-                | Route::Multiplayer
-                | Route::Settings
-                | Route::Accounts
-        ) {
-            let min_width = match self.route {
-                Route::Instances => 1210.,
-                Route::Multiplayer => 640.,
-                _ => 0.,
-            };
-            let room = workspace_width >= px(min_width) * self.appearance.ui_scale();
-            page = page.large_title(!compact_header && (cfg!(target_os = "android") || room));
-        }
-
-        // The library sizes its own cards. Resources lay out panes within the gutter.
-        if !staged
-            && !matches!(
-                self.route,
-                Route::Home | Route::Instances | Route::Resources
-            )
-        {
-            page = page.gutter(gutter);
-        }
-
-        let activities = page.take_activities();
         // A new scene brings its own panels in. Only tabs move inside them.
         let motion = self.page_motion.filter(|motion| {
             !staged
@@ -802,39 +734,82 @@ impl Render for AppShell {
                     PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back
                 )
         });
-        let page = page.in_workspace(
-            layout,
-            motion,
-            staged || self.appearance.has_backdrop(),
-            safe.bottom,
-        );
         let night = self.appearance.night(window);
         self.home.update_lighting(night, window, cx);
         let departing = self.departing_scene();
         let scene = scenery.map(|scenery| self.page_scene(scenery, chrome, window, cx));
 
-        let page = match self.route {
-            Route::Launch(id) if staged => {
-                self.launch_stage(id, chrome, window, cx).into_any_element()
+        // Only pages with scaffold content need a gutter and workspace motion.
+        let mut activities = Vec::new();
+        let gutter = (!staged && self.route != Route::Instances).then_some(gutter);
+        let backed = staged || self.appearance.has_backdrop();
+        let mut workspace = |mut page: PageScaffold| {
+            if let Some(gutter) = gutter {
+                page = page.gutter(gutter);
             }
-            Route::Detail(id) if staged => self
-                .instance_stage(id, wings, chrome, page, window, cx)
-                .into_any_element(),
-            Route::Multiplayer if staged => self
-                .multiplayer_stage(wings, chrome, window, cx)
-                .into_any_element(),
-            Route::Skins | Route::Accounts if staged => self
-                .accounts_stage(wings, chrome, window, cx)
-                .into_any_element(),
-            Route::Resources => self
-                .resources_stage(wings, chrome, window, cx)
-                .into_any_element(),
-            Route::Settings => self.settings_stage(chrome, window, cx).into_any_element(),
-            _ => page.into_any_element(),
+            activities = page.take_activities();
+            page.in_workspace(layout, motion, backed, safe.bottom)
+        };
+        let page = match self.route {
+            Route::Home => None,
+            Route::Instances => {
+                let room = layout.width >= px(1210.) * self.appearance.ui_scale();
+                let large = !layout.compact && (cfg!(target_os = "android") || room);
+                let page =
+                    self.instances_page(layout.width, layout.compact, safe_height, window, cx);
+                Some(workspace(page.large_title(large)).into_any_element())
+            }
+            Route::ExportInstances => {
+                Some(workspace(self.instance_export_page(cx)).into_any_element())
+            }
+            Route::PackUpdate(id) => {
+                Some(workspace(self.pack_update_page(id, cx)).into_any_element())
+            }
+            Route::Detail(id) if staged => {
+                let panel = workspace(self.instance_panel(id, wings, chrome, cx));
+                Some(
+                    self.instance_stage(id, wings, chrome, panel, window, cx)
+                        .into_any_element(),
+                )
+            }
+            Route::Detail(id) => {
+                let page = self.instance_detail(id, layout, safe_height, cx);
+                Some(workspace(page).into_any_element())
+            }
+            Route::Create => {
+                Some(workspace(self.create_page(window, chrome, cx)).into_any_element())
+            }
+            Route::Download(id) => {
+                let page = self.download_page(id, chrome, window, cx);
+                Some(workspace(page).into_any_element())
+            }
+            Route::Launch(id) if staged => {
+                Some(self.launch_stage(id, chrome, window, cx).into_any_element())
+            }
+            Route::Launch(id) => {
+                Some(workspace(self.missing_launch_page(id, cx)).into_any_element())
+            }
+            Route::Multiplayer => Some(
+                self.multiplayer_stage(wings, chrome, window, cx)
+                    .into_any_element(),
+            ),
+            Route::Accounts => Some(
+                self.accounts_stage(wings, chrome, window, cx)
+                    .into_any_element(),
+            ),
+            Route::Resources => Some(
+                self.resources_stage(wings, chrome, window, cx)
+                    .into_any_element(),
+            ),
+            Route::Settings => {
+                #[cfg(target_os = "android")]
+                activities.extend(self.settings_activity());
+                Some(self.settings_stage(chrome, window, cx).into_any_element())
+            }
         };
         let home =
             (self.route == Route::Home).then(|| self.home_page(window, safe, topbar_safe, cx));
-        let header = (self.route != Route::Home).then(|| {
+        let header = page.is_some().then(|| {
             div()
                 .pl(inset)
                 .pr(right)
@@ -998,8 +973,10 @@ impl Render for AppShell {
                 el.on_key_down(cx.listener(Self::home_keys))
             })
             .when(
-                matches!(self.route, Route::Create | Route::Detail(_) | Route::Skins)
-                    && !cfg!(target_os = "android"),
+                matches!(
+                    self.route,
+                    Route::Create | Route::Detail(_) | Route::Accounts
+                ) && !cfg!(target_os = "android"),
                 |el| el.on_key_down(cx.listener(Self::page_back_key)),
             )
             .when(self.route == Route::Instances, |el| {
@@ -1012,7 +989,7 @@ impl Render for AppShell {
             .children(departing)
             .children(scene)
             .children(header)
-            .when(self.route != Route::Home, |shell| {
+            .when_some(page, |shell, page| {
                 shell.child(
                     div().flex().flex_1().min_h_0().pl(inset).child(
                         TEXT_BODY.apply(

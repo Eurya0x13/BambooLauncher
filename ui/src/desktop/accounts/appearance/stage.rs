@@ -1,11 +1,9 @@
 //! The character on a scene and the wardrobe beside it.
 use super::*;
-use crate::desktop::home::Wings;
-use crate::desktop::staging::{stage_action, units};
+use crate::desktop::staging::units;
 use bamboo_ui_accounts::head;
+use bamboo_ui_accounts::layout::Layout;
 use gpui_kit::{Div, FontWeight};
-
-const PAD: f32 = logical::SPACE_S5;
 
 impl Form {
     fn changed(&self) -> bool {
@@ -23,12 +21,13 @@ impl Form {
 
 impl AppShell {
     pub(in crate::desktop) fn stage_account(&self) -> Option<&Account> {
-        let find = |id: ItemId| self.library.accounts.iter().find(|item| item.id == id);
+        if let AccountView::Preview(id) = self.accounts.view
+            && let Some(item) = self.library.accounts.iter().find(|item| item.id == id)
+        {
+            return Some(item);
+        }
 
-        self.accounts
-            .subject
-            .and_then(find)
-            .or_else(|| self.library.selected_account())
+        self.library.selected_account()
     }
 
     /// Keep the figure in step with the account that the scene presents.
@@ -37,10 +36,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.route, Route::Accounts | Route::Skins) {
-            return;
-        }
-
         let shown = self.accounts.appearance.as_ref().map(|form| form.uuid);
         let Some((id, uuid, kind)) = self
             .stage_account()
@@ -107,7 +102,7 @@ impl AppShell {
         let Some(form) = &self.accounts.appearance else {
             let account = self.stage_account();
             return frame.children(account.map(|account| {
-                let size = units(200.).to_pixels(window.rem_size());
+                let size = units(side * 0.4).to_pixels(window.rem_size());
                 head(account, size, window, cx)
             }));
         };
@@ -120,20 +115,29 @@ impl AppShell {
         }
 
         form.player
-            .update(cx, |player, cx| player.set_portrait(Some(side), cx));
+            .update(cx, |player, cx| player.set_portrait(side, cx));
         frame.child(form.player.clone())
     }
 
     pub(in crate::desktop::accounts) fn wardrobe_panel(
         &self,
         panel: Div,
-        wings: Wings,
-        room: f32,
+        metrics: Layout,
         cx: &Context<Self>,
     ) -> Div {
+        let compact = metrics.compact;
+        let pad = if compact { SPACE_COMPACT } else { SPACE_S5 };
+        let gap = if compact { SPACE_S1 } else { SPACE_S3 };
+        let footer = if compact {
+            BUTTON_MEDIUM
+        } else {
+            METRIC_MENU_ROW
+        };
         let heading = |hint: &'static str| {
             row()
                 .justify_between()
+                .flex_none()
+                .gap(ui_length(SPACE_S2))
                 .h(ui_length(BUTTON_SMALL))
                 .child(
                     div()
@@ -141,13 +145,13 @@ impl AppShell {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr!("衣柜")),
                 )
-                .child(TEXT_CAPTION.apply(muted(hint, cx)))
+                .child(TEXT_CAPTION.apply(muted(hint, cx).min_w_0().truncate()))
         };
         let panel = panel
             .flex()
             .flex_col()
-            .p(units(PAD))
-            .gap(ui_length(SPACE_S3));
+            .p(ui_length(pad))
+            .gap(ui_length(gap));
         let Some(form) = &self.accounts.appearance else {
             let message = if self.stage_account().is_some() {
                 tr!("外置账户的皮肤和披风由对应的皮肤站管理。")
@@ -180,13 +184,19 @@ impl AppShell {
         } else {
             tr!("点击试穿，保存后生效")
         };
-        let used = PAD * 2. + 30. + 50. + 12. * 3.;
-        let used = used + if error.is_some() { 48. } else { 0. };
-        let width = wings.right / wings.scale - PAD * 2. - 2.;
-        let libraries = self.libraries(form, width, room - used, true, cx);
+        let mut used = pad * 2. + footer + gap;
+        if error.is_some() {
+            used += SPACE_S12 + gap;
+        }
+        let width = metrics.panel - f32::from(pad * 2.);
+        let room = metrics.panel_height - f32::from(used);
+        let with_title = room - f32::from(BUTTON_SMALL + gap);
+        let inline = with_title < grid::minimum_pair_height();
+        let height = if inline { room } else { with_title };
+        let libraries = self.libraries(form, width, height, inline.then_some(hint), cx);
 
         panel
-            .child(heading(hint))
+            .when(!inline, |el| el.child(heading(hint)))
             .children(error)
             .child(
                 div()
@@ -196,10 +206,10 @@ impl AppShell {
                     .overflow_y_scroll()
                     .child(libraries),
             )
-            .child(self.wardrobe_actions(form, cx))
+            .child(self.wardrobe_actions(form, footer, cx))
     }
 
-    fn wardrobe_actions(&self, form: &Form, cx: &Context<Self>) -> Div {
+    fn wardrobe_actions(&self, form: &Form, height: Pixels, cx: &Context<Self>) -> Div {
         let locked = form.write_locked() || form.loading_gallery;
         let changed = form.changed();
         let undo = if changed {
@@ -220,7 +230,7 @@ impl AppShell {
                 Button::new("undo-look", label)
                     .tile()
                     .variant(ButtonVariant::Outline)
-                    .fill_height(METRIC_MENU_ROW)
+                    .fill_height(height)
                     .state(ButtonState::disabled_if(reset && locked || form.busy))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if reset {
@@ -232,7 +242,11 @@ impl AppShell {
             }))
             .child(
                 div().flex_1().child(
-                    stage_action("save-look", save, true, changed && !locked, cx)
+                    Button::labeled_icon("save-look", save, IconName::Check)
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .full_width()
+                        .fill_height(height)
                         .state(ButtonState::disabled_if(!changed || locked))
                         .on_click(cx.listener(|view, _, _, cx| view.save_look(cx))),
                 ),
