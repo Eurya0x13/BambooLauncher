@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use bamboo_download as transfer;
 use url::{Host, Url};
 
@@ -35,13 +35,6 @@ impl Source {
             Self::Bmclapi => Self::Official,
         }
     }
-
-    fn failure(self) -> &'static str {
-        match self {
-            Self::Official => "官方源失败",
-            Self::Bmclapi => "BMCLAPI 镜像失败",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -61,49 +54,110 @@ enum Route {
     NeoForgeMaven,
 }
 
-#[derive(Default)]
-struct SourceTiming {
-    average: Option<(f64, Instant)>,
-    retry_at: Option<Instant>,
-    failures: u8,
+// Metadata uses elapsed seconds. Files use seconds per byte, with separate
+// histories for latency-bound small transfers and throughput-bound archives.
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum Metric {
+    Metadata,
+    SmallFile,
+    LargeFile,
 }
 
-impl SourceTiming {
-    fn recent_average(&self, now: Instant) -> Option<f64> {
-        self.average
+type Key = (Route, Metric);
+
+#[derive(Default)]
+struct Average(Option<(f64, Instant)>);
+
+impl Average {
+    fn recent(&self, now: Instant) -> Option<f64> {
+        self.0
             .filter(|(_, recorded)| now.duration_since(*recorded) < SAMPLE_LIFETIME)
-            .map(|(average, _)| average)
+            .map(|(value, _)| value)
     }
 
-    fn cooling_down(&self, now: Instant) -> bool {
-        self.retry_at.is_some_and(|until| until > now)
+    fn add(&mut self, now: Instant, sample: f64) {
+        let value = self
+            .recent(now)
+            .map_or(sample, |previous| 0.75 * previous + 0.25 * sample);
+        self.0 = Some((value, now));
+    }
+}
+
+#[derive(Default)]
+struct Health {
+    failures: [Option<(u8, Instant)>; 2],
+}
+
+impl Health {
+    fn record(&mut self, source: Source, now: Instant, success: bool) {
+        let entry = &mut self.failures[source as usize];
+        if success {
+            *entry = None;
+            return;
+        }
+
+        let previous = entry
+            .filter(|(_, last)| now.duration_since(*last) < SAMPLE_LIFETIME)
+            .map_or(0, |(count, _)| count);
+        *entry = Some((previous.saturating_add(1), now));
     }
 
-    fn record(&mut self, source: Source, now: Instant, seconds_per_unit: Option<f64>) {
-        if let Some(sample) = seconds_per_unit {
-            self.retry_at = None;
-            self.failures = 0;
-            let average = self
-                .recent_average(now)
-                .map_or(sample, |previous| 0.75 * previous + 0.25 * sample);
-            self.average = Some((average, now));
-        } else {
-            self.failures = self.failures.saturating_add(1);
-            let threshold = match source {
-                Source::Official => 1,
-                Source::Bmclapi => MIRROR_FAILURE_THRESHOLD,
-            };
-            if self.failures >= threshold {
-                let shift = (self.failures - threshold).min(2);
-                self.retry_at = Some(now + FAILURE_COOLDOWN * (1u32 << shift));
-            }
+    fn cooling_down(&self, source: Source, now: Instant) -> bool {
+        let threshold = match source {
+            Source::Official => 1,
+            Source::Bmclapi => MIRROR_FAILURE_THRESHOLD,
+        };
+        let Some((count, last)) = self.failures[source as usize] else {
+            return false;
+        };
+
+        count >= threshold
+            && now.duration_since(last) < FAILURE_COOLDOWN * (1u32 << (count - threshold).min(2))
+    }
+
+    fn preferred(&self, now: Instant) -> Option<Source> {
+        match (
+            self.cooling_down(Source::Official, now),
+            self.cooling_down(Source::Bmclapi, now),
+        ) {
+            (true, false) => Some(Source::Bmclapi),
+            (false, true) => Some(Source::Official),
+            _ => None,
         }
     }
 }
 
 #[derive(Default)]
+struct GlobalTimings {
+    health: Health,
+    averages: HashMap<Metric, [Average; 2]>,
+}
+
+impl GlobalTimings {
+    fn preferred(&self, metric: Metric, now: Instant, resample: bool) -> Option<Source> {
+        if let Some(healthy) = self.health.preferred(now) {
+            return Some(healthy);
+        }
+
+        let [a, b] = self.averages.get(&metric)?;
+        let official = a.recent(now)?;
+        let mirror = b.recent(now)?;
+        let faster = if official > mirror * GLOBAL_SPEED_RATIO {
+            Source::Bmclapi
+        } else if mirror > official * GLOBAL_SPEED_RATIO {
+            Source::Official
+        } else {
+            return None;
+        };
+
+        Some(if resample { faster.other() } else { faster })
+    }
+}
+
+#[derive(Default)]
 struct RouteTimings {
-    sources: [SourceTiming; 2],
+    health: Health,
+    averages: [Average; 2],
     requests: usize,
     // The unfinished primary has no duration sample. Without this hint an
     // unmeasured source would be selected again on every catalog lookup.
@@ -113,77 +167,35 @@ struct RouteTimings {
 impl RouteTimings {
     #[cfg(test)]
     fn preferred(&mut self, now: Instant) -> Source {
-        self.preferred_with_global(now, None)
+        self.preferred_with_global(now, &GlobalTimings::default(), Metric::Metadata)
     }
 
     fn preferred_with_global(
         &mut self,
         now: Instant,
-        global: Option<&[SourceTiming; 2]>,
+        global: &GlobalTimings,
+        metric: Metric,
     ) -> Source {
         self.requests += 1;
-        let [official, mirror] = &self.sources;
-        let official_waiting = official.cooling_down(now);
-        let mirror_waiting = mirror.cooling_down(now);
-
-        if official_waiting != mirror_waiting {
-            return if official_waiting {
-                Source::Bmclapi
-            } else {
-                Source::Official
-            };
+        let resample = self.requests % RESAMPLE_EVERY == 0;
+        if let Some(healthy) = self.health.preferred(now) {
+            return healthy;
         }
 
         if let Some(slow) = self.outpaced
-            && self.sources[slow.other() as usize]
-                .recent_average(now)
-                .is_some()
+            && self.averages[slow.other() as usize].recent(now).is_some()
         {
-            return if self.requests % RESAMPLE_EVERY == 0 {
-                slow
-            } else {
-                slow.other()
-            };
+            return if resample { slow } else { slow.other() };
         }
 
-        let official_avg = official.recent_average(now);
-        let mirror_avg = mirror.recent_average(now);
-
-        if (official_avg.is_none() || mirror_avg.is_none())
-            && let Some([g_official, g_mirror]) = global
+        let [official, mirror] = self.averages.each_ref().map(|avg| avg.recent(now));
+        if (official.is_none() || mirror.is_none())
+            && let Some(preferred) = global.preferred(metric, now, resample)
         {
-            let g_off_wait = g_official.cooling_down(now);
-            let g_mir_wait = g_mirror.cooling_down(now);
-            if g_off_wait != g_mir_wait {
-                return if g_off_wait {
-                    Source::Bmclapi
-                } else {
-                    Source::Official
-                };
-            }
-
-            if let (Some(g_off), Some(g_mir)) =
-                (g_official.recent_average(now), g_mirror.recent_average(now))
-            {
-                if g_off > g_mir * GLOBAL_SPEED_RATIO {
-                    return if self.requests % RESAMPLE_EVERY == 0 {
-                        Source::Official
-                    } else {
-                        Source::Bmclapi
-                    };
-                }
-
-                if g_mir > g_off * GLOBAL_SPEED_RATIO {
-                    return if self.requests % RESAMPLE_EVERY == 0 {
-                        Source::Bmclapi
-                    } else {
-                        Source::Official
-                    };
-                }
-            }
+            return preferred;
         }
 
-        match (official_avg, mirror_avg) {
+        match (official, mirror) {
             (None, None) if self.requests % 2 == 1 => Source::Bmclapi,
             (None, _) => Source::Official,
             (_, None) => Source::Bmclapi,
@@ -194,54 +206,60 @@ impl RouteTimings {
                     Source::Bmclapi
                 };
 
-                if self.requests % RESAMPLE_EVERY == 0 {
-                    faster.other()
-                } else {
-                    faster
-                }
+                if resample { faster.other() } else { faster }
             }
         }
     }
 
-    fn record(&mut self, source: Source, now: Instant, seconds_per_unit: Option<f64>) {
-        if seconds_per_unit.is_some() && self.outpaced == Some(source) {
-            self.outpaced = None;
+    fn record(&mut self, source: Source, now: Instant, score: Option<f64>) {
+        self.health.record(source, now, score.is_some());
+        if let Some(score) = score {
+            self.averages[source as usize].add(now, score);
+            if self.outpaced == Some(source) {
+                self.outpaced = None;
+            }
         }
-
-        self.sources[source as usize].record(source, now, seconds_per_unit);
     }
 }
 
 #[derive(Default)]
 struct Timings {
-    routes: HashMap<(Route, bool), RouteTimings>,
-    global: [SourceTiming; 2],
+    routes: HashMap<Key, RouteTimings>,
+    global: GlobalTimings,
 }
 
 impl Timings {
-    fn preferred(&mut self, key: (Route, bool), now: Instant) -> Source {
-        let global = &self.global;
+    fn preferred(&mut self, key: Key, now: Instant) -> Source {
         self.routes
             .entry(key)
             .or_default()
-            .preferred_with_global(now, Some(global))
+            .preferred_with_global(now, &self.global, key.1)
     }
 
     fn record(
         &mut self,
-        key: (Route, bool),
+        key: Key,
         source: Source,
         now: Instant,
-        seconds_per_unit: Option<f64>,
+        score: Result<f64, &anyhow::Error>,
     ) {
         self.routes
             .entry(key)
             .or_default()
-            .record(source, now, seconds_per_unit);
-        self.global[source as usize].record(source, now, seconds_per_unit);
+            .record(source, now, score.ok());
+
+        // Missing checksums, rejected payloads and local errors are not outages.
+        if key.0 == Route::MavenChecksum || score.is_err_and(|e| !transfer::retryable(e)) {
+            return;
+        }
+
+        self.global.health.record(source, now, score.is_ok());
+        if let Ok(value) = score {
+            self.global.averages.entry(key.1).or_default()[source as usize].add(now, value);
+        }
     }
 
-    fn mark_outpaced(&mut self, key: (Route, bool), slow: Source) {
+    fn mark_outpaced(&mut self, key: Key, slow: Source) {
         self.routes.entry(key).or_default().outpaced = Some(slow);
     }
 }
@@ -320,7 +338,7 @@ async fn request<T>(
         return official(None).await;
     };
 
-    let choice = Choice::preferred(mirror, (route, false));
+    let choice = Choice::preferred(mirror, (route, Metric::Metadata));
     let fetch = async |source: Source, activity: Option<&transfer::MetadataActivity>| {
         control.ready().await?;
         let start = Instant::now();
@@ -369,7 +387,7 @@ async fn request<T>(
                 choice.key,
                 source,
                 Instant::now(),
-                outcome.as_ref().ok().map(|_| start.elapsed().as_secs_f64()),
+                outcome.as_ref().map(|_| start.elapsed().as_secs_f64()),
             );
         }
 
@@ -382,11 +400,11 @@ async fn request<T>(
 #[derive(Clone, Copy)]
 pub struct Choice {
     source: Source,
-    key: (Route, bool),
+    key: Key,
     auto: bool,
 }
 impl Choice {
-    fn preferred(mirror: &Mirror, key: (Route, bool)) -> Self {
+    fn preferred(mirror: &Mirror, key: Key) -> Self {
         let source = if mirror.auto {
             TIMINGS.lock().unwrap().preferred(key, Instant::now())
         } else {
@@ -448,18 +466,17 @@ impl Choice {
                     TIMINGS.lock().unwrap().mark_outpaced(self.key, first);
                     Ok(value)
                 }
-                // Preserve source order in the error chain (notably HTTP 404).
                 Err(error) => fallback(primary.await, first, async || Err(error)).await,
             },
         }
     }
 
-    pub fn record(self, sample: &super::transfer::Sample, ok: bool) {
+    pub fn record(self, sample: &transfer::Sample, result: Result<(), &anyhow::Error>) {
         if !self.auto || sample.elapsed.get().is_zero() {
             return;
         }
 
-        let score = ok.then(|| {
+        let score = result.map(|()| {
             let unit = sample.bytes.get().max(SMALL_SCORE_FLOOR_BYTES) as f64;
             sample.elapsed.get().as_secs_f64() / unit
         });
@@ -500,8 +517,12 @@ pub fn choices(
         )];
     };
 
-    let large = size.filter(|&bytes| bytes >= LARGE_FILE_BYTES);
-    let key = (route, large.is_some());
+    let metric = if size.is_some_and(|bytes| bytes >= LARGE_FILE_BYTES) {
+        Metric::LargeFile
+    } else {
+        Metric::SmallFile
+    };
+    let key = (route, metric);
     let preferred = Choice::preferred(mirror, key).source;
 
     [preferred, preferred.other()]
@@ -546,12 +567,21 @@ async fn fallback<T>(
     source: Source,
     second: impl AsyncFnOnce() -> Result<T>,
 ) -> Result<T> {
-    match first {
-        Ok(value) => Ok(value),
-        Err(error) => second()
-            .await
-            .with_context(|| format!("{} - {error:#}", source.failure())),
-    }
+    let first = match first {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+
+    // Loader catalogs interpret the upstream HTTP status (notably 404).
+    // Preserve it regardless of which request started or completed first.
+    second().await.map_err(|second| {
+        let (official, mirror) = match source {
+            Source::Official => (first, second),
+            Source::Bmclapi => (second, first),
+        };
+
+        official.context(format!("BMCLAPI 镜像失败 - {mirror:#}"))
+    })
 }
 
 pub fn secure_node(url: &Url) -> bool {

@@ -9,7 +9,7 @@ use tokio::{
 fn catalog(auto: bool) -> Choice {
     Choice {
         source: Source::Bmclapi,
-        key: (Route::VersionCatalog, false),
+        key: (Route::VersionCatalog, Metric::Metadata),
         auto,
     }
 }
@@ -26,7 +26,7 @@ fn only_automatic_critical_catalogs_can_hedge() {
     ] {
         assert!(
             Choice {
-                key: (route, false),
+                key: (route, Metric::Metadata),
                 ..catalog(true)
             }
             .hedge()
@@ -42,7 +42,7 @@ fn only_automatic_critical_catalogs_can_hedge() {
     ] {
         assert!(
             !Choice {
-                key: (route, false),
+                key: (route, Metric::Metadata),
                 ..catalog(true)
             }
             .hedge()
@@ -141,6 +141,49 @@ async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> 
         .set(traffic.bytes.get() + SIZE - response.prefix);
 
     Ok(())
+}
+
+#[test]
+fn both_failures_preserve_the_official_status_in_either_order() -> Result<()> {
+    transfer::run(async {
+        let control = Control::default();
+        for first in [Source::Official, Source::Bmclapi] {
+            for (official, mirror) in [(404, 500), (500, 404), (400, 503)] {
+                let choice = Choice {
+                    source: first,
+                    ..catalog(true)
+                };
+                let failure = choice.resolve(async |source, _| {
+                    let code = match source {
+                        Source::Official => official,
+                        Source::Bmclapi => mirror,
+                    };
+                    let (url, server) = transfer::serve(vec![format!(
+                        "HTTP/1.1 {code} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )]);
+                    let result = transfer::metadata(
+                        &url,
+                        transfer::Policy::Loopback,
+                        SIZE as u64,
+                        false,
+                        &control,
+                    )
+                    .await;
+                    assert_eq!(server.join().unwrap().len(), 1);
+                    result
+                });
+
+                let error = timeout(Duration::from_secs(5), failure).await?.unwrap_err();
+                let status = error
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status);
+                assert_eq!(status.map(|s| s.as_u16()), Some(official), "{error:#}");
+                assert!(format!("{error:#}").contains(&mirror.to_string()));
+            }
+        }
+
+        Ok(())
+    })
 }
 
 async fn compare(
@@ -326,7 +369,7 @@ fn metadata_hedge_benchmark() -> Result<()> {
                         "stall",
                         Response {
                             prefix: 256,
-                            ..valid(900)
+                            ..valid(METADATA_STALL.as_millis() as u64 + 400)
                         },
                     ),
                 ] {

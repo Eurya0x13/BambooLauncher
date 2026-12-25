@@ -794,7 +794,7 @@ impl FileSpec {
                     && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
                     && control.check_cancelled().is_ok()
                 {
-                    route.record(&endpoint.sample, result.is_ok());
+                    route.record(&endpoint.sample, result.as_ref().map(|_| ()));
                 }
 
                 result

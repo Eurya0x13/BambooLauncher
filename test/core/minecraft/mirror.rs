@@ -252,34 +252,147 @@ fn global_source_health_guides_cold_routes_away_from_slow_or_failing_official() 
     let now = Instant::now();
     let mut timings = Timings::default();
     timings.record(
-        (Route::VersionCatalog, false),
+        (Route::VersionCatalog, Metric::Metadata),
         Source::Bmclapi,
         now,
-        Some(0.1),
+        Ok(0.1),
     );
-    timings.record((Route::VersionCatalog, false), Source::Official, now, None);
+    let eof = std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into();
+    timings.record(
+        (Route::VersionCatalog, Metric::Metadata),
+        Source::Official,
+        now,
+        Err(&eof),
+    );
 
     // A brand-new route immediately prefers BMCLAPI while Official is globally cooling down.
     assert_eq!(
-        timings.preferred((Route::Assets, false), now),
+        timings.preferred((Route::Assets, Metric::SmallFile), now),
         Source::Bmclapi
     );
     assert_eq!(
-        timings.preferred((Route::Assets, false), now),
+        timings.preferred((Route::Assets, Metric::SmallFile), now),
         Source::Bmclapi
     );
 
     let later = now + FAILURE_COOLDOWN + Duration::from_secs(1);
-    timings.record((Route::Assets, false), Source::Bmclapi, later, Some(0.05));
-    timings.record((Route::Assets, false), Source::Official, later, Some(0.5));
+    timings.record(
+        (Route::Assets, Metric::SmallFile),
+        Source::Bmclapi,
+        later,
+        Ok(0.05),
+    );
+    timings.record(
+        (Route::Assets, Metric::SmallFile),
+        Source::Official,
+        later,
+        Ok(0.5),
+    );
 
     // When BMCLAPI is decisively faster globally, a cold Maven route avoids poking Official.
     assert_eq!(
-        timings.preferred((Route::MojangMaven, false), later),
+        timings.preferred((Route::MojangMaven, Metric::SmallFile), later),
         Source::Bmclapi
     );
     assert_eq!(
-        timings.preferred((Route::MojangMaven, false), later),
+        timings.preferred((Route::MojangMaven, Metric::SmallFile), later),
         Source::Bmclapi
     );
+}
+
+#[test]
+fn catalog_latency_does_not_compete_with_file_throughput() {
+    let mut timings = Timings::default();
+    let now = Instant::now();
+    timings.record(
+        (Route::VersionCatalog, Metric::Metadata),
+        Source::Official,
+        now,
+        Ok(0.05),
+    );
+    timings.record(
+        (Route::Assets, Metric::SmallFile),
+        Source::Bmclapi,
+        now,
+        Ok(1e-6),
+    );
+
+    let key = (Route::MojangMaven, Metric::SmallFile);
+    assert_eq!(timings.preferred(key, now), Source::Bmclapi);
+    assert_eq!(timings.preferred(key, now), Source::Official);
+}
+
+#[test]
+fn small_and_large_files_have_independent_sampling() {
+    let mut timings = Timings::default();
+    let now = Instant::now();
+    timings.record(
+        (Route::Client, Metric::LargeFile),
+        Source::Official,
+        now,
+        Ok(1e-8),
+    );
+    timings.record(
+        (Route::Client, Metric::LargeFile),
+        Source::Bmclapi,
+        now,
+        Ok(1e-6),
+    );
+
+    assert_eq!(
+        timings.preferred((Route::Assets, Metric::SmallFile), now),
+        Source::Bmclapi
+    );
+    assert_eq!(
+        timings.preferred((Route::MojangMaven, Metric::LargeFile), now),
+        Source::Official
+    );
+}
+
+#[test]
+fn missing_checksum_does_not_cool_down_other_downloads() {
+    let mut timings = Timings::default();
+    let now = Instant::now();
+    let eof = std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into();
+    for _ in 0..MIRROR_FAILURE_THRESHOLD {
+        timings.record(
+            (Route::MavenChecksum, Metric::Metadata),
+            Source::Bmclapi,
+            now,
+            Err(&eof),
+        );
+    }
+    assert_eq!(
+        timings.preferred((Route::NeoForgeMaven, Metric::SmallFile), now),
+        Source::Bmclapi
+    );
+}
+
+#[test]
+fn rejected_payload_stays_local_to_its_route() {
+    let mut timings = Timings::default();
+    let now = Instant::now();
+    let key = (Route::ForgeCatalog, Metric::Metadata);
+    let error = anyhow::anyhow!("invalid catalog");
+    timings.record(key, Source::Official, now, Err(&error));
+
+    for _ in 0..2 {
+        assert_eq!(timings.preferred(key, now), Source::Bmclapi);
+    }
+
+    let other = (Route::NeoForgeCatalog, Metric::Metadata);
+    assert_eq!(timings.preferred(other, now), Source::Bmclapi);
+    assert_eq!(timings.preferred(other, now), Source::Official);
+}
+
+#[test]
+fn expired_failures_do_not_accumulate_into_a_new_cooldown() {
+    let mut timing = Health::default();
+    let now = Instant::now();
+    for _ in 1..MIRROR_FAILURE_THRESHOLD {
+        timing.record(Source::Bmclapi, now, false);
+    }
+    let later = now + SAMPLE_LIFETIME;
+    timing.record(Source::Bmclapi, later, false);
+    assert!(!timing.cooling_down(Source::Bmclapi, later));
 }
