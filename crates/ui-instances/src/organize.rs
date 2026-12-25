@@ -154,31 +154,17 @@ impl Organizer {
     }
 
     pub fn matches(&self, id: ItemId, filter: Option<&Filter>) -> bool {
-        filter.is_none_or(|f| {
-            self.entries
+        match filter {
+            None | Some(Filter::All) => true,
+            Some(filter) => self
+                .entries
                 .get(&id)
-                .map_or(*f == Filter::All, |e| f.matches(e))
-        })
+                .is_some_and(|entry| filter.matches(entry)),
+        }
     }
 
     pub fn sort(&self, visible: &mut [(usize, &Instance)], order: Order) {
-        match order {
-            Order::Default | Order::Recent => {}
-            Order::Name => visible.sort_by_cached_key(|(_, item)| item.name.to_lowercase()),
-            Order::Version => visible
-                .sort_by_cached_key(|(_, item)| std::cmp::Reverse(version_key(&item.version))),
-        }
-
-        let filter = if order == Order::Recent {
-            Filter::Recent
-        } else {
-            Filter::All
-        };
-        visible.sort_by_cached_key(|(_, i)| {
-            self.entries
-                .get(&i.id)
-                .map_or((true, std::cmp::Reverse(None)), |e| filter.sort_key(e))
-        });
+        sort_visible(visible, &self.entries, order);
     }
 
     pub fn labels(&self, id: ItemId) -> impl Iterator<Item = &str> {
@@ -199,6 +185,35 @@ impl Organizer {
         ]
         .into_iter()
         .flatten()
+    }
+}
+
+fn sort_visible(
+    visible: &mut [(usize, &Instance)],
+    entries: &HashMap<ItemId, Entry>,
+    order: Order,
+) {
+    use std::cmp::Reverse;
+
+    let filter = if order == Order::Recent {
+        Filter::Recent
+    } else {
+        Filter::All
+    };
+    let primary = |item: &Instance| {
+        entries
+            .get(&item.id)
+            .map_or((true, Reverse(None)), |entry| filter.sort_key(entry))
+    };
+
+    // Keep pinned items first without re-sorting the whole list after the secondary key.
+    match order {
+        Order::Default | Order::Recent => visible.sort_by_cached_key(|(_, item)| primary(item)),
+        Order::Name => {
+            visible.sort_by_cached_key(|(_, item)| (primary(item), item.name.to_lowercase()))
+        }
+        Order::Version => visible
+            .sort_by_cached_key(|(_, item)| (primary(item), Reverse(version_key(&item.version)))),
     }
 }
 

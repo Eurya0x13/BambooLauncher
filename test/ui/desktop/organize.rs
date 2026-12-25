@@ -53,3 +53,31 @@ fn release_versions_sort_by_component_and_snapshots_have_a_stable_fallback() {
     assert!(version_key("25w08a") > version_key("24w48a"));
     assert!(version_key("1.20") > version_key("25w08a"));
 }
+
+#[test]
+fn pinned_groups_keep_stable_secondary_order_and_recent_uses_playtime() {
+    let items = [
+        (1, "Zulu", "1.21.9", false, 90),
+        (2, "Beta", "1.21.10", true, 10),
+        (3, "alpha", "1.20", true, 70),
+        (4, "BETA", "1.21.10", true, 50),
+    ];
+    let mut entries = HashMap::new();
+    let instances = items.map(|(id, name, version, pinned, played)| {
+        let mut entry = Entry::default();
+        entry.tags.pinned = pinned;
+        entry.played = Some(played);
+        entries.insert(id, entry);
+        Instance::new(id, name.into(), version.into(), Loader::Vanilla, None)
+    });
+    let ids = |order| {
+        let mut visible: Vec<_> = instances.iter().enumerate().collect();
+        sort_visible(&mut visible, &entries, order);
+        visible.iter().map(|(_, item)| item.id).collect::<Vec<_>>()
+    };
+
+    assert_eq!(ids(Order::Default), [2, 3, 4, 1]);
+    assert_eq!(ids(Order::Name), [3, 2, 4, 1]);
+    assert_eq!(ids(Order::Version), [2, 4, 3, 1]);
+    assert_eq!(ids(Order::Recent), [1, 3, 4, 2]);
+}
