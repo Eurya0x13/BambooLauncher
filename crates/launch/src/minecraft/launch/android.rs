@@ -432,16 +432,28 @@ impl Game<'_> {
         };
         report(Event::ProcessSpawned);
         let (result, started) = loop {
-            match receive.recv_timeout(std::time::Duration::from_millis(100)) {
-                Ok(result) => break (result, ready.as_file().metadata()?.len() != 0),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if ready.as_file().metadata()?.len() != 0 {
-                        report_graphics();
-                        report(Event::Started);
-                        break (receive.recv()?, true);
-                    }
-                }
+            let exit = match receive.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(code) => Some(code),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(error) => return Err(error.into()),
+            };
+
+            // A short-lived game can signal its first frame and exit within one poll.
+            if ready.as_file().metadata()?.len() != 0 {
+                if exit.is_none() {
+                    report_graphics();
+                }
+                report(Event::Started);
+                let result = match exit {
+                    Some(code) => code,
+                    None => receive.recv()?,
+                };
+
+                break (result, true);
+            }
+
+            if let Some(code) = exit {
+                break (code, false);
             }
         };
         report_graphics();
