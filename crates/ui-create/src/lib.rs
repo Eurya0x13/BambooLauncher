@@ -1,36 +1,29 @@
 #[macro_use]
 extern crate bamboo_i18n;
 
+mod loader_options;
+pub use loader_options::LoaderOptions;
+
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Entity, FocusHandle, FontWeight, Hsla,
-    Image, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div,
-    uniform_list,
+    AnyElement, App, Context, Entity, FocusHandle, Hsla, Image, IntoElement, ParentElement as _,
+    Styled as _, UniformListScrollHandle, Window, div,
 };
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},
 };
 
-use bamboo_design::{
-    design_system::{
-        self, Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, choice_mark,
-        icon, inline_icon, list_scrollbar, loading_indicator, loading_spinner, palette,
-        search_field_on, settle_offset, spring_progress, tokens::*,
-    },
-    page_scaffold::PageScaffold,
+use bamboo_design::design_system::{
+    self, Button, ButtonVariant, ControlSize, IconName, InputState, inline_icon, tokens::*,
 };
 use bamboo_instance::{Loader, manifest::Version};
 use bamboo_loaders::{LoaderBuild, LoaderCatalog};
-use bamboo_ui_badges::{version_tag, version_text_tag};
 use bamboo_ui_model::{
     catalog::{VersionKind, loader_icon},
     model::{Instance, InstanceIcon, ItemId},
 };
 use bamboo_ui_settings::game::{AdvancedForm, GameHost, GameSettings};
-use bamboo_ui_widgets::{
-    Dispatch, column, empty, focus_text_on_desktop, input, muted, picture, row,
-};
+use bamboo_ui_widgets::{Dispatch, column, focus_text_on_desktop, input, muted, picture, row};
 
 pub struct IconDraft {
     pub selected: InstanceIcon,
@@ -183,6 +176,30 @@ impl VersionCatalog {
 pub use bamboo_ui_model::catalog::version_kind;
 
 impl Step {
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Self::Game => Some(Self::Loader),
+            Self::Loader => Some(Self::Settings),
+            Self::Settings => None,
+        }
+    }
+
+    pub fn previous(self) -> Option<Self> {
+        match self {
+            Self::Game => None,
+            Self::Loader => Some(Self::Game),
+            Self::Settings => Some(Self::Loader),
+        }
+    }
+
+    pub fn accessible(self, has_game: bool, selection_ready: bool) -> bool {
+        match self {
+            Self::Game => true,
+            Self::Loader => has_game,
+            Self::Settings => has_game && selection_ready,
+        }
+    }
+
     #[cfg(any(test, target_os = "android"))]
     pub fn compatibility_allows(self, checked: bool) -> bool {
         self != Self::Settings || checked
@@ -199,6 +216,8 @@ pub struct LoaderPicker {
     pub query: Entity<InputState>,
     pub focus: FocusHandle,
     pub scroll: UniformListScrollHandle,
+    pub options: LoaderOptions,
+    pub closing: Option<std::time::Instant>,
 }
 
 pub enum LoaderVersionState {
@@ -262,8 +281,9 @@ pub struct Wizard {
     pub step: Step,
     pub query: Entity<InputState>,
     pub kind: Option<VersionKind>,
+    pub editing_settings: bool,
     pub game: Option<Version>,
-    pub game_scroll: UniformListScrollHandle,
+    pub pending_game: Option<Version>,
     pub loader: Loader,
     pub loader_chosen: bool,
     pub build: Option<String>,
@@ -319,6 +339,57 @@ impl Wizard {
         }
 
         self.game = Some(game.clone());
+    }
+
+    /// Change versions while keeping the chosen loader. Its build is resolved again
+    /// when the new version's loader catalog arrives.
+    pub fn switch_game(&mut self, game: &Version) {
+        let changed = self.game.as_ref().is_none_or(|active| active.id != game.id);
+        let loader = if self.loader_chosen {
+            self.loader
+        } else {
+            Loader::Vanilla
+        };
+
+        self.choose_game(game);
+        if changed || !self.loader_chosen {
+            self.choose_loader(loader);
+        }
+    }
+
+    /// Pick a default build for a loader that was chosen before its catalog loaded.
+    pub fn settle_loader(&mut self, loader: Loader) {
+        if self.loader_change.is_none()
+            && self.loader_chosen
+            && self.loader == loader
+            && self.build.is_none()
+        {
+            self.choose_loader(loader);
+        }
+    }
+
+    pub fn selection_ready(&self) -> bool {
+        self.game.is_some()
+            && self.loader_chosen
+            && (self.loader == Loader::Vanilla || self.selected_build().is_some())
+    }
+
+    /// The loader's catalog status, and whether it is still loading.
+    pub fn loader_status(&self, loader: Loader) -> (String, bool) {
+        if loader == Loader::Vanilla {
+            return (tr!("无需加载器").to_owned(), false);
+        }
+
+        match self.loader_versions.get(&loader) {
+            Some(LoaderVersionState::Ready(builds)) if builds.is_empty() => {
+                (tr!("不支持此版本").to_owned(), false)
+            }
+            Some(LoaderVersionState::Ready(builds)) => {
+                (tr_format!("{} 个版本", builds.len()), false)
+            }
+            Some(LoaderVersionState::Failed) => (tr!("读取失败").to_owned(), false),
+            None | Some(LoaderVersionState::Loading(_)) => (tr!("正在读取…").to_owned(), true),
+        }
     }
 
     pub fn builds(&self, loader: Loader) -> &[LoaderBuild] {
@@ -384,22 +455,42 @@ impl Wizard {
         Some(instance)
     }
 
+    fn suggestion(&self) -> Option<String> {
+        let mut name = format!("Minecraft {}", self.game.as_ref()?.id);
+
+        if self.loader != Loader::Vanilla {
+            name.push(' ');
+            name.push_str(self.loader.label());
+        }
+
+        Some(name)
+    }
+
+    /// Keep an untouched suggested name in step with the version and loader.
+    pub fn refresh_name(&mut self, window: &mut Window, cx: &mut Context<impl GameHost>) {
+        let (Some(form), Some(suggested)) = (&self.form, self.suggestion()) else {
+            return;
+        };
+
+        let untouched = form.name.read(cx).value().trim() == self.suggested_name;
+        if untouched {
+            form.name
+                .update(cx, |name, cx| name.set_value(suggested.clone(), window, cx));
+        }
+
+        self.suggested_name = suggested;
+    }
+
     pub fn prepare_settings(
         &mut self,
         settings: &GameSettings,
         window: &mut Window,
         cx: &mut Context<impl GameHost>,
     ) {
-        let Some(mut instance) = self.settings_model(cx) else {
+        let (Some(mut instance), Some(suggested)) = (self.settings_model(cx), self.suggestion())
+        else {
             return;
         };
-
-        let mut suggested = format!("Minecraft {}", instance.version);
-
-        if instance.loader != Loader::Vanilla {
-            suggested.push(' ');
-            suggested.push_str(instance.loader.label());
-        }
 
         // Entering the advanced flow before the version catalog is ready
         // can defer the first form until after the quick sheet has closed.
@@ -418,6 +509,12 @@ impl Wizard {
         self.form = Some(next);
     }
 
+    fn form_valid(&self, settings: &GameSettings, cx: &gpui_kit::App) -> bool {
+        self.form.as_ref().is_some_and(|form| {
+            !form.name.read(cx).value().trim().is_empty() && form.game.error(settings, cx).is_none()
+        })
+    }
+
     pub fn can_advance(&self, settings: &GameSettings, cx: &gpui_kit::App) -> bool {
         #[cfg(target_os = "android")]
         if !self.step.compatibility_allows(self.java_checked) {
@@ -427,17 +524,17 @@ impl Wizard {
         self.game.is_some()
             && match self.step {
                 Step::Game => true,
-                Step::Loader => {
-                    self.loader_chosen
-                        && (self.loader == Loader::Vanilla || self.selected_build().is_some())
-                }
-                Step::Settings => self.form.as_ref().is_some_and(|form| {
-                    !form.name.read(cx).value().trim().is_empty()
-                        && form.game.error(settings, cx).is_none()
-                }),
+                Step::Loader => self.selection_ready(),
+                Step::Settings => self.selection_ready() && self.form_valid(settings, cx),
             }
     }
 }
+
+const CONTROL_VARIANT: ButtonVariant = if cfg!(target_os = "android") {
+    ButtonVariant::AccentGhost
+} else {
+    ButtonVariant::Secondary
+};
 
 #[derive(Clone)]
 pub enum PickerAction {
@@ -447,216 +544,39 @@ pub enum PickerAction {
     Filter(Option<VersionKind>),
     ClearKind,
     ClearQuery,
-    Game(Version),
     Loader(Loader),
 }
 
-pub struct VersionPicker<'a> {
-    pub game_versions: &'a VersionCatalog,
-    pub surface: Hsla,
-    pub opacity: f32,
+pub fn filtered_versions(
+    directory: &[Version],
+    kind: Option<VersionKind>,
+    query: &str,
+) -> Vec<usize> {
+    let mut versions: Vec<_> = directory
+        .iter()
+        .enumerate()
+        .filter(|(_, release)| {
+            kind.is_none_or(|kind| version_kind(release) == kind)
+                && (query.is_empty()
+                    || release.id.to_lowercase().contains(query)
+                    || (release.id == "20w14infinite" && "20w14∞".contains(query)))
+        })
+        .map(|(index, _)| index)
+        .collect();
+
+    if !query.is_empty() {
+        versions.sort_by_key(|&index| !directory[index].id.eq_ignore_ascii_case(query));
+    }
+
+    versions
+}
+
+pub struct VersionPicker {
     pub actions: Dispatch<PickerAction>,
 }
 
-impl VersionPicker<'_> {
-    pub fn game_step(
-        &self,
-        base: PageScaffold,
-        wizard: &Wizard,
-        steps: Option<AnyElement>,
-        cx: &App,
-    ) -> PageScaffold {
-        let directory = match &self.game_versions {
-            VersionCatalog::Cached(_, directory) | VersionCatalog::Ready(directory) => {
-                directory.clone()
-            }
-            VersionCatalog::Failed(error) => {
-                return base.optional_toolbar(steps).body(
-                    column()
-                        .items_start()
-                        .child(empty(
-                            tr_format!("获取官方版本目录失败：{error}", error = error),
-                            cx,
-                        ))
-                        .child(
-                            Button::new("retry-version-manifest", tr!("重试"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(self.actions.click(PickerAction::Reload)),
-                        ),
-                );
-            }
-            VersionCatalog::Idle | VersionCatalog::Loading(_) => {
-                return base.optional_toolbar(steps).body(loading_indicator(
-                    "version-catalog-loading",
-                    tr!("正在读取 Mojang 官方版本目录…"),
-                    cx,
-                ));
-            }
-        };
-        let query = wizard.query.read(cx).value().trim().to_lowercase();
-        let mut versions: Vec<_> = directory
-            .iter()
-            .enumerate()
-            .filter(|(_, release)| {
-                wizard.kind.is_none_or(|kind| version_kind(release) == kind)
-                    && (query.is_empty()
-                        || release.id.to_lowercase().contains(&query)
-                        || (release.id == "20w14infinite" && "20w14∞".contains(&query)))
-            })
-            .map(|(index, _)| index)
-            .collect();
-
-        if !query.is_empty() {
-            versions.sort_by_key(|&index| !directory[index].id.eq_ignore_ascii_case(&query));
-        }
-
-        let filters = std::iter::once((None, tr!("全部"))).chain(
-            VersionKind::ALL
-                .into_iter()
-                .map(|kind| (Some(kind), kind.label())),
-        );
-        let surface = self.surface;
-        let toolbar = column()
-            .gap(SPACE_S2)
-            .children(steps)
-            .child(
-                row()
-                    .items_end()
-                    .justify_between()
-                    .child(step_title(tr!("选择 Minecraft 版本"), wizard))
-                    .child(div().w(DESKTOP_INSPECTOR_WIDTH).child(search_field_on(
-                        "wizard-version-query",
-                        tr!("搜索版本"),
-                        false,
-                        &wizard.query,
-                        surface,
-                        cx,
-                    ))),
-            )
-            .child(
-                row()
-                    .justify_between()
-                    .child(row().gap(SPACE_S2).children(filters.map(|(kind, label)| {
-                        Button::new(
-                            ("version-kind", kind.map_or(0, |kind| kind as u32 + 1)),
-                            label,
-                        )
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .surface_opacity(surface.a)
-                        .selected(wizard.kind == kind)
-                        .on_click(self.actions.click(PickerAction::Filter(kind)))
-                    })))
-                    .child(TEXT_CAPTION.apply(muted(tr_format!("{} 个版本", versions.len()), cx))),
-            );
-        let base = base.toolbar(toolbar).fixed_body();
-
-        if versions.is_empty() {
-            return base.body(
-                column()
-                    .items_start()
-                    .child(empty(tr!("没有匹配的游戏版本，请调整搜索或筛选。"), cx))
-                    .child(
-                        row()
-                            .children((wizard.kind.is_some() && !query.is_empty()).then(|| {
-                                Button::new("search-all-game-versions", tr!("搜索全部版本"))
-                                    .tile()
-                                    .variant(ButtonVariant::Outline)
-                                    .on_click(self.actions.click(PickerAction::ClearKind))
-                            }))
-                            .children((!query.is_empty()).then(|| {
-                                Button::new("clear-game-version-search", tr!("清除搜索"))
-                                    .tile()
-                                    .variant(ButtonVariant::Outline)
-                                    .on_click(self.actions.click(PickerAction::ClearQuery))
-                            })),
-                    ),
-            );
-        }
-
-        let colors = palette(cx);
-        let selected = wizard.game.as_ref().map(|game| game.id.clone());
-        let parent = self.actions.clone();
-        let list = uniform_list("game-version-list", versions.len(), move |range, _, cx| {
-            versions[range]
-                .iter()
-                .map(|&index| {
-                    let release = directory[index].clone();
-                    let active = selected.as_deref() == Some(release.id.as_str());
-                    let kind = version_kind(&release);
-                    let date = release
-                        .release_time
-                        .get(..10)
-                        .unwrap_or(&release.release_time);
-                    let parent = parent.clone();
-                    let content = row()
-                        .w_full()
-                        .child(picture(kind.icon(), ICON_MEDIUM))
-                        .child(
-                            div()
-                                .w(SPACE_S12 * 4.)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(release.id.clone()),
-                        )
-                        .child(div().flex_1().child(div().flex().child(version_text_tag(
-                            kind,
-                            kind.label(),
-                            cx,
-                        ))))
-                        .child(TEXT_LABEL.apply(muted(date.to_owned(), cx)))
-                        .child(choice_mark(active, cx));
-
-                    div()
-                        .h(BUTTON_LIST_ROW)
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
-                        .child(
-                            Button::with_content(
-                                release.id.clone(),
-                                format!("{} - {} - {}", release.id, kind.label(), date),
-                                content,
-                            )
-                            .tile()
-                            .full_width()
-                            .fill_height(BUTTON_LIST_ROW - STROKE_DIVIDER)
-                            .variant(ButtonVariant::Ghost)
-                            .surface_opacity(surface.a)
-                            .selected_row(active)
-                            .on_click(parent.click(PickerAction::Game(release))),
-                        )
-                })
-                .collect()
-        })
-        .flex_1()
-        .min_h_0();
-
-        base.body(
-            TEXT_LABEL.apply(
-                row()
-                    .bg(surface)
-                    .min_h(BUTTON_SMALL)
-                    .px(LIST_ACTION_PADDING)
-                    .text_color(colors.text_muted)
-                    .child(div().w(ICON_MEDIUM))
-                    .child(div().w(SPACE_S12 * 4.).child(tr!("版本号")))
-                    .child(div().flex_1().child(tr!("类型")))
-                    .child(tr!("发布时间"))
-                    .child(div().w(ICON_SMALL)),
-            ),
-        )
-        .body(list_scrollbar(list, &wizard.game_scroll).flex_1())
-    }
-
-    pub fn loader_step(&self, wizard: &Wizard, cx: &App) -> impl IntoElement + use<> {
-        let (game, kind) = wizard
-            .loader_game()
-            .expect("the loader step requires a game version");
-        let colors = palette(cx);
-        let opacity = self.opacity;
-        let columns = if cfg!(target_os = "android") { 4 } else { 5 };
-
+impl VersionPicker {
+    pub fn loader_retry(&self, wizard: &Wizard, cx: &App) -> Option<AnyElement> {
         let failed: Vec<_> = Loader::installable()
             .filter(|loader| {
                 matches!(
@@ -667,122 +587,25 @@ impl VersionPicker<'_> {
             .map(Loader::label)
             .collect();
 
-        column()
-            .child(
-                row()
-                    .justify_between()
-                    .child(step_title(tr!("选择 Mod 加载器"), wizard))
-                    .child(TEXT_CAPTION.apply(muted(format!("Minecraft {game}"), cx))),
-            )
-            .child(
-                div()
-                    .grid()
-                    .w_full()
-                    .grid_cols(columns)
-                    .gap(SPACE_S3)
-                    .children(Loader::installable().enumerate().map(|(index, loader)| {
-                        let selected = wizard.loader_chosen && loader == wizard.loader;
-                        let available = wizard.loader_available(loader);
-                        let version_state = wizard.loader_versions.get(&loader);
-                        let loading = loader != Loader::Vanilla
-                            && matches!(version_state, None | Some(LoaderVersionState::Loading(_)));
-                        let state = match (loader, version_state) {
-                            (Loader::Vanilla, _) => tr!("无需加载器").into(),
-                            (_, Some(LoaderVersionState::Ready(builds))) if builds.is_empty() => {
-                                tr!("不支持此版本").into()
-                            }
-                            (_, Some(LoaderVersionState::Ready(builds))) => {
-                                tr_format!("{} 个版本", builds.len())
-                            }
-                            (_, Some(LoaderVersionState::Failed)) => tr!("读取失败").into(),
-                            _ => tr!("正在读取…").into(),
-                        };
-                        let content = column()
-                            .w_full()
-                            .gap(SPACE_S4)
-                            .py(SPACE_S3)
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(picture(
-                                        loader_icon(loader).unwrap_or_else(|| kind.icon()),
-                                        SPACE_S12,
-                                    ))
-                                    .children(selected.then(|| icon(IconName::Check))),
-                            )
-                            .child(
-                                column()
-                                    .gap(SPACE_S1)
-                                    .child(TEXT_H3.apply(div().child(loader.label())))
-                                    .child(
-                                        TEXT_CAPTION.apply(
-                                            row()
-                                                .gap(SPACE_S1)
-                                                .text_color(colors.text_muted)
-                                                .children(
-                                                    loading
-                                                        .then(|| loading_spinner(ICON_SMALL, cx)),
-                                                )
-                                                .child(state.clone()),
-                                        ),
-                                    ),
-                            );
+        if failed.is_empty() {
+            return None;
+        }
 
-                        // Stagger content along diagonals, leaving the clickable grid fixed.
-                        let lane = index % columns as usize + index / columns as usize;
-                        let delay = (lane as f32 * 0.08).min(0.4);
-                        let content = content.with_animation(
-                            ("loader-entry", loader as u32),
-                            Animation::new(MOTION_PAGE),
-                            move |content, t| {
-                                let progress = ((t - delay) / (1. - delay)).clamp(0., 1.);
-
-                                content
-                                    .relative()
-                                    .top(SPACE_S3 * settle_offset(progress))
-                                    .opacity(0.56 + 0.44 * spring_progress(progress))
-                            },
-                        );
-                        let button = Button::with_content(
-                            ("loader", loader as u32),
-                            format!("{} - {state}", loader.label()),
-                            content,
-                        )
+        Some(
+            row()
+                .child(TEXT_CAPTION.apply(muted(
+                    tr_format!("{} 版本目录读取失败", failed.join(tr!("、"))),
+                    cx,
+                )))
+                .child(
+                    Button::new("retry-loader-versions", tr!("重试"))
                         .tile()
-                        .full_width()
-                        .variant(ButtonVariant::Secondary)
-                        .surface_opacity(opacity)
-                        .selected(selected)
-                        .state(ButtonState::disabled_if(!available))
-                        .on_click(self.actions.click(PickerAction::Loader(loader)));
-
-                        div().min_w_0().child(if selected {
-                            button.track_focus(&wizard.loader_focus)
-                        } else {
-                            button
-                        })
-                    })),
-            )
-            .children((!failed.is_empty()).then(|| {
-                row()
-                    .child(TEXT_CAPTION.apply(muted(
-                        tr_format!("{} 版本目录读取失败", failed.join(tr!("、"))),
-                        cx,
-                    )))
-                    .child(
-                        Button::new("retry-loader-versions", tr!("重试"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .variant(ButtonVariant::Outline)
-                            .on_click(self.actions.click(PickerAction::RetryLoaders)),
-                    )
-            }))
-            .children(
-                wizard
-                    .loader_change
-                    .as_ref()
-                    .and_then(|_| self.loader_build_entry(wizard, cx)),
-            )
+                        .size(ControlSize::Small)
+                        .variant(CONTROL_VARIANT)
+                        .on_click(self.actions.click(PickerAction::RetryLoaders)),
+                )
+                .into_any_element(),
+        )
     }
 
     pub fn loader_build_entry(&self, wizard: &Wizard, cx: &App) -> Option<AnyElement> {
@@ -795,9 +618,10 @@ impl VersionPicker<'_> {
             .build
             .clone()
             .unwrap_or_else(|| tr!("请选择版本").to_owned());
+        let mark = loader_icon(wizard.loader);
         let content = row()
             .w_full()
-            .children(loader_icon(wizard.loader).map(|path| picture(path, ICON_LARGE)))
+            .children(mark.map(|path| picture(path, ICON_LARGE)))
             .child(TEXT_LABEL.centered_label(div().flex_1(), current.clone(), 1.0))
             .children(build.map(|build| loader_build_tag(build, cx)))
             .child(TEXT_LABEL.centered_label(div(), tr!("选择版本"), 1.0))
@@ -815,7 +639,7 @@ impl VersionPicker<'_> {
                     )
                     .tile()
                     .full_width()
-                    .variant(ButtonVariant::Outline)
+                    .variant(CONTROL_VARIANT)
                     .track_focus(&wizard.build_focus)
                     .on_click(self.actions.click(PickerAction::Build)),
                 )
@@ -831,27 +655,16 @@ pub fn loader_label(loader: Loader, build: Option<&str>) -> String {
     )
 }
 
-pub fn step_title(title: &'static str, wizard: &Wizard) -> impl IntoElement {
-    TEXT_H2.apply(
-        div()
-            .id("wizard-step-title")
-            .role(Role::Heading)
-            .aria_level(2)
-            .track_focus(&wizard.step_focus)
-            .child(title),
-    )
-}
-
-pub fn loader_build_tag(build: &LoaderBuild, cx: &gpui_kit::App) -> impl IntoElement {
-    let (kind, label) = if build.recommended {
-        (VersionKind::Release, tr!("推荐版"))
+pub fn loader_build_tag(build: &LoaderBuild, cx: &gpui_kit::App) -> AnyElement {
+    let label = if build.recommended {
+        tr!("推荐版")
     } else if build.stable {
-        (VersionKind::Release, tr!("稳定版"))
+        tr!("稳定版")
     } else {
-        (VersionKind::Snapshot, tr!("预发行"))
+        tr!("预发行")
     };
 
-    version_tag(kind, label, cx)
+    TEXT_CAPTION.apply(muted(label, cx)).into_any_element()
 }
 
 #[cfg(test)]

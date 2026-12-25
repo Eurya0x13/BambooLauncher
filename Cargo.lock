@@ -1163,7 +1163,6 @@ dependencies = [
  "bamboo-i18n",
  "bamboo-instance",
  "bamboo-loaders",
- "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-settings",
  "bamboo-ui-widgets",

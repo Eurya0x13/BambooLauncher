@@ -75,3 +75,45 @@ fn forge_is_ready_before_promotions_and_rejects_obsolete_updates() {
     assert!(!list[0].recommended);
     assert!(list[1].recommended);
 }
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn desktop_navigation_visits_each_step_in_both_directions() {
+    assert!(Step::Game.previous().is_none());
+    assert!(Step::Game.next() == Some(Step::Loader));
+    assert!(Step::Loader.previous() == Some(Step::Game));
+    assert!(Step::Loader.next() == Some(Step::Settings));
+    assert!(Step::Settings.previous() == Some(Step::Loader));
+    assert!(Step::Settings.next().is_none());
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn desktop_settings_require_a_resolved_loader_even_on_direct_navigation() {
+    assert!(Step::Game.accessible(false, false));
+    assert!(!Step::Loader.accessible(false, false));
+    assert!(Step::Loader.accessible(true, false));
+    assert!(!Step::Settings.accessible(true, false));
+    assert!(Step::Settings.accessible(true, true));
+}
+
+#[test]
+fn version_filter_prioritizes_exact_matches_and_preserves_the_infinity_alias() {
+    let versions = [
+        ("1.21.1", "release"),
+        ("1.21", "release"),
+        ("20w14infinite", "snapshot"),
+    ]
+    .map(|(id, kind)| {
+        serde_json::from_value(serde_json::json!({
+            "id":id, "type":kind, "releaseTime":"2024-12-03T10:00:00Z",
+            "url":"https://piston-meta.mojang.com/test", "sha1":"0".repeat(40)
+        }))
+        .unwrap()
+    });
+
+    let release = Some(VersionKind::Release);
+    assert_eq!(filtered_versions(&versions, release, "1.21"), [1, 0]);
+    assert!(filtered_versions(&versions, release, "20w14∞").is_empty());
+    assert_eq!(filtered_versions(&versions, None, "20w14∞"), [2]);
+}

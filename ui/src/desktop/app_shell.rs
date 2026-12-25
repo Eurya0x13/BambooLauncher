@@ -703,7 +703,7 @@ impl Render for AppShell {
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
             Route::Detail(id) if staged => self.instance_panel(id, wings, chrome, cx),
             Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
-            Route::Create => self.create_page(window, compact_header, cx),
+            Route::Create => self.create_page(window, chrome, cx),
             Route::Resources if staged => PageScaffold::new("resources-page", "", px(0.)),
             Route::Resources => self.resources_page(
                 workspace_width,
