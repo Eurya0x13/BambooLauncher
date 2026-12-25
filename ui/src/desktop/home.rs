@@ -14,13 +14,13 @@ use super::{
     app_shell::{AppShell, Route},
     create::Composer,
     model::{Instance, ItemId},
-    widgets::{column, input, menu, row},
+    widgets::{column, menu, row},
 };
 use crate::design_system::Spring;
 use crate::design_system::tokens::*;
 use crate::design_system::{
-    Appearance, Button, ButtonState, ButtonVariant, Continuous as _, IconName, InputState,
-    StatusTone, scaled_icon,
+    Appearance, Button, ButtonState, ButtonVariant, Continuous as _, IconName, StatusTone,
+    scaled_icon,
 };
 use bamboo_ui_home::{
     active_tile_press,
@@ -41,19 +41,14 @@ pub(super) struct Home {
     pub(super) scene: Entity<Stage>,
     zoom: Entity<gpui_kit::base::slider::SliderState>,
     zoom_focus: gpui_kit::FocusHandle,
-    query: Entity<InputState>,
+    #[cfg(target_os = "android")]
+    tablet: Option<Box<shelf::Tablet>>,
     pub(super) composer: Option<Composer>,
     full: bool,
-    list: bool,
-    views: Option<Spring>,
     nav: crate::design_system::NavigationMarker,
     lens: Option<viewer::Highlight>,
     scroll: gpui_kit::ScrollHandle,
     grid_size: Option<(f32, usize)>,
-    rows: gpui_kit::UniformListScrollHandle,
-    row_focus: Option<(ItemId, usize)>,
-    pub(super) stats: std::collections::HashMap<ItemId, (String, String)>,
-    stats_task: Option<gpui_kit::Task<()>>,
     save: Option<gpui_kit::Task<()>>,
     saved: Option<ItemId>,
 
@@ -103,34 +98,19 @@ impl Home {
             Signal::Changed => cx.notify(),
         })
         .detach();
-        let query = input("搜索最近游玩", window, cx, |view, _| {
-            view.home.scroll.set_offset(Default::default());
-            view.home
-                .rows
-                .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
-            view.home.row_focus = None;
-            view.home.mark = None;
-            view.home.pan = None;
-            view.home.shelf = Instant::now();
-        });
 
         Self {
             zoom,
             zoom_focus: cx.focus_handle(),
             scene,
-            query,
+            #[cfg(target_os = "android")]
+            tablet: None,
             composer: None,
             full: false,
-            list: false,
-            views: None,
             nav: Default::default(),
             lens: None,
             scroll: gpui_kit::ScrollHandle::new(),
             grid_size: None,
-            rows: gpui_kit::UniformListScrollHandle::new(),
-            row_focus: None,
-            stats: Default::default(),
-            stats_task: None,
             save: None,
             saved: None,
             pressed: None,
@@ -153,12 +133,19 @@ impl Home {
         self.mark = None;
         self.pan = None;
         self.scroll.set_offset(Default::default());
-        self.row_focus = None;
-        self.stats_task = None;
+        #[cfg(target_os = "android")]
+        if let Some(tablet) = &mut self.tablet {
+            tablet.reset_rows();
+        }
     }
 
+    #[cfg(target_os = "android")]
     pub fn can_go_back(&self, cx: &App) -> bool {
-        self.composer.is_some() || self.full || !self.query.read(cx).value().is_empty()
+        self.composer.is_some()
+            || self.full
+            || self
+                .recent_search()
+                .is_some_and(|query| !query.read(cx).value().is_empty())
     }
 
     pub(super) fn update_lighting(&mut self, night: bool, window: &Window, cx: &App) {
@@ -210,7 +197,6 @@ pub(super) fn scene_name(world: World) -> String {
 fn recent<'a>(
     items: impl Iterator<Item = &'a Instance>,
     played: impl Fn(ItemId) -> Option<i64>,
-    query: &str,
 ) -> Vec<&'a Instance> {
     // Keep the shelf bounded even when a library has thousands of entries.
     let mut latest = Vec::with_capacity(HOME_RECENT_TILE_LIMIT);
@@ -226,16 +212,19 @@ fn recent<'a>(
             latest.insert(index, (time, item));
         }
     }
-    latest
-        .into_iter()
-        .map(|(_, item)| item)
-        .filter(|item| {
-            query.is_empty()
-                || item.name.to_lowercase().contains(query)
-                || item.version.to_lowercase().contains(query)
-                || item.loader.label().to_lowercase().contains(query)
-        })
-        .collect()
+    latest.into_iter().map(|(_, item)| item).collect()
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn filter_recent(items: &mut Vec<&Instance>, search: &str) {
+    let query = search.trim().to_lowercase();
+    if !query.is_empty() {
+        items.retain(|item| {
+            item.name.to_lowercase().contains(&query)
+                || item.version.to_lowercase().contains(&query)
+                || item.loader.label().to_lowercase().contains(&query)
+        });
+    }
 }
 
 pub(super) fn night(cx: &App) -> bool {
@@ -376,23 +365,29 @@ impl AppShell {
         self.home_current().map(landscape).unwrap_or(World::Spruce)
     }
 
-    fn matched(&self, cx: &App) -> Vec<&Instance> {
-        let search = self.home.query.read(cx).value();
-        let query = search.trim().to_lowercase();
+    fn recent_instances(&self) -> Vec<&Instance> {
         let entries = &self.instance_list.organizer.entries;
-        recent(self.playable(), |id| entries.get(&id)?.played, &query)
+        recent(self.playable(), |id| entries.get(&id)?.played)
     }
 
-    #[cfg(not(target_os = "android"))]
-    fn inspect_home(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    fn matched(&self, _cx: &App) -> Vec<&Instance> {
+        let items = self.recent_instances();
+        #[cfg(target_os = "android")]
+        if let Some(query) = self.home.recent_search() {
+            let mut items = items;
+            filter_recent(&mut items, &query.read(_cx).value());
+            return items;
+        }
+        items
+    }
+
+    fn open_home_detail(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         if self.route != Route::Home || self.home.composer.is_some() {
             return;
         }
 
         // Context menus can target a different instance from the active landscape.
-        if self.library.instance(id).is_some() {
-            self.open_detail(id, window, cx);
-        }
+        self.open_detail(id, window, cx);
     }
 
     pub(super) fn leave_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -409,12 +404,11 @@ impl AppShell {
             self.expand_home(false, window, cx);
             return true;
         }
-        if !self.home.query.read(cx).value().is_empty()
-            || self.home.query.focus_handle(cx).is_focused(window)
+        #[cfg(target_os = "android")]
+        if let Some(query) = self.home.recent_search()
+            && (!query.read(cx).value().is_empty() || query.focus_handle(cx).is_focused(window))
         {
-            self.home
-                .query
-                .update(cx, |q, cx| q.set_value("", window, cx));
+            query.update(cx, |q, cx| q.set_value("", window, cx));
             self.page_focus.focus(window, cx);
             cx.notify();
             return true;
@@ -441,24 +435,28 @@ impl AppShell {
             return;
         }
         let mods = e.keystroke.modifiers;
-        if mods.control
-            || mods.alt
-            || mods.platform
-            || self.home.query.focus_handle(cx).is_focused(window)
-        {
+        if mods.control || mods.alt || mods.platform {
             return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(query) = self.home.recent_search() {
+            let focus = query.focus_handle(cx);
+            if focus.is_focused(window) {
+                return;
+            }
+            if key == "/" && !self.home.full {
+                focus.focus(window, cx);
+                cx.stop_propagation();
+                return;
+            }
         }
 
         match key {
             "left" => self.home_next(-1, cx),
             "right" => self.home_next(1, cx),
             "/" if !self.home.full && !self.library.instances.is_empty() => {
-                if cfg!(target_os = "android") {
-                    self.home.query.focus_handle(cx).focus(window, cx);
-                } else {
-                    self.navigate(Route::Instances, window, cx);
-                    self.instance_list.query.focus_handle(cx).focus(window, cx);
-                }
+                self.navigate(Route::Instances, window, cx);
+                self.instance_list.query.focus_handle(cx).focus(window, cx);
             }
             "enter" if self.page_focus.is_focused(window) && !self.home.full => {
                 if let Some(item) = self.home_current() {
@@ -588,7 +586,6 @@ impl AppShell {
         bar: Edges<Pixels>,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.sync_composer(window, cx);
         let size = window.viewport_size();
         let left = safe.left.max(bar.left);
         let right = safe.right.max(bar.right);
@@ -674,6 +671,9 @@ impl AppShell {
                         .child(self.home.scene.clone()),
                 )
             });
+        #[cfg(target_os = "android")]
+        self.sync_tablet(m, !full && visibility > 0., window, cx);
+
         if !full && visibility > 0. {
             let (summary_in, library_in) = if desktop || self.home.switched.is_none() {
                 (visibility, visibility)
@@ -779,10 +779,9 @@ mod tests {
             Some(6),
         ];
         let find = |query| {
-            recent(items.iter(), |id| times[id as usize], query)
-                .into_iter()
-                .map(|item| item.id)
-                .collect::<Vec<_>>()
+            let mut recent = recent(items.iter(), |id| times[id as usize]);
+            filter_recent(&mut recent, query);
+            recent.into_iter().map(|item| item.id).collect::<Vec<_>>()
         };
 
         assert_eq!(find(""), [3, 6, 7, 1, 5]);

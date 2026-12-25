@@ -1,7 +1,7 @@
 //! Instance library controls share the home toolbar's compact landscape layout.
 use super::*;
 use crate::design_system::SelectFieldState;
-use crate::desktop::staging::{filter_menu_with, line_width, toolbar_face};
+use crate::desktop::staging::{filter_menu_with, line_width, search_shortcut, toolbar_face};
 use crate::desktop::widgets::menu::{Mark, Presentation};
 use gpui_kit::FontWeight;
 use gpui_kit::{KeyDownEvent, Pixels, base::GlobalState};
@@ -68,18 +68,7 @@ impl AppShell {
                 cx,
             ))
             .when(hint && !compact, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .right(ui_length(BUTTON_DESKTOP_PADDING))
-                        .top_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .text_color(palette(cx).text_muted)
-                        .text_size(ui_length(TEXT_LABEL.size))
-                        .child("/"),
-                )
+                el.child(search_shortcut(palette(cx)))
             })
     }
 

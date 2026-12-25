@@ -274,14 +274,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.restore_detail(
-            id,
-            self.detail.origin,
-            super::instances::DetailTab::Overview,
-            window,
-            cx,
-        );
-        self.detail.pack_update_focus.focus(window, cx);
+        self.restore_detail(id, self.detail.origin, self.detail.tab, window, cx);
+        if self.route == Route::Detail(id) && !self.instance_busy(id) {
+            self.detail.pack_update_focus.focus(window, cx);
+        }
     }
 
     pub(super) fn pack_update_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {

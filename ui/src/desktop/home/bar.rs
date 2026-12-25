@@ -423,10 +423,11 @@ impl AppShell {
                         .when(account_open, |el| el.text_color(colors.accent))
                         .g2(Curve::Control)
                         .child(account.when(!compact, |el| {
-                            el.child(popup::Arrow {
+                            el.child(menu::Arrow {
                                 id: "user-arrow",
                                 open,
-                                depth: f.depth,
+                                size: ICON_MEDIUM,
+                                scale: 1. - 0.14 * f.depth,
                             })
                         }))
                 })
@@ -819,10 +820,11 @@ impl AppShell {
                             .absolute()
                             .left_0(),
                         )
-                        .child(popup::Arrow {
+                        .child(menu::Arrow {
                             id: "launch-arrow",
                             open,
-                            depth: f.depth,
+                            size: ICON_MEDIUM,
+                            scale: 1. - 0.14 * f.depth,
                         })
                 })
             },
@@ -896,11 +898,7 @@ impl AppShell {
         )
         .track_focus(&self.home_details_focus)
         .on_click(cx.listener(move |view, _, window, cx| {
-            if m.phone {
-                view.open_detail(id, window, cx);
-            } else {
-                view.inspect_home(id, window, cx);
-            }
+            view.open_home_detail(id, window, cx);
         }));
 
         row()

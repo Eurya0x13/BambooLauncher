@@ -4,7 +4,7 @@ use super::tasks::{Target, Task};
 use super::*;
 use crate::desktop::{launch::Overrides, settings::SettingsTab};
 use gpui_kit::{
-    Anchor, ElementId, RenderOnce, WeakEntity,
+    Anchor, ElementId, WeakEntity,
     base::{Popover, PopoverState},
 };
 use std::{cell::Cell, rc::Rc};
@@ -22,7 +22,7 @@ pub(super) enum Menu {
 enum Action {
     Start(ItemId),
     Safe(ItemId),
-    Inspect(ItemId),
+    Detail(ItemId),
     Edit(ItemId),
     Duplicate(ItemId),
     Remove(ItemId),
@@ -49,8 +49,8 @@ impl Action {
                 window,
                 cx,
             ),
-            Self::Inspect(id) => view.inspect_home(id, window, cx),
-            Self::Edit(id) if !view.instance_busy(id) => view.compose_home(Some(id), window, cx),
+            Self::Detail(id) => view.open_home_detail(id, window, cx),
+            Self::Edit(id) if !view.instance_busy(id) => view.compose_home(id, window, cx),
             Self::Duplicate(id) if !view.instance_busy(id) => {
                 view.choose_instance_copy(id, window, cx)
             }
@@ -67,20 +67,6 @@ impl Action {
             Self::Import(directory) => view.pick_instance_source(directory, window, cx),
             _ => {}
         }
-    }
-}
-
-#[derive(IntoElement)]
-pub(super) struct Arrow {
-    pub id: &'static str,
-    pub open: bool,
-    pub depth: f32,
-}
-
-impl RenderOnce for Arrow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = crate::design_system::selection_amount(self.id.into(), self.open, window, cx);
-        effects::glyph(IconName::ChevronDown, 16., 180. * t, 1. - 0.14 * self.depth)
     }
 }
 
@@ -140,7 +126,7 @@ impl Panel {
                 panel.width = width;
                 panel.add(tr!("正常启动"), IconName::Play, Start(id), false);
                 panel.add(tr!("安全启动"), IconName::ShieldCheck, Safe(id), false);
-                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Inspect(id), true);
+                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), true);
             }
             Menu::Instance(id) => {
                 if view.library.instance(id).is_none() {
@@ -150,7 +136,7 @@ impl Panel {
                 if ready && !view.launch_blocked(id) {
                     panel.add(tr!("启动游戏"), IconName::Play, Start(id), false);
                 }
-                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Inspect(id), false);
+                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), false);
                 if ready {
                     panel.add(tr!("编辑实例"), IconName::Pencil, Edit(id), true);
                     panel.add(tr!("复制实例"), IconName::Copy, Duplicate(id), false);

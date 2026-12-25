@@ -300,7 +300,7 @@ impl AppShell {
         view
     }
 
-    #[allow(dead_code)]
+    #[cfg(target_os = "android")]
     pub(crate) fn can_handle_android_back(&self, cx: &gpui_kit::App) -> bool {
         GlobalState::is_in_deferred_context(cx)
             || self.has_appearance_dialog()
@@ -686,8 +686,16 @@ impl Render for AppShell {
                 .child(TEXT_LABEL.apply(div().child(tr!("正在安装并等待新版窗口就绪"))));
         }
 
+        let was_staged = self.appearance.staged;
         let scenery = self.update_stage(window, cx);
         let staged = scenery.is_some();
+        if !was_staged
+            && staged
+            && let Route::Detail(id) = self.route
+        {
+            self.sync_detail_layout(id, window, cx);
+        }
+
         let backdrop = self.appearance.backdrop().filter(|_| !staged);
         let colors = palette(cx);
         #[cfg(target_os = "android")]
@@ -732,7 +740,6 @@ impl Render for AppShell {
         let mut page = match self.route {
             Route::Home => PageScaffold::new("home-page", "", px(0.)),
             Route::Instances => {
-                self.sync_composer(window, cx);
                 self.instances_page(workspace_width, compact_header, safe_height, window, cx)
             }
             Route::ExportInstances => self.instance_export_page(cx),

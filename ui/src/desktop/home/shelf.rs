@@ -1,11 +1,11 @@
+#[cfg(target_os = "android")]
 mod table;
+#[cfg(target_os = "android")]
+pub(super) use table::Tablet;
 
 use super::*;
-use crate::design_system::motion_zone;
 use crate::design_system::{Continuous, Curve};
 use bamboo_ui_home::thumbnail::Thumbnail;
-use bamboo_ui_launch::history::playtime::Stats;
-use gpui_kit::component::input::Input;
 use gpui_kit::{ScrollEvent, linear_color_stop, linear_gradient};
 
 impl AppShell {
@@ -16,138 +16,20 @@ impl AppShell {
         self.dropdown("home-import-menu", popup::Menu::Import, move |_| button, cx)
     }
 
-    fn change_shelf(&mut self, list: bool, cx: &mut Context<Self>) {
-        if list == self.home.list {
-            return;
-        }
-        let now = Instant::now();
-        let current = self
-            .home
-            .views
-            .unwrap_or(Spring::rest(f32::from(self.home.list), now));
-        self.home.views = Some(current.aim(f32::from(list), now, Duration::from_millis(360)));
-        self.home.pan = None;
-        self.home.list = list;
-        self.home.mark = None;
-        self.home.shelf = Instant::now();
-        if list {
-            self.home_stats(None, cx);
-        }
-        cx.notify();
-    }
-
-    pub(in crate::desktop) fn home_stats(
-        &mut self,
-        target: Option<ItemId>,
-        cx: &mut Context<Self>,
-    ) {
-        // Even a single history record can live on slow or removable storage.
-        let entries = &self.instance_list.organizer.entries;
-        let mut items = if self.home.list {
-            recent(self.playable(), |id| entries.get(&id)?.played, "")
-        } else {
-            Vec::new()
-        };
-        if let Some(id) = target
-            && !items.iter().any(|item| item.id == id)
-            && let Some(item) = self.library.instance(id)
-        {
-            items.push(item);
-        }
-
-        let paths = items
-            .into_iter()
-            .filter_map(|item| item.directory.clone().map(|dir| (item.id, dir)))
-            .collect::<Vec<_>>();
-
-        let task = cx.background_executor().spawn(async move {
-            paths
-                .into_iter()
-                .map(|(id, path)| (id, Stats::read(&path).ok().and_then(|s| s.summary())))
-                .collect::<Vec<_>>()
-        });
-        self.home.stats_task = Some(cx.spawn(async move |view, cx| {
-            let data = task.await;
-            let _ = view.update(cx, |view, cx| {
-                for (id, summary) in data {
-                    if let Some(value) = summary {
-                        view.home.stats.insert(id, value);
-                    } else {
-                        view.home.stats.remove(&id);
-                    }
-                }
-                cx.notify();
-            });
-        }));
-    }
-
     fn choose_home_tile(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         if active_tile_press(self.home.pressed, id, Instant::now()).is_some() {
             return;
         }
 
         if self.home_current().is_some_and(|item| item.id == id) {
-            self.inspect_home(id, window, cx);
+            self.open_home_detail(id, window, cx);
         } else {
             self.page_focus.focus(window, cx);
             self.select_home_instance(id, cx);
         }
     }
 
-    fn shelf_search(&self, m: Layout, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let c = self.home.lighting.frame.colors;
-        let dark = c.canvas.l < 0.5;
-        let (f, sensor) = motion_zone("library-search", 250, window, cx);
-        let focused = self.home.query.focus_handle(cx).is_focused(window);
-        let open = focused || !self.home.query.read(cx).value().is_empty();
-        let rest_bg = c.surface_raised.blend(c.surface_hover.opacity(f.hover));
-        let bg = if open {
-            if dark {
-                c.surface.blend(c.surface_raised.opacity(0.45))
-            } else {
-                c.surface
-            }
-        } else {
-            rest_bg
-        };
-        let input = Input::new(&self.home.query)
-            .id("home-search")
-            .accessibility_id("home-search")
-            .aria_label(tr!("搜索最近游玩"))
-            .appearance(false)
-            .prefix(
-                div()
-                    .text_color(if open { c.accent } else { c.text_muted })
-                    .child(effects::glyph(IconName::Search, 16., 0., 1.)),
-            )
-            .cleanable(true)
-            .rounded_none()
-            .h(BUTTON_MEDIUM)
-            .px(SPACE_TIGHT)
-            .w_full()
-            .text_color(c.text)
-            .text_size(TEXT_BODY.size * m.scale)
-            .border_0();
-
-        div()
-            .relative()
-            .w(METRIC_RECENT_SWITCHER * m.scale)
-            .min_w_0()
-            .child(div().absolute().inset_0().bg(bg).g2(Curve::Control))
-            .child(input)
-            .child(sensor)
-            .when(open, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border(px(2.))
-                        .border_color(c.accent)
-                        .g2_stroke(Curve::Control, px(2.)),
-                )
-            })
-    }
-
+    #[cfg(not(target_os = "android"))]
     fn recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
         let narrow = m.inner() < 690. * m.scale;
         row()
@@ -229,138 +111,6 @@ impl AppShell {
             .child(all)
     }
 
-    fn shelf_bar(
-        &self,
-        m: Layout,
-        count: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        if !cfg!(target_os = "android") {
-            return self.recent_header(m, cx);
-        }
-
-        let c = self.home.lighting.frame.colors;
-        let narrow = m.inner() < 690. * m.scale;
-        let has_instances = !self.library.instances.is_empty();
-        let title = row()
-            .gap(if narrow { SPACE_TIGHT } else { SPACE_S3 })
-            .text_size(
-                (if narrow {
-                    TEXT_CARD_TITLE.size
-                } else {
-                    TEXT_H2.size
-                }) * m.scale,
-            )
-            .line_height(TEXT_H2.line_height * m.scale)
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tr!("最近游玩"))
-            .child(
-                div()
-                    .relative()
-                    .top(px(if narrow { 1.5 } else { 2.5 } * m.scale))
-                    .font_family("Google Sans Code")
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(
-                        (if narrow {
-                            TEXT_CAPTION.size
-                        } else {
-                            TEXT_BODY.size
-                        }) * m.scale,
-                    )
-                    .text_color(c.text_muted)
-                    .child(format!("{count:02}")),
-            );
-        let mut position = f32::from(self.home.list);
-        let mut engage = 1.;
-        let now = Instant::now();
-        if let Some(slide) = self.home.views
-            && !cx.reduce_motion()
-            && slide.moving(now)
-        {
-            window.request_animation_frame();
-            position = slide.position(now);
-            engage = effects::spring(slide.elapsed(now).as_secs_f32() / 0.35);
-        }
-        let views = row()
-            .relative()
-            .gap_0()
-            .p(SPACE_MICRO)
-            .border_1()
-            .border_color(c.border)
-            .bg(c.surface_hover.opacity(0.55))
-            .g2(Curve::Control)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(2. + position * 35.))
-                    .top(px(2.))
-                    .w(METRIC_SHORTCUT_WIDTH)
-                    .h(BUTTON_SMALL)
-                    .bg(c.surface_raised)
-                    .g2(Curve::Chip)
-                    .rounded(RADIUS_SM)
-                    .shadow(vec![
-                        shadow(c.shadow.opacity(0.17), 2., 4., 0.),
-                        shadow(c.border.opacity(0.7), 0., 0., 1.),
-                    ]),
-            )
-            .children(
-                [
-                    ("home-grid", tr!("网格"), IconName::LayoutGrid, false),
-                    ("home-list", tr!("列表"), IconName::List, true),
-                ]
-                .map(|(key, label, glyph, list)| {
-                    let active = list == self.home.list;
-                    Button::animated(key, label, 300, move |f| {
-                        let pop = if active { 1. - engage } else { 0. };
-                        let t = if active { 1. } else { f.hover };
-                        let scale = f.icon_scale() - pop * 0.15;
-                        row()
-                            .justify_center()
-                            .w(METRIC_SHORTCUT_WIDTH)
-                            .h(BUTTON_SMALL)
-                            .relative()
-                            .top(px(pop + f.icon_depth))
-                            .text_color(c.text_muted.blend(c.accent.opacity(t)))
-                            .child(effects::glyph(glyph, 17., 0., scale))
-                    })
-                    .selected_in_content(active)
-                    .layout_scale(0.84)
-                    .on_click(cx.listener(move |view, _, _, cx| view.change_shelf(list, cx)))
-                }),
-            );
-        let add = self
-            .new_instance_button("home-new-instance", ButtonVariant::Outline, cx)
-            .padding(SPACE_S4, SPACE_TIGHT)
-            .track_focus(&self.home_create_focus);
-        row()
-            .h(px(m.desktop_tools))
-            .flex_none()
-            .w_full()
-            .gap(SPACE_S3)
-            .when(!narrow, |el| {
-                el.child(
-                    Button::with_content("home-all-instances", tr!("全部实例"), title)
-                        .padding(SPACE_S0, SPACE_S0)
-                        .tile()
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.navigate(Route::Instances, window, cx)
-                        })),
-                )
-            })
-            .child(div().flex_1())
-            .when(has_instances, |el| {
-                el.child(self.shelf_search(m, window, cx))
-                    .when(!narrow, |el| el.child(views).child(divider(20., c.border)))
-                    .when(m.inner() > 444. * m.scale, |el| {
-                        el.child(self.import_home(cx))
-                    })
-                    .child(add)
-            })
-    }
-
     fn shelf_end(&self, add: bool, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let c = self.home.lighting.frame.colors;
         let (id, label, glyph) = if add {
@@ -437,20 +187,28 @@ impl AppShell {
         let has_instances = !self.library.instances.is_empty();
         let selected = ids.iter().position(|id| Some(*id) == chosen);
         let mini = m.pocket;
-        let list = !mini && !m.stacked && self.home.list;
-        if list && self.home.stats_task.is_none() {
-            self.home_stats(None, cx);
+        let android = cfg!(target_os = "android");
+        let mut rail = column().gap_0().w_full().when(android && !m.phone, |el| {
+            el.border_t(px(1.)).border_color(c.border)
+        });
+        if m.phone && has_instances {
+            rail = rail.child(self.phone_recent_header(m, cx));
         }
-
-        // Only follow a changed selection. Repainting the live scene must never
-        // pull a manually scrolled list back to the current instance.
-        let focus = chosen.zip(selected).filter(|_| list);
-        if self.home.row_focus != focus {
-            self.home.row_focus = focus;
-            if let Some((_, index)) = focus {
-                self.home
-                    .rows
-                    .scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
+        #[cfg(not(target_os = "android"))]
+        if !mini {
+            rail = rail.child(self.recent_header(m, cx));
+        }
+        #[cfg(target_os = "android")]
+        if !mini && let Some(tablet) = self.home.tablet.as_deref() {
+            rail = rail.child(tablet.header(self, m, count, window, cx));
+            if tablet.show_list(m) && count > 0 {
+                let table = row()
+                    .h(px(m.shelf - 1.))
+                    .gap_0()
+                    .w_full()
+                    .flex_none()
+                    .child(tablet.rows(self, ids, selected, m, window, cx));
+                return self.finish_shelf(rail.child(table), m, cx);
             }
         }
 
@@ -461,7 +219,7 @@ impl AppShell {
         let (columns, slots) = m.recent_grid(count);
         // A turn of the device changes both cell size and the visible columns.
         // Reposition in the new coordinates without replaying selection motion.
-        let grid_size = (!list).then_some((width, columns));
+        let grid_size = Some((width, columns));
         if self.home.grid_size != grid_size {
             self.home.grid_size = grid_size;
             self.home.pan = None;
@@ -482,62 +240,22 @@ impl AppShell {
         };
         let h = if m.phone { m.shelf } else { m.shelf - 1. };
         let scroll = self.home.scroll.clone();
-        let android = cfg!(target_os = "android");
-        let mut rail = column().gap_0().w_full().when(android && !m.phone, |el| {
-            el.border_t(px(1.)).border_color(c.border)
-        });
-        if m.phone && has_instances {
-            rail = rail.child(self.phone_recent_header(m, cx));
-        } else if !mini {
-            rail = rail.child(self.shelf_bar(m, count, window, cx));
-        }
-
         let content = if count == 0 {
-            let empty = self.home.query.read(cx).value().trim().is_empty();
-            row()
+            let message = if has_instances {
+                tr!("尚无游玩记录")
+            } else {
+                tr!("还没有实例。可以新建实例或下载整合包。")
+            };
+            let empty = row()
                 .flex_1()
                 .h(px(h))
                 .justify_center()
-                .text_color(c.text_muted)
-                .child(if empty {
-                    if has_instances {
-                        tr!("尚无游玩记录")
-                    } else {
-                        tr!("还没有实例。可以新建实例或下载整合包。")
-                    }
-                } else {
-                    tr!("没有匹配的实例")
-                })
-                // The desktop header already links to the full library.
-                .when(android && empty && !mini && has_instances, |el| {
-                    el.child(
-                        Button::labeled_icon(
-                            "recent-all",
-                            tr!("查看全部实例"),
-                            IconName::LayoutGrid,
-                        )
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.clear_instance_filters(window, cx);
-                            view.navigate(Route::Instances, window, cx);
-                        })),
-                    )
-                })
-                .when(!empty, |el| {
-                    el.child(
-                        Button::new("home-clear", tr!("清除搜索"))
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.home
-                                    .query
-                                    .update(cx, |q, cx| q.set_value("", window, cx));
-                            })),
-                    )
-                })
-                .into_any_element()
-        } else if list {
-            self.home_table(ids, chosen, m, window, cx)
-                .into_any_element()
+                .text_color(c.text_muted);
+            #[cfg(target_os = "android")]
+            let empty = self.empty_recent(empty, message, cx);
+            #[cfg(not(target_os = "android"))]
+            let empty = empty.child(message);
+            empty.into_any_element()
         } else {
             let mut items = row()
                 .h(px(h))
@@ -673,7 +391,7 @@ impl AppShell {
                 .child(items)
                 .into_any_element()
         };
-        rail.child(
+        let rail = rail.child(
             row()
                 .h(px(h))
                 .gap_0()
@@ -682,8 +400,12 @@ impl AppShell {
                 .when(ends, |el| el.child(self.shelf_end(false, start, h, cx)))
                 .child(content)
                 .when(ends, |el| el.child(self.shelf_end(true, end, h, cx))),
-        )
-        .when(m.footer && self.home_current().is_some(), |el| {
+        );
+        self.finish_shelf(rail, m, cx)
+    }
+
+    fn finish_shelf(&self, rail: Div, m: Layout, cx: &Context<Self>) -> Div {
+        rail.when(m.footer && self.home_current().is_some(), |el| {
             el.child(self.shelf_legend(cx))
         })
     }

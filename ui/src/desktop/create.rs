@@ -52,7 +52,6 @@ fn new_wizard(window: &mut Window, cx: &mut Context<AppShell>) -> Wizard {
     });
 
     Wizard {
-        draft_name: None,
         home_scene: None,
         step: Step::Game,
         query,
@@ -544,52 +543,6 @@ impl AppShell {
         );
     }
 
-    fn change_wizard_step(
-        &mut self,
-        from: Step,
-        action: StepAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(wizard) = &self.wizard else { return };
-        if wizard.step != from || wizard.loader_change.is_some() {
-            return;
-        }
-
-        let advance = match (from, action) {
-            (_, StepAction::Back) => false,
-            (Step::Game | Step::Loader, StepAction::Select)
-            | (Step::Settings, StepAction::Create) => true,
-            _ => return,
-        };
-
-        if advance && !wizard.can_advance(&self.game_settings, cx) {
-            return;
-        }
-
-        let target = if advance {
-            from.next()
-        } else {
-            from.previous()
-        };
-        if let Some(target) = target {
-            return self.go_to_create_step(target, window, cx);
-        }
-        if !advance {
-            return self.cancel_create(window, cx);
-        }
-
-        let (Some(mut instance), Some(version)) = (wizard.settings_model(cx), wizard.game.clone())
-        else {
-            return;
-        };
-
-        self.icon_picker = None;
-        instance.id = self.library.allocate_id();
-        self.wizard = None;
-        self.install_instance(instance, version, window, cx);
-    }
-
     fn go_to_create_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         // A quick Next click commits the wheel target before resolving its loader.
         if step != Step::Game {
@@ -695,7 +648,25 @@ impl AppShell {
     }
 
     fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_wizard_step(Step::Settings, StepAction::Create, window, cx);
+        let Some(wizard) = &self.wizard else {
+            return;
+        };
+        if wizard.step != Step::Settings
+            || wizard.loader_change.is_some()
+            || !wizard.can_advance(&self.game_settings, cx)
+        {
+            return;
+        }
+
+        let (Some(mut instance), Some(version)) = (wizard.settings_model(cx), wizard.game.clone())
+        else {
+            return;
+        };
+
+        self.icon_picker = None;
+        instance.id = self.library.allocate_id();
+        self.wizard = None;
+        self.install_instance(instance, version, window, cx);
     }
 
     fn version_picker(&self, cx: &Context<Self>) -> VersionPicker {
@@ -795,8 +766,11 @@ impl AppShell {
             return;
         }
 
-        let step = wizard.step;
-        self.change_wizard_step(step, StepAction::Back, window, cx);
+        if let Some(previous) = wizard.step.previous() {
+            self.go_to_create_step(previous, window, cx);
+        } else {
+            self.cancel_create(window, cx);
+        }
     }
 
     fn close_loader_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {

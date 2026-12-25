@@ -11,7 +11,7 @@ use crate::design_system::{
 };
 use crate::desktop::{
     app_shell::{AppShell, Route},
-    staging::units,
+    staging::search_shortcut,
     widgets::{input, reset_scroll, row},
 };
 
@@ -229,20 +229,11 @@ impl Search {
             colors.floating_surface().opacity(opacity),
             cx,
         );
-        div().relative().w_full().child(input).when(hint, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .right(units(14.))
-                    .top_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .text_color(colors.text_muted)
-                    .text_size(ui_length(TEXT_LABEL.size))
-                    .child("/"),
-            )
-        })
+        div()
+            .relative()
+            .w_full()
+            .child(input)
+            .when(hint, |el| el.child(search_shortcut(colors)))
     }
 
     pub(super) fn results(&self, cx: &Context<AppShell>) -> Vec<Div> {
@@ -346,7 +337,6 @@ impl AppShell {
     ) {
         if self.route != Route::Settings
             || self.overlay.is_some()
-            || self.has_tool_dialog()
             || self.has_appearance_dialog()
             || GlobalState::is_in_deferred_context(cx)
         {

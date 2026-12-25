@@ -88,8 +88,8 @@ impl AppShell {
     ) -> PageScaffold {
         let mobile = cfg!(target_os = "android");
         let title = match self.detail.tab {
-            DetailTab::Overview if mobile => tr!("概览"),
-            DetailTab::Settings | DetailTab::Overview => tr!("设置"),
+            DetailTab::Overview => tr!("概览"),
+            DetailTab::Settings => tr!("设置"),
             DetailTab::Mods => tr!("模组"),
             DetailTab::Content => self.detail.content.kind.label(),
             DetailTab::Tools => tr!("工具"),
@@ -131,10 +131,8 @@ impl AppShell {
         let mobile = cfg!(target_os = "android");
         let id = instance.id;
         match self.detail.tab {
-            DetailTab::Overview if mobile => {
-                page.body(self.instance_overview(instance, true, false, cx))
-            }
-            DetailTab::Settings | DetailTab::Overview => {
+            DetailTab::Overview => page.body(self.instance_overview(instance, true, false, cx)),
+            DetailTab::Settings => {
                 self.stage_preferences(page, mobile || height < 700., instance, cx)
             }
             DetailTab::Mods => self.mods_panel(page, instance, wings, cx),

@@ -1,6 +1,3 @@
-#[cfg(target_os = "android")]
-mod inspect;
-
 use super::*;
 use crate::design_system::SheetFields;
 use crate::design_system::{Continuous, Curve};
@@ -29,17 +26,6 @@ fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> But
             .text_color(c.text.blend(c.accent.opacity(f.tint)))
             .child(label)
     })
-}
-
-pub(in crate::desktop::create) fn short(world: World) -> &'static str {
-    match world {
-        World::Spruce => tr!("云杉"),
-        World::Frost => tr!("冰封"),
-        World::Mesa => tr!("赤砂"),
-        World::Sakura => tr!("樱花"),
-        World::Autumn => tr!("金秋"),
-        World::Island { .. } => tr!("随机"),
-    }
 }
 
 fn drafting_grid(color: Hsla) -> impl IntoElement {
@@ -74,22 +60,8 @@ impl Composer {
     fn art(&self, stacked: bool, compact: bool, window: &Window, cx: &Context<AppShell>) -> Div {
         let c = palette(cx);
         let world = self.world;
-        let start = self.previous.map(|(_, time)| time);
-        let caption = progress(start, 0., 390., window, cx);
-        let artwork = |id: &'static str, scene, alpha| {
-            div().absolute().inset_0().opacity(alpha).child(Thumbnail {
-                card_shadow: false,
-                id: id.into(),
-                world: scene,
-                night: night(cx),
-                scale: 1.,
-                shift: 0.,
-            })
-        };
-
         let entry = progress(Some(self.opened), 20., 420., window, cx);
-        let incoming = progress(start, 0., 420., window, cx);
-        let mut model = lift(entry)
+        let model = lift(entry)
             .relative()
             .flex_1()
             .min_h_0()
@@ -103,31 +75,14 @@ impl Composer {
                     .h(METRIC_QUICK_SHADOW)
                     .shadow(vec![shadow(c.shadow, 4., 30., 8.)]),
             )
-            .child(artwork("draft-current", world, incoming));
-        if let Some((old, _)) = self.previous {
-            let fade = progress(start, 0., 235., window, cx);
-            if fade < 1. {
-                model = model.child(artwork("draft-old", old, 1. - fade));
-            }
-        }
-
-        let trailing = row().gap(SPACE_S1);
-        let trailing = match self.content {
-            #[cfg(target_os = "android")]
-            Content::Inspect(id) => trailing.child(inspect::preview_button(id, compact, c, cx)),
-            _ => {
-                let description = match world {
-                    World::Island { seed, .. } => tr_format!("种子 {}", seed),
-                    _ => tr!("经典地景").to_owned(),
-                };
-                trailing.child(
-                    div()
-                        .text_size(TEXT_CAPTION.size)
-                        .text_color(c.text_muted)
-                        .child(description),
-                )
-            }
-        };
+            .child(div().absolute().inset_0().child(Thumbnail {
+                card_shadow: false,
+                id: "draft-current".into(),
+                world,
+                night: night(cx),
+                scale: 1.,
+                shift: 0.,
+            }));
 
         column()
             .gap_0()
@@ -175,14 +130,16 @@ impl Composer {
                         div()
                             .min_w_0()
                             .truncate()
-                            .relative()
-                            .opacity(caption)
-                            .top(px((1. - caption) * 6.))
                             .text_size(if compact { TEXT_H3.size } else { TEXT_H2.size })
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(scene_name(world)),
                     )
-                    .child(trailing),
+                    .child(
+                        div()
+                            .text_size(TEXT_CAPTION.size)
+                            .text_color(c.text_muted)
+                            .child(self.description()),
+                    ),
             )
     }
 
@@ -194,11 +151,6 @@ impl Composer {
         let c = palette(cx);
         let scene = self.world;
         let dark = night(cx);
-        let description = match scene {
-            World::Island { seed, .. } => tr_format!("种子 {}", seed),
-            _ => tr!("经典地景").to_owned(),
-        };
-
         let art = if let Some(image) = image {
             bamboo_ui_home::thumbnail::fitted(image.clone()).into_any_element()
         } else {
@@ -237,127 +189,15 @@ impl Composer {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(scene_name(scene)),
                     )
-                    .child(muted(description, cx)),
+                    .child(muted(self.description(), cx)),
             )
     }
 
-    fn choices(&self, compact: bool, window: &Window, cx: &Context<AppShell>) -> Div {
-        let c = palette(cx);
-        let Content::Create(fields) = &self.content else {
-            return column()
-                .gap(SPACE_S2)
-                .child(TEXT_LABEL.apply(div().child(tr!("实例地景"))))
-                .child(muted(tr!("地景已随实例固定。"), cx));
-        };
-        let selected = self.world;
-        let h = if compact { 65. } else { 85. };
-        let thumb = if compact { 37. } else { 51. };
-        let current = progress(self.previous.map(|(_, at)| at), 0., 285., window, cx);
-        let mut choices = row().gap(SPACE_S1).w_full();
-        let scenes = std::iter::once(fields.island).chain(World::ALL);
-        for (index, scene) in scenes.enumerate() {
-            let active = scene == selected;
-            let amount = if active {
-                current
-            } else if self.previous.is_some_and(|(old, _)| old == scene) {
-                1. - current
-            } else {
-                0.
-            };
-            let dark = night(cx);
-            let button =
-                Button::animated(("choose-world", index), short(scene), 380, move |f| {
-                    let wash = c.surface_hover.opacity(f.tint * (1. - amount));
-                    let base = c.surface_raised.blend(wash);
-                    let veil = base.blend(c.surface_selected.opacity(amount));
-                    column()
-                        .w_full()
-                        .h(px(h))
-                        .gap(if compact { SPACE_S0 } else { SPACE_S1 })
-                        .items_center()
-                        .justify_center()
-                        .relative()
-                        .bg(c.accent.opacity(amount))
-                        .g2(Curve::Control)
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bottom(px(2.))
-                                .bg(linear_gradient(
-                                    180.,
-                                    linear_color_stop(base, 0.),
-                                    linear_color_stop(veil, 1.),
-                                ))
-                                .g2(Curve::Control),
-                        )
-                        .child(div().relative().w_full().flex_none().h(px(thumb)).child(
-                            Thumbnail {
-                                card_shadow: false,
-                                id: ("choice-image", index).into(),
-                                world: scene,
-                                night: dark,
-                                scale: 1. + 0.04 * f.hover - 0.05 * f.depth,
-                                shift: -2. * f.hover + f.depth,
-                            },
-                        ))
-                        .child(
-                            div()
-                                .text_size(TEXT_CAPTION.size)
-                                .line_height(TEXT_CAPTION.line_height)
-                                .text_color(c.text_muted.blend(c.accent.opacity(amount)))
-                                .child(short(scene)),
-                        )
-                })
-                .selected_in_content(active)
-                .full_width()
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.choose_world(scene, cx);
-                }));
-            choices = choices.child(div().flex_1().min_w_0().child(button));
+    fn description(&self) -> String {
+        match self.world {
+            World::Island { seed, .. } => tr_format!("种子 {}", seed),
+            _ => tr!("经典地景").to_owned(),
         }
-
-        let another = Button::animated("draft-another", tr!("换一座"), 280, move |f| {
-            row()
-                .h(if compact {
-                    METRIC_SECTION_LABEL
-                } else {
-                    METRIC_QUICK_TITLE
-                })
-                .px(SPACE_S2)
-                .gap(SPACE_TIGHT)
-                .text_size(TEXT_BODY.size)
-                .bg(c.surface_hover.opacity(f.tint))
-                .g2(Curve::Control)
-                .text_color(c.accent)
-                .child(effects::glyph(IconName::RefreshCw, 15., 90. * f.hover, 1.))
-                .child(tr!("换一座"))
-        })
-        .on_click(cx.listener(|view, _, _, cx| {
-            let island = view.draft_island();
-            if let Some(fields) = view.home.composer.as_mut().and_then(Composer::fields) {
-                fields.island = island;
-                view.choose_world(island, cx);
-            }
-        }));
-
-        column()
-            .gap(if compact { SPACE_S0 } else { SPACE_S1 })
-            .child(
-                row()
-                    .justify_between()
-                    .child(TEXT_LABEL.apply(div().child(tr!("选择地景"))))
-                    .child(another),
-            )
-            .child(choices)
-            .when(f32::from(window.viewport_size().height) > 450., |el| {
-                el.child(
-                    div()
-                        .text_color(c.text_muted)
-                        .text_size(TEXT_CAPTION.size)
-                        .child(tr!("创建后将保留这座岛屿。")),
-                )
-            })
     }
 
     fn reveal(&self, order: usize, window: &Window, cx: &Context<AppShell>) -> Div {
@@ -367,33 +207,15 @@ impl Composer {
 }
 
 impl AppShell {
-    fn quick_actions(&self, sheet: &Composer, compact: bool, cx: &Context<Self>) -> Div {
-        let create = matches!(sheet.content, Content::Create(_));
-        let (key, label, glyph, ready) = if create {
-            let ready = self
-                .wizard
-                .as_ref()
-                .is_some_and(|w| w.step == Step::Loader && w.can_advance(&self.game_settings, cx));
-            ("sheet-apply", tr!("创建实例"), IconName::Plus, ready)
-        } else if matches!(sheet.content, Content::Edit { id, .. }
-            if self.detail.saving.contains_key(&id))
-        {
-            ("sheet-save", tr!("正在保存名称…"), IconName::Save, false)
+    fn rename_actions(&self, id: ItemId, compact: bool, cx: &Context<Self>) -> Div {
+        let (label, glyph, ready) = if self.detail.saving.contains_key(&id) {
+            (tr!("正在保存名称…"), IconName::Save, false)
         } else {
-            let busy = matches!(sheet.content, Content::Edit { id, .. } if self.instance_busy(id));
-            ("sheet-save", tr!("保存更改"), IconName::Check, !busy)
+            (tr!("保存更改"), IconName::Check, !self.instance_busy(id))
         };
         let c = palette(cx);
-        let mut actions = row().gap(if compact { SPACE_S1 } else { SPACE_S2 });
-        if create {
-            actions = actions.child(bare("sheet-more", tr!("高级设置"), compact, c).on_click(
-                cx.listener(|view, _, window, cx| {
-                    view.apply_quick(true, window, cx);
-                }),
-            ));
-        }
-
-        actions
+        row()
+            .gap(if compact { SPACE_S1 } else { SPACE_S2 })
             .flex_none()
             .child(div().flex_1())
             .child(
@@ -404,11 +226,11 @@ impl AppShell {
                 )),
             )
             .child(
-                effects::action(key, label, glyph, compact, ready, cx).on_click(cx.listener(
-                    |view, _, window, cx| {
-                        view.apply_quick(false, window, cx);
-                    },
-                )),
+                effects::action("sheet-save", label, glyph, compact, ready, cx).on_click(
+                    cx.listener(|view, _, window, cx| {
+                        view.submit_rename(window, cx);
+                    }),
+                ),
             )
     }
 
@@ -419,6 +241,10 @@ impl AppShell {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let (id, name, error) = match &sheet.content {
+            Content::Landscape { image, .. } => return sheet.landscape_panel(image, cx),
+            Content::Edit { id, name, error } => (*id, name, *error),
+        };
         let c = palette(cx);
         let inputs = SheetFields {
             compact,
@@ -435,79 +261,31 @@ impl AppShell {
             .p(SPACE_S1)
             .mx(-SPACE_S1)
             .overflow_y_scroll();
-        match &sheet.content {
-            Content::Landscape { image, .. } => return sheet.landscape_panel(image, cx),
-            #[cfg(target_os = "android")]
-            Content::Inspect(id) => return self.inspection(sheet, *id, compact, window, cx),
-            Content::Edit { id, name, error } => {
-                let input = inputs.text("quick-name", tr!("实例名称"), name, *error, cx);
-                body = body.child(sheet.reveal(1, window, cx).child(input));
-                if let Some(item) = self.library.instance(*id) {
-                    let field = |label, value: String| {
-                        column()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(SPACE_TIGHT)
-                            .child(TEXT_LABEL.apply(div().child(label)))
-                            .child(div().truncate().child(value))
-                    };
-                    body = body.child(
-                        sheet.reveal(2, window, cx).child(
-                            row()
-                                .gap(SPACE_S4)
-                                .child(field(tr!("游戏版本"), item.version.clone()))
-                                .child(field(tr!("加载器"), item.loader.label().to_string())),
-                        ),
-                    );
-                }
-            }
-            Content::Create(fields) => {
-                let name = inputs.text(
-                    "quick-name",
-                    tr!("实例名称"),
-                    &fields.name,
-                    fields.error,
-                    cx,
-                );
-                body = body.child(sheet.reveal(1, window, cx).child(name));
-
-                let game = inputs.select(
-                    "quick-version",
-                    tr!("游戏版本"),
-                    tr!("加载中…"),
-                    &fields.version,
-                    cx,
-                );
-                let loader = inputs.select(
-                    "quick-loader",
-                    tr!("加载器"),
-                    tr!("原版"),
-                    &fields.loader,
-                    cx,
-                );
-                let mut selects = row()
-                    .gap(SPACE_S4)
-                    .child(div().flex_1().min_w_0().child(game))
-                    .child(div().flex_1().min_w_0().child(loader));
-                let retry = matches!(self.game_versions, VersionCatalog::Failed(_))
-                    || fields.catalog.is_some()
-                        && self.wizard.as_ref().is_none_or(|w| w.game.is_none());
-                #[cfg(target_os = "android")]
-                let retry = retry || self.wizard.as_ref().is_some_and(|w| w.java_error.is_some());
-                if retry {
-                    selects = selects.child(
-                        Button::labeled_icon("quick-retry", tr!("重试"), IconName::RefreshCw)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.load_game_versions(window, cx);
-                                view.load_required_java(window, cx);
-                            })),
-                    );
-                }
-
-                body = body.child(sheet.reveal(2, window, cx).child(selects));
-            }
+        let input = inputs.text("quick-name", tr!("实例名称"), name, error, cx);
+        body = body.child(sheet.reveal(1, window, cx).child(input));
+        if let Some(item) = self.library.instance(id) {
+            let field = |label, value: String| {
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(SPACE_TIGHT)
+                    .child(TEXT_LABEL.apply(div().child(label)))
+                    .child(div().truncate().child(value))
+            };
+            body = body.child(
+                sheet.reveal(2, window, cx).child(
+                    row()
+                        .gap(SPACE_S4)
+                        .child(field(tr!("游戏版本"), item.version.clone()))
+                        .child(field(tr!("加载器"), item.loader.label().to_string())),
+                ),
+            );
         }
+
+        let landscape = column()
+            .gap(SPACE_S2)
+            .child(TEXT_LABEL.apply(div().child(tr!("实例地景"))))
+            .child(muted(tr!("地景已随实例固定。"), cx));
 
         div()
             .flex()
@@ -515,17 +293,11 @@ impl AppShell {
             .flex_1()
             .min_h_0()
             .gap(if compact { SPACE_S1 } else { SPACE_S5 })
-            .child(
-                body.child(
-                    sheet
-                        .reveal(3, window, cx)
-                        .child(sheet.choices(compact, window, cx)),
-                ),
-            )
+            .child(body.child(sheet.reveal(3, window, cx).child(landscape)))
             .child(
                 sheet
                     .reveal(4, window, cx)
-                    .child(self.quick_actions(sheet, compact, cx)),
+                    .child(self.rename_actions(id, compact, cx)),
             )
     }
 
@@ -536,10 +308,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sheet = self.home.composer.as_ref()?;
-        let creating = matches!(sheet.content, Content::Create(_));
         let landscape = matches!(sheet.content, Content::Landscape { .. });
         let (title, standard) = match sheet.content {
-            Content::Create(_) => (tr!("新建实例"), 505.),
             // Reserve one validation line without shifting the save button during typing.
             Content::Edit { .. } => {
                 let height = if cfg!(target_os = "android") {
@@ -549,8 +319,6 @@ impl AppShell {
                 };
                 (tr!("编辑实例"), height)
             }
-            #[cfg(target_os = "android")]
-            Content::Inspect(_) => (tr!("实例详情"), 412.),
             Content::Landscape { .. } => (tr!("查看地景"), 622.),
         };
         let c = palette(cx);
@@ -577,7 +345,7 @@ impl AppShell {
         } else if stacked {
             standard + 142.
         } else if compact {
-            if creating { 353. } else { 300. }
+            300.
         } else {
             standard
         };

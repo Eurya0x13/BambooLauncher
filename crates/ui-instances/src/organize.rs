@@ -1,5 +1,4 @@
 use super::*;
-use bamboo_design::design_system::IconName;
 use bamboo_ui_store::store;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs::File, io::ErrorKind, path::Path};
@@ -165,26 +164,6 @@ impl Organizer {
 
     pub fn sort(&self, visible: &mut [(usize, &Instance)], order: Order) {
         sort_visible(visible, &self.entries, order);
-    }
-
-    pub fn labels(&self, id: ItemId) -> impl Iterator<Item = &str> {
-        self.markers(id).map(|(label, _)| label)
-    }
-
-    pub fn markers(&self, id: ItemId) -> impl Iterator<Item = (&str, IconName)> {
-        let tags = self.entries.get(&id).map(|e| &e.tags);
-
-        [
-            tags.filter(|t| t.pinned)
-                .map(|_| (tr!("置顶"), IconName::Pin)),
-            tags.filter(|t| t.favorite)
-                .map(|_| (tr!("收藏"), IconName::Star)),
-            tags.map(|t| t.group.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| (s, IconName::Folder)),
-        ]
-        .into_iter()
-        .flatten()
     }
 }
 

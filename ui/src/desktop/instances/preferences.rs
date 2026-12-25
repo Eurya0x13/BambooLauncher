@@ -2,16 +2,11 @@ use super::*;
 #[cfg(not(target_os = "android"))]
 use crate::design_system::text_field_on;
 use crate::design_system::{segmented, square_slider, technical_field};
-use crate::desktop::settings::game::{GameHost, SettingChoice, graphics_api_label};
+use crate::desktop::settings::game::{GameHost, SettingChoice, gib, graphics_api_label};
 use crate::minecraft::settings::{MemoryInfo, MemoryMode, MemorySetting, Priority};
 use gpui_kit::FontWeight;
 use gpui_kit::base::slider::{Slider, SliderIndicator, SliderTrack};
 use gpui_kit::component::tooltip::Tooltip;
-
-fn gib(mib: u32) -> String {
-    let text = format!("{:.1}", mib as f64 / 1024.);
-    format!("{} GiB", text.trim_end_matches(".0"))
-}
 
 #[cfg(target_os = "android")]
 #[derive(IntoElement)]
@@ -427,13 +422,7 @@ impl AppShell {
             1.
         };
         let icon_side = if desktop { 34. } else { 24. };
-        let art = instance_icon_mark(
-            instance,
-            &form.icon.selected,
-            false,
-            px(icon_side) * scale,
-            cx,
-        );
+        let art = instance_icon_mark(instance, &form.icon.selected, px(icon_side) * scale, cx);
         let edit = move |f: crate::design_system::ButtonMotion| {
             let hover = f.icon_hover.clamp(0., 1.);
             let depth = f.icon_depth;
@@ -721,27 +710,27 @@ impl AppShell {
                 game.error(&self.game_settings, cx)
                     .map(|error| status(error, StatusTone::Danger, cx)),
             );
-        if !desktop {
+        let restore =
+            Button::labeled_icon("restore-global-game", tr!("全部恢复"), IconName::RotateCcw)
+                .variant(ButtonVariant::Ghost)
+                .state(ButtonState::disabled_if(overrides == 0))
+                .on_click(cx.listener(|view, _, win, cx| view.reset_instance_form(win, cx)));
+        if !desktop || !self.appearance.staged {
+            // Compact desktop already has a persistent save action beside launch.
             let changed = form.name.read(cx).value().trim() != instance.name
                 || form.icon.selected != instance.icon
                 || values != instance.options;
-            let restore =
-                Button::labeled_icon("restore-global-game", tr!("全部恢复"), IconName::RotateCcw)
-                    .tile()
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(cx.listener(|view, _, win, cx| view.reset_instance_form(win, cx)));
             let body = body
                 .children(self.pack_update_action(instance, cx))
-                .children((overrides != 0).then_some(restore));
-            return page
-                .body(body)
-                .when(changed || self.detail.saving.contains_key(&id), |page| {
-                    page.footer(
-                        self.save_settings_button(instance, cx)
-                            .full_width()
-                            .variant(ButtonVariant::Primary),
-                    )
-                });
+                .children((overrides != 0).then(|| restore.tile()));
+            let save = !desktop && (changed || self.detail.saving.contains_key(&id));
+            return page.body(body).when(save, |page| {
+                page.footer(
+                    self.save_settings_button(instance, cx)
+                        .full_width()
+                        .variant(ButtonVariant::Primary),
+                )
+            });
         }
 
         let footer = row()
@@ -756,12 +745,7 @@ impl AppShell {
                         .truncate(),
                 ),
             )
-            .child(
-                Button::labeled_icon("restore-global-game", tr!("全部恢复"), IconName::RotateCcw)
-                    .variant(ButtonVariant::Ghost)
-                    .state(ButtonState::disabled_if(overrides == 0))
-                    .on_click(cx.listener(|view, _, win, cx| view.reset_instance_form(win, cx))),
-            )
+            .child(restore)
             .child(
                 self.save_settings_button(instance, cx)
                     .variant(ButtonVariant::Primary),

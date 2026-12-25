@@ -164,11 +164,7 @@ impl AppShell {
         let width = wings.left / wings.scale;
         let mut size = Column::new(room);
         let detail = &self.detail;
-        let parent = match detail.origin {
-            Route::Settings => tr!("游戏目录"),
-            Route::Instances => tr!("全部实例"),
-            origin => origin.title(),
-        };
+        let parent = self.detail_parent();
         let back = Button::animated("back-from-instance", parent, 240, move |f| {
             row()
                 .gap(SPACE_S2)
@@ -216,7 +212,6 @@ impl AppShell {
                 tags.child(instance_icon_mark(
                     instance,
                     icon,
-                    false,
                     px(24. * wings.scale),
                     cx,
                 ))
@@ -782,7 +777,6 @@ impl AppShell {
         line: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let active = self.detail.tab == DetailTab::Overview;
         let full = rest >= CONFIG_MIN;
         let height = if full { rest.min(CONFIG_MAX) } else { line };
         let game = instance.options.resolve(&self.game_settings.saved.game);
@@ -806,7 +800,7 @@ impl AppShell {
                 "instance-configuration",
                 title,
                 (width, height),
-                active,
+                false,
                 cx,
                 move |_, dim, _| {
                     let head = row()

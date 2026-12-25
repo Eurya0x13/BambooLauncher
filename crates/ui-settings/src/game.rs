@@ -889,21 +889,13 @@ impl AdvancedForm {
         column()
             .gap(SPACE_S1)
             .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
-            .child(self.instance_game_rows(settings, card(surface, cx), cx))
-    }
-
-    pub fn detail_panel(
-        &self,
-        settings: &GameSettings,
-        cx: &Context<impl GameHost>,
-    ) -> impl IntoElement {
-        self.instance_game_rows(settings, column().w_full().gap_0(), cx)
+            .child(self.instance_game_rows(settings, surface, cx))
     }
 
     fn instance_game_rows(
         &self,
         settings: &GameSettings,
-        container: Div,
+        surface: Hsla,
         cx: &Context<impl GameHost>,
     ) -> Div {
         let ui = self.ui.read(cx);
@@ -952,7 +944,7 @@ impl AdvancedForm {
             cx.notify();
         }));
 
-        container
+        card(surface, cx)
             .child(
                 setting_row(
                     tr!("高级游戏设置"),
@@ -964,7 +956,7 @@ impl AdvancedForm {
             )
             .child(disclosure_body(
                 "instance-game-body",
-                ui.expanded.then(|| self.rows(settings, cx)),
+                ui.expanded.then(|| self.instance_rows(settings, cx)),
             ))
     }
 
@@ -982,25 +974,24 @@ impl AdvancedForm {
         control
     }
 
-    pub fn rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
+    fn instance_rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
         let game = values.resolve(&settings.saved.game);
 
-        let java_label = if self.local && values.java.is_none() {
+        let java_label = if values.java.is_none() {
             tr!("跟随全局").into()
         } else {
             settings.java_label(&game.java, self.required)
         };
 
-        let args_custom = !self.local || values.jvm_args.is_some();
+        let args_custom = values.jvm_args.is_some();
         #[cfg(target_os = "linux")]
         let gpu_inherited = values.gpu.is_none();
         #[cfg(not(target_os = "linux"))]
         let gpu_inherited = true;
 
-        let graphics = if self.local
-            && gpu_inherited
+        let graphics = if gpu_inherited
             && values.api.is_none()
             && values.render_percent.is_none()
             && values.touch_profile.is_none()
@@ -1029,55 +1020,20 @@ impl AdvancedForm {
                     let runtime =
                         self.choice("game-java-runtime", tr!("Java 运行时"), &self.java, cx);
                     let description = settings.java_label(&game.java, self.required);
-                    #[cfg(not(target_os = "android"))]
-                    if self.local {
-                        return setting_row(tr!("实例 Java"), &description, runtime, cx);
-                    }
+                    #[cfg(target_os = "android")]
+                    let runtime = row().gap(SPACE_S2).child(runtime);
 
-                    setting_row(
-                        if self.local {
-                            tr!("实例 Java")
-                        } else {
-                            tr!("默认 Java")
-                        },
-                        &description,
-                        row()
-                            .when(!cfg!(target_os = "android"), setting_actions)
-                            .gap(SPACE_S2)
-                            .child(runtime)
-                            .children((!self.local).then(|| {
-                                Button::with_content(
-                                    "manage-java-from-game",
-                                    tr!("管理 Java"),
-                                    row()
-                                        .gap(SPACE_S2)
-                                        .child(TEXT_LABEL.centered_label(
-                                            div(),
-                                            tr!("管理 Java"),
-                                            1.0,
-                                        ))
-                                        .child(inline_icon(IconName::ChevronRight)),
-                                )
-                                .tile()
-                                .size(ControlSize::Medium)
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(
-                                    |view, _, window, cx| view.open_java_settings(window, cx),
-                                ))
-                            })),
-                        cx,
-                    )
+                    setting_row(tr!("实例 Java"), &description, runtime, cx)
                 }),
             ))
             .child(setting_row(
                 tr!("内存分配"),
-                if self.local && values.memory.is_none() {
+                if values.memory.is_none() {
                     tr!("跟随全局游戏设置。")
                 } else {
                     tr!("设置 Minecraft 可用的最大内存。")
                 },
                 {
-                    let local = self.local;
                     let state = self.ui.clone();
                     let slider = self.slider.clone();
 
@@ -1086,7 +1042,7 @@ impl AdvancedForm {
                         tr!("内存分配"),
                         &[(None, tr!("自动分配")), (None, tr!("手动分配"))],
                         usize::from(game.memory.mode == MemoryMode::Manual),
-                        cx.listener(move |view, index: &usize, window, cx| {
+                        cx.listener(move |_, index: &usize, window, cx| {
                             let mode = if *index == 0 {
                                 MemoryMode::Auto
                             } else {
@@ -1104,10 +1060,6 @@ impl AdvancedForm {
                             let limit = (value.limit_mib as f32)
                                 .clamp(slider_state.min_value(), slider_state.max_value());
                             slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
-
-                            if !local {
-                                view.save_global_game(window, cx);
-                            }
 
                             cx.notify();
                         }),
@@ -1161,38 +1113,25 @@ impl AdvancedForm {
                 "game-graphics-body",
                 ui.graphics_open.then(|| self.graphics_rows(settings, cx)),
             ))
-            .children((!self.local).then(|| {
-                self.fold(
-                    "jvm-args-fold",
-                    tr!("高级启动选项"),
-                    tr!("设置游戏进程的默认 JVM 参数。"),
-                    "",
-                    ui.args_open,
-                    |state| &mut state.args_open,
-                    cx,
-                )
-            }))
             .child(disclosure_body(
                 "game-args-body",
                 ui.args_open.then(|| {
                     div()
-                        .children(self.local.then(|| {
-                            setting_row(
-                                if cfg!(target_os = "android") {
-                                    tr!("JVM 参数")
-                                } else {
-                                    tr!("JVM 参数模式")
-                                },
-                                tr!("可为此实例指定独立的启动参数。"),
-                                self.choice(
-                                    "game-args-mode",
-                                    tr!("JVM 参数模式"),
-                                    &self.custom_args,
-                                    cx,
-                                ),
+                        .child(setting_row(
+                            if cfg!(target_os = "android") {
+                                tr!("JVM 参数")
+                            } else {
+                                tr!("JVM 参数模式")
+                            },
+                            tr!("可为此实例指定独立的启动参数。"),
+                            self.choice(
+                                "game-args-mode",
+                                tr!("JVM 参数模式"),
+                                &self.custom_args,
                                 cx,
-                            )
-                        }))
+                            ),
+                            cx,
+                        ))
                         .children(args_custom.then(|| {
                             inset(cx)
                                 .child(technical_field(
@@ -1236,11 +1175,11 @@ impl AdvancedForm {
         ));
 
         rows
-            .children((android && self.local).then(|| setting_row(
+            .children(android.then(|| setting_row(
                 tr!("游戏分辨率"), tr!("按屏幕宽高缩放游戏画面，不影响启动器和触控布局。"),
                 menu("render-percent", tr!("游戏分辨率"), &self.render_percent, cx), cx,
             )))
-            .children((android && self.local).then(|| setting_row(
+            .children(android.then(|| setting_row(
                 tr!("触控方案"), tr!("方案被删除时使用全局方案。"),
                 menu("touch-profile", tr!("触控方案"), &self.touch_profile, cx), cx,
             )))
@@ -1557,11 +1496,6 @@ pub fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &
         .border_color(palette(cx).divider())
         .child(setting_labels(title, description, cx))
         .child(buttons.w_full().min_w_0().flex_wrap().gap(SPACE_S2))
-}
-
-/// Reserve space for the label and give grouped menus a definite width for their relative cap.
-pub fn setting_actions(group: Div) -> Div {
-    group.w(relative(0.70)).min_w_0().justify_end()
 }
 
 pub fn setting_row(

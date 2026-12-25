@@ -5,7 +5,7 @@ mod loader_options;
 pub use loader_options::LoaderOptions;
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Hsla, Image, IntoElement, ParentElement as _,
+    AnyElement, App, Context, Entity, FocusHandle, Image, IntoElement, ParentElement as _,
     Styled as _, UniformListScrollHandle, Window, div,
 };
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 
 use bamboo_design::design_system::{
-    self, Button, ButtonVariant, ControlSize, IconName, InputState, inline_icon, tokens::*,
+    Button, ButtonVariant, ControlSize, IconName, InputState, inline_icon, tokens::*,
 };
 use bamboo_instance::{Loader, manifest::Version};
 use bamboo_loaders::{LoaderBuild, LoaderCatalog};
@@ -88,35 +88,6 @@ impl InstanceForm {
     pub fn focus_on_entry(&self, container: &FocusHandle, window: &mut Window, cx: &mut App) {
         focus_text_on_desktop(&self.name, container, window, cx);
     }
-
-    pub fn name_field(
-        &self,
-        error: Option<&'static str>,
-        surface: Hsla,
-        cx: &App,
-    ) -> impl IntoElement {
-        crate::design_system::text_field_on(
-            "instance-name",
-            tr!("实例名称"),
-            &self.name,
-            error,
-            surface,
-            cx,
-        )
-    }
-
-    pub fn fields(
-        &self,
-        error: Option<&'static str>,
-        settings: &GameSettings,
-        surface: Hsla,
-        cx: &Context<impl GameHost>,
-    ) -> impl IntoElement {
-        column()
-            .gap(SPACE_S2)
-            .child(self.name_field(error, surface, cx))
-            .child(self.game.instance_panel(settings, surface, cx))
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,13 +95,6 @@ pub enum Step {
     Game,
     Loader,
     Settings,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum StepAction {
-    Back,
-    Select,
-    Create,
 }
 
 #[derive(Default)]
@@ -276,7 +240,6 @@ pub struct LoaderChange {
 }
 
 pub struct Wizard {
-    pub draft_name: Option<String>,
     pub home_scene: Option<String>,
     pub step: Step,
     pub query: Entity<InputState>,
@@ -322,7 +285,7 @@ impl Wizard {
         }
     }
 
-    pub fn choose_game(&mut self, game: &Version) {
+    fn choose_game(&mut self, game: &Version) {
         if self.game.as_ref().is_none_or(|active| active.id != game.id) {
             self.loader_versions.clear();
             self.loader = Loader::Vanilla;
@@ -492,11 +455,7 @@ impl Wizard {
             return;
         };
 
-        // Entering the advanced flow before the version catalog is ready
-        // can defer the first form until after the quick sheet has closed.
-        if let Some(name) = self.draft_name.take() {
-            instance.name = name;
-        } else if self.form.is_none() || instance.name == self.suggested_name {
+        if self.form.is_none() || instance.name == self.suggested_name {
             instance.name.clone_from(&suggested);
         }
 

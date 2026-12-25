@@ -2,42 +2,10 @@ use super::*;
 use crate::desktop::{
     home::night,
     staging::{line_width, touch_tabs_width, units},
-    widgets::menu,
 };
 use bamboo_ui_home::thumbnail::Thumbnail;
-use gpui_kit::MouseButton;
 
 impl AppShell {
-    /// A tap starts the standard wizard. The shared pointer menu handles a long press.
-    pub(in crate::desktop::instances) fn quick_create_menu(
-        &self,
-        trigger: Button,
-        cx: &Context<Self>,
-    ) -> Div {
-        let owner = cx.weak_entity();
-        div().flex_none().child(menu::attach(
-            "instance-create-options",
-            trigger,
-            MouseButton::Right,
-            tr!("新建实例").into(),
-            move |popup, cx| {
-                vec![menu::entry(
-                    0,
-                    tr!("快速新建"),
-                    IconName::Plus,
-                    false,
-                    popup,
-                    cx,
-                    move |window, cx| {
-                        let _ = owner.update(cx, |view, cx| {
-                            view.compose_home(None, window, cx);
-                        });
-                    },
-                )]
-            },
-        ))
-    }
-
     /// The page and the live island share these measurements, taken from the translated labels.
     pub(in crate::desktop::instances) fn mobile_library_metrics(&self, window: &Window) -> Library {
         let (_, _, width, height) = viewport(window);

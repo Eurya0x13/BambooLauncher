@@ -209,7 +209,7 @@ impl AppShell {
                                             form.name.focus_handle(cx).focus(window, cx);
                                         }
                                     }
-                                    Action::Edit => view.compose_home(Some(id), window, cx),
+                                    Action::Edit => view.compose_home(id, window, cx),
                                     Action::Favorite | Action::Pin => {
                                         let org = &view.instance_list.organizer;
                                         let Some(entry) = org.entries.get(&id) else {

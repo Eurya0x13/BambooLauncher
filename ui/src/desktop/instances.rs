@@ -152,6 +152,14 @@ pub(super) fn new_list(
 
 pub(super) use bamboo_ui_model::DetailTab;
 
+// The scene already contains the overview. Its default panel is editable settings.
+fn entry_tab(requested: DetailTab, staged: bool) -> DetailTab {
+    match requested {
+        DetailTab::Overview if staged => DetailTab::Settings,
+        tab => tab,
+    }
+}
+
 pub(super) struct PendingSave {
     pub(super) name: String,
     #[cfg(not(target_os = "android"))]
@@ -161,7 +169,6 @@ pub(super) struct PendingSave {
 pub(super) struct InstanceDetail {
     instance: Option<ItemId>,
     pub origin: Route,
-    origin_focus: Option<FocusHandle>,
     pub(super) back_focus: FocusHandle,
     pub(super) pack_update_focus: FocusHandle,
     pub(super) tab: DetailTab,
@@ -195,7 +202,6 @@ impl InstanceDetail {
         Self {
             origin: Route::Instances,
             instance: None,
-            origin_focus: None,
             back_focus: cx.focus_handle(),
             pack_update_focus: cx.focus_handle(),
             tab: DetailTab::Overview,
@@ -640,8 +646,6 @@ impl AppShell {
             let create = self
                 .new_instance_button("new-instance", ButtonVariant::Primary, cx)
                 .track_focus(&list.create_focus);
-            #[cfg(target_os = "android")]
-            let create = self.quick_create_menu(create, cx);
 
             row()
                 .gap(ui_length(SPACE_S2))
@@ -758,11 +762,6 @@ impl AppShell {
             Route::Instances
         };
 
-        let source = match origin {
-            Route::Home => Some(self.home_details_focus.clone()),
-            Route::Instances => self.instance_list.row_focus.get(&id).cloned(),
-            _ => None,
-        };
         #[cfg(not(target_os = "android"))]
         let tab = {
             let moddable = self
@@ -776,13 +775,33 @@ impl AppShell {
             }
         };
         #[cfg(target_os = "android")]
-        let tab = if self.mobile_detail_fits(window) {
-            DetailTab::Settings
-        } else {
-            DetailTab::Overview
-        };
+        let tab = DetailTab::Overview;
         self.show_detail(id, origin, tab, window, cx);
-        self.detail.origin_focus = source;
+    }
+
+    fn detail_entry_tab(&self, tab: DetailTab, window: &Window) -> DetailTab {
+        #[cfg(target_os = "android")]
+        let staged = self.mobile_detail_fits(window);
+        #[cfg(not(target_os = "android"))]
+        let staged = self.fits_stage(window);
+
+        entry_tab(tab, staged)
+    }
+
+    pub(super) fn sync_detail_layout(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = entry_tab(self.detail.tab, true);
+        if self.detail.instance != Some(id) || self.detail.tab == tab {
+            return;
+        }
+
+        self.detail.tab = tab;
+        self.prepare_instance_settings(id, window, cx);
+        reset_scroll(&self.detail.scroll);
     }
 
     pub(super) fn show_detail(
@@ -797,19 +816,11 @@ impl AppShell {
             return;
         };
 
-        #[cfg(not(target_os = "android"))]
-        let tab = if tab == DetailTab::Overview && self.fits_stage(window) {
-            DetailTab::Settings
-        } else {
-            tab
-        };
+        let tab = self.detail_entry_tab(tab, window);
 
         self.instance_list.organizer.begin(id, window, cx);
         self.detail.instance = Some(id);
         self.detail.origin = origin;
-        self.detail.origin_focus = (origin == Route::Instances)
-            .then(|| self.instance_list.row_focus.get(&id).cloned())
-            .flatten();
         self.detail.tab = tab;
         self.detail.mods.reset(window, cx);
         self.detail.tool = None;
@@ -864,6 +875,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let tab = self.detail_entry_tab(tab, window);
         if self.detail.instance == Some(id) {
             self.navigate_back(Route::Detail(id), window, cx);
 
@@ -948,7 +960,16 @@ impl AppShell {
     pub(super) fn leave_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate_back(self.detail.origin, window, cx);
 
-        if let Some(focus) = &self.detail.origin_focus {
+        // The row may have gone away while the user was managing this instance.
+        let focus = match self.detail.origin {
+            Route::Home => Some(&self.home_details_focus),
+            Route::Instances => self
+                .detail
+                .instance
+                .and_then(|id| self.instance_list.row_focus.get(&id)),
+            _ => None,
+        };
+        if let Some(focus) = focus {
             focus.focus(window, cx);
         }
     }
@@ -1002,11 +1023,7 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> PageScaffold {
         let detail = &self.detail;
-        let parent = match detail.origin {
-            Route::Settings => tr!("游戏目录"),
-            origin => origin.title(),
-        };
-        let back = Button::back("back-from-instance", parent)
+        let back = Button::back("back-from-instance", self.detail_parent())
             .track_focus(&detail.back_focus)
             .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
         let Some(instance) = self.library.instance(id) else {
@@ -1123,7 +1140,7 @@ impl AppShell {
         );
         let mut page = page.large_title(!compact_header && safe_height >= px(720.));
         page.place_back(back);
-        let mark = instance_icon_mark(instance, header_icon, true, SPACE_S12, cx);
+        let mark = instance_icon_mark(instance, header_icon, SPACE_S12, cx);
         let loader = instance.loader.label();
         let description = if narrow_actions {
             format!("{} · {}", instance.version, loader)
@@ -1134,7 +1151,8 @@ impl AppShell {
             .apply(muted(description, cx))
             .min_w_0()
             .truncate();
-        let status = self.instance_status(instance, cx);
+        let (label, tone) = self.instance_status_info(instance);
+        let status = status(label, tone, cx);
 
         let (page, metadata) = if compact_header {
             (
@@ -1183,7 +1201,7 @@ impl AppShell {
             }
             DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
             DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),
-            DetailTab::Settings => page.body(self.instance_settings(instance, compact_header, cx)),
+            DetailTab::Settings => self.stage_preferences(page, compact_header, instance, cx),
         }
     }
 
@@ -1230,42 +1248,6 @@ impl AppShell {
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.save_instance_settings(id, window, cx);
             }))
-    }
-
-    #[cfg(not(target_os = "android"))]
-    fn instance_settings(&self, instance: &Instance, compact: bool, cx: &Context<Self>) -> Div {
-        let id = instance.id;
-        let form = self.detail.settings.get(&id);
-
-        div().w_full().children(form.map(|form| {
-            let no_name = form.name.read(cx).value().trim().is_empty();
-            let surface = self.appearance.workspace_surface(cx);
-            let icon = self.instance_icon_entry(instance, &form.icon, IconTarget::Instance(id), cx);
-            let name = form.name_field(no_name.then_some(tr!("请输入实例名称。")), surface, cx);
-
-            let identity = if compact {
-                column().child(icon).child(name)
-            } else {
-                row()
-                    .gap(SPACE_S4)
-                    .child(div().flex_1().min_w_0().child(name))
-                    .child(div().w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12).child(icon))
-            };
-
-            column()
-                .gap(if compact { SPACE_S3 } else { SPACE_S6 })
-                .child(
-                    self.detail_tile(compact, cx)
-                        .gap(SPACE_S3)
-                        .child(self.detail_section(IconName::Settings, tr!("基本设置"), cx))
-                        .child(identity),
-                )
-                .child(
-                    self.detail_tile(compact, cx)
-                        .child(self.detail_section(IconName::Cpu, tr!("实例游戏设置"), cx))
-                        .child(form.game.detail_panel(&self.game_settings, cx)),
-                )
-        }))
     }
 
     fn pack_update_action(&self, instance: &Instance, cx: &Context<Self>) -> Option<Button> {
@@ -1518,9 +1500,32 @@ impl AppShell {
             .or_else(|| self.instance_install_state(instance.id))
             .unwrap_or((tr!("已安装"), StatusTone::Success))
     }
+}
 
-    pub(super) fn instance_status(&self, instance: &Instance, cx: &App) -> Div {
-        let (label, tone) = self.instance_status_info(instance);
-        status(label, tone, cx)
+#[cfg(test)]
+mod tests {
+    use super::{DetailTab, entry_tab};
+
+    #[test]
+    fn returning_from_a_pack_update_keeps_the_form_that_opened_it() {
+        for staged in [false, true] {
+            assert!(entry_tab(DetailTab::Settings, staged) == DetailTab::Settings);
+        }
+        assert!(entry_tab(DetailTab::Overview, false) == DetailTab::Overview);
+    }
+
+    #[test]
+    fn widening_a_detail_page_selects_settings_once_without_changing_other_tabs() {
+        for tab in DetailTab::ALL {
+            let wide = entry_tab(tab, true);
+            let expected = if tab == DetailTab::Overview {
+                DetailTab::Settings
+            } else {
+                tab
+            };
+            assert!(wide == expected);
+            assert!(entry_tab(wide, true) == wide);
+            assert!(entry_tab(wide, false) == wide);
+        }
     }
 }

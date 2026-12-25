@@ -1,9 +1,8 @@
 use std::{fs::File, io::Read, path::PathBuf, sync::Arc};
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, FocusHandle, Image, IntoElement, ParentElement as _, PathPromptOptions,
-    Styled as _, Window, div,
+    Pixels, Styled as _, Window, div,
 };
 
 use crate::design_system::{
@@ -45,7 +44,6 @@ pub(super) fn landscape_badge(
             .child(instance_icon_mark(
                 instance,
                 &instance.icon,
-                false,
                 side * 0.76,
                 cx,
             )),
@@ -78,6 +76,23 @@ const PRESETS: [InstanceIcon; 6] = [
     InstanceIcon::Block(VersionKind::Snapshot),
     InstanceIcon::Block(VersionKind::April),
 ];
+
+fn preset_columns(width: Pixels, rem: Pixels) -> usize {
+    // Leave room on either side of the centered artwork for a selection mark.
+    let tile = BUTTON_SMALL + (ICON_SMALL + SPACE_S1 + SPACE_S3) * 2.;
+    let fits = |count: f32| {
+        let needed = tile * count + SPACE_S3 * (count - 1.);
+        ui_length(needed).to_pixels(rem) <= width
+    };
+
+    if fits(3.) {
+        3
+    } else if fits(2.) {
+        2
+    } else {
+        1
+    }
+}
 
 impl AppShell {
     fn icon_draft(&self, target: IconTarget) -> Option<&IconDraft> {
@@ -114,53 +129,6 @@ impl AppShell {
             }
             _ => None,
         }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    pub(super) fn instance_icon_entry(
-        &self,
-        instance: &Instance,
-        draft: &IconDraft,
-        target: IconTarget,
-        cx: &Context<Self>,
-    ) -> Button {
-        let label = draft.selected.label();
-        let description =
-            if matches!(target, IconTarget::Instance(_)) && draft.selected != instance.icon {
-                tr_format!("{label} - 待保存", label = label)
-            } else {
-                label.to_owned()
-            };
-
-        let content = row()
-            .w_full()
-            .py(SPACE_S1)
-            .child(instance_icon_mark(
-                instance,
-                &draft.selected,
-                false,
-                BUTTON_LARGE,
-                cx,
-            ))
-            .child(
-                column()
-                    .flex_1()
-                    .gap(SPACE_S1)
-                    .child(TEXT_H3.apply(div().child(tr!("实例图标"))))
-                    .child(TEXT_CAPTION.apply(muted(description, cx))),
-            )
-            .child(TEXT_LABEL.centered_label(div(), tr!("更换"), 1.0))
-            .child(crate::design_system::inline_icon(IconName::ChevronRight));
-
-        Button::with_content("change-instance-icon", tr!("更换实例图标"), content)
-            .tile()
-            .full_width()
-            .variant(ButtonVariant::Secondary)
-            .surface_opacity(self.appearance.workspace_surface_opacity())
-            .track_focus(&draft.trigger)
-            .on_click(
-                cx.listener(move |view, _, window, cx| view.open_instance_icon(target, window, cx)),
-            )
     }
 
     pub(super) fn open_instance_icon(
@@ -328,89 +296,61 @@ impl AppShell {
     ) -> AnyElement {
         let colors = palette(cx);
         let using_local = matches!(draft.selected, InstanceIcon::Custom(_));
-        let desktop = !cfg!(target_os = "android");
-        let columns = if desktop && window.viewport_size().width < window.rem_size() * 25. {
-            2
-        } else {
-            3
-        };
+        let dialog = FormDialog::new(tr!("选择实例图标"), &picker.focus);
+        let columns = preset_columns(dialog.content_width(window), window.rem_size());
+        let side = ui_length(BUTTON_SMALL).to_pixels(window.rem_size());
         let body = column()
             .child(muted(tr!("自动图标跟随实例配置。"), cx))
             .children(PRESETS.chunks(columns).enumerate().map(|(group, presets)| {
-                row().children(presets.iter().enumerate().map(|(index, preset)| {
-                    let id = ("icon-preset", group * columns + index);
-                    let label = preset.label();
-                    let side = if desktop { BUTTON_MEDIUM } else { BUTTON_SMALL };
-                    let art = instance_icon_mark(instance, preset, false, side, cx);
-                    let selected = draft.selected == *preset;
-                    let preset = preset.clone();
-                    let slot = column().w_full().items_center();
-                    let button = if desktop {
-                        let check = selected.then(|| {
-                            div()
-                                .absolute()
-                                .top(SPACE_S2)
-                                .right(SPACE_S2)
-                                .child(choice_mark(true, cx))
-                        });
-                        Button::animated(id, label, 165, move |f| {
-                            let surface = if selected {
-                                colors.accent_layer(colors.surface_selected, f.hover, f.depth)
-                            } else {
-                                colors.state_layer(colors.canvas, f.hover, f.depth)
-                            };
-                            slot.relative()
-                                .py(ui_length(SPACE_S3))
-                                .gap(ui_length(SPACE_S2))
-                                .bg(surface)
-                                .g2(Curve::Panel)
-                                .text_color(if selected {
-                                    colors.on_selected
-                                } else {
-                                    colors.text
-                                })
-                                .child(
-                                    div()
-                                        .relative()
-                                        .top(gpui_kit::px(2. * (f.icon_depth - f.icon_hover)))
-                                        .child(art),
-                                )
-                                .child(TEXT_LABEL.apply(div().text_center().child(label)))
-                                .children(check)
-                        })
-                        .focus_inside(Curve::Panel)
-                        .selected_in_content(selected)
-                    } else {
-                        let content = slot.py(SPACE_S1).child(art).child(label);
-                        Button::with_content(id, label, content)
+                row()
+                    .gap(ui_length(SPACE_S3))
+                    .children(presets.iter().enumerate().map(|(index, preset)| {
+                        let id = ("icon-preset", group * columns + index);
+                        let label = preset.label();
+                        let selected = draft.selected == *preset;
+                        let content = column()
+                            .relative()
+                            .w_full()
+                            .items_center()
+                            .py(ui_length(SPACE_S1))
+                            .gap(ui_length(SPACE_S2))
+                            .child(instance_icon_mark(instance, preset, side, cx))
+                            .child(TEXT_LABEL.apply(div().text_center().child(label)))
+                            .children(selected.then(|| {
+                                div()
+                                    .absolute()
+                                    .top(ui_length(SPACE_S1))
+                                    .right_0()
+                                    .child(choice_mark(true, cx))
+                            }));
+                        let preset = preset.clone();
+                        let button = Button::with_content(id, label, content)
                             .tile()
-                            .variant(ButtonVariant::Outline)
+                            .variant(ButtonVariant::Ghost)
                             .selected(selected)
-                    }
-                    .full_width()
-                    .state(ButtonState::disabled_if(picker.loading))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.close_instance_icon(Some(preset.clone()), window, cx);
-                    }));
+                            .focus_inside(Curve::Control)
+                            .full_width()
+                            .state(ButtonState::disabled_if(picker.loading))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.close_instance_icon(Some(preset.clone()), window, cx);
+                            }));
 
-                    let button = if selected {
-                        button.track_focus(&picker.preset_focus)
-                    } else {
-                        button
-                    };
+                        let button = if selected {
+                            button.track_focus(&picker.preset_focus)
+                        } else {
+                            button
+                        };
 
-                    div().flex_1().min_w_0().child(button)
-                }))
+                        div().flex_1().min_w_0().child(button)
+                    }))
             }))
             .child(
                 row()
                     .justify_between()
+                    .flex_wrap()
                     .pt(SPACE_S3)
-                    .when_else(
-                        desktop,
-                        |el| el.flex_wrap().pt(SPACE_S1),
-                        |el| el.border_t(STROKE_DIVIDER).border_color(colors.border),
-                    )
+                    .border_t(STROKE_DIVIDER)
+                    .border_color(colors.divider())
                     .child(
                         row()
                             .gap(SPACE_S2)
@@ -418,8 +358,7 @@ impl AppShell {
                                 instance_icon_mark(
                                     instance,
                                     &InstanceIcon::Custom(image.clone()),
-                                    false,
-                                    BUTTON_SMALL,
+                                    side,
                                     cx,
                                 )
                             }))
@@ -439,7 +378,8 @@ impl AppShell {
                     )
                     .child(
                         row()
-                            .when(desktop, |el| el.flex_wrap())
+                            .min_w_0()
+                            .flex_wrap()
                             .gap(SPACE_S2)
                             .children(draft.custom_image.as_ref().filter(|_| !using_local).map(
                                 |image| {
@@ -493,7 +433,7 @@ impl AppShell {
             );
         let owner = cx.weak_entity();
 
-        FormDialog::new(tr!("选择实例图标"), &picker.focus)
+        dialog
             .trailing(close)
             .render(
                 body,
@@ -564,9 +504,19 @@ fn icon_source(image: image::DynamicImage) -> image::DynamicImage {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
-    use super::{icon_png, icon_source};
+    use super::{PRESETS, icon_png, icon_source, preset_columns};
     use bamboo_core::images;
+    use gpui_kit::px;
     use image::{DynamicImage, Rgba, RgbaImage};
+
+    #[test]
+    fn icon_grid_reflows_inside_the_dialog_and_keeps_complete_rows() {
+        for (width, scale, expected) in [(472., 1., 3), (290., 1., 2), (290., 1.5, 1)] {
+            let columns = preset_columns(px(width), px(16. * scale));
+            assert_eq!(columns, expected);
+            assert_eq!(PRESETS.len() % columns, 0);
+        }
+    }
 
     #[test]
     fn extreme_icon_sources_keep_the_center_before_resampling() {

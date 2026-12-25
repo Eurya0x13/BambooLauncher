@@ -53,7 +53,6 @@ pub struct Instance {
     pub build: Option<String>,
     pub options: InstanceOptions,
     pub home_scene: Option<String>,
-    pub cover: Option<&'static str>,
     pub icon: InstanceIcon,
     pub pack: Option<InstalledPack>,
     pub mods: Vec<InstalledMod>,
@@ -83,7 +82,6 @@ impl Instance {
             build,
             options: InstanceOptions::default(),
             home_scene: None,
-            cover: None,
             icon: InstanceIcon::default(),
             pack: None,
             mods: Vec::new(),
@@ -107,13 +105,6 @@ impl Instance {
         self.shared_directory
             .as_deref()
             .or(self.directory.as_deref())
-    }
-
-    pub fn labels(&self) -> impl Iterator<Item = &str> {
-        self.kind()
-            .map(VersionKind::label)
-            .into_iter()
-            .chain(self.pack.as_ref().map(|_| ResourceKind::Pack.label()))
     }
 
     /// Count the category and borrow up to two names without a second pass.

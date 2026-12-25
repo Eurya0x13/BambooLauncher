@@ -3,6 +3,17 @@ use super::*;
 use crate::design_system::selection_amount;
 use gpui_kit::{Div, px};
 
+fn island_label(world: World) -> &'static str {
+    match world {
+        World::Spruce => tr!("云杉"),
+        World::Frost => tr!("冰封"),
+        World::Mesa => tr!("赤砂"),
+        World::Sakura => tr!("樱花"),
+        World::Autumn => tr!("金秋"),
+        World::Island { .. } => tr!("随机"),
+    }
+}
+
 // GPUI's blend retains the base alpha until the final sample.
 pub(super) fn selection_fill(
     base: gpui_kit::Hsla,
@@ -159,7 +170,7 @@ impl AppShell {
                     let active = selected == world;
                     let amount =
                         selection_amount(("create-scene-fill", index).into(), active, window, cx);
-                    let label = quick::short(world);
+                    let label = island_label(world);
                     let tile = Button::animated(("create-scene", index), label, 220, move |f| {
                         let ink = c.text_muted.blend(c.on_selected.opacity(amount));
                         let fill = selection_fill(
