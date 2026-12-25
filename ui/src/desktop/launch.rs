@@ -704,17 +704,19 @@ impl AppShell {
         self.navigate_back(origin, window, cx);
     }
 
-    pub(super) fn launch_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
-        LaunchPage {
-            sessions: &self.game_launch.sessions,
-            library: &self.library,
-            detail_origin: self.detail.origin,
-            surface: self.appearance.workspace_surface(cx),
-            blocked: self.launch_blocked(id),
-            status: self.game_launch.status(id),
-            actions: Dispatch::new(cx, Self::launch_action),
-        }
-        .render(id, cx)
+    pub(super) fn missing_launch_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
+        let origin = self
+            .game_launch
+            .session(id)
+            .map_or(Route::Instances, |s| s.origin);
+        let mut page =
+            PageScaffold::new(("game-launch", id), tr!("游戏启动"), DESKTOP_MAIN_PADDING);
+        page.place_back(
+            Button::back("launch-back", origin.title())
+                .on_click(Dispatch::new(cx, Self::launch_action).click(Action::Back(id))),
+        );
+
+        page.body(bamboo_ui_widgets::empty(tr!("暂无启动任务。"), cx))
     }
 
     fn launch_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {

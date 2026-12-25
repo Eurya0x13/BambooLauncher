@@ -717,7 +717,7 @@ impl Render for AppShell {
             Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, cx),
             Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
-            Route::Launch(id) => self.launch_page(id, cx),
+            Route::Launch(id) => self.missing_launch_page(id, cx),
             Route::Settings => {
                 let page = PageScaffold::new("settings-page", "", px(0.));
                 #[cfg(target_os = "android")]

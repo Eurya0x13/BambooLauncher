@@ -1248,7 +1248,6 @@ dependencies = [
  "bamboo-install",
  "bamboo-launch",
  "bamboo-multiplayer",
- "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-store",
  "bamboo-ui-widgets",

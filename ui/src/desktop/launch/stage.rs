@@ -47,45 +47,11 @@ impl LaunchDisplay {
     }
 }
 
-fn detail(s: &LaunchSession, phase: Phase) -> String {
-    let index = phase as usize;
-    if let Some(result) = &s.completed[index] {
-        return result.detail().to_owned();
-    }
-    if s.phase != Some(phase) {
-        return String::new();
-    }
-    if let Some(repair) = &s.repair[index] {
-        return repair.file.clone();
-    }
-    if let Some(check) = &s.checked {
-        return check.file.clone().unwrap_or_else(|| check.label());
-    }
-    s.label().to_owned()
-}
-
-fn fraction(s: &LaunchSession) -> Option<f32> {
-    let phase = s.phase?;
-    let portion = if let Some(repair) = &s.repair[phase as usize] {
-        repair
-            .total
-            .filter(|n| *n != 0)
-            .map(|total| repair.bytes as f32 / total as f32)
-    } else if phase == Phase::Java {
-        s.java_progress
-            .as_ref()
-            .and_then(|progress| progress.fraction())
-    } else {
-        let check = s.checked.as_ref()?;
-        check
-            .total
-            .filter(|n| *n != 0)
-            .map(|total| check.count as f32 / total as f32)
-    };
-    portion.map(|f| f.clamp(0., 1.))
-}
-
 impl AppShell {
+    pub(in crate::desktop) fn launch_inspector_width(width: f32) -> f32 {
+        (width * 0.58).clamp(320., 440.).min(width.max(1.))
+    }
+
     pub(in crate::desktop) fn launch_disclosure(&self) -> f32 {
         self.game_launch.display.amount
     }
@@ -132,12 +98,15 @@ impl AppShell {
         let d = &self.game_launch.display;
         let c = palette(cx);
         let failed = session.state == LaunchState::Failed;
+        let retryable = failed || session.state == LaunchState::Cancelled;
         let active = session.state == LaunchState::Preparing;
         let focus = session.phase.unwrap_or(Phase::Java) as usize;
         let accent = if failed { c.danger } else { c.accent };
         let gap = layout.inset;
         let width = (layout.width - gap * 2.) / layout.scale;
         let height = (layout.height - layout.header) / layout.scale;
+        let compact = height < 500. || width < 980.;
+        let inspecting = compact && d.amount > 0.;
         let enter = self.entry(cx);
         let game = instance.options.resolve(&self.game_settings.saved.game);
         let memory = match game.memory.mode {
@@ -169,8 +138,8 @@ impl AppShell {
             },
             IconName::ListChecks,
         )
-        .fill_height(px(46.))
-        .min_width(px(92.))
+        .fill_height(METRIC_PANEL_ROW)
+        .min_width(METRIC_LAUNCH_ACTION)
         .selected(d.open)
         .on_click(cx.listener(|view, _, _, cx| {
             let d = &mut view.game_launch.display;
@@ -186,24 +155,24 @@ impl AppShell {
             .when(active && session.control.is_some(), |r| {
                 r.child(
                     Button::labeled_icon("cancel-launch", tr!("取消"), IconName::X)
-                        .fill_height(px(46.))
-                        .min_width(px(92.))
+                        .fill_height(METRIC_PANEL_ROW)
+                        .min_width(METRIC_LAUNCH_ACTION)
                         .on_click(actions.click(Action::Cancel(id))),
                 )
             })
             .when(!active || session.control.is_none(), |r| {
                 r.child(
                     Button::labeled_icon("back-launch", tr!("返回"), IconName::ArrowLeft)
-                        .fill_height(px(46.))
-                        .min_width(px(92.))
+                        .fill_height(METRIC_PANEL_ROW)
+                        .min_width(METRIC_LAUNCH_ACTION)
                         .on_click(actions.click(Action::Back(id))),
                 )
             })
-            .when(failed && !self.launch_blocked(id), |r| {
+            .when(retryable && !self.launch_blocked(id), |r| {
                 r.child(
                     Button::labeled_icon("retry-launch", tr!("重试"), IconName::RefreshCw)
-                        .fill_height(px(46.))
-                        .min_width(px(92.))
+                        .fill_height(METRIC_PANEL_ROW)
+                        .min_width(METRIC_LAUNCH_ACTION)
                         .variant(ButtonVariant::Primary)
                         .on_click(actions.click(Action::Retry(
                             id,
@@ -212,27 +181,47 @@ impl AppShell {
                         ))),
                 )
             });
+        let heading = if failed {
+            tr!("没能启动")
+        } else if active {
+            tr!("正在启动")
+        } else {
+            session.label()
+        };
         let title = column()
             .flex_1()
             .min_w_0()
             .gap_0()
-            .child(div().text_color(accent).child(if failed {
-                tr!("没能启动")
-            } else {
-                if active {
-                    tr!("正在启动")
-                } else {
-                    session.label()
-                }
-            }))
+            .when(!compact, |title| {
+                title.child(div().text_color(accent).child(heading))
+            })
+            .when(compact && !inspecting, |title| {
+                title.child(
+                    row()
+                        .gap(SPACE_S2)
+                        .child(div().flex_shrink_0().text_color(accent).child(heading))
+                        .when(active, |line| {
+                            let text = session.current_step();
+                            line.child(TEXT_CAPTION.apply(muted(text, cx).min_w_0().truncate()))
+                        }),
+                )
+            })
             .child(fit_title(
                 &instance.name,
                 width - 340.,
-                if height < 650. { 58. } else { 76. },
+                if inspecting {
+                    38.
+                } else if height < 650. {
+                    58.
+                } else {
+                    76.
+                },
                 window,
                 cx,
             ))
-            .child(muted(summary, cx).truncate());
+            .when(!inspecting, |title| {
+                title.child(muted(summary, cx).truncate())
+            });
         let names = [
             tr!("JVM 检查"),
             tr!("游戏文件"),
@@ -241,34 +230,35 @@ impl AppShell {
             tr!("同步语言"),
             tr!("启动进程"),
         ];
+        let fraction = session.phase_fraction();
         let progress =
             row()
                 .items_start()
                 .gap(SPACE_S2)
-                .children(PHASES.into_iter().enumerate().map(|(i, phase)| {
+                .children(names.into_iter().enumerate().map(|(i, name)| {
                     let current = i == focus;
                     let done = session.completed[i].is_some() && !(current && failed);
+                    let skipped = matches!(session.completed[i], Some(CheckResult::Skipped(_)));
                     let fill = if current && failed {
                         c.danger
+                    } else if skipped {
+                        c.text_muted
                     } else {
                         c.accent
                     };
                     let value = if done || current && failed {
                         1.
                     } else if current {
-                        fraction(session).unwrap_or(0.)
+                        fraction.unwrap_or(0.)
                     } else {
                         0.
                     };
-                    let pulse = current
-                        && active
-                        && !done
-                        && fraction(session).is_none()
-                        && !cx.reduce_motion();
+                    let pulse =
+                        current && active && !done && fraction.is_none() && !cx.reduce_motion();
                     let bar = div()
                         .relative()
                         .w_full()
-                        .h(units(10.))
+                        .h(ui_length(METRIC_METER_PROGRESS))
                         .rounded_full()
                         .bg(c.text.opacity(0.17))
                         .child(progress_fill(("launch-phase", i).into(), value, fill))
@@ -292,7 +282,7 @@ impl AppShell {
                         });
                     let info = row()
                         .gap(SPACE_S1)
-                        .text_size(units(14.))
+                        .text_size(ui_length(TEXT_BODY.size))
                         .text_color(if current && failed {
                             c.danger
                         } else if current || done {
@@ -300,60 +290,79 @@ impl AppShell {
                         } else {
                             c.text_muted
                         })
-                        .when(done, |r| r.child(sized_icon(IconName::Check, ICON_SMALL)))
+                        .when(done, |r| {
+                            let marker = if skipped {
+                                IconName::Minus
+                            } else {
+                                IconName::Check
+                            };
+                            r.child(sized_icon(marker, ICON_SMALL))
+                        })
                         .when(current && failed, |r| {
                             r.child(sized_icon(IconName::CircleX, ICON_SMALL))
                         })
                         .when(current && active && !done, |r| {
                             r.child(loading_spinner(ICON_SMALL, cx))
                         })
-                        .child(names[i])
-                        .when(current && !done && !failed, |r| {
-                            let text = session
-                                .checked
-                                .as_ref()
-                                .map(FileCheck::label)
-                                .unwrap_or_else(|| detail(session, phase));
+                        .map(|line| {
+                            if compact {
+                                line.w_full()
+                                    .child(div().flex_1().min_w_0().overflow_hidden().child(name))
+                            } else {
+                                line.child(name)
+                            }
+                        })
+                        .when(!compact && current && !done && !failed, |r| {
+                            let text = session.current_step();
                             r.child(TEXT_CAPTION.apply(muted(text, cx).min_w_0().truncate()))
                         });
                     column()
                         .flex_1()
                         .min_w_0()
-                        .flex_grow(if current { 2.4 } else { 1. })
-                        .gap(SPACE_S3)
+                        .flex_grow(if current && !compact { 2.4 } else { 1. })
+                        .gap(if compact { SPACE_S1 } else { SPACE_S3 })
                         .child(bar)
                         .child(info)
                 }));
         let footer = column()
-            .absolute()
-            .left(px(gap))
-            .right(px(gap))
-            .bottom(units(32. - 18. * (1. - enter)))
+            .gap(if compact { SPACE_S2 } else { SPACE_S6 })
             .opacity(enter)
-            .gap(SPACE_S6)
             .child(row().items_end().child(title).child(controls))
             .child(progress);
-        div()
+
+        // The inspector shares the remaining safe height with the six stages. Keeping the
+        // controls in normal flow also handles an English phase name wrapping to two lines.
+        let bottom = if compact { 12. } else { 32. };
+        column()
             .size_full()
-            .relative()
-            .child(footer)
-            .when(d.amount > 0., |body| {
-                let sheet = self.launch_sheet(id, session, cx);
-                body.child(
+            .max_h(px((layout.height - layout.header).max(1.)))
+            .px(px(gap))
+            .pt(ui_length(if compact { SPACE_S2 } else { SPACE_S4 }))
+            .pb(units(bottom * (0.44 + 0.56 * enter)))
+            .gap(SPACE_S2)
+            .justify_end()
+            .when(d.amount > 0., |page| {
+                page.child(
                     stage_panel(cx)
-                        .absolute()
-                        .right(px(gap - 32. * layout.scale * (1. - d.amount)))
-                        .top(units(16.))
-                        .w(units(440.))
-                        .max_h(units(height - 236.))
+                        .relative()
+                        .left(units(32. * (1. - d.amount)))
+                        .ml_auto()
+                        .w(units(Self::launch_inspector_width(width)))
+                        .min_h_0()
+                        .flex_1()
                         .opacity(d.amount)
                         .overflow_hidden()
                         .child(
-                            scrollable("launch-inspector", &d.scroll, sheet)
-                                .max_h(units(height - 240.)),
+                            scrollable(
+                                "launch-inspector",
+                                &d.scroll,
+                                self.launch_sheet(id, session, cx),
+                            )
+                            .h_full(),
                         ),
                 )
             })
+            .child(footer.flex_shrink_0())
     }
 
     fn launch_sheet(&self, id: ItemId, s: &LaunchSession, cx: &Context<Self>) -> Div {
@@ -370,17 +379,18 @@ impl AppShell {
                 view.launch_action(Action::Logs(id, origin, record), window, cx);
                 view.detail.logs.select_output(record);
             }));
-        let panel = column().p(units(20.)).gap(SPACE_S3);
-        if let Some(error) = &s.error {
-            let copy = self
-                .library
-                .instance(id)
-                .and_then(|item| item.directory.as_deref())
-                .map(|path| {
-                    Button::labeled_icon("launch-copy-log", tr!("复制日志路径"), IconName::Copy)
-                        .on_click(dispatch.click(Action::CopyLog(launch::log_path(path))))
-                });
-            return panel
+        let log = self
+            .library
+            .instance(id)
+            .and_then(|item| item.directory.as_deref())
+            .map(launch::log_path);
+        let panel = column().p(ui_length(SPACE_S5)).gap(SPACE_S3);
+        let panel = if let Some(error) = &s.error {
+            let copy = log.clone().map(|path| {
+                Button::labeled_icon("launch-copy-log", tr!("复制日志路径"), IconName::Copy)
+                    .on_click(dispatch.click(Action::CopyLog(path)))
+            });
+            panel
                 .child(
                     row()
                         .text_color(c.danger)
@@ -406,52 +416,31 @@ impl AppShell {
                         )
                         .child(logs)
                         .children(copy)
-                        .child(
-                            Button::new("launch-accounts", tr!("账户管理"))
-                                .on_click(dispatch.click(Action::Accounts)),
+                        .when(
+                            self.library
+                                .selected_account()
+                                .is_none_or(|account| account.kind != AccountKind::Offline),
+                            |r| {
+                                r.child(
+                                    Button::new("launch-accounts", tr!("账户管理"))
+                                        .on_click(dispatch.click(Action::Accounts)),
+                                )
+                            },
                         ),
-                );
-        }
-        let steps = column()
-            .gap_0()
-            .children(PHASES.into_iter().enumerate().map(|(i, phase)| {
-                let current = s.phase == Some(phase) && s.completed[i].is_none();
-                let done = s.completed[i].is_some();
-                let label = if current {
-                    fraction(s).map(|n| format!("{:.0}%", n * 100.))
-                } else {
-                    s.phase_started[i].zip(s.completed_at[i]).map(|(from, to)| {
-                        let seconds = to.saturating_duration_since(from).as_secs_f32();
-                        if seconds < 0.1 {
-                            return "< 0.1 s".to_owned();
-                        }
-                        tr_format!("{} 秒", format!("{seconds:.1}"))
-                    })
-                };
-                let text = detail(s, phase);
+                )
+        } else {
+            panel.child(
                 row()
-                    .p(SPACE_S2)
-                    .gap(SPACE_S3)
-                    .when(current, |r| r.bg(c.surface_selected).g2(Curve::Control))
+                    .justify_between()
                     .child(
                         div()
-                            .w(ICON_SMALL)
-                            .text_color(c.accent)
-                            .when(current, |d| d.child(loading_spinner(ICON_SMALL, cx)))
-                            .when(done, |d| d.child(sized_icon(IconName::Check, ICON_SMALL))),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(ui_length(TEXT_H2.size))
+                            .child(tr!("启动详情")),
                     )
-                    .child(
-                        column()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0()
-                            .child(phase_name(phase))
-                            .when(!text.is_empty(), |d| {
-                                d.child(TEXT_CAPTION.apply(muted(text, cx).truncate()))
-                            }),
-                    )
-                    .children(label)
-            }));
+                    .child(logs),
+            )
+        };
         let item = |label: &'static str, value: String| {
             row()
                 .justify_between()
@@ -459,18 +448,7 @@ impl AppShell {
                 .child(div().min_w_0().truncate().child(value))
         };
         panel
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(units(20.))
-                            .child(tr!("启动详情")),
-                    )
-                    .child(logs),
-            )
-            .child(steps)
+            .child(s.steps(id, log.as_deref(), &dispatch, cx))
             .child(crate::design_system::Divider::Inline)
             .child(item("Java", s.java.clone()))
             .child(item(

@@ -3,27 +3,19 @@ extern crate bamboo_i18n;
 
 pub mod history;
 
-use bamboo_design::{
-    design_system::{
-        Button, ButtonState, ButtonVariant, IconName, StatusTone, icon, loading_indicator,
-        loading_spinner, palette, progress, scaled_icon, state_feedback, status, tokens::*,
-    },
-    page_scaffold::PageScaffold,
+use bamboo_design::design_system::{
+    Button, ButtonVariant, Continuous, Curve, IconName, StatusTone, loading_spinner, palette,
+    progress, sized_icon, status, tokens::*,
 };
 use bamboo_install::{Progress, Stage};
 use bamboo_launch::launch::{self, LaunchControl, Phase};
-use bamboo_ui_badges::{instance_mark, instance_meta};
-use bamboo_ui_model::{
-    Route,
-    model::{AccountKind, Instance, ItemId, Library},
+use bamboo_ui_model::{Route, model::ItemId};
+use bamboo_ui_widgets::{Dispatch, column, muted, row};
+use gpui_kit::{App, Div, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
 };
-use bamboo_ui_widgets::{Dispatch, column, configuration_row, empty, muted, panel_on, row};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div,
-};
-use std::{collections::HashMap, path::PathBuf, time::Instant};
 
 pub const PHASES: [Phase; 6] = [
     Phase::Java,
@@ -241,441 +233,93 @@ pub enum Action {
     Toggle(ItemId, Phase),
 }
 
-pub struct LaunchPage<'a> {
-    pub sessions: &'a HashMap<ItemId, LaunchSession>,
-    pub library: &'a Library,
-    pub detail_origin: Route,
-    pub surface: Hsla,
-    pub blocked: bool,
-    pub status: Option<(&'static str, StatusTone)>,
-    pub actions: Dispatch<Action>,
-}
+impl LaunchSession {
+    pub fn phase_fraction(&self) -> Option<f32> {
+        let phase = self.phase?;
+        let i = phase as usize;
+        if self.state != LaunchState::Preparing || self.completed[i].is_some() {
+            return None;
+        }
 
-impl LaunchPage<'_> {
-    pub fn render(&self, id: ItemId, cx: &App) -> PageScaffold {
-        let mut page =
-            PageScaffold::new(("game-launch", id), tr!("游戏启动"), DESKTOP_MAIN_PADDING);
+        let portion = if let Some(repair) = &self.repair[i]
+            && repair.stage != RepairStage::Done
+        {
+            let total = repair.total.filter(|n| *n != 0)?;
+            (repair.stage == RepairStage::Download).then(|| repair.bytes as f32 / total as f32)
+        } else if phase == Phase::Java {
+            self.java_progress.as_ref()?.fraction()
+        } else if matches!(phase, Phase::Files | Phase::Assets) {
+            if phase == Phase::Files && self.loader_repair.as_ref().is_some_and(|r| !r.finished) {
+                return None;
+            }
 
-        let session = self.sessions.get(&id);
-        let origin = session.map_or(Route::Instances, |session| session.origin);
-        page.place_back(
-            Button::back("launch-back", origin.title())
-                .on_click(self.actions.click(Action::Back(id))),
-        );
-        let Some((session, instance)) = session.zip(self.library.instance(id)) else {
-            return page.body(empty(tr!("暂无启动任务。"), cx));
+            let check = self.checked.as_ref()?;
+            let total = check.total.filter(|n| *n != 0)?;
+            Some(check.count as f32 / total as f32)
+        } else {
+            None
         };
 
-        let can_retry = matches!(session.state, LaunchState::Cancelled | LaunchState::Failed);
-        let actions = row()
-            .justify_end()
-            .gap(SPACE_S2)
-            .children(session.control.is_some().then(|| {
-                Button::new("cancel-launch", tr!("取消任务"))
-                    .tile()
-                    .variant(ButtonVariant::Danger)
-                    .state(ButtonState::disabled_if(
-                        session.state == LaunchState::Cancelling,
-                    ))
-                    .on_click(self.actions.click(Action::Cancel(id)))
-            }))
-            .children(can_retry.then(|| {
-                let overrides = session.overrides.clone();
-                let origin = session.origin;
+        portion.map(|n| n.clamp(0., 1.))
+    }
 
-                Button::new("retry-launch", tr!("重试"))
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .state(ButtonState::disabled_if(self.blocked))
-                    .on_click(self.actions.click(Action::Retry(id, origin, overrides)))
-            }));
-        let config = panel_on(self.surface, cx)
-            .flex_1()
-            .min_w_0()
-            .child(TEXT_H3.apply(div().child(tr!("本次配置"))))
-            .child(configuration_row(
-                tr!("所需 Java"),
-                bamboo_ui_widgets::required_java_label(instance.required_java()),
-                cx,
-            ))
-            .child(configuration_row(
-                tr!("JVM 选择"),
-                div()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(session.java.clone()),
-                cx,
-            ))
-            .child(configuration_row(
-                tr!("游戏文件完整性"),
-                if session.integrity {
-                    tr!("已开启")
-                } else {
-                    tr!("仅检查文件存在和大小")
-                },
-                cx,
-            ))
-            .child(configuration_row(
-                tr!("渲染器"),
-                session.completed[Phase::Graphics as usize]
-                    .as_ref()
-                    .map_or(tr!("等待检查"), CheckResult::detail)
-                    .to_owned(),
-                cx,
-            ));
-        let checks = self.launch_steps(id, session, cx);
-        let (completed, total) = session.progress_counts();
-        let overall = panel_on(self.surface, cx)
-            .child(
-                row()
-                    .justify_between()
-                    .child(TEXT_H3.apply(div().child(tr!("启动总进度"))))
-                    .child(TEXT_LABEL.apply(muted(
-                        tr_format!(
-                            "已完成 {completed} / {total} 项",
-                            completed = completed,
-                            total = total
-                        ),
-                        cx,
-                    ))),
-            )
-            .child(progress(
-                "launch-total-progress",
-                tr!("启动总进度"),
-                completed as f32 / total as f32,
-                cx,
-            ));
-        let task_status = self
-            .status
-            .unwrap_or((session.label(), StatusTone::Neutral));
-        let feedback = column()
-            .gap(SPACE_S2)
-            .children(
-                session
-                    .error
-                    .as_ref()
-                    .map(|error| self.launch_failure(id, instance, error, cx)),
-            )
-            .children(
-                session
-                    .warnings
-                    .iter()
-                    .map(|message| status(message.clone(), StatusTone::Warning, cx)),
-            );
-        let metadata =
-            instance_meta(instance, cx)
-                .flex_wrap()
-                .child(status(task_status.0, task_status.1, cx));
-
-        let page = page
-            .identity(
-                instance_mark(instance, true, SPACE_S12, cx),
-                column()
-                    .gap_0()
-                    .child(TEXT_LABEL.apply(div().child(instance.name.clone())))
-                    .child(metadata),
-            )
-            .body(
-                column()
-                    .gap(SPACE_S4)
-                    .child(overall)
-                    .child(
-                        row()
-                            .items_start()
-                            .gap(SPACE_S4)
-                            .child(checks)
-                            .child(config),
-                    )
-                    .child(feedback),
-            );
-
-        if session.control.is_some() || can_retry {
-            page.footer(actions)
-        } else {
-            page
+    pub fn current_step(&self) -> String {
+        let Some(phase) = self.phase else {
+            return self.label().into();
+        };
+        if self.state != LaunchState::Preparing {
+            return self.label().into();
         }
-    }
 
-    fn launch_failure(
-        &self,
-        id: ItemId,
-        instance: &Instance,
-        error: &str,
-        cx: &App,
-    ) -> impl IntoElement {
-        let manage_account = self
-            .library
-            .selected_account()
-            .is_none_or(|account| account.kind != AccountKind::Offline);
-        let log = instance.directory.as_deref().map(launch::log_path);
-
-        panel_on(self.surface, cx)
-            .id(("launch-error", id))
-            .role(Role::Alert)
-            .child(TEXT_H3.apply(status(tr!("游戏启动失败"), StatusTone::Danger, cx)))
-            .child(div().child(error.to_owned()))
-            .child(
-                row()
-                    .flex_wrap()
-                    .children(self.sessions.get(&id).map(|session| {
-                        let record = session.record_id;
-                        let origin = match session.origin {
-                            Route::Detail(_) => self.detail_origin,
-                            origin => origin,
-                        };
-
-                        Button::new("launch-diagnosis", tr!("查看故障分析"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(self.actions.click(Action::Logs(id, origin, record)))
-                    }))
-                    .children(manage_account.then(|| {
-                        Button::new("launch-manage-account", tr!("账户管理"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(self.actions.click(Action::Accounts))
-                    }))
-                    .children(log.map(|path| {
-                        Button::new("launch-copy-log", tr!("复制日志路径"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(self.actions.click(Action::CopyLog(path)))
-                    })),
-            )
-    }
-
-    fn launch_steps(&self, id: ItemId, session: &LaunchSession, cx: &App) -> impl IntoElement {
-        let mut list = column().gap_0();
-        let selection_fill =
-            bamboo_design::design_system::panel_selection_fill(self.surface, palette(cx));
-
-        for phase in PHASES {
-            let name = phase_name(phase);
-            let current = session.phase == Some(phase);
-            let repair = session.repair[phase as usize].as_ref();
-            let outcome = session.completed[phase as usize].as_ref();
-            let checking =
-                (current && outcome.is_none() && matches!(phase, Phase::Files | Phase::Assets))
-                    .then_some(session.checked.as_ref())
-                    .flatten();
-            let java_progress =
-                (phase == Phase::Java && current && session.state == LaunchState::Preparing)
-                    .then(|| session.java_progress.as_ref())
-                    .flatten();
-
-            let detail = if let Some(checking) = checking {
-                checking.file.as_ref().map_or_else(
-                    || checking.label(),
-                    |file| format!("{} - {file}", checking.label()),
-                )
-            } else if let Some(progress) =
-                java_progress.filter(|progress| progress.stage == Stage::JavaFiles)
-            {
-                let size = (progress.total_bytes > 0).then_some(progress.total_bytes);
-                format!(
-                    "{} - {}",
-                    progress.file.as_deref().unwrap_or(progress.stage.label()),
-                    byte_progress(progress.bytes, size)
-                )
-            } else {
-                outcome.map_or("", CheckResult::detail).to_owned()
-            };
-
-            let (label, tone) = if matches!(outcome, Some(CheckResult::Skipped(_))) {
-                (tr!("已跳过"), StatusTone::Neutral)
-            } else if current
-                && session.state == LaunchState::Preparing
-                && repair.is_some_and(|repair| repair.stage != RepairStage::Done)
-            {
-                (tr!("发现异常"), StatusTone::Warning)
-            } else {
-                step_status(session, current, outcome.is_some())
-            };
-
-            if let Some(outcome) = outcome {
-                let expanded = session.expanded[phase as usize];
-                let summary = match (phase, outcome) {
-                    (Phase::Files, CheckResult::Passed(detail)) => {
-                        tr_format!("客户端与依赖已核对 - {}", detail)
-                    }
-                    (Phase::Assets, CheckResult::Passed(detail)) => {
-                        tr_format!("资源索引与对象已核对 - {}", detail)
-                    }
-                    _ => detail,
-                };
-                list = list.child(
-                    div()
-                        .border_t(STROKE_DIVIDER)
-                        .border_color(palette(cx).border)
-                        .child(
-                            Button::with_content(
-                                ("launch-step-detail", phase as usize),
-                                if expanded {
-                                    tr_format!("收起{}详情", name)
-                                } else {
-                                    tr_format!("展开{}详情", name)
-                                },
-                                launch_step_body(
-                                    name,
-                                    label,
-                                    tone,
-                                    summary,
-                                    Some(expanded),
-                                    session.completed_at[phase as usize],
-                                    cx,
-                                ),
-                            )
-                            .tile()
-                            .full_width()
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(self.actions.click(Action::Toggle(id, phase))),
-                        )
-                        .children(
-                            expanded
-                                .then(|| self.launch_step_details(id, phase, session, outcome, cx)),
-                        ),
-                );
-            } else {
-                list = list.child(launch_step(
-                    ("launch-step", phase as usize),
-                    name,
-                    label,
-                    tone,
-                    detail,
-                    selection_fill,
-                    cx,
-                ));
-            }
-
-            if phase == Phase::Files
-                && let Some(repair) = session.loader_repair.as_ref()
-            {
-                let (label, tone) = step_status(session, !repair.finished, repair.finished);
-                let detail = repair
-                    .processor
-                    .as_ref()
-                    .filter(|_| !repair.finished)
-                    .map_or_else(
-                        || repair.version.clone(),
-                        |processor| format!("{} - {processor}", repair.version),
-                    );
-                list = list.child(launch_step(
-                    "launch-loader-repair",
-                    tr!("修复模组加载器"),
-                    label,
-                    tone,
-                    detail,
-                    selection_fill,
-                    cx,
-                ));
-            }
-
-            if let Some(runtime) = java_progress
-                .filter(|progress| progress.stage == Stage::JavaFiles && progress.total_bytes > 0)
-            {
-                list = list.child(div().pb(SPACE_S2).child(progress(
-                    "launch-java-progress",
-                    runtime.stage.label(),
-                    (runtime.bytes as f32 / runtime.total_bytes as f32).clamp(0., 1.),
-                    cx,
-                )));
-            }
-
-            if let Some(checking) = checking
-                && let Some(total) = checking.total.filter(|total| *total > 0)
-            {
-                list = list.child(div().pb(SPACE_S2).child(progress(
-                    "launch-check-progress",
-                    name,
-                    (checking.count as f32 / total as f32).clamp(0., 1.),
-                    cx,
-                )));
-            }
-
-            if let Some(repair) = repair {
-                let downloading = repair.stage == RepairStage::Download;
-                let verifying = repair.stage == RepairStage::Verify;
-                let done = repair.stage == RepairStage::Done;
-                let (label, tone) = step_status(session, downloading, !downloading);
-
-                let detail = if downloading {
-                    format!(
-                        "{} - {}",
-                        repair.file,
+        if let Some(repair) = &self.repair[phase as usize] {
+            match repair.stage {
+                RepairStage::Download => {
+                    return format!(
+                        "{} · {}",
+                        self.label(),
                         byte_progress(repair.bytes, repair.total)
-                    )
-                } else {
-                    repair.file.clone()
-                };
-
-                list = list.child(launch_step(
-                    ("launch-file-repair", phase as usize),
-                    tr!("重新下载异常文件"),
-                    label,
-                    tone,
-                    detail,
-                    selection_fill,
-                    cx,
-                ));
-
-                if downloading
-                    && session.state == LaunchState::Preparing
-                    && let Some(total) = repair.total.filter(|total| *total > 0)
-                {
-                    list = list.child(div().pb(SPACE_S2).child(progress(
-                        "launch-file-progress",
-                        tr!("文件下载进度"),
-                        (repair.bytes as f32 / total as f32).clamp(0., 1.),
-                        cx,
-                    )));
+                    );
                 }
-
-                let (label, tone) = step_status(session, verifying, done);
-                let detail = if repair.completed == 0 {
-                    String::new()
-                } else {
-                    tr_format!("已修复 {} 个文件", repair.completed)
-                };
-
-                list = list.child(launch_step(
-                    ("launch-repair-verify", phase as usize),
-                    tr!("复检已下载文件"),
-                    label,
-                    tone,
-                    detail,
-                    selection_fill,
-                    cx,
-                ));
+                RepairStage::Verify => return self.label().into(),
+                RepairStage::Done => {}
             }
         }
 
-        panel_on(self.surface, cx)
-            .flex_grow(1.6)
-            .flex_basis(gpui_kit::px(0.))
-            .min_w_0()
-            .child(TEXT_H3.apply(div().child(tr!("启动步骤"))))
-            .children(
-                (session.phase.is_none() && session.state == LaunchState::Preparing).then(|| {
-                    loading_indicator("launch-reading-config", tr!("正在读取启动配置"), cx)
-                }),
-            )
-            .child(list)
+        if phase == Phase::Java
+            && let Some(progress) = &self.java_progress
+            && progress.stage == Stage::JavaFiles
+        {
+            let total = (progress.total_bytes > 0).then_some(progress.total_bytes);
+            return format!(
+                "{} · {}",
+                self.label(),
+                byte_progress(progress.bytes, total)
+            );
+        }
+
+        if phase == Phase::Files && self.loader_repair.as_ref().is_some_and(|r| !r.finished) {
+            return self.label().into();
+        }
+
+        self.checked
+            .as_ref()
+            .map(FileCheck::label)
+            .unwrap_or_else(|| self.label().into())
     }
 
-    fn launch_step_details(
+    fn step_detail(
         &self,
-        id: ItemId,
         phase: Phase,
-        session: &LaunchSession,
         outcome: &CheckResult,
+        log: Option<&Path>,
         cx: &App,
     ) -> Div {
         let mut fields = vec![(tr!("检查结果"), outcome.detail().to_owned())];
         match phase {
-            Phase::Java => fields.push((tr!("JVM 选择"), session.java.clone())),
+            Phase::Java => fields.push((tr!("JVM 选择"), self.java.clone())),
             Phase::Files | Phase::Assets => fields.push((
                 tr!("检查方式"),
-                if session.integrity {
+                if self.integrity {
                     tr!("大小与校验值")
                 } else {
                     tr!("仅检查文件存在和大小")
@@ -684,40 +328,229 @@ impl LaunchPage<'_> {
             )),
             Phase::Graphics | Phase::Language => {}
             Phase::Start => {
-                fields.push((tr!("游戏目录"), session.game_dir.display().to_string()));
+                fields.push((tr!("游戏目录"), self.game_dir.display().to_string()));
 
-                if let Some(directory) = self
-                    .library
-                    .instance(id)
-                    .and_then(|instance| instance.directory.as_deref())
-                {
-                    fields.push((
-                        tr!("启动日志"),
-                        launch::log_path(directory).display().to_string(),
-                    ));
+                if let Some(log) = log {
+                    fields.push((tr!("启动日志"), log.display().to_string()));
                 }
             }
         }
 
         column()
-            .gap_0()
+            .gap(SPACE_S2)
             .px(SPACE_S3)
             .pb(SPACE_S2)
             .children(fields.into_iter().map(|(label, value)| {
-                configuration_row(
-                    label,
-                    div().text_ellipsis().whitespace_nowrap().child(value),
-                    cx,
-                )
+                column()
+                    .gap_0()
+                    .child(TEXT_LABEL.apply(div().child(label)))
+                    .child(TEXT_CAPTION.apply(muted(value, cx)))
             }))
-            .children(
-                (phase == Phase::Graphics && !session.graphics_runtime.is_empty())
-                    .then(|| graphics_detail(tr!("游戏实际渲染"), &session.graphics_runtime, cx)),
+            .when(
+                phase == Phase::Graphics && !self.graphics_runtime.is_empty(),
+                |details| {
+                    details.child(graphics_detail(
+                        tr!("游戏实际渲染"),
+                        &self.graphics_runtime,
+                        cx,
+                    ))
+                },
             )
-            .children(
-                (phase == Phase::Graphics && !session.graphics.is_empty())
-                    .then(|| graphics_detail(tr!("Vulkan 驱动探测"), &session.graphics, cx)),
+            .when(
+                phase == Phase::Graphics && !self.graphics.is_empty(),
+                |details| {
+                    details.child(graphics_detail(tr!("Vulkan 驱动探测"), &self.graphics, cx))
+                },
             )
+    }
+
+    fn step_time(&self, i: usize) -> Option<String> {
+        let elapsed = self.completed_at[i]?.saturating_duration_since(self.phase_started[i]?);
+        let seconds = elapsed.as_secs_f32();
+        if seconds < 0.1 {
+            return Some("< 0.1 s".to_owned());
+        }
+
+        Some(tr_format!("{} 秒", format!("{seconds:.1}")))
+    }
+
+    fn substeps(&self, phase: Phase, mut list: Div, cx: &App) -> Div {
+        let extra = |name: &'static str, detail: String| {
+            column()
+                .gap_0()
+                .px(SPACE_S3)
+                .pb(SPACE_S2)
+                .child(TEXT_LABEL.apply(div().child(name)))
+                .child(TEXT_CAPTION.apply(muted(detail, cx)))
+        };
+
+        if phase == Phase::Files
+            && let Some(loader) = &self.loader_repair
+        {
+            let label = if loader.finished {
+                tr!("已完成")
+            } else {
+                loader.processor.as_deref().unwrap_or(self.label())
+            };
+            list = list.child(extra(
+                tr!("修复模组加载器"),
+                format!("{} · {label}", loader.version),
+            ));
+        }
+
+        if let Some(repair) = &self.repair[phase as usize] {
+            let (name, detail) = match repair.stage {
+                RepairStage::Download => (tr!("重新下载异常文件"), repair.file.to_owned()),
+                RepairStage::Verify => (tr!("复检已下载文件"), repair.file.to_owned()),
+                RepairStage::Done => (
+                    tr!("复检已下载文件"),
+                    tr_format!("已修复 {} 个文件", repair.completed),
+                ),
+            };
+            list = list.child(extra(name, detail));
+        }
+
+        list
+    }
+
+    pub fn steps(
+        &self,
+        id: ItemId,
+        log: Option<&Path>,
+        actions: &Dispatch<Action>,
+        cx: &App,
+    ) -> Div {
+        let c = palette(cx);
+        let (completed, total) = self.progress_counts();
+        let mut list = column()
+            .gap(SPACE_S1)
+            .children(
+                self.warnings
+                    .iter()
+                    .map(|message| status(message.clone(), StatusTone::Warning, cx)),
+            )
+            .child(TEXT_LABEL.apply(muted(
+                tr_format!(
+                    "已完成 {completed} / {total} 项",
+                    completed = completed,
+                    total = total
+                ),
+                cx,
+            )))
+            .child(progress(
+                "launch-total-progress",
+                tr!("启动总进度"),
+                completed as f32 / total as f32,
+                cx,
+            ));
+
+        for phase in PHASES {
+            let i = phase as usize;
+            let name = phase_name(phase);
+            let result = &self.completed[i];
+            let current = self.phase == Some(phase) && result.is_none();
+            let active = current && self.state == LaunchState::Preparing;
+            let failed = current && self.state == LaunchState::Failed;
+            let expanded = self.expanded[i];
+            let mut marker = div().size(ICON_SMALL).flex_shrink_0();
+            let summary = if let Some(outcome) = result {
+                match outcome {
+                    CheckResult::Skipped(_) => {
+                        marker = marker
+                            .text_color(c.text_muted)
+                            .child(sized_icon(IconName::Minus, ICON_SMALL));
+                        tr!("已跳过").to_owned()
+                    }
+                    CheckResult::Passed(detail) => {
+                        marker = marker
+                            .text_color(c.accent)
+                            .child(sized_icon(IconName::Check, ICON_SMALL));
+                        detail.clone()
+                    }
+                }
+            } else if current {
+                if active {
+                    marker = marker.child(loading_spinner(ICON_SMALL, cx));
+                } else if failed {
+                    marker = marker
+                        .text_color(c.danger)
+                        .child(sized_icon(IconName::CircleX, ICON_SMALL));
+                }
+
+                self.current_step()
+            } else {
+                String::new()
+            };
+
+            let label = if active {
+                self.phase_fraction().map(|n| format!("{:.0}%", n * 100.))
+            } else {
+                self.step_time(i)
+            };
+            let content = row()
+                .w_full()
+                .p(SPACE_S2)
+                .gap(SPACE_S2)
+                .when(active, |r| r.bg(c.surface_selected).g2(Curve::Control))
+                .child(marker)
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0()
+                        .child(name)
+                        .when(!summary.is_empty() && !expanded, |d| {
+                            d.child(TEXT_CAPTION.apply(muted(summary, cx).truncate()))
+                        }),
+                )
+                .children(label);
+
+            if let Some(outcome) = result {
+                let (hint, icon) = if expanded {
+                    (tr_format!("收起{}详情", name), IconName::ChevronDown)
+                } else {
+                    (tr_format!("展开{}详情", name), IconName::ChevronRight)
+                };
+                list = list.child(
+                    Button::with_content(
+                        ("launch-step-detail", i),
+                        hint,
+                        content.child(sized_icon(icon, ICON_SMALL)),
+                    )
+                    .tile()
+                    .full_width()
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(actions.click(Action::Toggle(id, phase))),
+                );
+
+                if expanded {
+                    list = list.child(self.step_detail(phase, outcome, log, cx));
+                }
+            } else {
+                list = list.child(content);
+
+                if active {
+                    let file = match phase {
+                        Phase::Java => self.java_progress.as_ref().and_then(|p| p.file.as_ref()),
+                        Phase::Files | Phase::Assets => {
+                            self.checked.as_ref().and_then(|check| check.file.as_ref())
+                        }
+                        _ => None,
+                    };
+                    if let Some(file) = file
+                        && self.repair[i]
+                            .as_ref()
+                            .is_none_or(|r| r.stage == RepairStage::Done)
+                    {
+                        list = list.child(TEXT_CAPTION.apply(muted(file.clone(), cx).px(SPACE_S3)));
+                    }
+                }
+            }
+
+            list = self.substeps(phase, list, cx);
+        }
+
+        list
     }
 }
 
@@ -733,114 +566,6 @@ pub fn graphics_detail(title: &str, details: &[String], cx: &App) -> Div {
         )
 }
 
-fn step_status(session: &LaunchSession, current: bool, done: bool) -> (&'static str, StatusTone) {
-    match (current, done, session.state) {
-        (_, true, _) => (tr!("已完成"), StatusTone::Success),
-        (true, false, LaunchState::Failed) => (tr!("未通过"), StatusTone::Danger),
-        (true, false, LaunchState::Cancelled) => (tr!("已取消启动"), StatusTone::Neutral),
-        (true, false, LaunchState::Preparing | LaunchState::Cancelling) => {
-            (session.label(), StatusTone::Active)
-        }
-        (_, false, LaunchState::Failed | LaunchState::Cancelled) => {
-            (tr!("未执行"), StatusTone::Neutral)
-        }
-        _ => (tr!("等待中"), StatusTone::Neutral),
-    }
-}
-
-fn launch_step(
-    id: impl Into<ElementId>,
-    name: &'static str,
-    label: &'static str,
-    tone: StatusTone,
-    detail: String,
-    selection_fill: gpui_kit::Hsla,
-    cx: &gpui_kit::App,
-) -> impl IntoElement {
-    let colors = palette(cx);
-
-    row()
-        .id(id)
-        .justify_between()
-        .gap(SPACE_S2)
-        .px(SPACE_S2)
-        .py(SPACE_S2)
-        .border_t(STROKE_DIVIDER)
-        .border_color(colors.border)
-        .when(
-            matches!(tone, StatusTone::Active | StatusTone::Danger),
-            |step| {
-                step.rounded(RADIUS_CONTROL)
-                    .border_color(gpui_kit::transparent_black())
-                    .bg(if matches!(tone, StatusTone::Danger) {
-                        colors.danger.opacity(0.1)
-                    } else {
-                        selection_fill
-                    })
-            },
-        )
-        .child(launch_step_body(name, label, tone, detail, None, None, cx))
-}
-
-fn launch_step_body(
-    name: &'static str,
-    label: &'static str,
-    tone: StatusTone,
-    detail: String,
-    expanded: Option<bool>,
-    completed_at: Option<Instant>,
-    cx: &gpui_kit::App,
-) -> Div {
-    let colors = palette(cx);
-
-    row()
-        .w_full()
-        .gap(SPACE_S2)
-        .child(
-            div()
-                .size(ICON_MEDIUM)
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .children(
-                    matches!(tone, StatusTone::Active).then(|| loading_spinner(ICON_SMALL, cx)),
-                )
-                .children(tone.marker().map(|name| {
-                    state_feedback(
-                        completed_at,
-                        div().text_color(tone.color(colors)).child(icon(name)),
-                    )
-                })),
-        )
-        .child(
-            column()
-                .gap_0()
-                .flex_1()
-                .min_w_0()
-                .child(TEXT_LABEL.apply(div().child(name)))
-                .children((!detail.is_empty()).then(|| TEXT_CAPTION.apply(muted(detail, cx)))),
-        )
-        .child(
-            row()
-                .gap(SPACE_S1)
-                .flex_shrink_0()
-                .child(
-                    TEXT_CAPTION.apply(bamboo_design::design_system::status_text(label, tone, cx)),
-                )
-                .children(expanded.map(|expanded| {
-                    div().text_color(colors.text_muted).child(scaled_icon(
-                        if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        },
-                        0.7,
-                    ))
-                })),
-        )
-}
-
 fn byte_progress(bytes: u64, total: Option<u64>) -> String {
     let mib = |size| size as f64 / (1024. * 1024.);
 
@@ -848,4 +573,95 @@ fn byte_progress(bytes: u64, total: Option<u64>) -> String {
         || tr_format!("已接收 {:.2} MiB", mib(bytes)),
         |total| format!("{:.2} / {:.2} MiB", mib(bytes), mib(total)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checking() -> LaunchSession {
+        LaunchSession {
+            record_id: uuid::Uuid::nil(),
+            origin: Route::Home,
+            overrides: Overrides::default(),
+            directory: PathBuf::new(),
+            game_dir: PathBuf::new(),
+            java: String::new(),
+            java_progress: None,
+            integrity: true,
+            state: LaunchState::Preparing,
+            process_spawned: false,
+            command: None,
+            #[cfg(not(target_os = "android"))]
+            process: None,
+            control: None,
+            phase: Some(Phase::Files),
+            completed: Default::default(),
+            completed_at: Default::default(),
+            phase_started: Default::default(),
+            checked: Some(FileCheck {
+                count: 3,
+                total: Some(4),
+                file: None,
+            }),
+            repair: Default::default(),
+            loader_repair: None,
+            expanded: Default::default(),
+            warnings: Vec::new(),
+            graphics: Vec::new(),
+            graphics_runtime: Vec::new(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn repair_progress_yields_back_to_file_checks_after_verification() {
+        let mut s = checking();
+        let i = Phase::Files as usize;
+        assert_eq!(s.phase_fraction(), Some(0.75));
+        s.repair[i] = Some(Repair {
+            file: "library.jar".into(),
+            bytes: 128,
+            total: Some(256),
+            stage: RepairStage::Download,
+            completed: 0,
+        });
+        assert_eq!(s.phase_fraction(), Some(0.5));
+        assert_eq!(s.progress_counts(), (0, 8));
+
+        s.repair[i].as_mut().unwrap().stage = RepairStage::Verify;
+        assert_eq!(s.phase_fraction(), None);
+        assert_eq!(s.progress_counts(), (1, 8));
+
+        s.repair[i].as_mut().unwrap().stage = RepairStage::Done;
+        assert_eq!(s.phase_fraction(), Some(0.75));
+        assert_eq!(s.progress_counts(), (2, 8));
+    }
+
+    #[test]
+    fn no_stale_percentage_for_loader_repair_skips_or_failure() {
+        let mut s = checking();
+        s.loader_repair = Some(LoaderRepair {
+            version: "test".into(),
+            processor: None,
+            finished: false,
+        });
+        assert_eq!(s.phase_fraction(), None);
+        assert_eq!(s.current_step(), s.label());
+
+        s.loader_repair.as_mut().unwrap().finished = true;
+        assert_eq!(s.phase_fraction(), Some(0.75));
+        s.completed[Phase::Files as usize] = Some(CheckResult::Skipped("skip".into()));
+        assert_eq!(s.phase_fraction(), None);
+        assert_eq!(s.progress_counts(), (2, 7));
+
+        s.phase = Some(Phase::Assets);
+        s.checked.as_mut().unwrap().total = Some(0);
+        assert_eq!(s.phase_fraction(), None);
+        s.checked.as_mut().unwrap().total = Some(1);
+        assert_eq!(s.phase_fraction(), Some(1.));
+        s.fail("failed".into());
+        assert_eq!(s.phase_fraction(), None);
+        assert_eq!(s.current_step(), s.label());
+    }
 }

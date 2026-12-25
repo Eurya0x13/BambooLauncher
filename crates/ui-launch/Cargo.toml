@@ -12,7 +12,6 @@ bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-launch = { workspace = true }
 bamboo-multiplayer = { workspace = true }
-bamboo-ui-badges = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-store = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
