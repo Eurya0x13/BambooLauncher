@@ -268,13 +268,15 @@ impl Requests {
                     && matches!(self.behavior, Behavior::Interrupt | Behavior::Stall)
                     && !self.interrupted.swap(true, SeqCst)
                 {
-                    let delay = if matches!(self.behavior, Behavior::Stall) {
-                        2400
-                    } else {
-                        300
-                    };
+                    if matches!(self.behavior, Behavior::Stall) {
+                        // Hold the first hole until the parent observes a durable
+                        // checkpoint and kills the worker, even on a busy disk.
+                        socket.set_read_timeout(Some(Duration::from_secs(20)))?;
+                        let _ = io::Read::read(&mut socket, &mut [0]);
+                        return Ok(());
+                    }
 
-                    thread::sleep(Duration::from_millis(delay));
+                    thread::sleep(Duration::from_millis(300));
                     return socket.write_all(&data[start as usize..start as usize + 64]);
                 }
 
@@ -545,7 +547,7 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
         .env("BAMBOO_TEST_ARCHIVE_DIGEST", &digest)
         .stdout(Stdio::null())
         .spawn()?;
-    let stop_at = Instant::now() + Duration::from_secs(4);
+    let stop_at = Instant::now() + Duration::from_secs(15);
     let mut reached = false;
 
     while Instant::now() < stop_at && child.try_wait()?.is_none() {
