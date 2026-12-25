@@ -127,6 +127,17 @@ type Output = anyhow::Result<Rendered>;
 
 const GESTURE_TAIL: Duration = Duration::from_millis(100);
 
+fn pointer_look(position: Point<Pixels>, size: gpui_kit::Size<Pixels>) -> Option<[f32; 2]> {
+    if size.width <= px(0.) || size.height <= px(0.) {
+        return None;
+    }
+
+    Some([
+        (position.x / size.width).clamp(0., 1.) - 0.5,
+        (position.y / size.height).clamp(0., 1.) - 0.5,
+    ])
+}
+
 fn scene_preset(shot: Shot, preset: Option<[f32; 3]>) -> Option<[f32; 3]> {
     if cfg!(target_os = "android") || shot == Shot::Panorama {
         return preset;
@@ -1600,12 +1611,11 @@ impl Render for Stage {
                                     this.hot_at = hot.map(|_| Instant::now());
                                     cx.notify();
                                 }
-                                if this.accepts_look(window, cx) {
-                                    let size = window.viewport_size();
-                                    this.rig.look([
-                                        e.position.x / size.width - 0.5,
-                                        e.position.y / size.height - 0.5,
-                                    ]);
+                                if this.accepts_look(window, cx)
+                                    && let Some(look) =
+                                        pointer_look(e.position, window.viewport_size())
+                                {
+                                    this.rig.look(look);
                                 }
                             });
                         });
@@ -1669,6 +1679,17 @@ impl Render for Stage {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn pointer_look_ignores_collapsed_windows_and_stops_at_the_edges() {
+        use gpui_kit::{point, size};
+
+        let p = point(px(40.), px(15.));
+        assert_eq!(pointer_look(p, size(px(0.), px(30.))), None);
+        assert_eq!(pointer_look(p, size(px(80.), px(0.))), None);
+        assert_eq!(pointer_look(p, size(px(80.), px(30.))), Some([0., 0.]));
+        assert_eq!(pointer_look(p, size(px(1.), px(1.))), Some([0.5, 0.5]));
+    }
 
     #[test]
     fn only_interactive_overviews_accept_passive_camera_motion() {

@@ -200,7 +200,8 @@ fn sprout(
                 let dy = (jj + 1.0) * (jj + 1.0);
                 let contact = (1.0 - (dx + dy) * 0.26).max(0.0);
                 let value = (sun * 45.0 + contact * 57.0).floor() as u8;
-                shade_map[(u + v * 288) as usize] = value;
+                let cell = &mut shade_map[(u + v * 288) as usize];
+                *cell = (*cell).max(value);
             }
         }
     }
@@ -579,6 +580,28 @@ mod tests {
         .pose([0.4, -0.7, 0.4], None);
 
         (props, quads)
+    }
+
+    #[test]
+    fn overlapping_sprouts_keep_the_strongest_shadow_in_either_order() {
+        let shadows = |positions: &[f64]| {
+            let mut seed = 1;
+            let mut map = vec![0u8; SHADOW_CELLS];
+            let mut quads = Vec::new();
+            for &x in positions {
+                let cells = map.as_mut_slice().try_into().unwrap();
+                sprout(&mut seed, &mut quads, cells, x, 36., 8., 0, 1., 1., 1.);
+            }
+            map
+        };
+        let left = shadows(&[42.]);
+        let right = shadows(&[43.]);
+        let pair = shadows(&[42., 43.]);
+        assert!(pair.iter().any(|&v| v > 0));
+        assert_eq!(pair, shadows(&[43., 42.]));
+        for ((a, b), value) in left.into_iter().zip(right).zip(pair) {
+            assert_eq!(value, a.max(b));
+        }
     }
 
     #[test]

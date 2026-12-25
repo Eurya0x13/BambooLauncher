@@ -19,6 +19,8 @@ pub(crate) const PREVIEW_GAIN: f32 = if cfg!(target_os = "android") {
 
 pub const MIN_ZOOM: f32 = 0.65;
 pub const MAX_ZOOM: f32 = 12.;
+const MIN_TILT: f32 = 0.075;
+const MAX_TILT: f32 = 1.26;
 
 fn nearest(angle: f32, next: f32) -> f32 {
     angle + (next - angle + PI).rem_euclid(2. * PI) - PI
@@ -341,7 +343,10 @@ impl Rig {
 
     pub(crate) fn look_angles(&mut self, angles: [f32; 2]) {
         if self.can_look() {
-            self.parallax = angles;
+            // Repeated pointer presses can make the current lean the new resting pose.
+            // Keep the camera above the horizon even after those interruptions.
+            let pitch = angles[1].clamp(MIN_TILT - self.goal.tilt, MAX_TILT - self.goal.tilt);
+            self.parallax = [angles[0], pitch];
         }
     }
 
@@ -386,7 +391,7 @@ impl Rig {
         let angle = dx * 3.85 / radius / self.current.zoom.max(1.).powf(0.38);
         self.velocity = (angle / dt.max(0.008)).clamp(-4., 4.);
         self.goal.yaw = self.current.yaw + angle;
-        self.goal.tilt = (self.current.tilt + dy * 2. / radius).clamp(0.075, 1.26);
+        self.goal.tilt = (self.current.tilt + dy * 2. / radius).clamp(MIN_TILT, MAX_TILT);
         let speed = angle.hypot(self.goal.tilt - self.current.tilt) / dt.max(0.008);
         self.current.yaw = self.goal.yaw;
         self.current.tilt = self.goal.tilt;
@@ -604,6 +609,31 @@ mod tests {
                 assert!((rig.flight - phase).abs() < 1e-5);
             }
             assert_eq!(rig.current.weights, Shot::Fox.camera().weights);
+        }
+    }
+
+    #[test]
+    fn interrupted_look_and_drag_stay_above_the_horizon() {
+        let mut rig = Rig::default();
+        let slot = Slot {
+            width: 800.,
+            height: 600.,
+            ..Slot::default()
+        };
+
+        for _ in 0..20 {
+            rig.look([0., -0.5]);
+            let view = rig.advance(1., 0., false, false, false);
+            assert!(view.viewer_dir(1.)[2] > 1e-4);
+            rig.stop();
+        }
+        rig.drag(0., -720., false, slot, 0.02);
+        for shot in Shot::ALL {
+            rig.view(shot);
+            for _ in 0..60 {
+                let view = rig.advance(0.016, 0., true, false, false);
+                assert!(view.viewer_dir(1.)[2] > 1e-4);
+            }
         }
     }
 

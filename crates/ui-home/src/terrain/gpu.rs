@@ -180,7 +180,7 @@ struct Mesh {
     island: Option<super::generator::Island>,
     heights: Box<[u8]>,
     quads: gpu::Buffer,
-    /// Opaque axis-aligned face ranges for faces 0..6, plus unculled opaque at 6.
+    /// Face codes index the ranges directly. -Z (4) stays empty, 6 is unculled.
     opaque_buckets: [std::ops::Range<u32>; 7],
     foliage: std::ops::Range<u32>,
     bindings: gpu::BindGroup,
@@ -407,6 +407,35 @@ impl Renderer {
     }
 }
 
+fn upload_bucket(quad: &Quad) -> Option<usize> {
+    let code = quad[3] as i32;
+    if code / 8 >= 24 {
+        return Some(7);
+    }
+
+    let face = code % 8;
+    let u = [quad[4], quad[5], quad[6]];
+    let v = [quad[7], quad[8], quad[9]];
+    let cross = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let axis = (face / 2) as usize;
+    let aligned = (0..6).contains(&face)
+        && cross[axis] > 0.
+        && (cross[0].abs() + cross[1].abs() + cross[2].abs() - cross[axis]).abs() < 1e-3;
+    // All terrain cameras look down. Rotated props can still use the same
+    // material face code, so only omit faces previously culled as aligned -Z.
+    if !aligned {
+        Some(6)
+    } else if face == 4 {
+        None
+    } else {
+        Some(face as usize)
+    }
+}
+
 impl PreparedMesh {
     fn new(world: World) -> Result<Self> {
         let (island, porch, quads, shadow, heights, light) =
@@ -441,30 +470,12 @@ impl PreparedMesh {
         let mut buckets: [Vec<u8>; 8] = std::array::from_fn(|_| Vec::new());
 
         for quad in &quads {
-            let code = quad[3] as i32;
-            let mat = code / 8;
-            let bucket = if mat >= 24 {
-                7
-            } else {
-                let face = code % 8;
-                let u = [quad[4], quad[5], quad[6]];
-                let v = [quad[7], quad[8], quad[9]];
-                let cross = [
-                    u[1] * v[2] - u[2] * v[1],
-                    u[2] * v[0] - u[0] * v[2],
-                    u[0] * v[1] - u[1] * v[0],
-                ];
-                let axis = (face / 2) as usize;
-                let aligned = (0..6).contains(&face)
-                    && cross[axis] > 0.
-                    && (cross[0].abs() + cross[1].abs() + cross[2].abs() - cross[axis]).abs()
-                        < 1e-3;
-                if aligned { face as usize } else { 6 }
-            };
-            buckets[bucket].extend_from_slice(bytemuck::bytes_of(quad));
+            if let Some(bucket) = upload_bucket(quad) {
+                buckets[bucket].extend_from_slice(bytemuck::bytes_of(quad));
+            }
         }
 
-        let mut ordered = Vec::with_capacity(quads.len() * STRIDE as usize);
+        let mut ordered = Vec::with_capacity(buckets.iter().map(Vec::len).sum());
         let mut ranges: [std::ops::Range<u32>; 8] = std::array::from_fn(|_| 0..0);
         let mut cursor = 0u32;
         for (i, group_bytes) in buckets.into_iter().enumerate() {
@@ -816,16 +827,15 @@ impl Renderer {
                     1 => look[0] >= -EPS,
                     2 => look[1] <= EPS,
                     3 => look[1] >= -EPS,
-                    4 => look[2] <= EPS,
-                    5 => look[2] >= -EPS,
                     _ => true,
                 }
             };
             // Draw top faces first to maximize hardware Early-Z rejection on sides.
-            let order: [usize; 7] = if look[0].abs() >= look[1].abs() {
-                [5, 0, 1, 2, 3, 4, 6]
+            debug_assert!(look[2] > 1e-4);
+            let order = if look[0].abs() >= look[1].abs() {
+                [5, 0, 1, 2, 3, 6]
             } else {
-                [5, 2, 3, 0, 1, 4, 6]
+                [5, 2, 3, 0, 1, 6]
             };
 
             if !regions.hidden.is_empty() {
@@ -949,7 +959,25 @@ mod tests {
     use crate::{motion::Slot, terrain::Shot};
 
     #[test]
-    fn prepared_mesh_keeps_baked_maps_and_packs_every_face_once() -> Result<()> {
+    fn only_aligned_opaque_undersides_are_skipped() {
+        let mut quad = [0.; 21];
+        quad[3] = 4.25;
+        quad[4] = 1.;
+        quad[8] = 1.;
+        assert_eq!(upload_bucket(&quad), None);
+
+        quad[3] = 5.25;
+        assert_eq!(upload_bucket(&quad), Some(5));
+        quad[3] = 4.;
+        quad[6] = 0.5;
+        assert_eq!(upload_bucket(&quad), Some(6));
+        quad[6] = 0.;
+        quad[3] = 24. * 8. + 4.;
+        assert_eq!(upload_bucket(&quad), Some(7));
+    }
+
+    #[test]
+    fn prepared_mesh_keeps_baked_maps_and_packs_visible_faces_once() -> Result<()> {
         let world = World::Spruce;
         let mut original = Vec::new();
         GzDecoder::new(world.mesh()).read_to_end(&mut original)?;
@@ -958,6 +986,7 @@ mod tests {
         assert_eq!(&*mesh.heights, heights);
         assert_eq!(mesh.shadow, &rest[..288 * 288]);
 
+        assert!(mesh.ranges[4].is_empty());
         let mut cursor = 0;
         for range in mesh.ranges {
             assert_eq!(range.start, cursor);

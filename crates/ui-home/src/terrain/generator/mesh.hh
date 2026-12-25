@@ -29,11 +29,11 @@ struct Row {
     }
 };
 
-// No generated island has a bottom face.
+// The camera stays above the horizon. Keep cave roofs in the voxel field
+// for lighting, but never build their downward-facing surfaces.
 struct Exposure {
     Row sides[4][S][H];
     Row roof[H][S];
-    Row ceiling[29][S];
 
     void collect() {
         std::memset(this, 0, sizeof(*this));
@@ -50,8 +50,6 @@ struct Exposure {
                         sides[2][y][x].set(z);
                     if (y + 1 == S || !a[z][y + 1][x])
                         sides[3][y][x].set(z);
-                    if (z <= 28 && z && !a[z - 1][y][x] && cave.contains(x, y, z - 1))
-                        ceiling[z][y].set(x);
                     if (z + 1 == H || !a[z + 1][y][x])
                         roof[z][y].set(x);
                 }
@@ -164,14 +162,11 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate) {
     visible.collect();
 
     const int dims[] = {S, S, H};
-    for (int face : {0, 1, 2, 3, 4, 5}) {
+    for (int face : {0, 1, 2, 3, 5}) {
         const int axis = face / 2, b = (axis + 1) % 3, d = (axis + 2) % 3;
         const int sign = face % 2 ? 1 : -1;
-        int limit = face == 4 ? (cave.width ? 29 : 0) : dims[axis];
-        for (int k = 0; k < limit; k++) {
-            Row *plane = face == 5 ? visible.roof[k]
-                         : face == 4 ? visible.ceiling[k]
-                                     : visible.sides[face][k];
+        for (int k = 0; k < dims[axis]; k++) {
+            Row *plane = face == 5 ? visible.roof[k] : visible.sides[face][k];
             int p[3];
             p[axis] = k;
 

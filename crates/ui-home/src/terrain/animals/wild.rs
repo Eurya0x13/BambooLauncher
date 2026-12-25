@@ -216,8 +216,12 @@ impl Pool {
 
         let p = &self.points[i];
         let q = &self.points[(i + 1) % samples];
-        let q_s = if q.s != 0.0 { q.s } else { self.length };
-        let t = (d - p.s) / (q_s - p.s);
+        let end = if i + 1 == samples { self.length } else { q.s };
+        let span = end - p.s;
+        if span <= 0. {
+            return [p.x, p.y];
+        }
+        let t = (d - p.s) / span;
 
         [across(p.x, q.x, t), across(p.y, q.y, t)]
     }
@@ -661,4 +665,23 @@ fn swimming_lane(a: &mut Habitat, columns: &[u8; 20736]) {
     let last = points[SAMPLES - 1];
     length += (first.x - last.x).hypot(first.y - last.y);
     a.pool = Some(Pool::new(points, length));
+}
+
+#[test]
+fn collapsed_swimming_segments_keep_a_finite_position() {
+    let p = PoolPoint {
+        x: 4.,
+        y: 6.,
+        s: 0.,
+    };
+    let point = Pool::new(vec![p; 2], 0.);
+    assert_eq!(point.along(-1.), [4., 6.]);
+
+    let tip = PoolPoint { x: 8., s: 4., ..p };
+    let lane = Pool::new(vec![p, p, tip, tip], 8.);
+    assert_eq!(lane.along(-2.), [6., 6.]);
+    assert_eq!(lane.along(4.), [8., 6.]);
+
+    let collapsed = Pool::new(vec![tip, tip], 4.);
+    assert_eq!(collapsed.along(0.), [8., 6.]);
 }

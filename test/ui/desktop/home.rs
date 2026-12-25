@@ -205,24 +205,16 @@ fn generated_geometry_preserves_routes_and_survives_poster_requests() {
         })
     };
 
-    // The mobile geometry retains the original demo. Desktop porches change
-    // both versions of the mesh and the poster, but never the animals' routes.
+    // Both platforms generate the same porch, cutaway and poster.
     let seeds = [
         (0, 0, 2965992422),
         (134295341, 1, 1722259042),
         (268590682, 2, 2970229291),
     ];
-    #[cfg(target_os = "android")]
     let geometry = [
-        (1144581231, 131003228, 3706060694),
-        (140893628, 2671527361, 244269265),
-        (4033218468, 2735121458, 1861755557),
-    ];
-    #[cfg(not(target_os = "android"))]
-    let geometry = [
-        (1818592339, 4166050586, 2691326182),
-        (395413946, 1219556185, 1665289233),
-        (1207463551, 768252397, 3732801628),
+        (1818592339, 2637707206, 2691326182),
+        (395413946, 4259740746, 1665289233),
+        (1207463551, 1273426420, 3732801628),
     ];
 
     for ((seed, biome, routes), (baseline, faces, closeup)) in seeds.into_iter().zip(geometry) {

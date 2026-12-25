@@ -391,8 +391,13 @@ impl AppearanceSettings {
         ))
     }
 
+    // Stage selection runs before staged has been updated for this frame.
+    pub(crate) fn wallpaper_ready(&self) -> bool {
+        self.backdrop_image().is_some()
+    }
+
     pub(crate) fn has_backdrop(&self) -> bool {
-        !self.staged && self.backdrop_image().is_some()
+        !self.staged && self.wallpaper_ready()
     }
 
     // Keep the divider's space so loading a wallpaper never shifts the layout.

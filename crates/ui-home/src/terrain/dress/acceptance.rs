@@ -92,6 +92,7 @@ fn cutaway_keeps_bedrock_and_water_sealed_across_all_biomes() {
             let after = solid_columns(&field);
             let cap = height + 6;
             let mut opening = 0;
+            let mut ceiling = 0;
             for y in 0..144 {
                 for x in 0..144 {
                     let i = y * 145 + x;
@@ -105,6 +106,9 @@ fn cutaway_keeps_bedrock_and_water_sealed_across_all_biomes() {
                     assert_eq!(before[i] & ((1 << (cap + 8)) - 1), (1 << (cap + 8)) - 1);
                     assert_eq!(diff & 0b11111, 0);
                     assert_eq!(diff >> cap, 0);
+                    // Every carved voxel with solid rock above it has a roof,
+                    // even though the camera never sees that downward face.
+                    ceiling += (diff & (after[i] >> 1)).count_ones();
                     if d == 0 {
                         opening += diff.count_ones();
                     }
@@ -112,14 +116,11 @@ fn cutaway_keeps_bedrock_and_water_sealed_across_all_biomes() {
             }
             assert!(opening > 120);
 
-            let mut ceiling = 0;
             let mut water = 0;
             let mut glowing = 0;
             for q in field.faces.as_chunks::<17>().0 {
                 let [x, y, z, code, w, h] = std::array::from_fn(|i| q[i] as usize);
-                if code % 8 == 4 {
-                    ceiling += w * h;
-                }
+                assert_ne!(code % 8, 4);
                 let u = [x, y][side];
                 let d = if side == 1 { 144 - x } else { y };
                 if (start..start + width).contains(&u) && d <= depth && z <= cap {

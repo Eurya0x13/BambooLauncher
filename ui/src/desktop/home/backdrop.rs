@@ -349,7 +349,7 @@ impl Wings {
     }
 
     /// Keep the focal point out of the progress strip as the available height shrinks.
-    fn launch_slot(self, width: f32, height: f32, wallpaper: bool, disclosure: f32) -> Slot {
+    fn launch_slot(self, width: f32, height: f32, shot: Shot, disclosure: f32) -> Slot {
         let room = ((height / self.scale - 360.) / 280.).clamp(0., 1.);
         let title = width * 0.24 * (1. - room) * (1. - disclosure);
         let mut slot = Self {
@@ -358,7 +358,7 @@ impl Wings {
         }
         .slot(width, height);
 
-        if wallpaper {
+        if shot == Shot::Panorama {
             let side = (height * 0.72).min((width - self.left - self.right - title).max(1.));
             slot.x = slot.center()[0] - side * 0.5;
             slot.y = height * 0.38 - side * 0.5;
@@ -401,7 +401,7 @@ impl AppShell {
     fn library_stage(&self, window: &Window) -> bool {
         let scale = self.appearance.ui_scale();
         !self.library.instances.is_empty()
-            && !self.appearance.has_backdrop()
+            && !self.appearance.wallpaper_ready()
             && bamboo_ui_instances::rows::Grid::has_scene(
                 f32::from(window.viewport_size().width) / scale,
                 f32::from(window.viewport_size().height) / scale,
@@ -411,7 +411,7 @@ impl AppShell {
     #[cfg(target_os = "android")]
     fn library_stage(&self, window: &Window) -> bool {
         !self.library.instances.is_empty()
-            && !self.appearance.has_backdrop()
+            && !self.appearance.wallpaper_ready()
             && self.mobile_library_fits(window)
     }
 
@@ -424,7 +424,7 @@ impl AppShell {
 
     fn scenery(&self, window: &Window, cx: &Context<Self>) -> Option<Scenery> {
         // On a phone the island would take its space from the settings form.
-        let plain = cfg!(target_os = "android") || self.appearance.has_backdrop();
+        let plain = cfg!(target_os = "android") || self.appearance.wallpaper_ready();
         if self.route == Route::Settings && plain {
             return None;
         }
@@ -467,7 +467,7 @@ impl AppShell {
                 let available = (width - 2. * wings.inset) / scale;
                 wings.right =
                     Self::launch_inspector_width(available) * scale * self.launch_disclosure();
-                let shot = if self.appearance.has_backdrop() {
+                let shot = if self.appearance.wallpaper_ready() {
                     Shot::Panorama
                 } else {
                     Shot::Cabin
@@ -862,12 +862,7 @@ impl AppShell {
             #[cfg(target_os = "android")]
             Set::Library => self.mobile_library_slot(window, home),
             Set::Settings => wings.settings_slot(width, height),
-            Set::Launch(_) => wings.launch_slot(
-                width,
-                height,
-                self.appearance.has_backdrop(),
-                self.launch_disclosure(),
-            ),
+            Set::Launch(_) => wings.launch_slot(width, height, shot, self.launch_disclosure()),
             _ => wings.slot(width, height),
         };
         let placement = if overview {
@@ -1377,11 +1372,12 @@ mod tests {
                 let room = w - 2. * wings.inset / scale;
                 let sheet = AppShell::launch_inspector_width(room) * scale;
 
-                for wallpaper in [false, true] {
+                for shot in [Shot::Cabin, Shot::Panorama] {
                     let mut last_x = w * scale;
                     for amount in [0., 0.5, 1.] {
                         wings.right = sheet * amount;
-                        let slot = wings.launch_slot(w * scale, h * scale, wallpaper, amount);
+                        let slot = wings.launch_slot(w * scale, h * scale, shot, amount);
+                        assert_eq!(slot.width == slot.height, shot == Shot::Panorama);
                         let [x, y] = slot.center();
 
                         assert!(x > wings.inset && x < last_x);
