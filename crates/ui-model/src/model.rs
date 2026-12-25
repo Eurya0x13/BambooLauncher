@@ -143,11 +143,29 @@ impl Instance {
         (count, names)
     }
 
-    pub fn available_mod_updates(&self) -> usize {
-        self.mods
-            .iter()
+    fn copy_content_from(&mut self, source: &Self) {
+        self.mods.clone_from(&source.mods);
+        self.assets.clone_from(&source.assets);
+        self.worlds.clone_from(&source.worlds);
+    }
+
+    fn updatable_mods(&self) -> impl Iterator<Item = &InstalledMod> {
+        let mods = if self.mod_updates.results.is_empty() {
+            &[]
+        } else {
+            self.mods.as_slice()
+        };
+
+        mods.iter()
             .filter(|item| self.mod_updates.available(item).is_some())
-            .count()
+    }
+
+    pub fn has_mod_updates(&self) -> bool {
+        self.updatable_mods().next().is_some()
+    }
+
+    pub fn available_mod_updates(&self) -> usize {
+        self.updatable_mods().count()
     }
 }
 
@@ -256,54 +274,44 @@ impl Library {
         self.instances.iter_mut().find(|instance| instance.id == id)
     }
 
+    /// Keep the other installed instances in library order without cloning the source lists.
+    fn split_shared_instance(
+        &mut self,
+        id: ItemId,
+    ) -> Option<(&mut Instance, impl Iterator<Item = &mut Instance>)> {
+        let index = self.instances.iter().position(|item| item.id == id)?;
+        let (before, rest) = self.instances.split_at_mut(index);
+        let (item, after) = rest.split_first_mut()?;
+        item.shared_directory.as_ref()?;
+
+        let installed = before
+            .iter_mut()
+            .chain(after)
+            .filter(move |other| other.id != id && other.directory.is_some());
+        Some((item, installed))
+    }
+
     pub fn inherit_shared_content(&mut self, id: ItemId) -> bool {
-        let Some(path) = self
-            .instance(id)
-            .and_then(|instance| instance.shared_directory.as_ref())
-        else {
+        let Some((target, mut others)) = self.split_shared_instance(id) else {
             return true;
         };
+        let Some(source) = others.find(|item| item.shared_directory == target.shared_directory)
+        else {
+            return false;
+        };
 
-        if let Some(source) = self.instances.iter().find(|instance| {
-            instance.id != id
-                && instance.directory.is_some()
-                && instance.shared_directory.as_ref() == Some(path)
-        }) {
-            let contents = (
-                source.mods.clone(),
-                source.assets.clone(),
-                source.worlds.clone(),
-            );
-            let target = self.instance_mut(id).expect("shared instance");
-            (target.mods, target.assets, target.worlds) = contents;
-            return true;
-        }
-
-        false
+        target.copy_content_from(source);
+        true
     }
 
     pub fn sync_shared_content(&mut self, id: ItemId) -> Option<PathBuf> {
-        let instance = self.instance(id)?;
-        let path = instance.shared_directory.clone()?;
-        let (mods, assets, worlds) = (
-            instance.mods.clone(),
-            instance.assets.clone(),
-            instance.worlds.clone(),
-        );
-
-        for inner in &mut self.instances {
-            if inner.id != id
-                && inner.directory.is_some()
-                && inner.shared_directory.as_ref() == Some(&path)
-            {
-                inner.mods.clone_from(&mods);
-                inner.assets.clone_from(&assets);
-                inner.worlds.clone_from(&worlds);
-                inner.mod_updates.invalidate();
-            }
+        let (source, others) = self.split_shared_instance(id)?;
+        for target in others.filter(|item| item.shared_directory == source.shared_directory) {
+            target.copy_content_from(source);
+            target.mod_updates.invalidate();
         }
 
-        Some(path)
+        source.shared_directory.clone()
     }
 
     pub fn selected_account(&self) -> Option<&Account> {
@@ -353,3 +361,7 @@ impl Library {
             .map(|account| account.id);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/model.rs"]
+mod tests;
