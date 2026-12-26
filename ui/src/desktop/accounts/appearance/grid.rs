@@ -399,6 +399,8 @@ impl AppShell {
             tr!("已穿戴")
         } else if form.trying_cape == Some(id) {
             tr!("试穿中")
+        } else if cfg!(target_os = "android") {
+            ""
         } else {
             " "
         };
@@ -455,10 +457,10 @@ impl AppShell {
             .w_full()
             .child(image)
             .child(TEXT_LABEL.apply(div().max_w_full().truncate().child(name.to_owned())))
-            .child(
+            .children((!caption.is_empty()).then(|| {
                 TEXT_CAPTION
-                    .apply(muted(caption, cx).when(selected, |d| d.text_color(palette(cx).accent))),
-            );
+                    .apply(muted(caption, cx).when(selected, |d| d.text_color(palette(cx).accent)))
+            }));
 
         Button::with_content(("texture", index), name.to_owned(), content)
             .tile()

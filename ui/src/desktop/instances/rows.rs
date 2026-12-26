@@ -7,7 +7,7 @@ pub(super) use bamboo_ui_instances::rows::Shelf;
 use gpui_kit::{AnyElement, ClickEvent, FontWeight, Hsla, MouseButton, WeakEntity, rgb};
 
 #[cfg(target_os = "android")]
-use super::touch::Card;
+use super::touch::{Card, fit_title};
 
 fn card_title() -> Div {
     TEXT_CARD_TITLE.apply(div())
@@ -85,7 +85,8 @@ impl AppShell {
         let owner = cx.weak_entity();
         let count = visible.len().div_ceil(layout.columns);
         let slots: Vec<_> = visible.into_iter().map(|(i, item)| (i, item.id)).collect();
-        let gutter = ui_length(layout.padding);
+        // Include the shadow in the list's clip bounds without moving the card grid.
+        let gutter = ui_length(SPACE_S2);
         let rows = gpui_kit::uniform_list("card-rows", count, move |range, window, cx| {
             let Some(shell) = owner.upgrade() else {
                 return vec![];
@@ -108,7 +109,8 @@ impl AppShell {
                 .collect()
         })
         .px(gutter)
-        .pt(layout.top)
+        .pt(layout.top + SPACE_S2 * layout.scale)
+        .pb(gutter)
         .flex_1()
         .min_h_0();
 
@@ -121,6 +123,7 @@ impl AppShell {
             .flex_1()
             .min_h_0()
             .mx(-gutter)
+            .my(-gutter)
             .child(
                 crate::design_system::list_scrollbar(rows, &self.instance_list.grid_scroll)
                     .flex_1(),
@@ -647,6 +650,23 @@ impl AppShell {
         let opacity = self.appearance.workspace_surface_opacity();
         let fill = Hsla::from(rgb(if dark { 0xe8a036 } else { 0xa5671a }));
         let badge = favorite && !multi;
+        let title_end = unit(Card::EDGE)
+            + if multi || badge {
+                (ICON_SMALL + SPACE_TIGHT) * scale
+            } else {
+                gpui_kit::Pixels::ZERO
+            };
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::SEMIBOLD;
+        let width = crate::desktop::staging::line_width(
+            &name,
+            TEXT_CARD_TITLE.size * scale,
+            &style,
+            window,
+        );
+        let available = shelf.card - text_left - title_end - STROKE_DIVIDER * 2.;
+        let title_size = fit_title(f32::from(TEXT_CARD_TITLE.size), available.into(), width);
+
         let update = (!multi && status.is_none() && update_count > 0)
             .then(|| tr_format!("{} 项更新", update_count));
         let update_space = update.as_ref().map_or(unit(Card::EDGE), |label| {
@@ -694,14 +714,12 @@ impl AppShell {
             "open-instance"
         };
         let body = Button::animated((key, id), title, 220, move |f| {
-            div()
-                .relative()
-                .w_full()
-                .h(height)
-                .bg(base
-                    .blend(colors.surface_hover.opacity(f.tint))
-                    .opacity(opacity))
-                .g2(Curve::Panel)
+            let card_fill = base
+                .blend(colors.surface_hover.opacity(f.tint))
+                .opacity(opacity);
+            let face = div().relative().w_full().h(height);
+
+            crate::desktop::staging::subtle_material(face, card_fill, 1., colors)
                 .child(
                     div()
                         .absolute()
@@ -721,8 +739,9 @@ impl AppShell {
                     card_title()
                         .absolute()
                         .left(text_left)
-                        .right(unit(if multi || badge { 34. } else { Card::EDGE }))
+                        .right(title_end)
                         .top(unit(Card::TITLE))
+                        .text_size(ui_length(px(title_size)))
                         .truncate()
                         .text_color(colors.text)
                         .child(name),

@@ -140,6 +140,8 @@ pub(super) fn new_list(
         create_focus: cx.focus_handle(),
         export_focus: cx.focus_handle(),
         multi_select: false,
+        #[cfg(target_os = "android")]
+        filters_open: false,
         selected: HashSet::new(),
         #[cfg(any(target_os = "linux", target_os = "android"))]
         deduplicating: false,
@@ -172,6 +174,9 @@ pub(super) struct InstanceDetail {
     pub(super) back_focus: FocusHandle,
     pub(super) pack_update_focus: FocusHandle,
     pub(super) tab: DetailTab,
+    /// The phone scene is open without its panels. The current view keeps its state.
+    #[cfg(target_os = "android")]
+    pub(super) preview: bool,
     section_marker: crate::design_system::NavigationMarker,
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
@@ -205,6 +210,8 @@ impl InstanceDetail {
             back_focus: cx.focus_handle(),
             pack_update_focus: cx.focus_handle(),
             tab: DetailTab::Overview,
+            #[cfg(target_os = "android")]
+            preview: false,
             section_marker: Default::default(),
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
@@ -822,6 +829,10 @@ impl AppShell {
         self.detail.instance = Some(id);
         self.detail.origin = origin;
         self.detail.tab = tab;
+        #[cfg(target_os = "android")]
+        {
+            self.detail.preview = false;
+        }
         self.detail.mods.reset(window, cx);
         self.detail.tool = None;
         reset_scroll(&self.detail.tool_list_scroll);
@@ -876,6 +887,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let tab = self.detail_entry_tab(tab, window);
+        #[cfg(target_os = "android")]
+        {
+            self.detail.preview = false;
+        }
         if self.detail.instance == Some(id) {
             self.navigate_back(Route::Detail(id), window, cx);
 
@@ -897,6 +912,20 @@ impl AppShell {
             };
             focus.focus(window, cx);
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn close_instance_filters(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = std::mem::take(&mut self.instance_list.filters_open);
+        if open {
+            self.page_focus.focus(window, cx);
+            cx.notify();
+        }
+        open
     }
 
     pub(super) fn has_instance_multi_select(&self) -> bool {
@@ -926,7 +955,31 @@ impl AppShell {
         self.page_motion = Some(PageMotion::slide_from(offset));
     }
 
+    /// Returns to the view behind the preview. A deleted instance has no view to show.
+    #[cfg(target_os = "android")]
+    fn close_detail_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.detail.preview)
+            || !self
+                .detail
+                .instance
+                .is_some_and(|id| self.library.instance(id).is_some())
+        {
+            return false;
+        }
+
+        self.page_motion = None;
+        self.page_focus.focus(window, cx);
+        cx.notify();
+        true
+    }
+
     pub(super) fn step_back_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The preview covers every nested view, so it closes first.
+        #[cfg(target_os = "android")]
+        if self.close_detail_preview(window, cx) {
+            return;
+        }
+
         if self.detail.tab == DetailTab::Mods
             && (self.dismiss_mod_audit(window, cx) || self.clear_mod_selection(cx))
         {
@@ -948,8 +1001,14 @@ impl AppShell {
         self.leave_detail(window, cx);
     }
 
-    /// The page that opened the instance. The phone bar and the column share this label.
+    /// Where Back leads: the view behind the preview, or the page that opened the instance.
+    /// The phone bar and the column share this label.
     pub(super) fn detail_parent(&self) -> &'static str {
+        #[cfg(target_os = "android")]
+        if self.detail.preview {
+            return self.detail_view_title();
+        }
+
         match self.detail.origin {
             Route::Settings => tr!("游戏目录"),
             Route::Instances => tr!("全部实例"),
@@ -958,6 +1017,11 @@ impl AppShell {
     }
 
     pub(super) fn leave_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        if self.close_detail_preview(window, cx) {
+            return;
+        }
+
         self.navigate_back(self.detail.origin, window, cx);
 
         // The row may have gone away while the user was managing this instance.
@@ -975,6 +1039,12 @@ impl AppShell {
     }
 
     fn set_detail_tab(&mut self, tab: DetailTab, window: &mut Window, cx: &mut Context<Self>) {
+        // A request for a view must show it, even when it is already selected.
+        #[cfg(target_os = "android")]
+        if std::mem::take(&mut self.detail.preview) {
+            cx.notify();
+        }
+
         if self.detail.tab == tab {
             return;
         }

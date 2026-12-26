@@ -13,10 +13,17 @@ use crate::design_system::{
 use crate::desktop::{
     app_shell::AppShell,
     instances::storage::size,
-    staging::{field_face, line_width, stage_panel, units},
+    staging::{field_face, line_width, stage_panel, subtle_material, units},
     widgets::{column, menu, row},
 };
 use crate::minecraft::settings::{GameDownloadSource, JavaChoice, MemoryMode, Priority};
+
+fn touch_row_height(room: f32, count: usize, scale: f32) -> f32 {
+    // The outline is in pixels, while the padding and rows follow the UI scale.
+    let inset = logical::SPACE_S1 + f32::from(STROKE_DIVIDER) / scale;
+    ((room - 2. * inset) / count.max(1) as f32)
+        .clamp(f32::from(BUTTON_MEDIUM), logical::METRIC_SETTINGS_NAV_MAX)
+}
 
 pub(in crate::desktop) struct SettingsNav {
     marker: NavigationMarker,
@@ -152,6 +159,7 @@ impl AppShell {
     pub(super) fn settings_nav_card(
         &self,
         width: f32,
+        room: f32,
         roomy: bool,
         window: &Window,
         cx: &Context<Self>,
@@ -159,16 +167,21 @@ impl AppShell {
         let c = palette(cx);
         let phone = cfg!(target_os = "android");
         let (pad, height, gap, margin, indent) = if phone {
+            // Every category stays in view. A summary joins it when the rail is tall enough.
+            let count = SettingsTab::visible().count();
+            let pad = logical::SPACE_S1;
+            let height = touch_row_height(room, count, self.appearance.ui_scale());
             if width < 156. {
-                (4., 44., 0., 7., 6.)
+                (pad, height, 0., 7., 6.)
             } else {
-                (4., 44., 0., 10., 8.)
+                (pad, height, 0., 10., 8.)
             }
         } else if roomy {
             (9., 56., 4., 14., 12.)
         } else {
             (6., 38., 4., 14., 12.)
         };
+        let roomy = roomy && (!phone || height >= f32::from(BUTTON_LARGE));
         let step = height + gap;
         let top = |i: usize| pad + i as f32 * step;
         let goal = SettingsTab::visible()
@@ -199,8 +212,8 @@ impl AppShell {
             } else {
                 title_size
             };
-            let summary = roomy.then(|| self.settings_summary(tab));
-            let subtitle = summary.as_deref().map(|label| {
+            let summary = (roomy || phone).then(|| self.settings_summary(tab));
+            let subtitle = summary.as_deref().filter(|_| roomy).map(|label| {
                 if line_width(label, TEXT_CAPTION.size, &window.text_style(), window) > label_width
                     && let Some((first, _)) = label.split_once(" · ")
                 {
@@ -306,8 +319,7 @@ impl AppShell {
             .surface
             .opacity(self.appearance.workspace_surface_opacity());
         let card = if phone {
-            // The curve takes the fill, so set the fill first.
-            div().flex_none().bg(fill).g2(Curve::Floating)
+            subtle_material(div().flex_none(), fill, 1., c)
         } else {
             stage_panel(cx).bg(fill)
         };
@@ -415,5 +427,22 @@ fn format_memory_mib(mib: u32) -> String {
         super::game::gib(mib)
     } else {
         format!("{mib} MiB")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seven_touch_rows_fit_inside_the_rail_including_both_strokes() {
+        for scale in [0.8, SHORT_LANDSCAPE_DENSITY, 1., 1.25] {
+            let room = 300.;
+            let height = touch_row_height(room, 7, scale);
+            let body = (7. * height + 2. * logical::SPACE_S1) * scale;
+            let total = body + 2. * f32::from(STROKE_DIVIDER);
+            assert!((room * scale - total).abs() < 0.01);
+            assert!(height >= f32::from(BUTTON_MEDIUM));
+        }
     }
 }

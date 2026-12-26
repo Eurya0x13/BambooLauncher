@@ -257,7 +257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(generated, "pub const HOME_{name}: usize = {value};")?;
     }
 
-    for layer in ["modal", "popover"] {
+    for layer in ["modal", "popover", "ambient"] {
         let elevation = spec["elevation"][layer]
             .as_array()
             .ok_or("invalid elevation")?;
@@ -356,6 +356,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let compact_header_height = android["compact_header_below_height_dp"]
         .as_integer()
         .ok_or("invalid Android compact header height")?;
+
+    let short_density = android["short_landscape_density"]
+        .as_float()
+        .filter(|value| *value > 0.0 && *value <= 1.0)
+        .ok_or("invalid Android short landscape density")?;
+    writeln!(
+        generated,
+        "pub const SHORT_LANDSCAPE_DENSITY: f32 = {short_density}f32;"
+    )?;
 
     for (name, key) in [("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp")] {
         let value = android[key]

@@ -7,10 +7,10 @@ use gpui_kit::{
     RenderOnce, ScrollHandle, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::design_system::{Continuous as _, Curve, palette};
+use crate::design_system::{Continuous as _, palette};
 use crate::desktop::{
     app_shell::AppShell,
-    staging::{STAGE_RADIUS, units},
+    staging::{STAGE_RADIUS, stage_curve, subtle_material, units},
     widgets::column,
 };
 
@@ -52,10 +52,18 @@ pub(super) const PANEL_INSET: f32 = if cfg!(target_os = "android") {
 pub(in crate::desktop) fn panel(cx: &App) -> Div {
     // Only the scrolling viewport occludes the scene. Occluding a card would
     // prevent the wheel from reaching that viewport while over the card.
+    let colors = palette(cx);
+
     column()
-        .bg(palette(cx).surface)
-        .g2(Curve::Floating)
-        .rounded(STAGE_RADIUS)
+        .when_else(
+            cfg!(target_os = "android"),
+            |card| subtle_material(card, colors.surface, 1., colors),
+            |card| {
+                card.bg(colors.surface)
+                    .g2(stage_curve())
+                    .rounded(STAGE_RADIUS)
+            },
+        )
         .w_full()
         .flex_none()
         .px(units(PANEL_INSET))

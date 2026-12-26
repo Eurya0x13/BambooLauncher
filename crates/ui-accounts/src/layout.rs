@@ -4,6 +4,11 @@ use bamboo_design::design_system::tokens::*;
 
 /// Widths shared with the camera. A stacked page has no side rail.
 pub fn panes(width: f32) -> (f32, f32) {
+    let (_, identity, panel) = columns(width, cfg!(target_os = "android"));
+    (identity, panel)
+}
+
+fn columns(width: f32, touch: bool) -> (f32, f32, f32) {
     let stacked = width < BREAKPOINT_ACCOUNT_SPLIT;
     let panel = if stacked {
         width
@@ -12,13 +17,18 @@ pub fn panes(width: f32) -> (f32, f32) {
     } else {
         (width * 0.324).clamp(MEASURE_ACCOUNT_LIST_IDEAL, MEASURE_ACCOUNT_LIST_MAX)
     };
+    let gutter = if touch && width < BREAKPOINT_ACCOUNT_COMPACT {
+        logical::SPACE_S6
+    } else {
+        logical::SPACE_S4
+    };
     let left = if stacked {
         width
     } else {
-        width - panel - logical::SPACE_S4
+        width - panel - gutter
     };
     let identity = (left * 0.5).min(MEASURE_ACCOUNT_IDENTITY);
-    (identity, panel)
+    (left, identity, panel)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -33,24 +43,24 @@ pub struct Layout {
     pub identity: f32,
     pub figure: f32,
     pub figure_left: f32,
+    pub figure_bottom: f32,
     pub strip: f32,
 }
 
 impl Layout {
     pub fn new(width: f32, height: f32) -> Self {
+        Self::measure(width, height, cfg!(target_os = "android"))
+    }
+
+    fn measure(width: f32, height: f32, touch: bool) -> Self {
         use bamboo_design::design_system::tokens::logical as l;
 
-        let (identity, panel) = panes(width);
+        let (left, identity, panel) = columns(width, touch);
         let stacked = width < BREAKPOINT_ACCOUNT_SPLIT;
         let compact = width < BREAKPOINT_ACCOUNT_COMPACT || height < BREAKPOINT_ACCOUNT_SHORT;
         let top = if compact { l::SPACE_S2 } else { l::SPACE_S4 };
         let bottom = if compact { l::SPACE_S2 } else { l::SPACE_S8 };
         let room = (height - top - bottom).max(1.);
-        let left = if stacked {
-            width
-        } else {
-            width - panel - l::SPACE_S4
-        };
         let preview = if stacked {
             MEASURE_ACCOUNT_STACK_PREVIEW
         } else {
@@ -61,7 +71,14 @@ impl Layout {
         } else {
             MEASURE_ACCOUNT_STRIP
         };
-        let above = (preview - strip).max(1.);
+        // A short desktop window must retain the desktop camera and switcher positions.
+        let lift = if touch && compact { l::SPACE_S3 } else { 0. };
+        let figure_bottom = if compact {
+            strip + lift
+        } else {
+            strip - l::SPACE_S6
+        };
+        let above = (preview - strip - lift).max(1.);
         // The rendered body occupies the middle half of its square. Keep that
         // half clear of the identity and let transparent margins overlap it.
         let gap = (left - identity).max(1.);
@@ -90,6 +107,7 @@ impl Layout {
             identity,
             figure,
             figure_left: center - figure / 2.,
+            figure_bottom,
             strip,
         }
     }
@@ -138,11 +156,27 @@ mod tests {
                     assert_eq!(layout.left, w);
                     assert_eq!(layout.panel, w);
                 } else {
-                    assert!((layout.left + layout.panel + logical::SPACE_S4 - w).abs() < 0.01);
+                    assert!(layout.left + layout.panel <= w - logical::SPACE_S4 + 0.01);
                     assert!(layout.panel >= MEASURE_ACCOUNT_LIST_MIN);
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_the_compact_touch_layout_moves_the_figure_off_the_switcher() {
+        let desktop = Layout::measure(1280., 436., false);
+        assert!(desktop.compact);
+        assert_eq!(desktop.figure_bottom, desktop.strip);
+
+        let phone = Layout::measure(820., 356., true);
+        assert_eq!(phone.figure_bottom, phone.strip + logical::SPACE_S3);
+        assert_eq!(phone.left + phone.panel, 820. - logical::SPACE_S6);
+        assert!(phone.figure_bottom + phone.figure <= phone.preview);
+
+        let scaled = Layout::measure(820., 356., false);
+        assert_eq!(scaled.left + scaled.panel, 820. - logical::SPACE_S4);
+        assert_eq!(scaled.figure_bottom, scaled.strip);
     }
 
     #[test]

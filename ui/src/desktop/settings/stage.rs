@@ -53,7 +53,13 @@ impl AppShell {
         let short = height < 540.;
         let top = if short { 6. } else { TOP };
         let gap = if short { 8. } else { 16. };
-        let room = height - top - 12.;
+        // The page already ends above the home indicator on a phone.
+        let bottom = if cfg!(target_os = "android") {
+            logical::SPACE_S1
+        } else {
+            logical::SPACE_S3
+        };
+        let room = height - top - bottom;
         let extra = if controls::show_controls_tab() {
             42.
         } else {
@@ -71,8 +77,14 @@ impl AppShell {
         let mut view = div().relative().size_full();
 
         if !compact {
+            let title_height = if self.bar_names_page() {
+                0.
+            } else {
+                f32::from(TEXT_HERO.line_height) + gap
+            };
             let nav = self.settings_nav_card(
                 wings.left / scale,
+                room - title_height - gap - f32::from(TOOLBAR_FIELD_HEIGHT),
                 cfg!(target_os = "android") || room >= 504. + extra && wings.left / scale >= 224.,
                 window,
                 cx,
@@ -103,11 +115,13 @@ impl AppShell {
                     cx,
                 ))
                 .child(if cfg!(target_os = "android") {
+                    let bleed = ui_length(SPACE_S1);
                     div()
                         .id("settings-rail-scroll")
                         .flex_1()
                         .min_h_0()
-                        .w_full()
+                        .m(-bleed)
+                        .p(bleed)
                         .overflow_y_scroll()
                         .child(nav)
                         .into_any_element()
@@ -157,7 +171,7 @@ impl AppShell {
                 }
                 SettingsTab::Directories => self.directories_scan_actions(cx).into_any_element(),
                 #[cfg(target_os = "android")]
-                SettingsTab::Controls => self.controls_actions(width, cx).into_any_element(),
+                SettingsTab::Controls => div().into_any_element(),
                 #[cfg(not(target_os = "android"))]
                 SettingsTab::Controls => self.controls_actions(cx).into_any_element(),
                 #[cfg(target_os = "android")]
@@ -183,8 +197,17 @@ impl AppShell {
             && !searching
             && matches!(
                 self.settings_tab,
-                SettingsTab::Controls | SettingsTab::Directories | SettingsTab::Java
+                SettingsTab::Directories | SettingsTab::Java
             );
+        // The rail already names the section. Only rows with actions keep a title.
+        let titled = !phone
+            || compact
+            || searching
+            || matches!(
+                self.settings_tab,
+                SettingsTab::Directories | SettingsTab::Java
+            );
+        let title = if phone { TEXT_H3 } else { TEXT_H1 };
         let mut actions = Some(trailing);
         let header = row()
             .flex_none()
@@ -231,12 +254,14 @@ impl AppShell {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(ui_length(TEXT_H1.size))
-                            .line_height(ui_length(TEXT_H1.line_height))
+                            .text_size(ui_length(title.size))
+                            .line_height(ui_length(title.line_height))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text)
                             .child(if searching {
                                 tr!("搜索结果")
+                            } else if phone && self.settings_tab == SettingsTab::Java {
+                                tr!("Java 运行时")
                             } else {
                                 self.settings_tab.title()
                             }),
@@ -246,7 +271,7 @@ impl AppShell {
             .when(!stacked_actions, |el| el.children(actions.take()));
         #[cfg(target_os = "android")]
         let selector = (!searching && self.settings_tab == SettingsTab::Controls)
-            .then(|| self.controls_selector(width, cx));
+            .then(|| self.controls_toolbar(width, cx));
         #[cfg(target_os = "android")]
         let (body_lift, body_fade) = if selector.is_some() {
             let tab = self.controls.section();
@@ -284,14 +309,27 @@ impl AppShell {
         );
         let content = column()
             .id("settings-stage-body")
-            .size_full()
+            .when_else(
+                phone,
+                |body| {
+                    // Scroll clips shadows too. Keep the original card and hit bounds.
+                    let bleed = ui_length(SPACE_S1);
+                    body.absolute()
+                        .top(-bleed)
+                        .bottom(-bleed)
+                        .left(-bleed)
+                        .right(-bleed)
+                        .p(bleed)
+                },
+                |body| body.size_full(),
+            )
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(scroll)
             .gap(ui_length(if searching {
                 SPACE_TIGHT
             } else if phone {
-                SPACE_S3
+                SPACE_S2
             } else {
                 SPACE_S4
             }))
@@ -310,8 +348,10 @@ impl AppShell {
             .child(lane.right(units(-16.)));
 
         let panel = column()
-            .child(header.when(lift != 0. || fade > 0., |el| {
-                el.relative().top(units(5. * lift)).opacity(1. - 0.2 * fade)
+            .children(titled.then(|| {
+                header.when(lift != 0. || fade > 0., |el| {
+                    el.relative().top(units(5. * lift)).opacity(1. - 0.2 * fade)
+                })
             }))
             .children(actions.map(|actions| row().justify_end().flex_none().child(actions)));
         #[cfg(target_os = "android")]

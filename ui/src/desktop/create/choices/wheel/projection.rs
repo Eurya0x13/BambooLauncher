@@ -16,9 +16,16 @@ pub struct Band {
 
 impl Projection {
     pub fn new(height: f32) -> Self {
+        // A phone spends the empty rows above the newest version on older ones below.
+        let anchor = if cfg!(target_os = "android") {
+            0.31
+        } else {
+            0.405
+        };
+
         Self {
             height,
-            center: (height * 0.405).max(32.),
+            center: (height * anchor).max(32.),
             pitch: (height * 0.174).clamp(36., 69.),
         }
     }

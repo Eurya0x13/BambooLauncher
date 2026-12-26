@@ -5,8 +5,8 @@ mod versions;
 use super::{column, row};
 use crate::design_system::tokens::{
     BUTTON_MEDIUM, ICON_INLINE, METRIC_MENU_THUMB, METRIC_MENU_THUMB_HOVER, RADIUS_FLOATING,
-    SPACE_MICRO, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_DIVIDER, TEXT_ACTION, TEXT_BODY, TEXT_LABEL,
-    logical, ui_length,
+    RADIUS_PANEL, SPACE_MICRO, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_DIVIDER, TEXT_ACTION,
+    TEXT_BODY, TEXT_LABEL, logical, ui_length,
 };
 use crate::design_system::{
     Button, Choice, Continuous, Curve, IconName, InputState, search_field_on,
@@ -702,10 +702,11 @@ impl Rows {
             .w_full()
             .h(px(height * (0.93 + 0.07 * t)))
             .opacity(t);
+        let touch = cfg!(target_os = "android");
         let panel = panel
             .bg(c.floating_surface())
-            .g2(Curve::Floating)
-            .rounded(RADIUS_FLOATING)
+            .g2(if touch { Curve::Panel } else { Curve::Floating })
+            .rounded(if touch { RADIUS_PANEL } else { RADIUS_FLOATING })
             .shadow(effects::panel_shadow(cx))
             .p(SPACE_S2);
 

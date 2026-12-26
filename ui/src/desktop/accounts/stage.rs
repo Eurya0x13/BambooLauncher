@@ -40,14 +40,7 @@ impl AppShell {
                 character
                     .absolute()
                     .left(units(metrics.figure_left))
-                    .bottom(units(
-                        metrics.strip
-                            - if metrics.compact {
-                                0.
-                            } else {
-                                logical::SPACE_S6
-                            },
-                    )),
+                    .bottom(units(metrics.figure_bottom)),
             )
             .child(
                 div()
@@ -180,7 +173,12 @@ impl AppShell {
         style.font_weight = FontWeight::MEDIUM;
         let action = |key: &'static str, label: &'static str, glyph: IconName| {
             let text = line_width(label, TEXT_BODY.size * scale, &style, window) / scale;
-            let padding = BUTTON_DESKTOP_PADDING * 2. + ICON_SMALL + SPACE_S2;
+            let (side, gap) = if cfg!(target_os = "android") && metrics.compact {
+                (SPACE_COMPACT, SPACE_TIGHT)
+            } else {
+                (BUTTON_DESKTOP_PADDING, SPACE_S2)
+            };
+            let padding = side * 2. + ICON_SMALL + gap;
             let width = (text.ceil() + f32::from(padding)).min(metrics.identity);
             face(
                 key,
@@ -191,7 +189,7 @@ impl AppShell {
                 move |_, _, _| {
                     row()
                         .justify_center()
-                        .gap(ui_length(SPACE_S2))
+                        .gap(ui_length(gap))
                         .text_size(ui_length(TEXT_BODY.size))
                         .font_weight(FontWeight::MEDIUM)
                         .child(sized_icon(glyph, ICON_SMALL))

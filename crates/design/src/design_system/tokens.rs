@@ -13,6 +13,25 @@ pub fn desktop_gutter(width: f32) -> f32 {
     minimum.max((width - MEASURE_CONTENT_MAX) * 0.5)
 }
 
+/// A phone held sideways. Takes the safe viewport in dp, before any UI scale.
+pub fn short_landscape(width: f32, height: f32) -> bool {
+    width > height && height <= f32::from(COMPACT_HEADER_HEIGHT)
+}
+
+/// The density of a touch window. The user's own scale multiplies it.
+pub fn landscape_density(width: f32, height: f32) -> f32 {
+    if short_landscape(width, height) {
+        SHORT_LANDSCAPE_DENSITY
+    } else {
+        1.
+    }
+}
+
+/// What the safe area still lacks to keep touch content above the home indicator.
+pub fn indicator_clearance(safe_bottom: Pixels) -> Pixels {
+    (px(MEASURE_HOME_INDICATOR) - safe_bottom).max(Pixels::ZERO)
+}
+
 pub struct TextStyle {
     pub size: Pixels,
     pub line_height: Pixels,
@@ -72,6 +91,11 @@ impl Palette {
         } else {
             gpui_kit::transparent_black()
         }
+    }
+
+    /// The outline of a raised touch surface. It follows the border role of each palette.
+    pub fn hairline(self) -> Hsla {
+        self.border.opacity(0.7)
     }
 
     /// Menus and controls over scenery share a bright, opaque surface.
@@ -146,6 +170,51 @@ mod tests {
             }
             let active = colors.accent_layer(colors.surface_selected, 1., 0.);
             assert_ne!(active, colors.surface_hover);
+        }
+    }
+
+    #[test]
+    fn only_short_landscape_windows_are_denser() {
+        let limit = f32::from(COMPACT_HEADER_HEIGHT);
+        assert_eq!(landscape_density(773., 360.), SHORT_LANDSCAPE_DENSITY);
+        assert_eq!(landscape_density(900., limit), SHORT_LANDSCAPE_DENSITY);
+        assert_eq!(landscape_density(900., limit + 1.), 1.);
+        assert_eq!(landscape_density(1280., 800.), 1.);
+        assert_eq!(landscape_density(360., 773.), 1.);
+        assert_eq!(landscape_density(360., 360.), 1.);
+    }
+
+    #[test]
+    fn the_dense_phone_window_still_fits_every_landscape_stage() {
+        let width = 773. / landscape_density(773., 360.);
+        let height = 360. / landscape_density(773., 360.);
+        assert!(width >= BREAKPOINT_LANDSCAPE_WIDTH && height >= BREAKPOINT_LANDSCAPE_HEIGHT);
+        assert!(width >= BREAKPOINT_DETAIL_WIDTH && height >= BREAKPOINT_DETAIL_HEIGHT);
+        // The wider logical window must not leave the short account and resource layouts.
+        assert!(height < BREAKPOINT_ACCOUNT_SHORT);
+        assert!(height <= BREAKPOINT_RESOURCE_HEIGHT);
+    }
+
+    #[test]
+    fn indicator_clearance_never_adds_to_a_physical_inset() {
+        let total = |safe: Pixels| safe + indicator_clearance(safe);
+        assert_eq!(total(Pixels::ZERO), px(MEASURE_HOME_INDICATOR));
+        assert_eq!(total(px(3.)), px(MEASURE_HOME_INDICATOR));
+        assert_eq!(total(px(24.)), px(24.));
+        // The indicator starts 353 dp down the 360 dp reference phone.
+        assert!(360. - MEASURE_HOME_INDICATOR < 353.);
+        assert!(MEASURE_TOUCH_CONTENT_FLOOR > MEASURE_HOME_INDICATOR);
+    }
+
+    #[test]
+    fn raised_surfaces_stay_quieter_than_menus() {
+        for colors in [Palette::light(), Palette::dark()] {
+            let ambient = ambient_shadow(colors.shadow);
+            let popover = popover_shadow(colors.shadow);
+            assert!(ambient.blur_radius < popover.blur_radius);
+            assert!(ambient.offset.y < popover.offset.y);
+            assert!(colors.hairline().a < colors.border.a);
+            assert!(colors.hairline().a > 0.);
         }
     }
 

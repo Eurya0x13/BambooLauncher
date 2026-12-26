@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop::{
     home::night,
-    staging::{line_width, touch_tabs_width, units},
+    staging::{filter_sheet, filter_toggle, line_width, touch_tabs_width},
 };
 use bamboo_ui_home::thumbnail::Thumbnail;
 
@@ -30,8 +30,8 @@ impl AppShell {
         let labels = measure(tr!("导入")) + measure(tr!("新建实例"));
         let button = BUTTON_DESKTOP_PADDING * 2. + ICON_INLINE + SPACE_S2;
         let gaps = SPACE_S1 + SPACE_S2;
-        // Reserve the clear action even when inactive, so a query never moves the island.
-        let actions = labels + f32::from(button * 2. + gaps) + f32::from(BUTTON_LARGE);
+        let filter = SPACE_S2 + BUTTON_MEDIUM + SPACE_S1;
+        let actions = labels + f32::from(button * 2. + gaps + filter);
         Library::new(
             width / scale,
             (height - bar.header) / scale,
@@ -104,33 +104,24 @@ impl AppShell {
             })
             .children(scopes)
             .child(div().flex_1().min_w_0().child(search))
-            .child(self.header_filters(cx))
+            .child(
+                self.instance_filter_toggle(cx)
+                    .flex_none()
+                    .ml(ui_length(SPACE_S2))
+                    .mr(ui_length(SPACE_S1)),
+            )
             .child(actions.flex_none());
 
-        let width = metrics.content.max(Library::MIN_FIELDS);
-        let secondary = self.library_controls(px(width) * scale, window, cx);
-        let toolbar = column()
+        let toolbar = div()
+            .id("instance-actions-row")
             .w_full()
-            .gap(ui_length(SPACE_S1))
-            .child(
-                div()
-                    .id("instance-actions-row")
-                    .overflow_x_scroll()
-                    .child(primary.min_w(ui_length(px(reserved + Library::SEARCH)))),
-            )
-            .child(
-                div().pl(units(metrics.side)).child(
-                    div()
-                        .id("instance-fields-row")
-                        .overflow_x_scroll()
-                        .child(secondary.w(units(width))),
-                ),
-            );
+            .overflow_x_scroll()
+            .child(primary.min_w(ui_length(px(reserved + Library::SEARCH))));
         let page = page.gutter(px(metrics.padding));
         if self.bar_names_page() || metrics.inline_heading {
             return page
                 .headerless()
-                .body_header(Some(toolbar.pt(ui_length(SPACE_S1))));
+                .body_header(Some(div().pt(ui_length(SPACE_S1)).child(toolbar)));
         }
 
         page.large_title(metrics.side > 0.)
@@ -146,7 +137,49 @@ impl AppShell {
             .toolbar(toolbar)
     }
 
+    fn instance_filter_toggle(&self, cx: &Context<Self>) -> Div {
+        let open = self.instance_list.filters_open;
+        let count = self.instance_list.filter_count(cx);
+        let toggle = cx.listener(move |view, _: &gpui_kit::ClickEvent, _, cx| {
+            view.instance_list.filters_open = !open;
+            cx.notify();
+        });
+
+        filter_toggle("instance-filters", open, count, cx, toggle)
+    }
+
+    /// Four menus over the visible results. Every choice applies at once.
+    fn instance_filter_sheet(&self, cx: &Context<Self>) -> Div {
+        let count = self.instance_list.filter_count(cx);
+        let reset = cx.listener(|view, _: &gpui_kit::ClickEvent, window, cx| {
+            view.instance_list.clear_filters(window, cx);
+            view.instance_filter_changed(cx);
+        });
+        let close = cx.listener(|view, _: &gpui_kit::ClickEvent, window, cx| {
+            view.close_instance_filters(window, cx);
+        });
+
+        filter_sheet(self.instance_filter_fields(cx), count > 0, reset, close, cx)
+    }
+
     pub(in crate::desktop::instances) fn mobile_library_body(
+        &self,
+        metrics: Library,
+        updates: usize,
+        body: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> Div {
+        let sheet = self
+            .instance_list
+            .filters_open
+            .then(|| self.instance_filter_sheet(cx));
+
+        self.mobile_library_content(metrics, updates, body, cx)
+            .relative()
+            .children(sheet)
+    }
+
+    fn mobile_library_content(
         &self,
         metrics: Library,
         updates: usize,

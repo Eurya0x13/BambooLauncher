@@ -28,7 +28,8 @@ impl AppShell {
         } else {
             tr!("想装模组吗？")
         };
-        let heading = (room * 0.11).clamp(if room < 220. { 28. } else { 36. }, 56.);
+        let phone = cfg!(target_os = "android");
+        let heading = (room * 0.11).clamp(if phone || room < 220. { 28. } else { 36. }, 56.);
         let page = column().size_full().min_h_0().gap_0().child(
             div()
                 .flex_shrink_0()
@@ -55,7 +56,11 @@ impl AppShell {
 
     fn create_versions(&self, wizard: &Wizard, room: f32, width: f32, cx: &Context<Self>) -> Div {
         let picker = self.version_picker(cx);
-        let top = (room * 0.04).min(16.);
+        let top = if cfg!(target_os = "android") {
+            0.
+        } else {
+            (room * 0.04).min(16.)
+        };
         let gap = (room * 0.05).min(24.);
         let height = (room - top - gap - f32::from(BUTTON_MEDIUM)).clamp(64., 396.);
         let page = column().flex_1().min_h_0().gap_0().pt(units(top));

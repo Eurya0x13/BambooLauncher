@@ -1,8 +1,13 @@
 //! Instance library controls share the home toolbar's compact landscape layout.
 use super::*;
 use crate::design_system::SelectFieldState;
-use crate::desktop::staging::{filter_menu_with, line_width, search_shortcut, toolbar_face};
+#[cfg(target_os = "android")]
+use crate::desktop::staging::sheet_face;
+use crate::desktop::staging::{filter_menu_with, search_shortcut};
+#[cfg(not(target_os = "android"))]
+use crate::desktop::staging::{line_width, toolbar_face};
 use crate::desktop::widgets::menu::{Mark, Presentation};
+#[cfg(not(target_os = "android"))]
 use gpui_kit::FontWeight;
 use gpui_kit::{KeyDownEvent, Pixels, base::GlobalState};
 use std::rc::Rc;
@@ -110,7 +115,50 @@ impl AppShell {
         ]
     }
 
+    /// The touch filter card shows the same four menus as full-width fields.
+    #[cfg(target_os = "android")]
+    pub(super) fn instance_filter_fields(&self, cx: &App) -> [Div; 4] {
+        let list = &self.instance_list;
+        let groups = &list.organizer;
+
+        [
+            sheet_menu(
+                "instance-group-filter",
+                tr!("实例分组"),
+                &groups.filter,
+                groups.groups.clone(),
+                Presentation::Plain,
+                cx,
+            ),
+            sheet_menu(
+                "instance-version-filter",
+                tr!("游戏版本"),
+                &list.version,
+                list.choices.versions.clone(),
+                Presentation::Versions(Option::as_deref),
+                cx,
+            ),
+            sheet_menu(
+                "instance-loader-filter",
+                tr!("Mod 加载器"),
+                &list.loader,
+                list.choices.loaders.clone(),
+                Presentation::Icons(|choice| Mark::loader(choice.value)),
+                cx,
+            ),
+            sheet_menu(
+                "instance-order",
+                tr!("排序"),
+                &list.order,
+                list.choices.orders.clone(),
+                Presentation::Plain,
+                cx,
+            ),
+        ]
+    }
+
     /// Related filters stay close together. Sorting belongs at the trailing edge.
+    #[cfg(not(target_os = "android"))]
     pub(super) fn library_controls(&self, span: Pixels, window: &Window, cx: &App) -> Div {
         let scale = self.appearance.ui_scale();
         let gap = SPACE_S2 * scale;
@@ -165,6 +213,26 @@ impl AppShell {
     }
 }
 
+#[cfg(target_os = "android")]
+fn sheet_menu<T: Clone + Default + PartialEq + 'static>(
+    id: &'static str,
+    title: &'static str,
+    state: &Entity<SelectFieldState<T>>,
+    options: Rc<[Choice<T>]>,
+    presentation: Presentation<T>,
+    cx: &App,
+) -> Div {
+    let current = state.read(cx).selected_value().cloned().unwrap_or_default();
+    let text = options
+        .iter()
+        .find(|option| option.value == current)
+        .map_or_else(|| title.into(), Choice::text);
+    let face = sheet_face(id, text, current != T::default(), false, cx);
+
+    filter_menu_with(id, title, face, options, current, state, presentation).w_full()
+}
+
+#[cfg(not(target_os = "android"))]
 struct ToolbarFilters<'a> {
     scale: f32,
     slot: Pixels,
@@ -172,6 +240,7 @@ struct ToolbarFilters<'a> {
     cx: &'a App,
 }
 
+#[cfg(not(target_os = "android"))]
 impl ToolbarFilters<'_> {
     fn menu<T: Clone + Default + PartialEq + 'static>(
         &self,

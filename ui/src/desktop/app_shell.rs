@@ -348,8 +348,16 @@ impl AppShell {
             || self.close_tool_dialog(window, cx)
             || self.dismiss_server_form(window, cx)
             || self.dismiss_composer(window, cx)
-            || self.exit_instance_multi_select(cx)
         {
+            return true;
+        }
+
+        #[cfg(target_os = "android")]
+        if self.close_instance_filters(window, cx) {
+            return true;
+        }
+
+        if self.exit_instance_multi_select(cx) {
             return true;
         }
 
@@ -495,6 +503,11 @@ impl AppShell {
             self.dismiss_tool();
             self.cancel_mod_source_lookup();
             self.icon_picker = None;
+            #[cfg(target_os = "android")]
+            {
+                self.instance_list.filters_open = false;
+                self.resources.filters_expanded = false;
+            }
             self.page_motion = motion;
             if self.route == Route::Settings {
                 self.clear_settings_search(window, cx);
@@ -657,6 +670,13 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Stage selection, pages and text all measure with this frame's scale.
+        #[cfg(target_os = "android")]
+        {
+            let (_, _, width, height) = mobile_viewport(window);
+            self.appearance.fit_density(width, height);
+            self.sync_detail_preview(window);
+        }
         window.set_rem_size(px(16.) * self.appearance.ui_scale());
 
         #[cfg(any(windows, target_os = "linux"))]
@@ -712,6 +732,18 @@ impl Render for AppShell {
             self.appearance.ui_scale(),
             cfg!(target_os = "android"),
         );
+        // Pages end above the home indicator. The scene and the bar keep the whole
+        // surface, so the camera doesn't move with this reserve.
+        let clearance = if cfg!(target_os = "android") {
+            indicator_clearance(safe.bottom)
+        } else {
+            gpui_kit::Pixels::ZERO
+        };
+        let content_height = safe_height - clearance;
+        let body = bamboo_ui_home::layout::Layout {
+            height: (chrome.height - f32::from(clearance)).max(1.),
+            ..chrome
+        };
         let gutter = px(chrome.inset / self.appearance.ui_scale());
         let wings = scenery.map_or_else(
             || match self.route {
@@ -756,7 +788,7 @@ impl Render for AppShell {
                 let room = layout.width >= px(1210.) * self.appearance.ui_scale();
                 let large = !layout.compact && (cfg!(target_os = "android") || room);
                 let page =
-                    self.instances_page(layout.width, layout.compact, safe_height, window, cx);
+                    self.instances_page(layout.width, layout.compact, content_height, window, cx);
                 Some(workspace(page.large_title(large)).into_any_element())
             }
             Route::ExportInstances => {
@@ -766,45 +798,43 @@ impl Render for AppShell {
                 Some(workspace(self.pack_update_page(id, cx)).into_any_element())
             }
             Route::Detail(id) if staged => {
-                let panel = workspace(self.instance_panel(id, wings, chrome, cx));
+                let panel = workspace(self.instance_panel(id, wings, body, cx));
                 Some(
-                    self.instance_stage(id, wings, chrome, panel, window, cx)
+                    self.instance_stage(id, wings, body, panel, window, cx)
                         .into_any_element(),
                 )
             }
             Route::Detail(id) => {
-                let page = self.instance_detail(id, layout, safe_height, cx);
+                let page = self.instance_detail(id, layout, content_height, cx);
                 Some(workspace(page).into_any_element())
             }
-            Route::Create => {
-                Some(workspace(self.create_page(window, chrome, cx)).into_any_element())
-            }
+            Route::Create => Some(workspace(self.create_page(window, body, cx)).into_any_element()),
             Route::Download(id) => {
-                let page = self.download_page(id, chrome, window, cx);
+                let page = self.download_page(id, body, window, cx);
                 Some(workspace(page).into_any_element())
             }
             Route::Launch(id) if staged => {
-                Some(self.launch_stage(id, chrome, window, cx).into_any_element())
+                Some(self.launch_stage(id, body, window, cx).into_any_element())
             }
             Route::Launch(id) => {
                 Some(workspace(self.missing_launch_page(id, cx)).into_any_element())
             }
             Route::Multiplayer => Some(
-                self.multiplayer_stage(wings, chrome, window, cx)
+                self.multiplayer_stage(wings, body, window, cx)
                     .into_any_element(),
             ),
             Route::Accounts => Some(
-                self.accounts_stage(wings, chrome, window, cx)
+                self.accounts_stage(wings, body, window, cx)
                     .into_any_element(),
             ),
             Route::Resources => Some(
-                self.resources_stage(wings, chrome, window, cx)
+                self.resources_stage(wings, body, window, cx)
                     .into_any_element(),
             ),
             Route::Settings => {
                 #[cfg(target_os = "android")]
                 activities.extend(self.settings_activity());
-                Some(self.settings_stage(chrome, window, cx).into_any_element())
+                Some(self.settings_stage(body, window, cx).into_any_element())
             }
         };
         let home =
@@ -859,7 +889,7 @@ impl Render for AppShell {
                     .bg(colors.surface_raised)
                     .border(STROKE_DIVIDER)
                     .border_color(colors.border)
-                    .g2_stroke(Curve::Floating, STROKE_DIVIDER)
+                    .g2_stroke(super::staging::stage_curve(), STROKE_DIVIDER)
                     .rounded(super::staging::STAGE_RADIUS)
                     .shadow(vec![popover_shadow(colors.shadow)]),
             )
@@ -991,23 +1021,29 @@ impl Render for AppShell {
             .children(header)
             .when_some(page, |shell, page| {
                 shell.child(
-                    div().flex().flex_1().min_h_0().pl(inset).child(
-                        TEXT_BODY.apply(
-                            div()
-                                .id("workspace")
-                                .role(Role::Main)
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .pr(right)
-                                .relative()
-                                .top(px(lift * chrome.scale))
-                                .opacity(self.surfacing() * content)
-                                .when(cfg!(target_os = "android") || content > 0., |body| {
-                                    body.child(page)
-                                }),
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .pl(inset)
+                        .pb(clearance)
+                        .child(
+                            TEXT_BODY.apply(
+                                div()
+                                    .id("workspace")
+                                    .role(Role::Main)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .pr(right)
+                                    .relative()
+                                    .top(px(lift * chrome.scale))
+                                    .opacity(self.surfacing() * content)
+                                    .when(cfg!(target_os = "android") || content > 0., |body| {
+                                        body.child(page)
+                                    }),
+                            ),
                         ),
-                    ),
                 )
             })
             .when(!activities.is_empty() || notice.is_some(), |shell| {

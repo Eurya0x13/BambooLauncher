@@ -408,7 +408,12 @@ impl AppShell {
         let phone = cfg!(target_os = "android");
         let short = room < 450.;
         let compact = width < 490. || room < 490.;
-        let field_size = (width * 0.082).clamp(25., if short || phone { 28. } else { 46. });
+        // The input keeps a fixed line height, so larger phone text would sit too high.
+        let field_size = if phone {
+            f32::from(TEXT_CARD_TITLE.size)
+        } else {
+            (width * 0.082).clamp(25., if short { 28. } else { 46. })
+        };
         let (input_height, name_height) = if phone {
             (40., 40.)
         } else {
@@ -482,8 +487,10 @@ impl AppShell {
                         .h(ui_length(METRIC_PANEL_ROW))
                         .px(ui_length(SPACE_COMPACT))
                         .gap(SPACE_S1)
-                        .bg(c.state_layer(c.surface, f.hover, f.depth))
-                        .g2(Curve::Control)
+                        .map(|row| {
+                            let fill = c.state_layer(c.surface, f.hover, f.depth);
+                            crate::desktop::staging::subtle_material(row, fill, 1., c)
+                        })
                         .child(
                             column()
                                 .flex_1()
@@ -516,7 +523,7 @@ impl AppShell {
                         )
                 })
                 .full_width()
-                .focus_inside(Curve::Control)
+                .focus_inside(Curve::Panel)
             };
         let edit = |step: Step, title, value: &str| {
             field(

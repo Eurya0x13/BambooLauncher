@@ -62,10 +62,11 @@ impl Library {
             )
         } else if !titled {
             None
-        } else if side > 0. {
-            Some(tabs.max(side).min(body - controls))
         } else {
-            (body >= tabs + controls).then_some(tabs)
+            // The scope strip scrolls independently. Keep the search and actions on
+            // the same row when only the translated tab labels need more width.
+            let available = body - controls;
+            (available >= MEASURE_TOUCH_SCOPE_MIN).then(|| tabs.max(side).min(available))
         };
 
         Self {
@@ -81,13 +82,10 @@ impl Library {
         }
     }
 
-    /// Four visible menus share the content edge. Only very narrow screens need to scroll.
-    pub const MIN_FIELDS: f32 = 4. * MEASURE_TOUCH_FILTER_MIN + 3. * Self::GAP;
-
-    /// The search and menu rows, with a separate scope strip when it does not fit above.
+    /// The search row, with a separate scope strip when it does not fit beside the search.
     fn heading(titled: bool) -> f32 {
-        // Account for the top inset, search, row gap, filters and scaffold body gap.
-        let actions = f32::from(SPACE_S1 + BUTTON_MEDIUM + SPACE_S1 + BUTTON_SMALL + SPACE_S2);
+        // Account for the top inset, the search row and the scaffold body gap.
+        let actions = f32::from(SPACE_S1 + BUTTON_MEDIUM + SPACE_S2);
         if titled {
             actions
         } else {
@@ -123,6 +121,11 @@ impl Library {
     }
 }
 
+/// Fit the name on cards and in the detail heading before falling back to an ellipsis.
+pub(crate) fn fit_title(size: f32, available: f32, measured: f32) -> f32 {
+    (size * available / measured.ceil().max(1.)).clamp(f32::from(TEXT_BODY.size), size)
+}
+
 /// One coordinate system for the card artwork, its two text lines and the action row.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Card {
@@ -134,9 +137,9 @@ pub(crate) struct Card {
 impl Card {
     pub const HEIGHT: f32 = MEASURE_TOUCH_CARD_HEIGHT;
     pub const EDGE: f32 = logical::SPACE_S3;
-    pub const TITLE: f32 = logical::SPACE_S2;
+    pub const TITLE: f32 = logical::SPACE_TIGHT;
     pub const META: f32 = Self::TITLE + logical::SPACE_S5 + logical::SPACE_MICRO;
-    pub const HIT: f32 = logical::METRIC_TOUCH_HIT;
+    pub const HIT: f32 = logical::METRIC_CARD_ACTION;
     pub const ACTION_BOTTOM: f32 = logical::SPACE_S0;
     pub const ACTION_INSET: f32 = logical::SPACE_S1;
 
@@ -170,60 +173,106 @@ pub(super) struct Detail {
     pub panel: f32,
 }
 
-pub(super) struct Tiles {
-    pub top: f32,
-    pub primary: f32,
-    pub secondary: f32,
+/// The card that holds the instance name, launch actions and all eight views.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Rail {
+    /// The version line gives way when a launch error needs its height.
+    pub metadata: bool,
+    pub row: f32,
+    pub height: f32,
 }
 
 impl Detail {
     pub const GUTTER: f32 = logical::SPACE_TIGHT;
     const GAP: f32 = logical::SPACE_S3;
-    /// The narrowest strip that shows the character and its camera menu.
+    /// The narrowest strip that shows the character and one control.
     pub const SCENE: f32 = MEASURE_DETAIL_SCENE_MIN;
+    /// A strip with room for the camera menu beside the preview control.
+    pub const CONTROLS: f32 = Self::SCENE + logical::METRIC_TOUCH_HIT + Self::GUTTER;
+
+    pub const TOP: f32 = logical::SPACE_TIGHT;
+    pub const BOTTOM: f32 = logical::SPACE_S3;
+    /// Padding inside the rail card.
+    pub const EDGE: f32 = logical::SPACE_S2;
+    /// Space between navigation cells.
+    pub const LINE: f32 = logical::SPACE_S1;
+    /// Sections, mods, then two rows of paired content categories.
+    const ROWS: f32 = 4.;
 
     pub fn fits(width: f32, height: f32) -> bool {
         width >= BREAKPOINT_DETAIL_WIDTH && height >= BREAKPOINT_DETAIL_HEIGHT && width > height
     }
 
-    pub fn sections(inner: f32, gap: f32) -> [[f32; 2]; 3] {
-        let width = (inner - 2. * gap) / 3.;
-        std::array::from_fn(|i| [i as f32 * (width + gap), width])
+    /// The height of both cards, given the space below the top bar.
+    pub fn room(body: f32) -> f32 {
+        (body - Self::TOP - Self::BOTTOM).max(1.)
     }
 
-    pub fn tiles(height: f32) -> Tiles {
-        // Reserve the title, metadata, launch row and the gap between both card rows.
-        let fixed = MEASURE_DETAIL_TITLE
-            + MEASURE_DETAIL_METADATA
-            + logical::SPACE_S1
+    /// The width inside the rail card, clear of its outline.
+    pub fn inner(side: f32) -> f32 {
+        (side - 2. * Self::EDGE - logical::SPACE_MICRO).max(1.)
+    }
+
+    /// A standalone control keeps its physical size when the page density shrinks.
+    pub fn target(scale: f32) -> f32 {
+        logical::METRIC_TOUCH_HIT / scale.min(1.)
+    }
+
+    /// Left edge and width of each equal cell in a navigation row.
+    pub fn cells<const N: usize>(inner: f32) -> [[f32; 2]; N] {
+        let count = N as f32;
+        let width = (inner - (count - 1.) * Self::LINE) / count;
+        std::array::from_fn(|i| [i as f32 * (width + Self::LINE), width])
+    }
+
+    /// `extra` is the height of download, error and back rows. `toggle` places the
+    /// preview control beside the name when no scene strip is open.
+    pub fn rail(height: f32, extra: f32, toggle: bool) -> Rail {
+        // Strokes are not scaled with the page, so allow slightly more than their width.
+        let strokes = 3. * logical::SPACE_MICRO;
+        let fixed = 2. * Self::EDGE
+            + strokes
             + logical::METRIC_TOUCH_LAUNCH
-            + Self::GUTTER;
-        let slack = (height
-            - fixed
-            - logical::SPACE_S2
-            - MEASURE_DETAIL_TILE_PRIMARY
-            - MEASURE_DETAIL_TILE_SECONDARY)
-            .max(0.);
-        Tiles {
-            top: logical::SPACE_S2 + (slack * 0.18).min(logical::SPACE_S3),
-            primary: MEASURE_DETAIL_TILE_PRIMARY + (slack * 0.53).min(logical::SPACE_S7),
-            secondary: MEASURE_DETAIL_TILE_SECONDARY + (slack * 0.29).min(logical::SPACE_S4),
+            + 2. * logical::SPACE_S2
+            + Self::ROWS * Self::LINE
+            + extra;
+        let heading = |metadata: bool| {
+            let line = if metadata {
+                MEASURE_DETAIL_METADATA
+            } else {
+                0.
+            };
+            let text = MEASURE_DETAIL_TITLE + line;
+            if toggle {
+                text.max(logical::METRIC_TOUCH_HIT)
+            } else {
+                text
+            }
+        };
+        let row = |metadata: bool| (height - fixed - heading(metadata)) / Self::ROWS;
+        let metadata = extra == 0. || row(true) >= logical::METRIC_LIST_DENSE;
+        let row = row(metadata).clamp(logical::METRIC_LIST_DENSE, MEASURE_DETAIL_TILE_PRIMARY);
+
+        Rail {
+            metadata,
+            row,
+            height: (fixed + heading(metadata) + Self::ROWS * row).min(height),
         }
     }
 
     pub fn new(width: f32) -> Self {
         let padding = (width * 0.033).clamp(logical::SPACE_S3, logical::SPACE_S8);
         let body = width - 2. * padding;
-        let side = (body * 0.24).clamp(MEASURE_DETAIL_SIDE_MIN, MEASURE_DETAIL_SIDE_MAX);
-        let max_panel = (body - side - Self::GAP).max(1.);
-        // Keep the tabs, controls and camera anchored while switching content.
+        let side = (body * 0.32).clamp(MEASURE_DETAIL_SIDE_MIN, MEASURE_DETAIL_SIDE_MAX);
+        // Open the strip only when both the character and the workspace have enough room.
+        // The split depends on the window alone, so changing views moves nothing.
         let scene_limit = body - side - Self::SCENE;
-        let panel = if scene_limit >= MEASURE_DETAIL_PANEL_MIN {
-            (body * 0.43)
+        let panel = if scene_limit >= MEASURE_DETAIL_PANEL_PREFERRED {
+            (body * 0.52)
                 .clamp(MEASURE_DETAIL_PANEL_PREFERRED, MEASURE_DETAIL_PANEL_MAX)
                 .min(scene_limit)
         } else {
-            max_panel
+            (body - side - Self::GAP).max(1.)
         };
 
         Self {
@@ -241,18 +290,45 @@ mod tests {
     // Approximate widths of the tabs and the actions, in Chinese and in English.
     const LABELS: [(f32, f32); 2] = [(190., 260.), (230., 306.)];
 
+    /// The reference phone at its landscape density: safe width and space below the bar.
+    const PHONE: f32 = 773. / 0.88;
+    const PHONE_BODY: f32 = 352. / 0.88 - 44.;
+
     #[test]
-    fn detail_tabs_share_the_body_width_equally() {
-        for viewport in [584., 648., 720., 800., 1024., 1280.] {
-            let inner = Detail::new(viewport).panel - 2. * logical::SPACE_S3;
-            let [left, middle, right] = Detail::sections(inner, 4.);
+    fn detail_navigation_cells_fill_the_rail_equally() {
+        for viewport in [584., 648., 720., 800., PHONE, 1024., 1280.] {
+            let inner = Detail::inner(Detail::new(viewport).side);
+            let [left, middle, right] = Detail::cells::<3>(inner);
             assert_eq!(left[0], 0.);
             assert_eq!(left[1], middle[1]);
             assert_eq!(middle[1], right[1]);
-            assert!(left[1] >= 76.);
+            assert!(left[1] >= 48.);
             assert!((middle[0] + middle[1] / 2. - inner / 2.).abs() < 0.001);
             assert!((right[0] + right[1] - inner).abs() < 0.001);
+
+            let [world, texture] = Detail::cells::<2>(inner);
+            assert_eq!(world[1], texture[1]);
+            assert!((texture[0] - world[1] - Detail::LINE).abs() < 0.001);
+            assert!((texture[0] + texture[1] - inner).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn instance_titles_use_the_actual_line_budget() {
+        let minimum = f32::from(TEXT_BODY.size);
+        for size in [TEXT_CARD_TITLE.size, TEXT_H1.size] {
+            let normal = f32::from(size);
+            assert_eq!(fit_title(normal, 180., 150.), normal);
+            assert_eq!(fit_title(normal, 180., 0.), normal);
+            assert_eq!(fit_title(normal, 180., 500.), minimum);
+            let fit = fit_title(normal, 180., 199.6);
+            assert!(fit > minimum && fit < normal);
+            assert!(199.6 * fit / normal <= 180.);
+        }
+        let heading = f32::from(TEXT_H1.size);
+        let fit = fit_title(heading, 208., 310.);
+        assert!(fit < f32::from(TEXT_CARD_TITLE.size));
+        assert!(310. * fit / heading <= 208.01);
     }
 
     #[test]
@@ -266,6 +342,7 @@ mod tests {
 
                 assert!(gap >= 8.);
                 assert!(card.track >= Card::HIT);
+                assert!(Card::HIT * SHORT_LANDSCAPE_DENSITY >= 38.);
                 assert_eq!(end, width - Card::ACTION_INSET);
                 assert!(actions >= Card::EDGE + card.art);
                 assert!(Card::META + 18. <= Card::HEIGHT - Card::ACTION_BOTTOM - Card::HIT);
@@ -274,83 +351,69 @@ mod tests {
     }
 
     #[test]
-    fn two_phone_rows_clear_the_gesture_bar() {
-        let list = Library::new(774., 316., true, 194., 270.);
-        let inset = 12.;
-        let bottom = Library::heading(true) + list.lead(3) + 2. * Library::ROW + Library::GAP;
-        assert!(bottom <= 316. - Library::BOTTOM - inset);
-        assert!(list.content >= Library::MIN_FIELDS);
-        assert!(Card::HIT >= f32::from(CONTROL_ANDROID_MIN_TARGET_DP));
-    }
-
-    #[test]
-    fn phone_library_stands_the_island_beside_two_columns() {
+    fn reference_phone_shows_three_columns_and_three_whole_rows() {
         for (tabs, actions) in LABELS {
-            let list = Library::new(774., 316., true, tabs, actions);
-            assert_eq!(list.columns, 2);
-            assert!(list.card >= 232.);
+            let list = Library::new(PHONE, 360. / 0.88 - 44., true, tabs, actions);
+            assert_eq!(list.columns, 3);
+            assert_eq!(list.side, 0.);
+            assert!(list.card >= 260.);
 
-            // The tabs fill the island column, so the search starts above the cards.
-            assert_eq!(list.tabs, Some(list.side));
-            assert!(list.side >= tabs + Library::GUTTER);
-            assert!(list.content >= actions + Library::SEARCH);
+            // One toolbar row holds the scopes, search, filter and actions.
+            let primary = list.tabs.unwrap() + list.actions + Library::SEARCH;
+            assert!(primary <= list.content);
 
-            let [x, y, w, h] = list.island();
-            assert!(x >= 0. && x + w + 12. <= list.padding + list.side + 0.01);
-            assert!(y >= Library::heading(true) && y + h <= 316. - Library::BOTTOM + 0.01);
-            assert!(w <= 774. * 0.36);
+            let rows = 3. * Library::ROW + 2. * Library::GAP;
+            let view = PHONE_BODY - Library::heading(true) - Library::BOTTOM;
+            assert!(rows <= view + 0.01, "{rows} > {view}");
         }
     }
 
     #[test]
-    fn direct_menus_and_actions_fit_in_landscape_at_larger_scale() {
+    fn island_waits_for_a_window_with_room_below_the_toolbar() {
+        for (tabs, actions) in LABELS {
+            for room in [250., 316., PHONE_BODY] {
+                assert_eq!(Library::new(1024., room, true, tabs, actions).side, 0.);
+            }
+            let tablet = Library::new(1140., 740., true, tabs, actions);
+            assert!(tablet.side >= MEASURE_TOUCH_SIDE_MIN);
+            assert!(tablet.columns >= 3);
+        }
+    }
+
+    #[test]
+    fn toolbar_stays_reachable_at_larger_scale() {
         for (tabs, actions) in LABELS {
             for scale in [1., 1.1, 1.25] {
-                let width = 774. / scale;
-                let room = 360. / scale - 44.;
-                let list = Library::new(width, room, true, tabs, actions);
-                let body = width - list.padding * 2.;
+                let list = Library::new(773. / scale, 360. / scale - 44., true, tabs, actions);
                 let primary = list.tabs.unwrap_or_default() + list.actions + Library::SEARCH;
-                assert!(primary <= body);
-                assert!(Library::MIN_FIELDS <= body);
-                if scale <= 1.1 {
-                    assert!(list.side > 0.);
-                    assert_eq!(list.columns, 2);
-                    assert!(list.tabs.unwrap() >= list.side);
-                    assert!(list.area().1 >= Library::ROW);
-                }
+                assert!(primary <= list.content + 0.01);
+                assert!(list.columns >= 2);
+                assert!(list.area().1 >= Library::ROW);
             }
-
-            let narrow = Library::new(360., 720., false, tabs, actions);
-            assert!(Library::MIN_FIELDS > narrow.content);
         }
     }
 
     #[test]
-    fn largest_scale_keeps_the_heading_and_scopes_in_the_two_toolbar_rows() {
+    fn largest_scale_keeps_the_heading_and_scopes_in_one_toolbar_row() {
         for (tabs, actions) in LABELS {
-            for scale in [1.3, 1.4, 1.5] {
-                let list = Library::new(774. / scale, 360. / scale - 44., false, tabs, actions);
-                assert!(list.inline_heading);
-                assert!(list.tabs.unwrap() >= 120.);
-                assert!(list.area().1 >= Card::HIT);
-                assert_eq!(list.side, 0.);
-            }
+            let list = Library::new(774. / 1.5, 360. / 1.5 - 44., false, tabs, actions);
+            assert!(list.inline_heading);
+            assert!(list.tabs.unwrap() >= MEASURE_TOUCH_SCOPE_MIN);
+            assert!(list.area().1 >= Library::ROW);
+            assert_eq!(list.side, 0.);
         }
     }
 
     #[test]
-    fn short_libraries_keep_the_first_row_close_to_the_filters() {
-        let list = Library::new(774., 316., true, 194., 270.);
-
+    fn sparse_libraries_keep_the_first_row_close_to_the_toolbar() {
+        let list = Library::new(1140., 740., true, 194., 270.);
+        assert!(list.side > 0.);
         assert_eq!(list.lead(1), list.lead(2));
         assert!(list.lead(1) <= logical::SPACE_S3);
-        assert!(list.lead(4) <= Library::GAP);
-        assert_eq!(list.lead(5), 0.);
+        assert_eq!(list.lead(list.columns + 1), 0.);
 
-        let plain = Library::new(480., 316., true, 194., 270.);
-        assert_eq!(plain.side, 0.);
-        assert_eq!(plain.lead(1), 0.);
+        let phone = Library::new(PHONE, 365., true, 194., 270.);
+        assert_eq!(phone.lead(1), 0.);
     }
 
     #[test]
@@ -368,13 +431,71 @@ mod tests {
         }
     }
 
+    /// The height that the rail contents need, before the card starts to scroll.
+    fn rail_content(rail: Rail, extra: f32) -> f32 {
+        let line = if rail.metadata {
+            MEASURE_DETAIL_METADATA
+        } else {
+            0.
+        };
+        let heading = MEASURE_DETAIL_TITLE + line;
+        let launch = logical::METRIC_TOUCH_LAUNCH + logical::SPACE_S2;
+        let navigation = logical::SPACE_S2 + 4. * (rail.row + Detail::LINE);
+
+        2. * Detail::EDGE + heading + launch + navigation + extra
+    }
+
     #[test]
-    fn detail_keeps_both_shortcut_rows_in_view_even_with_a_launch_error() {
-        for height in [218., 232., 251., 289., 308., 350.] {
-            let tiles = Detail::tiles(height);
-            let used = 99. + tiles.top + tiles.primary + Detail::GUTTER + tiles.secondary;
-            assert!(used <= height + 0.01, "{used} > {height}");
-            assert!(tiles.primary >= 56. && tiles.secondary >= 48.);
+    fn reference_phone_shows_all_eight_views_without_scrolling() {
+        let height = Detail::room(PHONE_BODY);
+        let rail = Detail::rail(height, 0., false);
+
+        assert!(rail.metadata);
+        assert!(rail_content(rail, 0.) <= rail.height);
+        assert!(rail.height <= height);
+        assert!(rail.row * 0.88 >= 40.);
+        assert!(Detail::TOP + height + Detail::BOTTOM <= PHONE_BODY + 0.01);
+    }
+
+    #[test]
+    fn launch_error_takes_the_version_line_before_the_navigation() {
+        let height = Detail::room(PHONE_BODY);
+        let extra = f32::from(BUTTON_MEDIUM);
+        let rail = Detail::rail(height, extra, false);
+        assert!(!rail.metadata);
+        assert!(rail.row >= logical::METRIC_LIST_DENSE);
+        assert!(rail_content(rail, extra) <= rail.height);
+
+        let tall = Detail::rail(500., extra, false);
+        assert!(tall.metadata);
+        assert!(tall.row >= rail.row);
+    }
+
+    #[test]
+    fn short_rail_scrolls_with_usable_rows() {
+        for height in [180., 220., 260.] {
+            for toggle in [false, true] {
+                let rail = Detail::rail(height, 0., toggle);
+                assert_eq!(rail.row, logical::METRIC_LIST_DENSE);
+                assert_eq!(rail.height, height);
+                assert!(rail_content(rail, 0.) > rail.height);
+            }
+        }
+    }
+
+    #[test]
+    fn tall_rail_ends_after_its_last_view() {
+        let rail = Detail::rail(740., 0., true);
+        assert_eq!(rail.row, MEASURE_DETAIL_TILE_PRIMARY);
+        assert!(rail.height < 400.);
+        assert!(rail_content(rail, 0.) <= rail.height);
+    }
+
+    #[test]
+    fn preview_controls_keep_their_physical_size() {
+        let minimum = f32::from(CONTROL_ANDROID_MIN_TARGET_DP);
+        for scale in [0.75, 0.88, 1., 1.25, 1.5] {
+            assert!(Detail::target(scale) * scale >= minimum - 0.01);
         }
     }
 
@@ -385,13 +506,17 @@ mod tests {
             width - 2. * d.padding - d.side - d.panel
         };
 
-        assert!((Detail::new(774.).panel - 324.).abs() < 1.);
-        assert!(gap(774.) >= Detail::SCENE);
+        let phone = Detail::new(PHONE);
+        assert!(phone.panel >= 420.);
+        assert!(phone.panel > phone.side * 1.8);
+        assert!(gap(PHONE) >= Detail::SCENE);
+        assert!(gap(1024.) >= Detail::CONTROLS);
         assert!((gap(584.) - Detail::GAP).abs() < 0.01);
-        for width in [584., 640., 685., 720., 774., 900., 1024.] {
+        for width in [584., 640., 685., 720., 774., PHONE, 900., 1024.] {
             let space = gap(width);
             let closed = (space - Detail::GAP).abs() < 0.01;
             assert!(closed || space >= Detail::SCENE - 0.01, "{width} {space}");
+            assert!(Detail::new(width).panel >= MEASURE_DETAIL_PANEL_PREFERRED - 0.01);
         }
     }
 
@@ -402,6 +527,10 @@ mod tests {
             assert_eq!(enlarged.side, 0.);
             assert_eq!(enlarged.columns, 2);
             assert!(enlarged.tabs.is_some());
+            let strip = enlarged.tabs.unwrap();
+            assert!(strip >= MEASURE_TOUCH_SCOPE_MIN);
+            assert!(strip + actions + Library::SEARCH <= enlarged.content + 0.01);
+            assert!(Library::new(480., 316., true, tabs, actions).tabs.is_none());
         }
         assert!(!Detail::fits(774. / 1.5, 360. / 1.5));
         assert!(!Detail::fits(360., 800.));

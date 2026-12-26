@@ -71,11 +71,24 @@ impl AppShell {
             cx.listener(|view, kind, window, cx| view.change_resource_kind(*kind, window, cx)),
         );
         let expanded = state.filters_expanded;
+        #[cfg(target_os = "android")]
+        let filter = crate::desktop::staging::filter_toggle(
+            "resource-filters",
+            expanded,
+            state.filter_count(cx),
+            cx,
+            cx.listener(move |view, _: &gpui_kit::ClickEvent, _, cx| {
+                view.resources.filters_expanded = !expanded;
+                cx.notify();
+            }),
+        );
+        #[cfg(not(target_os = "android"))]
         let label = if expanded {
             tr!("收起筛选")
         } else {
             tr!("展开筛选")
         };
+        #[cfg(not(target_os = "android"))]
         let filter = Button::icon_only("resource-filters", label, IconName::Funnel)
             .variant(ButtonVariant::Outline)
             .selected(expanded || state.filters_active(cx))

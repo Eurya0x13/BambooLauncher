@@ -320,8 +320,12 @@ pub(super) fn face(
                     .top(px(f.depth))
                     .w(units(size.0))
                     .h(units(size.1))
-                    .bg(fill)
-                    .g2(Curve::Panel)
+                    .when_else(
+                        cfg!(target_os = "android"),
+                        // The outline would read as a halo around an inverted tile.
+                        |tile| subtle_material(tile, fill, 1. - amount.clamp(0., 1.), c),
+                        |tile| tile.bg(fill).g2(Curve::Panel),
+                    )
                     .text_color(ink)
                     .child(body(ink, dim, f).size_full())
             }),
@@ -376,21 +380,46 @@ pub(super) fn search_shortcut(c: Palette) -> Div {
         )
 }
 
-/// Shadows of panels over a scene. On Android they match the Floating face.
-pub(super) const STAGE_RADIUS: Pixels = if cfg!(target_os = "android") {
-    RADIUS_FLOATING
-} else {
-    RADIUS_PANEL
-};
+/// Shadows of panels over a scene. On Android they match the Panel face.
+pub(super) const STAGE_RADIUS: Pixels = RADIUS_PANEL;
+
+/// The face of a stage panel. Phones have no room for the larger floating corner.
+pub(super) fn stage_curve() -> Curve {
+    if cfg!(target_os = "android") {
+        Curve::Panel
+    } else {
+        Curve::Floating
+    }
+}
+
+/// The shared look of touch cards and panels: an opaque fill, a hairline and a faint shadow.
+/// Call it before adding children. `edge` fades the outline without moving the content.
+/// Controls inside use `control_surface` and stay flat.
+pub(super) fn subtle_material(element: Div, fill: Hsla, edge: f32, colors: Palette) -> Div {
+    element
+        .bg(fill)
+        .border(STROKE_DIVIDER)
+        .border_color(colors.hairline().opacity(edge))
+        .g2_stroke(Curve::Panel, STROKE_DIVIDER)
+        .rounded(RADIUS_PANEL)
+        .shadow(vec![ambient_shadow(colors.shadow)])
+}
 
 /// Tint the background once so text and controls remain fully opaque.
 pub(super) fn stage_panel(cx: &App) -> Div {
     let colors = palette(cx);
 
     div()
-        .bg(colors.surface)
-        .g2(Curve::Floating)
-        .rounded(STAGE_RADIUS)
+        .when_else(
+            cfg!(target_os = "android"),
+            |panel| subtle_material(panel, colors.surface, 1., colors),
+            |panel| {
+                panel
+                    .bg(colors.surface)
+                    .g2(stage_curve())
+                    .rounded(STAGE_RADIUS)
+            },
+        )
         .occlude()
 }
 
@@ -422,7 +451,12 @@ pub(super) fn field_face(
     clears: bool,
     cx: &App,
 ) -> impl FnOnce(bool) -> Button + 'static {
-    menu_face(id, label.into(), MenuFace::Field { active, clears }, cx)
+    let face = MenuFace::Field {
+        active,
+        clears,
+        inset: false,
+    };
+    menu_face(id, label.into(), face, cx)
 }
 
 /// Fields inside a settings card need a fill that stands apart from the card.
@@ -454,7 +488,148 @@ pub(super) fn filter_field<T: Clone + Default + PartialEq + 'static>(
     filter_menu(id, label, face, options, current, state).w_full()
 }
 
+/// Fields of a filter card need a fill that stands apart from the card.
+pub(super) fn sheet_face(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    active: bool,
+    clears: bool,
+    cx: &App,
+) -> impl FnOnce(bool) -> Button + 'static {
+    let face = MenuFace::Field {
+        active,
+        clears,
+        inset: cfg!(target_os = "android"),
+    };
+    menu_face(id, label.into(), face, cx)
+}
+
+/// Opens the filter card. The number counts changed menus and never moves the toolbar.
+#[cfg(target_os = "android")]
+pub(super) fn filter_toggle(
+    id: &'static str,
+    open: bool,
+    count: usize,
+    cx: &App,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let c = palette(cx);
+    let action = if open {
+        tr!("收起筛选")
+    } else {
+        tr!("展开筛选")
+    };
+    let label = if count > 0 {
+        format!("{action} · {count}")
+    } else {
+        action.to_owned()
+    };
+    let badge = (count > 0).then(|| {
+        div()
+            .absolute()
+            .top(ui_length(-SPACE_S1))
+            .right(ui_length(-SPACE_S1))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(ui_length(ICON_SMALL))
+            .bg(c.accent)
+            .rounded(RADIUS_FULL)
+            .text_size(ui_length(TEXT_MICRO.size))
+            .line_height(ui_length(TEXT_MICRO.line_height))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.on_accent)
+            .child(count.to_string())
+    });
+
+    div()
+        .relative()
+        .child(
+            Button::icon_only(id, label, IconName::Funnel)
+                .variant(crate::design_system::ButtonVariant::Outline)
+                .selected(open || count > 0)
+                .on_click(toggle),
+        )
+        .children(badge)
+}
+
+/// A compact card over the results of a touch page. Place it in a relative container
+/// below the toolbar. A tap beside the card closes it and never reaches the results.
+#[cfg(target_os = "android")]
+pub(super) fn filter_sheet(
+    fields: impl IntoIterator<Item = Div>,
+    changed: bool,
+    reset: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    close: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    use super::widgets::{column, row};
+    use crate::design_system::ButtonVariant;
+
+    let c = palette(cx);
+    let close = std::rc::Rc::new(close);
+    let outside = close.clone();
+    let grid = div()
+        .grid()
+        .grid_cols(2)
+        .gap(ui_length(SPACE_S2))
+        .children(fields.into_iter().map(|field| div().min_w_0().child(field)));
+    let actions = row()
+        .flex_none()
+        .justify_end()
+        .gap(ui_length(SPACE_S2))
+        .child(
+            Button::new("reset-filters", tr!("清除筛选"))
+                .tile()
+                .variant(ButtonVariant::Ghost)
+                .state(ButtonState::disabled_if(!changed))
+                .on_click(reset),
+        )
+        .child(
+            Button::new("finish-filters", tr!("完成"))
+                .tile()
+                .variant(ButtonVariant::Primary)
+                .on_click(move |event, window, cx| close(event, window, cx)),
+        );
+    let card = subtle_material(column(), c.surface, 1., c)
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(ui_length(METRIC_FILTER_SHEET))
+        .max_w_full()
+        .max_h_full()
+        .p(ui_length(SPACE_S3))
+        .gap(ui_length(SPACE_S3))
+        .shadow(vec![popover_shadow(c.shadow)])
+        .occlude()
+        .id("filter-sheet")
+        .role(Role::Group)
+        .aria_label(tr!("展开筛选"))
+        .child(
+            div()
+                .id("filter-fields")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(grid),
+        )
+        .child(actions);
+
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .id("filter-outside")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_click(move |event, window, cx| outside(event, window, cx)),
+        )
+        .child(card)
+}
+
 /// A secondary toolbar action keeps the same menu and keyboard behavior as a form field.
+#[cfg(not(target_os = "android"))]
 pub(super) fn toolbar_face(
     id: &'static str,
     label: SharedString,
@@ -465,9 +640,18 @@ pub(super) fn toolbar_face(
 }
 
 enum MenuFace {
-    Toolbar { active: bool },
-    Field { active: bool, clears: bool },
-    Setting { inherited: bool },
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Toolbar {
+        active: bool,
+    },
+    Field {
+        active: bool,
+        clears: bool,
+        inset: bool,
+    },
+    Setting {
+        inherited: bool,
+    },
 }
 
 fn menu_face(
@@ -498,7 +682,11 @@ fn menu_button(
     let toolbar = matches!(face, MenuFace::Toolbar { .. });
     let (active, clears, inherited, setting) = match face {
         MenuFace::Toolbar { active } => (active, false, false, false),
-        MenuFace::Field { active, clears } => (active, clears, false, false),
+        MenuFace::Field {
+            active,
+            clears,
+            inset,
+        } => (active, clears, false, inset),
         MenuFace::Setting { inherited } => (false, false, inherited, true),
     };
     let split = clears;

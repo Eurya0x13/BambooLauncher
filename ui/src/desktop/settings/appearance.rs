@@ -161,6 +161,10 @@ fn preferences_path() -> Option<PathBuf> {
     preference_path().map(|path| path.with_file_name("appearance.json"))
 }
 
+fn effective_scale(preference: u8, density: f32) -> f32 {
+    f32::from(preference) / 100. * density
+}
+
 #[derive(Clone, Copy)]
 enum RangeKind {
     Opacity,
@@ -208,6 +212,8 @@ struct CachedWallpaper {
 pub(crate) struct AppearanceSettings {
     /// The current page floats panels on a scene.
     pub(crate) staged: bool,
+    /// Follows the window and never reaches the saved preferences.
+    density: f32,
     saved: Preferences,
     #[cfg(not(target_os = "android"))]
     after_launch: Entity<SelectFieldState<LaunchAction>>,
@@ -312,6 +318,7 @@ impl AppearanceSettings {
         (
             Self {
                 staged: false,
+                density: 1.,
                 saved,
                 #[cfg(not(target_os = "android"))]
                 after_launch,
@@ -344,8 +351,15 @@ impl AppearanceSettings {
         self.saved.compact
     }
 
+    /// Call before anything measures the frame. Takes the unscaled safe viewport.
+    #[cfg(target_os = "android")]
+    pub(crate) fn fit_density(&mut self, width: f32, height: f32) {
+        self.density = crate::design_system::tokens::landscape_density(width, height);
+    }
+
+    /// The scale that both rendering and layout use. Settings show the saved one.
     pub(crate) fn ui_scale(&self) -> f32 {
-        f32::from(self.saved.scale) / 100.
+        effective_scale(self.saved.scale, self.density)
     }
 
     pub(super) fn theme_summary(&self) -> String {
@@ -712,5 +726,25 @@ impl AppShell {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::effective_scale;
+    use crate::design_system::tokens::{SHORT_LANDSCAPE_DENSITY, landscape_density};
+
+    #[test]
+    fn phone_density_multiplies_the_saved_scale() {
+        let phone = landscape_density(773., 360.);
+        for preference in [80, 100, 125, 150] {
+            let saved = f32::from(preference) / 100.;
+            assert_eq!(effective_scale(preference, 1.), saved);
+            assert_eq!(
+                effective_scale(preference, phone),
+                saved * SHORT_LANDSCAPE_DENSITY
+            );
+        }
+        assert_eq!(effective_scale(100, landscape_density(1280., 800.)), 1.);
     }
 }

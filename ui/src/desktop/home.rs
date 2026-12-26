@@ -616,6 +616,12 @@ impl AppShell {
         let mut wide = m.wide;
         wide.x += origin_x;
         wide.y += origin_y;
+        let clearance = if desktop {
+            Pixels::ZERO
+        } else {
+            indicator_clearance(safe.bottom)
+        };
+        wide.height = (wide.height - f32::from(clearance)).max(1.);
         let mut placement = self.island_preview(hero, world, m.phone);
         placement.wide = wide;
         placement.full = full;
@@ -723,7 +729,7 @@ impl AppShell {
                 }));
         }
         if visibility > 0. && self.home.scene.read(cx).available() {
-            body = body.child(self.scene_controls(m, world, visibility, window, cx));
+            body = body.child(self.scene_controls(m, world, visibility, clearance, window, cx));
         }
 
         div()

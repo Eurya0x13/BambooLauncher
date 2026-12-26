@@ -892,7 +892,11 @@ impl AppShell {
 
         let body = match editor.step {
             AccountStep::Methods => column()
-                .gap(SPACE_S2)
+                .gap(if cfg!(target_os = "android") {
+                    SPACE_S1
+                } else {
+                    SPACE_S2
+                })
                 .children(METHODS.into_iter().enumerate().map(
                     |(index, (step, kind, detail, glyph))| {
                         dialog_item(

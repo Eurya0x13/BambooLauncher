@@ -1490,8 +1490,11 @@ fn setting_labels(title: &'static str, description: &str, cx: &App) -> Div {
 pub fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &App) -> Div {
     column()
         .w_full()
-        .py(SPACE_S3)
-        .gap(SPACE_S2)
+        .when_else(
+            cfg!(target_os = "android"),
+            |group| group.py(ui_length(SPACE_S2)).gap(ui_length(SPACE_TIGHT)),
+            |group| group.py(SPACE_S3).gap(SPACE_S2),
+        )
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).divider())
         .child(setting_labels(title, description, cx))
@@ -1517,7 +1520,9 @@ pub fn setting_row(
             setting_labels(title, description, cx)
                 .flex_1()
                 .when(!cfg!(target_os = "android"), |labels| labels.min_w_0())
-                .when(cfg!(target_os = "android"), |labels| labels.py(SPACE_S2)),
+                .when(cfg!(target_os = "android"), |labels| {
+                    labels.py(ui_length(SPACE_S1))
+                }),
         )
         .child(control);
 

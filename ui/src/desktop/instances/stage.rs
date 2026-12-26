@@ -132,7 +132,7 @@ impl AppShell {
             .flex()
             .justify_center()
             .opacity(self.entry(cx))
-            .child(self.scene_lens(id, cx));
+            .child(self.scene_lens(id, None, cx));
         let panel = div().absolute().inset_0().child(
             stage_panel(cx)
                 .absolute()

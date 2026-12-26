@@ -833,23 +833,17 @@ impl AppShell {
         );
         let face = if m.phone {
             use crate::design_system::tokens::RADIUS_CONTROL;
-            use gpui_kit::{linear_color_stop, linear_gradient};
-
-            let edge = (1.5 - group.depth) * s;
             div()
                 .relative()
                 .top(px(top))
-                .bg(linear_gradient(
-                    ink.angle,
-                    linear_color_stop(ink.start, 0.),
-                    linear_color_stop(ink.end, 1.),
-                ))
+                .bg(colors
+                    .accent
+                    .blend(colors.accent_pressed.opacity(group.depth)))
                 .g2(Curve::Control)
                 .rounded(RADIUS_CONTROL)
-                .shadow(vec![
-                    shadow(ink.edge, edge, 0.5, 0.),
-                    shadow(ink.shadow.opacity(0.12), 6. * s, 0.5, -2. * s),
-                ])
+                .shadow(vec![crate::design_system::tokens::ambient_shadow(
+                    colors.shadow,
+                )])
         } else {
             effects::primary(group, self.home.lighting.frame)
         };

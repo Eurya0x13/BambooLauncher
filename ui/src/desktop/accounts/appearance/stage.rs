@@ -191,7 +191,9 @@ impl AppShell {
         let width = metrics.panel - f32::from(pad * 2.);
         let room = metrics.panel_height - f32::from(used);
         let with_title = room - f32::from(BUTTON_SMALL + gap);
-        let inline = with_title < grid::minimum_pair_height();
+        // A phone gives the title's row to larger previews.
+        let inline =
+            compact && cfg!(target_os = "android") || with_title < grid::minimum_pair_height();
         let height = if inline { room } else { with_title };
         let libraries = self.libraries(form, width, height, inline.then_some(hint), cx);
 
@@ -223,11 +225,12 @@ impl AppShell {
             tr!("保存外观")
         };
 
+        let phone = cfg!(target_os = "android");
         row()
             .flex_shrink_0()
-            .gap(ui_length(SPACE_COMPACT))
+            .gap(ui_length(if phone { SPACE_S2 } else { SPACE_COMPACT }))
             .children(undo.map(|(label, reset)| {
-                Button::new("undo-look", label)
+                let button = Button::new("undo-look", label)
                     .tile()
                     .variant(ButtonVariant::Outline)
                     .fill_height(height)
@@ -238,10 +241,17 @@ impl AppShell {
                         } else {
                             view.undo_look(cx);
                         }
-                    }))
+                    }));
+
+                // Both actions take the same width on a phone.
+                if phone {
+                    div().flex_1().min_w_0().child(button.full_width())
+                } else {
+                    div().child(button)
+                }
             }))
             .child(
-                div().flex_1().child(
+                div().flex_1().min_w_0().child(
                     Button::labeled_icon("save-look", save, IconName::Check)
                         .tile()
                         .variant(ButtonVariant::Primary)

@@ -3,6 +3,7 @@
 use super::*;
 use crate::design_system::{Curve, sized_icon, tokens::*};
 use crate::desktop::catalog::ResourceKind;
+use crate::desktop::staging::units;
 use crate::desktop::widgets::menu;
 use bamboo_ui_home::{motion::Slot, stage::Flight};
 use gpui_kit::StyledImage as _;
@@ -231,7 +232,9 @@ fn phone_settings(free: f32) -> (f32, f32) {
 
 /// The phone catalog leaves a touchable strip of the scene beside the list.
 fn phone_resources(free: f32) -> f32 {
-    (free * 0.82).clamp(469., 855.).min(free - 72.)
+    (free * 0.87)
+        .clamp(MEASURE_RESOURCE_PANEL_MIN, MEASURE_RESOURCE_PANEL_MAX)
+        .min(free - MEASURE_RESOURCE_SCENE_MIN)
 }
 
 /// The room controls and the live players share the phone equally.
@@ -826,11 +829,19 @@ impl AppShell {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         // Panels use safe-area coordinates. The GPU camera covers the whole window.
         #[cfg(target_os = "android")]
+        let preview = self.detail.preview;
+        #[cfg(target_os = "android")]
         let wings = {
             let (left, _, safe_width, _) = crate::desktop::app_shell::mobile_viewport(window);
+            // Without its panels, the subject stands in the middle of the safe area.
+            let (rail, panel) = if preview {
+                (0., 0.)
+            } else {
+                (wings.left, wings.right)
+            };
             Wings {
-                left: wings.left + left,
-                right: wings.right + width - safe_width - left,
+                left: rail + left,
+                right: panel + width - safe_width - left,
                 ..wings
             }
         };
@@ -929,6 +940,9 @@ impl AppShell {
         }
 
         let wash = self.scene_wash(wings);
+        let shade = t * self.island_content();
+        #[cfg(target_os = "android")]
+        let shade = if preview { 0. } else { shade };
 
         div()
             .absolute()
@@ -936,7 +950,7 @@ impl AppShell {
             .overflow_hidden()
             .children(wash.wallpaper.map(|layer| layer.opacity(t)))
             .child(self.home.scene.clone())
-            .child(wash.shade.opacity(t * self.island_content()))
+            .child(wash.shade.opacity(shade))
     }
 
     fn scene_wash(&self, wings: Wings) -> Wash {
@@ -1097,27 +1111,48 @@ impl AppShell {
     }
 
     /// Names the current shot and offers the others, below the subject.
-    pub(in crate::desktop) fn scene_lens(&self, id: ItemId, cx: &Context<Self>) -> AnyElement {
+    /// `room` limits the picker in a narrow strip, where the camera glyph gives way too.
+    pub(in crate::desktop) fn scene_lens(
+        &self,
+        id: ItemId,
+        room: Option<f32>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let world = self.library.instance(id).map(landscape).unwrap_or_default();
         let labels = self.shot_labels(world, cx);
         let shot = self.home.scene.read(cx).rig().shot;
         let label = labels[shot as usize];
         let c = self.home.lighting.frame.colors;
         let owner = cx.weak_entity();
+        // On a phone it stands beside the preview control, at the same physical height.
+        let height = if cfg!(target_os = "android") {
+            let scale = self.appearance.ui_scale().min(1.);
+            units(logical::METRIC_TOUCH_HIT / scale)
+        } else {
+            ui_length(BUTTON_MEDIUM)
+        };
+        let padding = if room.is_some() { SPACE_S2 } else { SPACE_S3 };
+        let text = room.map(|room| {
+            let taken = padding * 2. + SPACE_S1 + ICON_INLINE;
+            units((room - f32::from(taken)).max(1.))
+        });
         let trigger = move |open| {
             Button::animated("scene-lens", label, 240, move |f| {
+                let name = div().min_w_0().truncate().child(label);
                 TEXT_LABEL
                     .apply(row())
                     .relative()
                     .top(px(f.icon_depth))
-                    .gap(SPACE_S2)
-                    .h(ui_length(BUTTON_MEDIUM))
-                    .px(SPACE_S3)
+                    .gap(if room.is_some() { SPACE_S1 } else { SPACE_S2 })
+                    .h(height)
+                    .px(padding)
                     .bg(c.surface.blend(c.surface_hover.opacity(f.hover)))
                     .g2(Curve::Control)
                     .text_color(c.text)
-                    .child(sized_icon(IconName::Camera, ICON_INLINE))
-                    .child(label)
+                    .when(room.is_none(), |row| {
+                        row.child(sized_icon(IconName::Camera, ICON_INLINE))
+                    })
+                    .child(name.when_some(text, |name, width| name.max_w(width)))
                     .child(menu::Arrow {
                         id: "scene-lens-arrow",
                         open,

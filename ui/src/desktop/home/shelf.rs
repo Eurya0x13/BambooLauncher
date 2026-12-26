@@ -5,6 +5,7 @@ pub(super) use table::Tablet;
 
 use super::*;
 use crate::design_system::{Continuous, Curve};
+use crate::desktop::staging::subtle_material;
 use bamboo_ui_home::thumbnail::Thumbnail;
 use gpui_kit::{ScrollEvent, linear_color_stop, linear_gradient};
 
@@ -62,7 +63,7 @@ impl AppShell {
             )
     }
 
-    fn phone_recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
+    fn phone_recent_header(&self, m: Layout, vacant: bool, cx: &Context<Self>) -> Div {
         let c = self.home.lighting.frame.colors;
         let link = |id: &'static str, label: &'static str, add: bool| {
             Button::animated(id, label, crate::design_system::ICON_HOVER_MS, move |f| {
@@ -107,7 +108,8 @@ impl AppShell {
             .text_size(TEXT_BODY.size * m.scale)
             .font_weight(FontWeight::MEDIUM)
             .child(div().flex_1().min_w_0().truncate().child(tr!("最近游玩")))
-            .child(create)
+            // An empty slot already offers this below.
+            .children((!vacant).then_some(create))
             .child(all)
     }
 
@@ -192,7 +194,8 @@ impl AppShell {
             el.border_t(px(1.)).border_color(c.border)
         });
         if m.phone && has_instances {
-            rail = rail.child(self.phone_recent_header(m, cx));
+            let vacant = m.recent_grid(count).1 > count;
+            rail = rail.child(self.phone_recent_header(m, vacant, cx));
         }
         #[cfg(not(target_os = "android"))]
         if !mini {
@@ -347,6 +350,8 @@ impl AppShell {
                 let tile = if let Some(item) = item {
                     self.landscape_tile(item, Some(item.id) == chosen, tile_width, h, m, window, cx)
                         .into_any_element()
+                } else if m.phone && index == count {
+                    self.create_tile(m, tile_width, h, cx).into_any_element()
                 } else {
                     vacant_tile(m, tile_width, h, c.text_muted).into_any_element()
                 };
@@ -374,7 +379,7 @@ impl AppShell {
                 .flex_none()
                 .h(px(h))
                 .track_scroll(&scroll)
-                .overflow_x_scroll()
+                .when(!m.phone || count > columns, |el| el.overflow_x_scroll())
                 .on_scroll(cx.listener(move |view, e: &ScrollEvent, _, cx| {
                     view.home.pan = None;
                     if e.source == gpui_kit::ScrollSource::Pointer && count > columns {
@@ -462,6 +467,37 @@ impl AppShell {
                 row.child(effects::glyph(IconName::Hand, 16., 0., 1.))
                     .child(tr!("拖动旋转 · 点击小动物或木屋靠近"))
             })
+    }
+
+    /// The first free slot of a phone shelf creates the next instance.
+    fn create_tile(&self, m: Layout, width: f32, height: f32, cx: &Context<Self>) -> Button {
+        let c = self.home.lighting.frame.colors;
+        let label = tr!("新建实例");
+
+        Button::animated("home-new-instance", label, 300, move |f| {
+            let fill = c.surface.blend(c.surface_hover.opacity(f.tint));
+            subtle_material(column(), fill, 1., c)
+                .relative()
+                .top(px(f.icon_depth))
+                .w(px(width))
+                .h(px(height))
+                .items_center()
+                .justify_center()
+                .gap(SPACE_S1 * m.scale)
+                .text_size(TEXT_LABEL.size * m.scale)
+                .line_height(TEXT_LABEL.line_height * m.scale)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.accent)
+                .child(crate::design_system::action_glyph(
+                    IconName::Plus,
+                    ICON_MEDIUM * m.scale,
+                    f,
+                ))
+                .child(label)
+        })
+        .focus_inside(Curve::Panel)
+        .track_focus(&self.home_create_focus)
+        .on_click(cx.listener(|view, _, window, cx| view.open_create(window, cx)))
     }
 
     fn landscape_tile(
@@ -561,10 +597,12 @@ impl AppShell {
                 .overflow_hidden()
                 .gap_0()
                 .px(if mini { SPACE_S1 } else { SPACE_COMPACT })
-                .when(!selected, |el| {
-                    el.bg(c.surface_hover.opacity(f.tint)).g2(if m.phone {
-                        Curve::Panel
-                    } else if android {
+                .when(!selected && m.phone, |el| {
+                    let fill = c.surface.blend(c.surface_hover.opacity(f.tint));
+                    subtle_material(el, fill, 1., c)
+                })
+                .when(!selected && !m.phone, |el| {
+                    el.bg(c.surface_hover.opacity(f.tint)).g2(if android {
                         Curve::Top
                     } else {
                         Curve::Control
@@ -684,7 +722,8 @@ impl AppShell {
 /// A fixed canvas keeps both theme variants and the pointer target aligned.
 fn recent_art_height(m: Layout, h: f32) -> f32 {
     if m.phone {
-        let labels = TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_MICRO;
+        // The last line keeps a small margin inside the card's lower edge.
+        let labels = TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_TIGHT;
         (h - f32::from(labels) * m.scale).max(logical::METRIC_RECENT_ART_COMPACT_MIN * m.scale)
     } else if m.pocket {
         h * 0.71

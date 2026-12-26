@@ -79,6 +79,18 @@ impl AppShell {
             )
     }
 
+    /// The name of the current view, shared by the panel and the way back to it.
+    pub(super) fn detail_view_title(&self) -> &'static str {
+        match self.detail.tab {
+            DetailTab::Overview => tr!("概览"),
+            DetailTab::Settings => tr!("设置"),
+            DetailTab::Mods => tr!("模组"),
+            DetailTab::Content => self.detail.content.kind.label(),
+            DetailTab::Tools => tr!("工具"),
+            DetailTab::Logs => tr!("日志"),
+        }
+    }
+
     pub(in crate::desktop) fn instance_panel(
         &self,
         id: ItemId,
@@ -87,20 +99,13 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> PageScaffold {
         let mobile = cfg!(target_os = "android");
-        let title = match self.detail.tab {
-            DetailTab::Overview => tr!("概览"),
-            DetailTab::Settings => tr!("设置"),
-            DetailTab::Mods => tr!("模组"),
-            DetailTab::Content => self.detail.content.kind.label(),
-            DetailTab::Tools => tr!("工具"),
-            DetailTab::Logs => tr!("日志"),
-        };
+        let title = self.detail_view_title();
         let page = PageScaffold::new(("instance-panel", id), title, px(PANEL_INSET))
             .panel_title()
             .track_scroll(&self.detail.scroll);
         let page = if mobile {
             page.header_padding(SPACE_S1, SPACE_S1)
-                .body_bottom(SPACE_S2)
+                .body_bottom(SPACE_S4)
                 .when(
                     matches!(
                         self.detail.tab,

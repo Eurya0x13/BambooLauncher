@@ -1,6 +1,7 @@
 use super::*;
 use crate::design_system::tokens::TEXT_LABEL;
 use crate::design_system::{Continuous, Curve, square_slider};
+use crate::desktop::staging::subtle_material;
 use bamboo_ui_home::motion::{MAX_ZOOM, MIN_ZOOM};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::{linear_color_stop, linear_gradient};
@@ -104,6 +105,7 @@ impl AppShell {
         m: Layout,
         world: World,
         visibility: f32,
+        clearance: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -117,7 +119,7 @@ impl AppShell {
         let compact = m.pocket || m.stacked;
         let wide = m.width / m.scale;
         let size = if m.phone && !full {
-            (m.hero / 3.).min(42. * m.scale)
+            (m.hero / 3.5).min(logical::METRIC_CONTROL_ART * m.scale)
         } else if compact || full {
             38.
         } else {
@@ -189,8 +191,8 @@ impl AppShell {
                     0.,
                     (1. + f.icon_hover * 0.12) * f.icon_scale(),
                 ))
-                .when((!compact || m.phone && wide >= 700.) && !full, |el| {
-                    el.px(if m.phone { SPACE_S1 } else { SPACE_COMPACT })
+                .when(!compact && !full, |el| {
+                    el.px(SPACE_COMPACT)
                         .text_size(TEXT_LABEL.size * m.scale)
                         .child(label)
                 })
@@ -208,12 +210,16 @@ impl AppShell {
                 visibility
             };
             if m.phone {
-                return column()
+                // One capsule holds the camera, well above the actions of the shelf.
+                let inset = logical::SPACE_S1 * m.scale;
+                let height = 3. * size + 2. * inset;
+                return subtle_material(column(), c.surface, 1., c)
                     .absolute()
-                    .top(px((m.hero - 3. * size).max(0.) * 0.8 + (1. - t) * 11.))
-                    .right(px(m.inset - 4. * m.scale))
+                    .top(px((m.hero - height).max(0.) * 0.5 + (1. - t) * 11.))
+                    .right(px(m.inset))
+                    .p(px(inset))
                     .gap_0()
-                    .items_end()
+                    .items_center()
                     .opacity(t)
                     .child(orbit)
                     .child(reset)
@@ -471,7 +477,8 @@ impl AppShell {
             .left_0()
             .right_0()
             .bottom_0()
-            .h(px(height))
+            .h(px(height) + clearance)
+            .pb(clearance)
             .px(px(inset))
             .bg(c.canvas)
             .border_t_1()
@@ -483,7 +490,7 @@ impl AppShell {
                 row()
                     .absolute()
                     .top_0()
-                    .bottom_0()
+                    .bottom(clearance)
                     .left_0()
                     .w(gpui_kit::relative(0.92))
                     .justify_center()

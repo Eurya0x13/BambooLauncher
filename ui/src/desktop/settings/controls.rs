@@ -390,20 +390,15 @@ impl AppShell {
     }
 
     #[cfg(target_os = "android")]
-    pub(super) fn controls_actions(&self, width: f32, cx: &Context<Self>) -> impl IntoElement {
-        let short = width < 340. || crate::i18n::Locale::current() == crate::i18n::Locale::English;
-        let refresh = if short {
-            Button::icon_only("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
-        } else {
-            Button::labeled_icon("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
-        };
+    fn controls_actions(&self, cx: &Context<Self>) -> gpui_kit::Div {
+        let refresh = Button::icon_only("controls-refresh", tr!("重新加载"), IconName::RefreshCw);
 
         row()
             .gap(ui_length(SPACE_S2))
             .flex_none()
             .child(
                 refresh
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::Outline)
                     .fill_height(BUTTON_MEDIUM)
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.reload_touch_controls(window, cx);
@@ -420,10 +415,35 @@ impl AppShell {
             )
     }
 
+    /// The sections and the two layout actions share one row where it fits.
     #[cfg(target_os = "android")]
-    pub(super) fn controls_selector(&self, width: f32, cx: &Context<Self>) -> gpui_kit::Div {
-        use crate::design_system::{Continuous as _, Curve};
-        use crate::desktop::staging::face;
+    pub(super) fn controls_toolbar(&self, width: f32, cx: &Context<Self>) -> gpui_kit::Div {
+        let english = crate::i18n::Locale::current() == crate::i18n::Locale::English;
+        let actions = if english { 224. } else { 176. };
+        let needed = if english { 336. } else { 262. };
+        let actions_row = self.controls_actions(cx);
+
+        if width < needed + actions {
+            return column()
+                .flex_none()
+                .w_full()
+                .gap(ui_length(SPACE_S2))
+                .child(self.controls_selector(width, cx))
+                .child(actions_row.justify_end());
+        }
+
+        row()
+            .flex_none()
+            .w_full()
+            .justify_between()
+            .gap(ui_length(SPACE_S2))
+            .child(self.controls_selector(width - actions, cx).w_auto())
+            .child(actions_row)
+    }
+
+    #[cfg(target_os = "android")]
+    fn controls_selector(&self, width: f32, cx: &Context<Self>) -> gpui_kit::Div {
+        use crate::desktop::staging::{face, subtle_material};
         use gpui_kit::{InteractiveElement as _, Role, StatefulInteractiveElement as _};
 
         let english = crate::i18n::Locale::current() == crate::i18n::Locale::English;
@@ -432,7 +452,7 @@ impl AppShell {
         } else {
             [76., 88., 88.]
         };
-        let available = (width - 6.).max(1.);
+        let available = (width - 2. * logical::SPACE_S1).max(1.);
         // Fill the pane so the tabs line up with the card below them.
         let fit = (available / slots.iter().sum::<f32>()).min(1.5);
         let items = [
@@ -442,14 +462,13 @@ impl AppShell {
         ];
 
         // A single line of measured targets stays outside the vertical scroll view.
-        let strip = row()
+        let fill = self.appearance.workspace_surface(cx);
+        let strip = subtle_material(row(), fill, 1., palette(cx))
             .id("controls-sub-tabs")
             .role(Role::Group)
             .aria_label(tr!("操作与布局"))
             .gap_0()
             .p(ui_length(SPACE_S1))
-            .bg(self.appearance.workspace_surface(cx))
-            .g2(Curve::Panel)
             .children(items.into_iter().enumerate().map(|(index, (tab, label))| {
                 let size = (slots[index] * fit, 36.);
                 let active = tab == self.controls.sub_tab;
@@ -565,14 +584,15 @@ impl AppShell {
         let scale = self.appearance.ui_scale();
         let cards = cfg!(target_os = "android") && width >= 308.;
         let container = if cards {
-            use crate::design_system::{Continuous as _, Curve};
             row()
                 .w_full()
                 .items_stretch()
                 .gap(ui_length(SPACE_S1))
                 .p(ui_length(SPACE_TIGHT))
-                .bg(self.appearance.workspace_surface(cx))
-                .g2(Curve::Floating)
+                .map(|modes| {
+                    let fill = self.appearance.workspace_surface(cx);
+                    crate::desktop::staging::subtle_material(modes, fill, 1., colors)
+                })
         } else {
             self.controls_panel(IconName::Hand, tr!("操作模式"), cx)
         };
@@ -739,7 +759,7 @@ impl AppShell {
                 .w_full()
                 .gap(ui_length(SPACE_S2))
                 .children(profile_actions.map(|button| div().min_w_0().child(button.full_width())));
-            column().gap(SPACE_S4).child(modes).child(
+            column().gap(ui_length(SPACE_S2)).child(modes).child(
                 self.settings_group(tr!("布局方案"), cx)
                     .child(setting_row(
                         tr!("当前"),

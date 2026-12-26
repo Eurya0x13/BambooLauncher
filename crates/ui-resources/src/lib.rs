@@ -345,6 +345,11 @@ impl ResourceBrowser {
     }
 
     pub fn filters_active(&self, cx: &App) -> bool {
+        !self.query.read(cx).value().is_empty() || self.filter_count(cx) > 0
+    }
+
+    /// Changed menus. The search stays in view, so it does not count.
+    pub fn filter_count(&self, cx: &App) -> usize {
         let category_active = match self.source() {
             ResourceSource::Modrinth => self
                 .category
@@ -353,15 +358,21 @@ impl ResourceBrowser {
                 .is_some_and(Option::is_some),
             ResourceSource::CurseForge => self.curseforge.category_id(cx).is_some(),
         };
-        !self.query.read(cx).value().is_empty()
-            || category_active
-            || self.game_filter(cx) != GameFilter::Follow
-            || self.loader_filter(cx) != LoaderFilter::Follow
-            || self
-                .sort
-                .read(cx)
-                .selected_value()
-                .is_some_and(|sort| *sort != Sort::Relevance)
+        let sorted = self
+            .sort
+            .read(cx)
+            .selected_value()
+            .is_some_and(|sort| *sort != Sort::Relevance);
+
+        [
+            category_active,
+            self.game_filter(cx) != GameFilter::Follow,
+            self.loader_filter(cx) != LoaderFilter::Follow,
+            sorted,
+        ]
+        .into_iter()
+        .filter(|active| *active)
+        .count()
     }
 
     pub fn refresh_targets(

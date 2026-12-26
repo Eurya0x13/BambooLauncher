@@ -12,7 +12,7 @@ use crate::desktop::staging::field_face as filter_face;
 use crate::desktop::staging::{
     LIST_TRACK, choose, filter_feedback, filter_menu, icon_duration, icon_ink, stage_title, units,
 };
-use crate::desktop::staging::{filter_menu_with, stage_hover};
+use crate::desktop::staging::{filter_menu_with, sheet_face, stage_hover};
 use crate::desktop::widgets::menu::{Mark, Presentation};
 use crate::i18n::Locale;
 use bamboo_ui_home::layout::Layout;
@@ -702,7 +702,13 @@ impl AppShell {
             self.resource_heading(window, cx)
         };
 
-        let show = !compact || self.resources.filters_expanded;
+        // Phones open the filters as a card, so the results stay in place.
+        #[cfg(target_os = "android")]
+        let sheet = (compact && self.resources.filters_expanded)
+            .then(|| self.resource_filter_sheet(width, cx));
+        #[cfg(not(target_os = "android"))]
+        let sheet: Option<Div> = None;
+        let show = !compact || !TOUCH && self.resources.filters_expanded;
         let filters_only = compact
             && show
             && (room < BREAKPOINT_FILTER_HEIGHT || width < BREAKPOINT_FILTER_ONE_COLUMN);
@@ -763,7 +769,9 @@ impl AppShell {
             // The scene claims touch drags before GPUI can turn a tap into a button click.
             .when(TOUCH, |column| column.occlude())
             .top(units(if short { 6. } else { 11. }))
-            .bottom(units(if room < BREAKPOINT_FILTER_HEIGHT {
+            .bottom(units(if TOUCH && short {
+                logical::SPACE_S3
+            } else if room < BREAKPOINT_FILTER_HEIGHT {
                 0.
             } else if short {
                 16.
@@ -784,12 +792,21 @@ impl AppShell {
                     bar.flex_none().into_any_element()
                 }
             }))
-            .child(panel.when(fade > 0. || slide != 0., |panel| {
-                panel
+            .child(
+                div()
                     .relative()
-                    .left(units(13. * slide))
-                    .opacity(1. - 0.28 * fade)
-            }));
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(panel.when(fade > 0. || slide != 0., |panel| {
+                        panel
+                            .relative()
+                            .left(units(13. * slide))
+                            .opacity(1. - 0.28 * fade)
+                    }))
+                    .children(sheet),
+            );
 
         div()
             .relative()
@@ -1021,18 +1038,25 @@ impl AppShell {
             .min_h_0()
             .w_full()
             .gap_0()
-            .bg(if c.canvas.l < 0.5 {
-                c.surface
-            } else {
-                c.floating_surface()
-            })
-            .g2(Curve::Floating)
-            .shadow(vec![crate::desktop::home::shadow(
-                c.shadow.opacity(0.08),
-                16.,
-                44.,
-                0.,
-            )])
+            .when_else(
+                TOUCH,
+                |panel| crate::desktop::staging::subtle_material(panel, c.surface, 1., c),
+                |panel| {
+                    panel
+                        .bg(if c.canvas.l < 0.5 {
+                            c.surface
+                        } else {
+                            c.floating_surface()
+                        })
+                        .g2(Curve::Floating)
+                        .shadow(vec![crate::desktop::home::shadow(
+                            c.shadow.opacity(0.08),
+                            16.,
+                            44.,
+                            0.,
+                        )])
+                },
+            )
             .occlude()
             .overflow_hidden()
             .children(hint.map(|hint| hint.p(ui_length(SPACE_S3))))
@@ -1089,7 +1113,7 @@ impl AppShell {
         let game = filter_menu_with(
             "resource-game",
             tr!("游戏版本"),
-            filter_face(
+            sheet_face(
                 "resource-game-chip",
                 game.unwrap_or_else(|| tr!("全部版本").to_owned()),
                 has_game,
@@ -1129,7 +1153,7 @@ impl AppShell {
         let menu = filter_menu_with(
             "resource-loader",
             tr!("目标模组加载器"),
-            filter_face(
+            sheet_face(
                 "resource-loader-chip",
                 label,
                 loader.is_some(),
@@ -1175,7 +1199,7 @@ impl AppShell {
         let source = filter_menu(
             "resource-source",
             tr!("下载源"),
-            chip_face("resource-source-chip", source, false, cx),
+            sheet_face("resource-source-chip", source, false, false, cx),
             state.menu_items.sources.borrow().clone(),
             state.source(),
             &state.source,
@@ -1200,7 +1224,7 @@ impl AppShell {
         let order = filter_menu(
             "resource-sort",
             tr!("排序"),
-            filter_face("resource-sort-chip", tr!(sort.label()), sorted, sorted, cx),
+            sheet_face("resource-sort-chip", tr!(sort.label()), sorted, sorted, cx),
             Sort::choices(&Sort::MODRINTH),
             sort,
             &state.sort,
@@ -1223,6 +1247,45 @@ impl AppShell {
             category,
             order,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn resource_filter_sheet(&self, width: f32, cx: &Context<Self>) -> Div {
+        let state = &self.resources;
+        let Filters {
+            source,
+            game,
+            loader,
+            category,
+            order,
+        } = self.resource_filters(cx);
+        let target = state.kind != ResourceKind::Pack
+            && compact::Toolbar::fit(width, state.origin.is_some(), true).target == 0.;
+        let import =
+            (state.kind == ResourceKind::World).then(|| div().child(self.world_import_menu(cx)));
+        let target = target.then(|| div().child(self.resource_target_chip(cx)));
+        let fields = [Some(source), Some(game), loader, Some(category), import]
+            .into_iter()
+            .chain([Some(order), target])
+            .flatten()
+            .map(|field| field.w_full());
+
+        crate::desktop::staging::filter_sheet(
+            fields,
+            state.filter_count(cx) > 0,
+            cx.listener(|view, _: &gpui_kit::ClickEvent, window, cx| {
+                // Reset the choices counted by the badge. The search is outside this sheet.
+                view.resources.set_filter_choices_default(window, cx);
+                view.resources.refresh_options(&view.library, window, cx);
+                view.refresh_resource_results(SearchAction::Browse, window, cx);
+            }),
+            cx.listener(|view, _: &gpui_kit::ClickEvent, window, cx| {
+                view.resources.filters_expanded = false;
+                view.page_focus.focus(window, cx);
+                cx.notify();
+            }),
+            cx,
+        )
     }
 
     fn resource_filter_bar(
@@ -1336,7 +1399,7 @@ impl AppShell {
         let menu = filter_menu_with(
             "resource-category",
             tr!("分类"),
-            filter_face("resource-category-chip", label, active, active, cx),
+            sheet_face("resource-category-chip", label, active, active, cx),
             options,
             current,
             field,
@@ -1422,7 +1485,9 @@ impl AppShell {
 
         row()
             .flex_shrink_0()
-            .h(ui_length(if short {
+            .h(ui_length(if TOUCH && short {
+                METRIC_LIST_DENSE
+            } else if short {
                 METRIC_PANEL_ROW
             } else {
                 METRIC_RESOURCE_FOOTER
@@ -1502,7 +1567,11 @@ fn clearable<T: Clone + PartialEq + 'static>(
     }));
     row()
         .gap_0()
-        .bg(c.floating_surface())
+        .bg(if TOUCH {
+            c.surface_selected
+        } else {
+            c.floating_surface()
+        })
         .g2(Curve::Control)
         .child(menu.flex_1())
         .child(clear)

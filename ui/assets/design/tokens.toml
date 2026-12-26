@@ -174,6 +174,8 @@ cjk_em = 0.13
 # 阴影数组依次为 x 偏移、y 偏移、模糊半径、扩张量。颜色取主题的 shadow。
 [elevation]
 flat = [0, 0, 0, 0]
+# 触屏卡片与场景面板的环境投影，弱于菜单和弹窗。
+ambient = [0, 2, 8, 0]
 popover = [0, 4, 12, 0]
 modal = [0, 12, 32, 0]
 
@@ -221,6 +223,7 @@ filter_two_columns = 510
 list_dense = 42
 panel_row = 46
 settings_row = 60
+settings_nav_max = 52
 section_label = 28
 section_header = 40
 menu_row = 50
@@ -262,6 +265,8 @@ backup_action_wide = 144
 mod_art = 56
 touch_launch = 42
 touch_hit = 48
+card_action = 44
+filter_sheet = 392
 menu_thumb = 3
 menu_thumb_hover = 4
 resource_target = 184
@@ -318,6 +323,13 @@ fade_scene_edge = 170
 
 # 供布局算式使用的无缩放尺寸，与设备的物理像素无关。
 [layout_measure]
+# 屏幕底边到小白条上沿的距离，已有系统安全区时取较大值。
+home_indicator = 8
+# 屏幕底边到浮层下沿的最小距离。
+touch_content_floor = 20
+resource_panel_min = 469
+resource_panel_max = 960
+resource_scene_min = 72
 install_island_max = 380
 gutter_max = 40
 content_max = 1760
@@ -326,7 +338,7 @@ card_min = 338
 card_height = 114
 card_min_height = 94
 touch_card_min = 216
-touch_card_height = 96
+touch_card_height = 90
 touch_art_min = 48
 touch_art_max = 60
 touch_title_budget = 180
@@ -338,17 +350,15 @@ detail_panel_max = 460
 detail_side_min = 168
 detail_side_max = 228
 detail_tile_primary = 56
-detail_tile_secondary = 48
 detail_title = 32
 detail_metadata = 22
-touch_filter_min = 104
 touch_extra_heading = 44
 touch_side_max = 320
 touch_island_max = 315
 touch_inline_heading = 108
 touch_scope_min = 120
 touch_side_min = 200
-touch_side_height = 140
+touch_side_height = 360
 config_min = 128
 config_max = 220
 back_row = 28
@@ -645,6 +655,8 @@ topbar_button_dp = 28
 topbar_icon_target_width_dp = 40
 compact_header_below_width_dp = 840
 compact_header_below_height_dp = 420
+# 可用高度不超过上值的横屏按此比例收紧，再乘以用户的界面缩放。
+short_landscape_density = 0.88
 padding = { compact = "s3", regular = "s4", wide = "s6" }
 clear_filters_position = "before_theme_toggle"
 clear_filters_visibility = "active_filters_only"

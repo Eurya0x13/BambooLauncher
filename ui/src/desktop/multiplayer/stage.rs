@@ -8,7 +8,8 @@ use crate::design_system::{
     StatusTone, palette, sized_icon, status, tokens::*,
 };
 use crate::desktop::staging::{
-    BOTTOM, TOP, field_face, filter_menu, scrollbar_lane, stage_button, stage_title, units,
+    BOTTOM, TOP, field_face, filter_menu, scrollbar_lane, stage_button, stage_title,
+    subtle_material, units,
 };
 use crate::desktop::{
     home::Wings,
@@ -26,7 +27,7 @@ use gpui_kit::{
 const TOUCH: bool = cfg!(target_os = "android");
 const HEAD: f32 = if TOUCH { 38. } else { 46. };
 const ABOVE: f32 = if TOUCH { 8. } else { TOP };
-const BELOW: f32 = if TOUCH { 4. } else { BOTTOM };
+const BELOW: f32 = if TOUCH { logical::SPACE_S2 } else { BOTTOM };
 const GAP: f32 = if TOUCH {
     logical::SPACE_S2
 } else {
@@ -88,14 +89,19 @@ fn server_color(address: &str) -> Hsla {
 }
 
 fn heading(title: &'static str) -> Div {
-    TEXT_H2.apply(div().child(title))
+    let style = if TOUCH { TEXT_CARD_TITLE } else { TEXT_H2 };
+    style.apply(div().child(title))
 }
 
 fn panel(cx: &App) -> Div {
+    let c = palette(cx);
     column()
         .flex_shrink_0()
-        .bg(palette(cx).surface)
-        .g2(Curve::Floating)
+        .when_else(
+            TOUCH,
+            |panel| subtle_material(panel, c.surface, 1., c),
+            |panel| panel.bg(c.surface).g2(Curve::Floating),
+        )
         .px(units(PAD))
         .py(units(if TOUCH { logical::SPACE_S2 } else { PAD }))
         .gap(units(GAP))
@@ -253,6 +259,11 @@ impl AppShell {
             .child(
                 row()
                     .gap(ui_length(SPACE_S1))
+                    // The scene shows through between loose buttons on a phone.
+                    .when(TOUCH, |group| {
+                        let c = palette(cx);
+                        subtle_material(group, c.surface, 1., c)
+                    })
                     .child(self.pose_button(width, cx))
                     .child(camera),
             );

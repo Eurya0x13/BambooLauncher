@@ -153,7 +153,8 @@ impl AppShell {
         }
         .render(
             super::widgets::column().w_full(),
-            super::settings::cards::heading(tr!("Java 运行时"), cx),
+            // The page heading beside the check action names this list.
+            gpui_kit::div(),
             cx,
         )
     }

@@ -6,6 +6,7 @@ use bamboo_design::design_system;
 mod hold;
 pub use hold::{dragged, on_hold};
 pub mod menu;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement as _, Pixels, Role,
@@ -38,14 +39,19 @@ pub fn dialog_item(
     let caption = detail
         .into()
         .map(|text| TEXT_CAPTION.apply(muted(text, cx)));
+    let touch = cfg!(target_os = "android");
     let content = row()
         .w_full()
-        .py(SPACE_S2)
+        .when_else(
+            touch,
+            |row| row.py(ui_length(SPACE_MICRO)),
+            |row| row.py(SPACE_S2),
+        )
         .child(icon_tile(BUTTON_SMALL, cx).child(icon(glyph)))
         .child(
             column()
                 .flex_1()
-                .gap(SPACE_S1)
+                .gap(if touch { SPACE_S0 } else { SPACE_S1 })
                 .child(TEXT_H3.apply(div().child(label.clone())))
                 .children(caption),
         )

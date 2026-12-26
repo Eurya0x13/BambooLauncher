@@ -53,6 +53,9 @@ pub struct InstanceList {
     pub export_focus: FocusHandle,
     pub row_focus: HashMap<ItemId, FocusHandle>,
     pub multi_select: bool,
+    /// The touch library keeps its menus in a card over the results.
+    #[cfg(target_os = "android")]
+    pub filters_open: bool,
     pub selected: HashSet<ItemId>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub deduplicating: bool,
@@ -129,35 +132,52 @@ impl InstanceList {
 
     pub fn filters_active(&self, cx: &App) -> bool {
         self.scope != Scope::All
-            || self
-                .organizer
-                .filter
-                .read(cx)
-                .selected_value()
-                .is_some_and(|v| v != &organize::Filter::All)
             || !self.query.read(cx).value().trim().is_empty()
-            || self
-                .order
-                .read(cx)
-                .selected_value()
-                .is_some_and(|v| *v != Order::Default)
-            || self
-                .version
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
-            || self
-                .loader
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
+            || self.filter_count(cx) > 0
+    }
+
+    /// Changed menus: group, version, loader and order. The search and scope stay in view.
+    pub fn filter_count(&self, cx: &App) -> usize {
+        let group = self
+            .organizer
+            .filter
+            .read(cx)
+            .selected_value()
+            .is_some_and(|value| value != &organize::Filter::All);
+        let version = self
+            .version
+            .read(cx)
+            .selected_value()
+            .is_some_and(Option::is_some);
+        let loader = self
+            .loader
+            .read(cx)
+            .selected_value()
+            .is_some_and(Option::is_some);
+        let order = self
+            .order
+            .read(cx)
+            .selected_value()
+            .is_some_and(|value| *value != Order::Default);
+
+        [group, version, loader, order]
+            .into_iter()
+            .filter(|active| *active)
+            .count()
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.scope = Scope::All;
         self.query
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.clear_filters(window, cx);
 
+        if !cfg!(target_os = "android") {
+            self.query.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    pub fn clear_filters(&mut self, window: &mut Window, cx: &mut App) {
         self.order.update(cx, |state, cx| {
             state.set_selected_value(&Order::Default, window, cx)
         });
@@ -169,9 +189,6 @@ impl InstanceList {
         self.loader
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.reset_scroll();
-        if !cfg!(target_os = "android") {
-            self.query.focus_handle(cx).focus(window, cx);
-        }
     }
 }
 
