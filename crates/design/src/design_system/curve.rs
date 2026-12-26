@@ -110,6 +110,48 @@ impl Curve {
         }
     }
 
+    /// Clip a cached bitmap using the same sampled outline as the vector path.
+    /// Only pixels outside or across an edge need a new alpha. Coordinates are
+    /// device pixels. Sub-row coverage keeps shallow edges smooth at 1x.
+    pub fn mask_image(
+        self,
+        width: u32,
+        height: u32,
+        density: f32,
+        mut clip: impl FnMut(u32, u32, u8),
+    ) {
+        const SAMPLES: usize = 8;
+        let limit = (width.min(height) / 2) as f32;
+        for (corner, logical) in self.radii().into_iter().enumerate() {
+            let r = (logical * density).min(limit);
+            for y in 0..r.ceil() as u32 {
+                let starts: [f32; SAMPLES] = std::array::from_fn(|i| {
+                    let dy = y as f32 + (i as f32 + 0.5) / SAMPLES as f32;
+                    let v = (1. - dy / r).clamp(0., 1.);
+                    let hi = ARC.partition_point(|p| p[1] < v).clamp(1, STEPS);
+                    let [x0, y0] = ARC[hi - 1];
+                    let [x1, y1] = ARC[hi];
+                    let t = (v - y0) / (y1 - y0);
+                    r * (1. - (x0 + (x1 - x0) * t))
+                });
+                for x in 0..starts[0].ceil() as u32 {
+                    let covered: f32 = starts
+                        .iter()
+                        .map(|start| (x as f32 + 1. - start).clamp(0., 1.))
+                        .sum();
+                    let alpha = (covered * (255. / SAMPLES as f32)).round() as u8;
+                    let col = if matches!(corner, 0 | 3) {
+                        x
+                    } else {
+                        width - x - 1
+                    };
+                    let row = if corner < 2 { y } else { height - y - 1 };
+                    clip(col, row, alpha);
+                }
+            }
+        }
+    }
+
     /// The distance from a face to the outer edge of its focus ring.
     pub(super) fn focus_outset() -> Pixels {
         STROKE_FOCUS + STROKE_FOCUS_OFFSET
@@ -289,6 +331,28 @@ mod tests {
         let n = 1.44_f32.exp2();
         for &[x, y] in ARC.iter() {
             assert!((x.powf(n) + y.powf(n) - 1.).abs() < 2e-6);
+        }
+    }
+
+    #[test]
+    fn bitmap_corners_match_the_panel_at_both_densities() {
+        for density in [1, 3] {
+            let n = 64 * density;
+            let mut alpha = vec![255; (n * n) as usize];
+            Curve::Panel.mask_image(n, n, density as f32, |x, y, a| {
+                alpha[(y * n + x) as usize] = a;
+            });
+            let at = |x: u32, y: u32| alpha[(y * n + x) as usize];
+            assert_eq!(at(0, 0), 0);
+            assert_eq!(at(18 * density, 0), 255);
+            // This point is inside the continuous corner and outside a circular one.
+            assert!(at(4 * density + density / 2, 4 * density + density / 2) > 127);
+            assert!(alpha.iter().any(|&a| a > 0 && a < 255));
+            for y in 0..n {
+                for x in 0..n {
+                    assert_eq!(at(x, y), at(n - 1 - x, n - 1 - y));
+                }
+            }
         }
     }
 

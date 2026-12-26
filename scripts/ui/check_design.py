@@ -107,11 +107,14 @@ def check_geometry(spec):
     if controls["android_min_target_dp"] < 48:
         raise ValueError("Android minimum target must be at least 48 dp")
     home = spec["layout"]["home"]
-    slots = home["recent_min_slots"]
+    slots = home["recent_touch_columns"]
     limit = home["recent_tile_limit"]
     if not positive(slots) or not positive(limit) or slots > limit:
-        raise ValueError("recent slots must fit within the history limit")
-    ordered("component_size", ["recent_art_compact_min", "recent_art_min"])
+        raise ValueError("touch columns must fit within the history limit")
+    ordered("component_size", ["recent_touch_art_height", "recent_touch_height"])
+    ordered("component_size", [
+        "recent_art_height", "recent_trio_height", "recent_wide_height", "recent_height",
+    ])
 
     install = spec["layout"]["install"]
     breaks = spec["breakpoints"]

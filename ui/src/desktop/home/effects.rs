@@ -1,7 +1,7 @@
 //! Motion lives inside fixed rectangles so hit testing never depends on a transform.
 use super::*;
 use crate::design_system::{Continuous, Curve};
-use crate::design_system::{control_glyph, settle_offset, spring_phase, spring_progress};
+use crate::design_system::{control_glyph, spring_phase, spring_progress};
 use gpui_kit::{PathBuilder, Transformation, canvas, radians, size};
 
 mod glyph;
@@ -44,24 +44,9 @@ pub(in crate::desktop) fn link_face(
         )
 }
 
+#[cfg(target_os = "android")]
 pub(super) fn spring(t: f32) -> f32 {
-    1. - settle_offset(t.clamp(0., 1.))
-}
-
-pub(super) fn sign(start: Option<Instant>, window: &Window, cx: &App) -> (f32, f32) {
-    let Some(start) = start else { return (1., 1.) };
-    let ms = start.elapsed().as_secs_f32() * 1000.;
-    let (badge, delay, stroke) = if cfg!(target_os = "android") {
-        (460., 120., 420.)
-    } else {
-        (200., 52., 180.)
-    };
-    if cx.reduce_motion() || ms >= delay + stroke {
-        return (1., 1.);
-    }
-
-    window.request_animation_frame();
-    (spring(ms / badge), spring_progress((ms - delay) / stroke))
+    1. - crate::design_system::settle_offset(t.clamp(0., 1.))
 }
 
 pub(super) fn check(side: f32, amount: f32) -> impl IntoElement {
@@ -72,14 +57,16 @@ pub(super) fn check(side: f32, amount: f32) -> impl IntoElement {
                 return;
             }
 
-            let xy = |x: f32, y: f32| bounds.origin + point(px(side * x), px(side * y));
-            let mut path = PathBuilder::stroke(px(side * 0.13));
-            let a = (amount * 3.).min(1.);
-            let b = (amount * 1.5 - 0.5).max(0.);
-            path.move_to(xy(0.11, 0.49));
-            path.line_to(xy(0.11 + 0.26 * a, 0.49 + 0.26 * a));
+            let unit = side / 24.;
+            let xy = |x: f32, y: f32| bounds.origin + point(px(unit * x), px(unit * y));
+            let mut path = PathBuilder::stroke(px(unit * 2.5));
+            let length = amount * 14.;
+            let a = length.min(4.5);
+            let b = (length - 4.5).max(0.);
+            path.move_to(xy(5., 12.));
+            path.line_to(xy(5. + a, 12. + a));
             if b > 0. {
-                path.line_to(xy(0.37 + 0.52 * b, 0.75 - 0.52 * b));
+                path.line_to(xy(9.5 + b, 16.5 - b));
             }
 
             if let Ok(path) = path.build() {
@@ -154,45 +141,6 @@ pub(super) fn primary(f: crate::design_system::ButtonMotion, light: material::Li
 
 pub(super) fn offset(f: crate::design_system::ButtonMotion) -> f32 {
     -2. * f.hover * (1. - f.depth) + f.depth
-}
-
-/// A quiet terraced base echoes the silhouettes of the rendered recent islands.
-pub(super) fn empty_island(ink: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let side = bounds.size.width.min(bounds.size.height);
-            let center = bounds.center();
-            let project = |x: f32, y: f32, z: f32| {
-                center + point(side * (x - y) * 0.5, side * ((x + y) * 0.24 - z + 0.15))
-            };
-            let mut face = |points: [_; 4], opacity| {
-                let mut path = PathBuilder::fill();
-                path.move_to(points[0]);
-                for corner in &points[1..] {
-                    path.line_to(*corner);
-                }
-                path.close();
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, ink.opacity(opacity));
-                }
-            };
-            let mut block = |x, y, w, bottom, top| {
-                let a = project(x, y, top);
-                let b = project(x + w, y, top);
-                let c = project(x + w, y + w, top);
-                let d = project(x, y + w, top);
-                let low = project(x + w, y + w, bottom);
-                face([a, b, c, d], 0.10);
-                face([d, c, low, project(x, y + w, bottom)], 0.17);
-                face([c, b, project(x + w, y, bottom), low], 0.23);
-            };
-            block(-0.38, -0.38, 0.76, 0., 0.10);
-            block(-0.29, -0.27, 0.35, 0.10, 0.22);
-            block(-0.22, -0.21, 0.16, 0.22, 0.35);
-        },
-    )
-    .size_full()
 }
 
 /// Two gradients meet at the moving specular highlight. The caller clips it.

@@ -197,7 +197,7 @@ fn seeded_islands_are_stable_across_reloads_and_legacy_folders_are_distinct() {
 
 #[test]
 fn generated_geometry_preserves_routes_and_survives_poster_requests() {
-    use terrain::generator::{field, paint, poster};
+    use terrain::generator::{field, paint};
 
     let checksum = |bytes: &[u8]| {
         bytes.iter().fold(2166136261u32, |n, b| {
@@ -228,8 +228,8 @@ fn generated_geometry_preserves_routes_and_survives_poster_requests() {
         assert_eq!(large.dimensions(), (768, 720));
         assert_eq!(checksum(&large), closeup);
 
-        let night = poster(seed, biome, true);
-        let day = poster(seed, biome, false);
+        let night = paint(seed, biome, true, false);
+        let day = paint(seed, biome, false, false);
         assert_ne!(day, night);
         assert_eq!(day.dimensions(), (384, 360));
         let replay = field(seed, biome);

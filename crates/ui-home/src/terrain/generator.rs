@@ -46,10 +46,6 @@ fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
     }
 }
 
-pub(crate) fn poster(seed: u32, biome: u8, night: bool) -> RgbaImage {
-    paint(seed, biome, night, false)
-}
-
 pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage {
     let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
     let (width, height) = if large { (768, 720) } else { (384, 360) };

@@ -25,7 +25,7 @@ impl Tablet {
                 tablet.row_focus.set(None);
             }
             view.home.scroll.set_offset(Default::default());
-            view.home.mark = None;
+            view.home.selection = Default::default();
             view.home.pan = None;
             view.home.shelf = Instant::now();
         });
@@ -136,7 +136,7 @@ impl AppShell {
         tablet.views = Some(current.aim(f32::from(list), now, Duration::from_millis(360)));
         self.home.pan = None;
         tablet.list = list;
-        self.home.mark = None;
+        self.home.selection = Default::default();
         self.home.shelf = Instant::now();
         tablet.reset_rows();
         cx.notify();
@@ -497,7 +497,7 @@ impl Tablet {
                                 .top(px(10. * s))
                                 .w(METRIC_TASK_NAME * s)
                                 .h(METRIC_PANEL_ROW * s)
-                                .child(miniature(id, world, dark, level, 1., y))
+                                .child(miniature(id, world, dark, level, None, y))
                                 .children(badge);
 
                             grid.line(name, fields, more)

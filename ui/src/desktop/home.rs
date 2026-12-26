@@ -48,7 +48,7 @@ pub(super) struct Home {
     nav: crate::design_system::NavigationMarker,
     lens: Option<viewer::Highlight>,
     scroll: gpui_kit::ScrollHandle,
-    grid_size: Option<(f32, usize)>,
+    grid_size: Option<(f32, f32, usize)>,
     save: Option<gpui_kit::Task<()>>,
     saved: Option<ItemId>,
 
@@ -56,7 +56,7 @@ pub(super) struct Home {
     identity: Instant,
     shelf: Instant,
     switched: Option<Instant>,
-    mark: Option<Spring>,
+    selection: bamboo_ui_home::recent::Selection,
     pan: Option<Spring>,
     lighting: material::Lighting,
     /// The landscape and subject already framed behind a page.
@@ -117,7 +117,7 @@ impl Home {
             identity: Instant::now(),
             shelf: Instant::now(),
             switched: None,
-            mark: None,
+            selection: Default::default(),
             pan: None,
             lighting: material::Lighting::new(cx),
             framed: None,
@@ -130,7 +130,7 @@ impl Home {
         self.shelf = self.identity;
         self.switched = None;
         self.pressed = None;
-        self.mark = None;
+        self.selection = Default::default();
         self.pan = None;
         self.scroll.set_offset(Default::default());
         #[cfg(target_os = "android")]
@@ -590,11 +590,12 @@ impl AppShell {
         let left = safe.left.max(bar.left);
         let right = safe.right.max(bar.right);
         let top = safe.top.max(bar.top);
-        let m = Layout::new(
+        let m = Layout::with_shelf_scale(
             f32::from(size.width - left - right).max(1.),
             f32::from(size.height - top - safe.bottom).max(1.),
             self.appearance.ui_scale(),
             cfg!(target_os = "android"),
+            self.appearance.preferred_scale(),
         );
         let m = if !cfg!(target_os = "android") && self.library.instances.is_empty() {
             m.without_shelf()

@@ -1,6 +1,6 @@
 //! Space is allocated to the scene only after reserving the interactive rows.
 use crate::motion::Slot;
-use bamboo_design::design_system::tokens::{HOME_RECENT_MIN_SLOTS, TEXT_CAPTION, logical};
+use bamboo_design::design_system::tokens::logical::{self, *};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
@@ -13,6 +13,7 @@ pub struct Layout {
     pub hero: f32,
     pub desktop_tools: f32,
     pub shelf: f32,
+    pub shelf_scale: f32,
     pub footer: bool,
     pub pocket: bool,
     pub phone: bool,
@@ -22,11 +23,23 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(width: f32, height: f32, scale: f32, touch: bool) -> Self {
+        Self::with_shelf_scale(width, height, scale, touch, scale)
+    }
+
+    /// Shelf artwork is measured in logical pixels. Apply the user's zoom once,
+    /// independently of density adjustments for surrounding controls.
+    pub fn with_shelf_scale(
+        width: f32,
+        height: f32,
+        scale: f32,
+        touch: bool,
+        shelf_scale: f32,
+    ) -> Self {
         let scale = scale.min((width / 336.).max(0.8));
         let w = width / scale;
         let h = height / scale;
         let pocket = h <= 560. || touch && h < 660. && w / h > 1.6;
-        // The landscape shelf has a dedicated header and room for version labels.
+        // A touch landscape reserves the camera rail next to the summary.
         let phone = touch && pocket && w >= 560. && h >= 284.;
         let stacked = !pocket && w < 715.;
         let inset = if !touch {
@@ -47,49 +60,40 @@ impl Layout {
             73.
         };
         let room = (h - header).max(1.);
-        let tools = if phone {
-            36.
-        } else if pocket {
-            0.
-        } else if h < 720. {
-            56.
+        let shelf_scale = if phone {
+            shelf_scale.min(height / (METRIC_RECENT_TOUCH_ART_HEIGHT * 4.))
         } else {
-            68.
+            scale
+        };
+        let ratio = shelf_scale / scale;
+        let tools = if pocket {
+            SPACE_S9 * ratio
+        } else if h < 720. {
+            METRIC_RECENT_HEADER_SHORT
+        } else {
+            METRIC_RECENT_HEADER
         };
         let footer = !pocket && !stacked && h >= 780.;
         let foot = if phone {
-            (h - 340.).clamp(logical::SPACE_S2, logical::SPACE_S4)
+            (h / ratio - METRIC_RECENT_TOUCH_BOTTOM).clamp(SPACE_S2, SPACE_S5) * ratio
         } else if footer {
-            82.
+            METRIC_RECENT_FOOTER
         } else if pocket {
-            10.
+            SPACE_COMPACT
         } else {
-            16.
+            SPACE_S4
         };
         let shelf = if pocket {
-            // Both compact layouts reserve the same thumbnail row. A second line
-            // costs only its line height, independent of the display aspect ratio.
-            let version = if phone {
-                f32::from(TEXT_CAPTION.line_height)
-            } else {
-                0.
-            };
-            (h * 0.2125 + version).clamp(76., 119. + version)
-        } else if stacked {
-            (h * 0.19).clamp(116., 173.)
+            (h / ratio * 0.25).clamp(METRIC_RECENT_TOUCH_ART_HEIGHT, METRIC_RECENT_TOUCH_HEIGHT)
+                * ratio
         } else {
-            (h * 0.24).clamp(135., 260.)
+            (h * 0.24).clamp(METRIC_RECENT_ART_HEIGHT, METRIC_RECENT_HEIGHT)
         };
         let available = (room - tools - foot - shelf).max(1.);
         let hero = if stacked || pocket {
             available
         } else {
-            available.min((h * 0.51).clamp(365., 600.))
-        };
-        let shelf = if !pocket && !stacked {
-            (room - tools - foot - hero).min(285.)
-        } else {
-            shelf
+            available.min(600.)
         };
 
         let span = w - inset * 2.;
@@ -151,6 +155,7 @@ impl Layout {
             hero: hero * scale,
             desktop_tools: tools * scale,
             shelf: shelf * scale,
+            shelf_scale,
             pocket,
             phone,
             stacked,
@@ -199,46 +204,11 @@ impl Layout {
         };
         size * self.scale
     }
-
-    /// Return the visible column count and the number of cells on the scroll track.
-    /// Spare cells must never add a swipe or displace the fifth real entry.
-    pub fn recent_grid(self, count: usize) -> (usize, usize) {
-        let w = self.inner() / self.scale;
-        let capacity = if self.phone {
-            ((w / 150.).floor() as usize)
-                .max(3)
-                .min(HOME_RECENT_MIN_SLOTS)
-        } else if self.pocket {
-            (((w - 129.) / 116.).floor() as usize).max(2)
-        } else {
-            ((w / 125.).floor() as usize).max(2)
-        };
-        let columns = capacity.min(count.max(HOME_RECENT_MIN_SLOTS));
-        let slots = if count == 0 { 0 } else { columns.max(count) };
-        (columns, slots)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recent_slots_fill_one_row_without_manufacturing_extra_pages() {
-        let desktop = Layout::new(1440., 900., 1., false);
-        let phone = Layout::new(800., 360., 1., true);
-        for layout in [desktop, phone] {
-            assert_eq!(layout.recent_grid(0).1, 0);
-            for count in 1..=4 {
-                assert_eq!(layout.recent_grid(count), (4, 4));
-            }
-        }
-        assert_eq!(desktop.recent_grid(5), (5, 5));
-        assert_eq!(phone.recent_grid(5), (4, 5));
-        let narrow = Layout::new(560., 300., 1., true);
-        assert_eq!(narrow.recent_grid(1), (3, 3));
-        assert_eq!(narrow.recent_grid(4), (3, 4));
-    }
 
     #[test]
     fn desktop_scene_and_shelf_share_the_page_edges() {
@@ -302,11 +272,10 @@ mod tests {
             }
         }
         let phone = Layout::new(774., 360., 1., true);
-        assert_eq!(phone.recent_grid(4), (4, 4));
         assert!(phone.phone && phone.pocket);
         assert_eq!(phone.header, 44.);
         let pc = Layout::new(774., 360., 1., false);
-        assert_eq!(phone.shelf - pc.shelf, f32::from(TEXT_CAPTION.line_height));
+        assert_eq!(phone.shelf, pc.shelf);
         assert!(phone.stage.height >= pc.stage.height * 0.89);
         assert!((phone.headline() - 35.).abs() < 1.);
         let bottom = phone.hero + phone.desktop_tools;

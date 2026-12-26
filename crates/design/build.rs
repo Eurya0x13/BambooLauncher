@@ -247,7 +247,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pub const STROKE_FIELD: Pixels = {field_stroke};"
     )?;
 
-    for key in ["recent_min_slots", "recent_tile_limit"] {
+    for (key, count) in [
+        ("day", 6),
+        ("night", 6),
+        ("day_ink", 6),
+        ("night_ink", 6),
+        ("selected_day", 8),
+        ("selected_night", 8),
+        ("sky", 4),
+    ] {
+        let colors = spec["artwork"]["recent"][key]
+            .as_array()
+            .filter(|palette| palette.len() == count)
+            .ok_or_else(|| format!("invalid artwork.recent.{key}"))?;
+        let name = role_name(key)?;
+        writeln!(generated, "pub const RECENT_{name}: [u32; {count}] = [")?;
+        for entry in colors {
+            let hex = entry
+                .as_str()
+                .and_then(|s| s.strip_prefix('#'))
+                .filter(|s| s.len() == 6)
+                .ok_or_else(|| format!("invalid artwork.recent.{key} color"))?;
+            writeln!(generated, "{:#x},", u32::from_str_radix(hex, 16)?)?;
+        }
+        writeln!(generated, "];")?;
+    }
+
+    for key in ["recent_touch_columns", "recent_tile_limit"] {
         let value = spec["layout"]["home"][key]
             .as_integer()
             .and_then(|limit| usize::try_from(limit).ok())

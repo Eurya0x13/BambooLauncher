@@ -19,7 +19,7 @@ use crate::terrain::World;
 
 struct Levels(Vec<RgbaImage>);
 
-type Key = (World, bool);
+type Key = (World, bool, bool);
 struct Posters {
     ready: VecDeque<(Key, Arc<Levels>)>,
     pending: Vec<Key>,
@@ -31,9 +31,9 @@ static CACHE: Mutex<Posters> = Mutex::new(Posters {
 });
 
 impl Levels {
-    fn get(world: World, night: bool, cx: &App) -> Option<Arc<Self>> {
+    fn get(world: World, night: bool, large: bool, cx: &App) -> Option<Arc<Self>> {
         if let World::Island { seed, biome } = world {
-            let key = (world, night);
+            let key = (world, night, large);
             let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(i) = cache.ready.iter().position(|(k, _)| *k == key) {
                 let item = cache.ready.remove(i)?;
@@ -49,8 +49,8 @@ impl Levels {
                 cache.pending.push(key);
                 cx.background_executor()
                     .spawn(async move {
-                        let image = crate::terrain::generator::poster(seed, biome, night);
-                        let levels = Arc::new(Self::from_image(image));
+                        let image = crate::terrain::generator::paint(seed, biome, night, large);
+                        let levels = Arc::new(Self::from_image(image, large));
                         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
                         cache.pending.retain(|k| *k != key);
                         cache.ready.push_front((key, levels));
@@ -87,7 +87,7 @@ impl Levels {
         }
     }
 
-    fn cached(world: World, night: bool) -> Option<Arc<Self>> {
+    fn cached(world: World, night: bool, large: bool) -> Option<Arc<Self>> {
         if !matches!(world, World::Island { .. }) {
             return Self::asset(world, night).get().cloned();
         }
@@ -96,7 +96,7 @@ impl Levels {
         cache
             .ready
             .iter()
-            .find(|(key, _)| *key == (world, night))
+            .find(|(key, _)| *key == (world, night, large))
             .map(|(_, levels)| levels.clone())
     }
 
@@ -116,12 +116,12 @@ impl Levels {
                 .expect("bundled landscape")
                 .into_rgba8();
 
-                Arc::new(Self::from_image(image))
+                Arc::new(Self::from_image(image, false))
             })
             .clone()
     }
 
-    fn from_image(mut image: RgbaImage) -> Self {
+    fn from_image(mut image: RgbaImage, large: bool) -> Self {
         // Filter straight-alpha WebP in premultiplied space. GPUI expects BGRA.
         for pixel in image.pixels_mut() {
             let a = u16::from(pixel[3]);
@@ -132,6 +132,12 @@ impl Levels {
         }
 
         let mut levels = vec![image];
+        // The shelf directly samples the full plate just once. Resampling a
+        // prefiltered level here erases the one-pixel details of the roofs.
+        if large {
+            return Self(levels);
+        }
+
         for (w, h) in [(240, 225), (160, 150), (112, 105), (80, 75)] {
             levels.push(image::imageops::resize(
                 &levels[0],
@@ -204,6 +210,7 @@ struct Pose {
     scale: f32,
     shift: f32,
     shadow: f32,
+    shelf: Option<Shelf>,
 }
 
 impl Pose {
@@ -262,18 +269,24 @@ impl Pose {
         }
 
         if self.shadow > 0. {
-            card_shadow(&mut rgba, self.shadow, self.night);
+            card_shadow(&mut rgba, self.shadow, self.night, self.shelf);
         }
 
         Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
     }
 }
 
-// Match the silhouette of the still, including holes between trees. Only
-// management cards request this pass, once per cached size and lighting.
-fn card_shadow(image: &mut RgbaImage, density: f32, night: bool) {
+// Match the silhouette of the still, including holes between trees. Do this
+// once per cached size and lighting, never in response to the shelf lift.
+fn card_shadow(image: &mut RgbaImage, density: f32, night: bool, shelf: Option<Shelf>) {
     let (width, height) = image.dimensions();
-    let shift = (density * 7.).round() as u32;
+    let (offset, sigma, tint, opacity) = match shelf {
+        Some(Shelf::Landscape) => (4., 3., [19, 21, 28], 39),
+        Some(Shelf::Regular) => (10., 7., [15, 20, 27], 41),
+        None if night => (7., 6., [0, 0, 0], 136),
+        None => (7., 5., [40, 44, 25], 51),
+    };
+    let shift = (density * offset).round() as u32;
     let small_w = (width / 2).max(1);
     let small_h = (height / 2).max(1);
     let mask = GrayImage::from_fn(small_w, small_h, |sx, sy| {
@@ -288,11 +301,6 @@ fn card_shadow(image: &mut RgbaImage, density: f32, night: bool) {
         let avg = (sample(x0, y0) + sample(x1, y0) + sample(x0, y1) + sample(x1, y1) + 2) / 4;
         Luma([avg as u8])
     });
-    let (sigma, tint, opacity) = if night {
-        (6., [0, 0, 0], 136)
-    } else {
-        (5., [40, 44, 25], 51)
-    };
     let soft = image::imageops::fast_blur(&mask, (sigma * density * 0.5).max(0.5));
     let sw = small_w as usize;
     let sh = small_h as usize;
@@ -381,8 +389,38 @@ pub struct Thumbnail {
     pub card_shadow: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shelf {
+    Regular,
+    Landscape,
+}
+
+#[derive(IntoElement)]
+struct ShelfThumbnail(Thumbnail, Shelf);
+
+impl RenderOnce for ShelfThumbnail {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.render_image(Some(self.1), window, cx)
+    }
+}
+
 impl RenderOnce for Thumbnail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.render_image(None, window, cx)
+    }
+}
+
+impl Thumbnail {
+    pub fn on_shelf(self, shelf: Shelf) -> impl IntoElement {
+        ShelfThumbnail(self, shelf)
+    }
+
+    fn render_image(
+        self,
+        shelf: Option<Shelf>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         let cache = window.use_keyed_state(self.id, cx, |window, cx| {
             cx.on_release_in(window, |cache: &mut Cache, window, cx| {
                 let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -406,7 +444,12 @@ impl RenderOnce for Thumbnail {
                 let width = bounds.size.width.min(bounds.size.height * (16. / 15.));
                 let desired = (f32::from(width) * density).max(1.);
                 let span = desired.min(400.);
-                let side = (span * 1.08 + 10. * density).ceil() as u32;
+                let side = match shelf {
+                    Some(Shelf::Regular) => span + 60. * density,
+                    Some(Shelf::Landscape) => span + 24. * density,
+                    None => span * 1.08 + 10. * density,
+                };
+                let side = side.ceil() as u32;
                 let mut pose = Pose {
                     world: self.world,
                     night: self.night,
@@ -414,7 +457,12 @@ impl RenderOnce for Thumbnail {
                     span,
                     scale: self.scale,
                     shift: self.shift * density,
-                    shadow: if self.card_shadow { density } else { 0. },
+                    shadow: if self.card_shadow || shelf.is_some() {
+                        density
+                    } else {
+                        0.
+                    },
+                    shelf,
                 };
                 let store = cache.read(cx).clone();
                 let mut slot = store.lock().unwrap_or_else(|e| e.into_inner());
@@ -423,19 +471,19 @@ impl RenderOnce for Thumbnail {
                 }
 
                 if !slot.select(pose) {
-                    let mut levels = Levels::get(pose.world, pose.night, cx);
+                    let mut levels = Levels::get(pose.world, pose.night, shelf.is_some(), cx);
                     if levels.is_none() {
                         // Keep the same world visible while the other lighting loads.
                         // Never borrow a different seed when a list item reuses a slot.
                         window.request_animation_frame();
                         pose.night = !pose.night;
                         if !slot.select(pose) {
-                            levels = Levels::cached(pose.world, pose.night);
+                            levels = Levels::cached(pose.world, pose.night, shelf.is_some());
                         }
                     }
 
                     if let Some(levels) = levels {
-                        let async_draw = self.card_shadow || side > 220;
+                        let async_draw = pose.shadow > 0. || side > 220;
                         if async_draw {
                             if let Some(generation) = slot.request(pose) {
                                 let store_bg = store.clone();
@@ -512,6 +560,7 @@ mod tests {
             scale: 1.,
             shift: 0.,
             shadow: 0.,
+            shelf: None,
         }
     }
 

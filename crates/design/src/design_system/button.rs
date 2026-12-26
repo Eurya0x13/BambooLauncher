@@ -227,13 +227,19 @@ pub fn play_icon() -> impl IntoElement {
     .flex_shrink_0()
 }
 
+#[derive(Clone, Copy)]
+enum FocusFace {
+    Outside(Curve),
+    Inside { curve: Curve, top: Pixels },
+}
+
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
     label: SharedString,
     content: ButtonContent,
     focus: Option<FocusHandle>,
-    focus_face: Option<(Curve, bool)>,
+    focus_face: Option<FocusFace>,
     selection: Option<(bool, SelectionStyle)>,
     selection_panel: Option<Hsla>,
     full_width: bool,
@@ -408,13 +414,18 @@ impl Button {
 
     /// Match the focus ring to the curve painted by an animated child.
     pub fn focus_curve(mut self, face: Curve) -> Self {
-        self.focus_face = Some((face, false));
+        self.focus_face = Some(FocusFace::Outside(face));
         self
     }
 
     /// Keep the focus ring inside the hit area, for rows in a clipped list.
-    pub fn focus_inside(mut self, face: Curve) -> Self {
-        self.focus_face = Some((face, true));
+    pub fn focus_inside(self, face: Curve) -> Self {
+        self.focus_inside_from(face, Pixels::ZERO)
+    }
+
+    /// A tile can extend its hit target above the colored face for raised artwork.
+    pub fn focus_inside_from(mut self, curve: Curve, top: Pixels) -> Self {
+        self.focus_face = Some(FocusFace::Inside { curve, top });
         self
     }
 
@@ -564,13 +575,17 @@ impl RenderOnce for Button {
 
         let compression = if custom { 0. } else { motion.depth.max(0.) };
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
-        let (ring_curve, ring_inset) = match self.focus_face {
-            Some((face, true)) => (Some(face), Pixels::ZERO),
-            Some((face, false)) => (Some(face.focus_ring()), -ring_outset),
-            None if self.compact_topbar => (None, SPACE_S1),
+        let (ring_curve, ring_inset, ring_top) = match self.focus_face {
+            Some(FocusFace::Inside { curve, top }) => (Some(curve), Pixels::ZERO, top),
+            Some(FocusFace::Outside(face)) => (Some(face.focus_ring()), -ring_outset, -ring_outset),
+            None if self.compact_topbar => (None, SPACE_S1, SPACE_S1),
             None => {
                 let continuous = curved || cfg!(target_os = "android");
-                (continuous.then_some(Curve::Focus), -ring_outset)
+                (
+                    continuous.then_some(Curve::Focus),
+                    -ring_outset,
+                    -ring_outset,
+                )
             }
         };
 
@@ -987,6 +1002,7 @@ impl RenderOnce for Button {
                     div()
                         .absolute()
                         .inset(ring_inset)
+                        .top(ring_top)
                         .rounded(if radius == RADIUS_NONE {
                             radius
                         } else {

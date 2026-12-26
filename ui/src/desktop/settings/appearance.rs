@@ -362,6 +362,10 @@ impl AppearanceSettings {
         effective_scale(self.saved.scale, self.density)
     }
 
+    pub(crate) fn preferred_scale(&self) -> f32 {
+        effective_scale(self.saved.scale, 1.)
+    }
+
     pub(super) fn theme_summary(&self) -> String {
         let mode = match self.saved.mode {
             ThemePreference::Dark => tr!("深色"),

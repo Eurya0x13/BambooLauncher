@@ -305,11 +305,28 @@ placeholder_empty = 120
 shortcut_width = 36
 quick_shadow = 16
 brand = 32
-recent_title = 40
-recent_art_min = 40
-recent_art_compact_min = 30
-recent_label_area = 70
-recent_bar = 36
+# 最近游玩的画面和岛屿画布。宽屏上沿留出小岛探出卡片的空间。
+recent_height = 209
+recent_footer = 90
+recent_header = 68
+recent_header_short = 56
+recent_wide_min = 440
+recent_touch_bottom = 340
+recent_single_offset = 60
+recent_touch_height = 84
+recent_reveal = 26
+recent_art_width = 168
+recent_art_height = 146
+recent_trio_width = 220
+recent_trio_height = 180
+recent_wide_width = 252
+recent_wide_height = 206
+recent_touch_art_width = 80
+recent_touch_art_height = 76
+recent_touch_title_gap = 3
+recent_touch_radius = 16
+recent_badge_inset = 18
+recent_badge_glyph = 15
 recent_switcher = 192
 recent_icon = 22
 task_name = 48
@@ -459,10 +476,26 @@ media_card_preferred_min = 248
 dialog_width = 520
 
 [layout.home]
-recent_min_slots = 4
+recent_touch_columns = 3
 recent_tile_limit = 5
 recent_tile_min_height = 60
 selected_marker = "stroke.selection"
+
+# 依次对应青野、雪岭、沙海、樱谷、秋林、玄岩。日夜各用一组底色和文字。
+[artwork.recent]
+day = ["#AED480", "#9DCEF6", "#F0AB7B", "#F2A8C3", "#F4BF58", "#76CECA"]
+day_ink = ["#203C16", "#12385E", "#572910", "#57203B", "#4B2B04", "#073A3C"]
+night = ["#365826", "#254A70", "#754024", "#6C334E", "#70471C", "#155659"]
+night_ink = ["#DCFFC0", "#DDF4FF", "#FFE4C9", "#FFE1EF", "#FFEBBF", "#C8FFF8"]
+# 选中态依次是常规和触控强调色、前景、近景、远景、天光、日月、光晕。
+selected_day = [
+    "#00674D", "#005F45", "#FFFFFF", "#012E29", "#67CAAC", "#CDFBE2", "#E1FFF3", "#23AF87",
+]
+selected_night = [
+    "#8BE8C2", "#7FDCAF", "#003B2B", "#0D614D", "#44AC8A", "#F8FFFE", "#F6FFF4", "#F4FFF3",
+]
+# 日光、星光、夜色天空、夜色山脊。
+sky = ["#FFFEF5", "#F5FAFF", "#EAF3FF", "#080E17"]
 
 [layout.filter_reset]
 routes = ["instances", "resources"]
