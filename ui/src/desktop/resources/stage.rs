@@ -719,7 +719,7 @@ impl AppShell {
             if TOUCH && !filters_only && self.resources.filters_active(cx) {
                 row()
                     .child(bar.min_w_0().flex_1())
-                    .child(self.header_filters(cx))
+                    .children(self.header_filters(cx))
             } else {
                 bar
             }

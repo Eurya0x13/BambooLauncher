@@ -1,5 +1,15 @@
 use super::*;
-use crate::design_system::{Continuous as _, Curve};
+use bamboo_ui_home::recent::Skyline;
+
+const PAD: f32 = logical::SPACE_S1;
+
+pub(super) fn height(m: Layout) -> f32 {
+    if m.phone {
+        m.header.min(logical::METRIC_NAVIGATION_TOUCH_HEIGHT)
+    } else {
+        (m.header - logical::SPACE_S3).min(f32::from(BUTTON_MEDIUM) * m.scale + PAD * 2.)
+    }
+}
 
 impl AppShell {
     pub(super) fn navigation_strip(
@@ -10,18 +20,14 @@ impl AppShell {
         window: &Window,
         cx: &Context<Self>,
     ) -> (Div, f32) {
-        const PAD: f32 = logical::SPACE_S1;
-
         let c = self.home.lighting.frame.colors;
-        let gap = if compact { 2. } else { 4. };
-        let glyph_size = if compact { 16. } else { 18. } * m.scale;
-        let glyph_gap = if compact { 6. } else { 8. } * m.scale;
-        let height = (m.header - 12.).min(if compact { 40. } else { 46. } * m.scale);
-        let font_size = if compact {
-            TEXT_BODY.size
-        } else {
-            TEXT_ACTION.size
-        } * m.scale;
+        let gap = if m.phone { logical::SPACE_MICRO } else { PAD };
+        let glyph_size = logical::ICON_INLINE * m.scale;
+        let glyph_gap = logical::SPACE_S2 * m.scale;
+        let button = f32::from(BUTTON_MEDIUM);
+        let height = height(m);
+        let font_size = TEXT_ACTION.size * m.scale;
+        let names_only = compact && !icons && !m.phone;
         let current = self.current_navigation();
         let mut style = window.text_style();
         style.font_weight = FontWeight::SEMIBOLD;
@@ -36,12 +42,24 @@ impl AppShell {
         .map(|(route, key, glyph)| {
             let title = route.title();
             let width = if icons {
-                if m.width < 410. { 34. } else { 42. }
+                if m.width < BREAKPOINT_TOPBAR_NARROW {
+                    logical::METRIC_NAVIGATION_NARROW_CELL
+                } else {
+                    (MEASURE_NAVIGATION - PAD * 2. - logical::SPACE_MICRO * 3.) / 4.
+                }
             } else {
                 let measured =
                     crate::desktop::staging::line_width(title, font_size, &style, window);
-                let lead = glyph_size + glyph_gap;
-                let pad = if compact { 11. } else { 15. } * m.scale;
+                let lead = if names_only {
+                    0.
+                } else {
+                    glyph_size + glyph_gap
+                };
+                let pad = if compact {
+                    logical::SPACE_S3
+                } else {
+                    logical::SPACE_S5
+                } * m.scale;
                 measured.ceil() + lead + pad * 2.
             };
             let left = end;
@@ -56,9 +74,25 @@ impl AppShell {
             .map(|item| [item.4, item.5]);
         let marker_frame = self.home.nav.frame(goal, px(PAD), window, cx);
 
-        // Green on paper, paper on night. The canvas is legible ink on both.
-        let fill = c.text.blend(c.accent.opacity(c.canvas.l.clamp(0., 1.)));
-        let tray = c.floating_surface();
+        // Match text to the part of the moving marker underneath it, including on reversals.
+        let night = self.appearance.night(window);
+        let fill = if night {
+            c.accent
+        } else {
+            c.floating_surface()
+        };
+        let rest = if night {
+            material::landscape_label(c.text, RECENT_SKY[3])
+        } else {
+            material::landscape_label(c.on_accent, RECENT_SELECTED_DAY[m.phone as usize])
+        };
+        let palette = Palette {
+            text: rest,
+            text_muted: rest,
+            canvas: if night { c.on_accent } else { c.accent },
+            surface_hover: rest.opacity(0.12),
+            ..c
+        };
         let marker = div()
             .absolute()
             .top(px(PAD))
@@ -80,38 +114,46 @@ impl AppShell {
                 0.
             };
             let button = marker_frame
-                .button(key, title, [left, width], active, c, move |mut motion| {
-                    if cfg!(target_os = "android") && reduced {
-                        motion.icon_depth = 0.;
-                        motion.icon_hover = 0.;
-                    } else if arrival > 0. {
-                        motion.icon_hover = motion.icon_hover.max(arrival);
-                    }
-                    let depth = motion.icon_depth;
-                    let icon = crate::design_system::action_glyph(glyph, px(glyph_size), motion);
+                .button(
+                    key,
+                    title,
+                    [left, width],
+                    active,
+                    palette,
+                    move |mut motion| {
+                        if cfg!(target_os = "android") && reduced {
+                            motion.icon_depth = 0.;
+                            motion.icon_hover = 0.;
+                        } else if arrival > 0. {
+                            motion.icon_hover = motion.icon_hover.max(arrival);
+                        }
+                        let depth = motion.icon_depth;
+                        let icon =
+                            crate::design_system::action_glyph(glyph, px(glyph_size), motion);
 
-                    row()
-                        .w(px(width))
-                        .h(px(height - PAD * 2.))
-                        .justify_center()
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_size(font_size)
-                        .child(
-                            row()
-                                .gap(px(glyph_gap))
-                                .relative()
-                                .top(px(depth))
-                                .child(icon)
-                                .when(!icons, |el| {
-                                    el.child(div().relative().top(-lift).child(title))
-                                }),
-                        )
-                })
-                .layout_scale(((height - PAD * 2.) / 38.).min(1.))
+                        row()
+                            .w(px(width))
+                            .h(px(height - PAD * 2.))
+                            .justify_center()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_size(font_size)
+                            .child(
+                                row()
+                                    .gap(px(glyph_gap))
+                                    .relative()
+                                    .top(px(depth))
+                                    .when(!names_only, |el| el.child(icon))
+                                    .when(!icons, |el| {
+                                        el.child(div().relative().top(-lift).child(title))
+                                    }),
+                            )
+                    },
+                )
+                .layout_scale(((height - PAD * 2.) / button).min(1.))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if active && view.home.full {
                         view.expand_home(false, window, cx);
@@ -125,13 +167,24 @@ impl AppShell {
             div().absolute().top(px(PAD)).left(px(left)).child(button)
         });
 
+        let ink = if self.route == Route::Home && self.home.selection.moving() {
+            self.home_current()
+                .map_or(1., |v| self.home.selection.pose(v.id).ink)
+        } else {
+            1.
+        };
+
         let strip = div()
             .relative()
             .flex_none()
             .w(px(total))
             .h(px(height))
-            .bg(tray)
-            .g2(Curve::Panel)
+            .child(Skyline {
+                scene: self.selected_landscape(cx).into(),
+                night,
+                phone: m.phone,
+                ink,
+            })
             .child(marker)
             .children(buttons);
         (strip, total)

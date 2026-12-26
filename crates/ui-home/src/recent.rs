@@ -4,11 +4,13 @@ mod caption;
 mod geometry;
 pub mod landscape;
 pub mod selection;
+mod skyline;
 mod surface;
 
 pub use artwork::Accent;
 pub use geometry::{Card, Rail};
 pub use selection::Pose;
+pub use skyline::Skyline;
 pub use surface::Face;
 
 use crate::terrain::World;

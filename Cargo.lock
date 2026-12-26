@@ -1199,6 +1199,7 @@ dependencies = [
  "image",
  "log",
  "pollster",
+ "resvg 0.46.0",
  "wgpu",
 ]
 

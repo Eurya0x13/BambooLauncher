@@ -645,14 +645,14 @@ impl AppShell {
         ]
     }
 
-    pub(super) fn header_filters(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn header_filters(&self, cx: &Context<Self>) -> Option<Button> {
         let clear_filters = match self.route {
             Route::Instances => self.instance_list.filters_active(cx),
             Route::Resources => self.resources.filters_active(cx),
             _ => false,
         };
 
-        row().gap_0().children(clear_filters.then(|| {
+        clear_filters.then(|| {
             Button::topbar_icon("clear-page-filters", tr!("清除筛选"), IconName::FunnelX)
                 .tile()
                 .on_click(cx.listener(|view, _, window, cx| {
@@ -664,7 +664,7 @@ impl AppShell {
                         _ => {}
                     }
                 }))
-        }))
+        })
     }
 }
 

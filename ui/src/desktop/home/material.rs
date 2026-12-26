@@ -196,6 +196,11 @@ fn luminance(color: Hsla) -> f32 {
     linear(rgb.r) * 0.2126 + linear(rgb.g) * 0.7152 + linear(rgb.b) * 0.0722
 }
 
+/// The landscape keeps its own colors, even when a custom accent changes the label color.
+pub(super) fn landscape_label(ink: Hsla, sky: u32) -> Hsla {
+    readable(ink, luminance(rgb(sky).into()))
+}
+
 /// Ink and paper change polarity at different times. Keep their interpolated
 /// colors unless the label would disappear on a middle frame.
 fn readable(color: Hsla, paper: f32) -> Hsla {
@@ -417,6 +422,19 @@ impl Lighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landscape_preserves_the_theme_ink_unless_it_loses_contrast() {
+        use crate::design_system::tokens::RECENT_SELECTED_DAY;
+
+        let mode = Appearance::Light;
+        let ink = landscape_palette(mode, mode.default_palette()).on_accent;
+        for &sky in &RECENT_SELECTED_DAY[..2] {
+            assert_eq!(landscape_label(ink, sky), ink);
+            let adjusted = landscape_label(gpui_kit::black(), sky);
+            assert!(luminance(adjusted) + 0.05 >= 4.5 * (luminance(rgb(sky).into()) + 0.05));
+        }
+    }
 
     #[cfg(not(target_os = "android"))]
     #[test]

@@ -1,7 +1,7 @@
 use super::*;
 use crate::design_system::{Continuous, Curve};
 use crate::{
-    design_system::{motion_zone, scaled_bamboo_mark, status},
+    design_system::{motion_zone, status},
     desktop::{accounts::account_head, settings::ThemePreference},
 };
 
@@ -154,14 +154,16 @@ pub(super) struct PhoneBar {
 impl PhoneBar {
     // Four 42 px cells, three 2 px gaps and the tray padding.
     const NAVIGATION: f32 = MEASURE_NAVIGATION;
-    // Tasks, theme and settings at 34 px, the account at 32 px, and three 2 px gaps.
     // Always reserve the task button, so starting a download moves nothing.
-    const TOOLS: f32 = 3. * 34. + 32. + 3. * 2.;
-    const LOGO: f32 = 32. * 1.13;
+    const TOOLS: f32 = logical::METRIC_TOPBAR_TOOL * 3.
+        + logical::METRIC_TOPBAR_FACE_COMPACT
+        + logical::SPACE_S1 * 2.
+        + logical::SPACE_MICRO * 3.;
+    const LOGO: f32 = logical::METRIC_BRAND_MARK;
     const GAP: f32 = logical::SPACE_S2;
 
     fn applies(m: Layout) -> bool {
-        m.phone && m.width < 1140. * m.scale
+        m.phone && m.width < BREAKPOINT_TOPBAR_COMPACT * m.scale
     }
 
     /// Returns `None` when the page must show its own heading.
@@ -344,39 +346,63 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.home.lighting.frame.colors;
-        let compact = m.width < 1140. * m.scale;
+        let compact = m.width < BREAKPOINT_TOPBAR_COMPACT * m.scale;
         // The label names the page, so wide phones use the same icon strip.
-        let icons = PhoneBar::applies(m) || m.width < 900. * m.scale;
-        let tight = m.width < 500. * m.scale;
+        let icons = PhoneBar::applies(m) || m.width < BREAKPOINT_TOPBAR_ICONS * m.scale;
+        let tight = m.width < BREAKPOINT_TOPBAR_TIGHT * m.scale;
         let phone_bar = PhoneBar::new(m);
-        let (logo, sensor) = motion_zone("home-logo", 600, window, cx);
-        let logo_size = if compact { 1.13 } else { 1.48 };
+        let (nav, nav_width) = self.navigation_strip(m, icons, compact, window, cx);
+        let label = phone_bar.filter(|_| {
+            self.bar_names_page() || matches!(self.route, Route::Detail(_) | Route::Create)
+        });
+        let mark = icons && (phone_bar.is_none() || label.is_some());
+        let ideal = if compact || m.phone {
+            logical::METRIC_BRAND_WORD_COMPACT
+        } else {
+            logical::METRIC_BRAND_WORD
+        } * m.scale;
+        let width = if mark {
+            PhoneBar::LOGO.min(m.header)
+        } else {
+            ideal.min(phone_bar.map_or(ideal, |bar| bar.brand - PhoneBar::GAP))
+        };
+
+        use chrono::Datelike as _;
+        let date = chrono::Local::now().date_naive();
+        let plate = self.bar_plate();
+        let height = if plate {
+            navigation::height(m)
+        } else {
+            m.header
+        };
+        let padding = if !plate {
+            SPACE_S0
+        } else if mark {
+            SPACE_S1
+        } else {
+            SPACE_S2
+        };
+        let artwork = width - 2. * f32::from(padding);
         let brand = row()
-            .relative()
             .gap(SPACE_S2)
             .child(
                 row()
-                    .size(METRIC_BRAND * logo_size)
-                    .justify_center()
-                    .relative()
-                    .top(px(-3. * logo.hover))
-                    .child(scaled_bamboo_mark(
-                        cx,
-                        logo_size * (1. - 0.045 * logo.hover),
-                    )),
+                    .flex_none()
+                    .px(padding)
+                    .when(plate, |el| {
+                        el.bg(colors.floating_surface()).g2(Curve::Panel)
+                    })
+                    .child(bamboo_ui_home::brand::Brand {
+                        width: artwork,
+                        height,
+                        night: self.appearance.night(window),
+                        mark,
+                        month: date.month(),
+                        day: date.day(),
+                    }),
             )
-            .child(sensor)
-            .children(phone_bar.map(|bar| self.phone_label(bar, m, window, cx)))
-            .when(!icons, |el| {
-                el.child(
-                    div()
-                        .text_size((if compact { TEXT_H3.size } else { TEXT_H2.size }) * m.scale)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Bamboo Launcher"),
-                )
-            });
+            .children(label.map(|bar| self.phone_label(bar, m, window, cx)));
 
-        let (nav, nav_width) = self.navigation_strip(m, icons, compact, window, cx);
         let (mode, label, glyph) = if self.appearance.night(window) {
             (ThemePreference::Light, tr!("切换至浅色主题"), IconName::Sun)
         } else {
@@ -386,26 +412,71 @@ impl AppShell {
         let name = face
             .map_or(tr!("账户管理"), |user| user.name.as_str())
             .to_owned();
-        let account =
-            row()
-                .gap(SPACE_COMPACT)
-                .px(SPACE_S1)
-                .h(BUTTON_MEDIUM)
-                .children(face.map(|user| {
-                    account_head(user, px(if compact { 24. } else { 28. }), window, cx)
-                }))
-                .when(face.is_none(), |el| {
-                    el.child(scaled_icon(IconName::UserRound, 1.))
-                })
-                .when(!compact, |el| {
-                    el.child(
-                        div()
-                            .max_w(METRIC_ACCOUNT_NAME)
-                            .truncate()
-                            .text_size(TEXT_ACTION.size)
-                            .child(name.clone()),
-                    )
-                });
+        let side = if m.phone {
+            logical::METRIC_TOPBAR_TOOL
+        } else if compact {
+            logical::METRIC_TOPBAR_TOOL_COMPACT
+        } else {
+            f32::from(BUTTON_MEDIUM)
+        };
+        let tasks = self.task_button(side, cx);
+        let filters = if cfg!(target_os = "android") {
+            None
+        } else {
+            self.header_filters(cx)
+        };
+        let pad = if tight { logical::SPACE_S1 } else { m.inset };
+        let room = (m.width - 2. * pad - nav_width - PhoneBar::GAP) * 0.5;
+        let window_side = if compact {
+            logical::METRIC_TOPBAR_WINDOW_COMPACT
+        } else {
+            logical::METRIC_TOPBAR_WINDOW
+        };
+        let avatar = if compact {
+            METRIC_TOPBAR_FACE_COMPACT
+        } else {
+            METRIC_TOPBAR_FACE
+        };
+        let inset = if m.phone { SPACE_S1 } else { SPACE_TIGHT };
+        let gap = if tight { 0. } else { logical::SPACE_MICRO };
+        // Account text yields first. Reserve native controls, running jobs and active filters
+        // before deciding how much space the translated navigation leaves for a name.
+        let native = if cfg!(target_os = "android") || tight {
+            0.
+        } else {
+            3. * window_side + 5. * logical::SPACE_S1
+        };
+        let fixed = native
+            + f32::from(avatar + inset * 2.)
+            + (side + gap) * if tight { 1. } else { 2. }
+            + f32::from(tasks.is_some()) * (side + gap)
+            + f32::from(filters.is_some()) * (f32::from(BUTTON_MEDIUM) + gap)
+            + if m.phone { 0. } else { 2. * logical::SPACE_S1 };
+        let name_space = (room
+            - fixed
+            - gap
+            - logical::STROKE_DIVIDER
+            - logical::SPACE_S2 * 4.
+            - logical::ICON_MEDIUM)
+            .min(logical::METRIC_ACCOUNT_NAME);
+        let named = !compact && name_space >= logical::METRIC_TOPBAR_NAME_MIN;
+        let account = row()
+            .gap(SPACE_S2)
+            .px(inset)
+            .h(BUTTON_MEDIUM)
+            .children(face.map(|user| account_head(user, avatar, window, cx)))
+            .when(face.is_none(), |el| {
+                el.child(scaled_icon(IconName::UserRound, 1.))
+            })
+            .when(named, |el| {
+                el.child(
+                    div()
+                        .max_w(px(name_space))
+                        .truncate()
+                        .text_size(TEXT_ACTION.size)
+                        .child(name.clone()),
+                )
+            });
         let account_open = self.current_navigation() == Route::Accounts;
         let account_menu = self.dropdown(
             "profile-picker",
@@ -423,7 +494,7 @@ impl AppShell {
                         })
                         .when(account_open, |el| el.text_color(colors.accent))
                         .g2(Curve::Control)
-                        .child(account.when(!compact, |el| {
+                        .child(account.when(named, |el| {
                             el.child(menu::Arrow {
                                 id: "user-arrow",
                                 open,
@@ -435,15 +506,9 @@ impl AppShell {
             },
             cx,
         );
-        let side = if compact { 34. } else { 36. };
-        let tasks = self.task_button(side, cx);
-        let busy = tasks.is_some();
         let tools = row()
-            .gap(if tight { SPACE_S0 } else { SPACE_MICRO })
-            .when(
-                !cfg!(target_os = "android") && self.route != Route::Home,
-                |el| el.child(self.header_filters(cx)),
-            )
+            .gap(px(gap))
+            .children(filters)
             .children(tasks)
             .when(!tight, |el| {
                 el.child(
@@ -473,31 +538,38 @@ impl AppShell {
                     cx.listener(|view, _, window, cx| view.navigate(Route::Settings, window, cx)),
                 ),
             )
-            .when(!compact, |el| {
-                el.child(divider(20., colors.border).mx(SPACE_S3))
+            .when(named, |el| {
+                el.child(divider(logical::ICON_INLINE, colors.border).mx(SPACE_S2))
             })
             .child(account_menu);
+        let tools = row().gap(SPACE_S1).child(
+            row()
+                .when(!m.phone, |el| {
+                    el.p(SPACE_S1)
+                        .bg(colors.floating_surface())
+                        .g2(Curve::Panel)
+                })
+                .child(tools),
+        );
         #[cfg(not(target_os = "android"))]
         let tools = tools.when(!tight, |el| {
             let icon = |id, label, glyph| {
-                let side = if compact { 30. } else { 36. };
-                tool(self.home.lighting.frame, id, label, glyph, side, false)
+                tool(
+                    self.home.lighting.frame,
+                    id,
+                    label,
+                    glyph,
+                    window_side,
+                    false,
+                )
             };
-            el.child(divider(20., colors.border).mx(if compact {
-                SPACE_MICRO
-            } else {
-                SPACE_COMPACT
-            }))
-            .children(Self::window_controls(window, cx, icon))
+            el.child(div().w(SPACE_S1))
+                .children(Self::window_controls(window, cx, icon))
         });
 
         // Balance the two wings while there is room. Let them use intrinsic
         // widths first on narrow screens, especially with a filter or a job.
-        let pad = if tight { 5. } else { m.inset };
-        let room = (m.width - 2. * pad - nav_width - 8.) * 0.5;
-        let min_side = if compact { 228. } else { 370. };
-        let actions = f32::from(busy) * (side + 2.);
-        let center = !tight && room >= (min_side + actions).max(210. * m.scale);
+        let center = !tight && room >= fixed.max(width);
         let lanes = match phone_bar {
             Some(bar) => Some((bar.brand, bar.tools)),
             None => center.then_some((room, room)),

@@ -195,6 +195,10 @@ android_min_target_dp = 48
 
 # 窗口逻辑宽高。窗口、内容区与面板尺寸分开判断。
 [breakpoints]
+topbar_compact = 1140
+topbar_icons = 900
+topbar_tight = 500
+topbar_narrow = 410
 account_split = 552
 account_compact = 960
 account_short = 440
@@ -305,6 +309,19 @@ placeholder_empty = 120
 shortcut_width = 36
 quick_shadow = 16
 brand = 32
+# 顶栏共用字标、地貌导航和操作区。
+brand_word = 240
+brand_word_compact = 192
+brand_mark = 36
+navigation_touch_height = 36
+navigation_narrow_cell = 34
+topbar_tool = 32
+topbar_tool_compact = 34
+topbar_window = 36
+topbar_window_compact = 30
+topbar_face = 28
+topbar_face_compact = 24
+topbar_name_min = 48
 # 最近游玩的画面和岛屿画布。宽屏上沿留出小岛探出卡片的空间。
 recent_height = 209
 recent_footer = 90

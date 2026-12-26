@@ -423,6 +423,32 @@ impl AppShell {
         w > h && w >= BREAKPOINT_LANDSCAPE_WIDTH * scale && h >= BREAKPOINT_LANDSCAPE_HEIGHT * scale
     }
 
+    /// The navigation skyline and the stage follow the same instance even on pages that
+    /// have room for only the navigation. A pack creates a world and has no install target.
+    pub(super) fn selected_landscape(&self, cx: &Context<Self>) -> World {
+        let target = match self.route {
+            Route::Detail(id) | Route::Launch(id) | Route::PackUpdate(id) => {
+                self.library.instance(id)
+            }
+            Route::Resources if self.resources.kind != ResourceKind::Pack => {
+                self.resources.target(&self.library, cx)
+            }
+            Route::Multiplayer => self
+                .multiplayer_instance(cx)
+                .and_then(|id| self.library.instance(id)),
+            _ => None,
+        };
+
+        target
+            .or_else(|| self.home_current())
+            .map(landscape)
+            .unwrap_or(match self.route {
+                Route::Accounts => World::Frost,
+                Route::Multiplayer => World::Sakura,
+                _ => World::Spruce,
+            })
+    }
+
     fn scenery(&self, window: &Window, cx: &Context<Self>) -> Option<Scenery> {
         // On a phone the island would take its space from the settings form.
         let plain = cfg!(target_os = "android") || self.appearance.wallpaper_ready();
@@ -464,13 +490,6 @@ impl AppShell {
             return None;
         }
 
-        let backdrop = |target: Option<&Instance>, fallback: World| {
-            target
-                .or_else(|| self.home_current())
-                .map(landscape)
-                .unwrap_or(fallback)
-        };
-
         let (set, world, shot, wings) = match self.route {
             Route::Launch(id) if self.game_launch.session(id).is_some() => {
                 let mut wings = Wings::new(width, scale);
@@ -502,43 +521,31 @@ impl AppShell {
             ),
             Route::Instances if library => (
                 Set::Library,
-                backdrop(None, World::Spruce),
+                self.selected_landscape(cx),
                 Shot::Panorama,
                 Wings::new(width, scale),
             ),
             Route::Resources => (
                 Set::Resources,
-                backdrop(
-                    // Packs create a new instance. Ignore the hidden installation target.
-                    if self.resources.kind == ResourceKind::Pack {
-                        None
-                    } else {
-                        self.resources.target(&self.library, cx)
-                    },
-                    World::Spruce,
-                ),
+                self.selected_landscape(cx),
                 Shot::Pond,
                 Wings::resources(width, scale),
             ),
             Route::Multiplayer => (
                 Set::Multiplayer,
-                backdrop(
-                    self.multiplayer_instance(cx)
-                        .and_then(|id| self.library.instance(id)),
-                    World::Sakura,
-                ),
+                self.selected_landscape(cx),
                 Shot::Cabin,
                 Wings::multiplayer(width, scale),
             ),
             Route::Accounts => (
                 Set::Accounts,
-                backdrop(None, World::Frost),
+                self.selected_landscape(cx),
                 Shot::Cabin,
                 Wings::accounts(width, scale),
             ),
             Route::Settings => (
                 Set::Settings,
-                backdrop(None, World::Spruce),
+                self.selected_landscape(cx),
                 Shot::Panorama,
                 Wings::settings(width, scale),
             ),
