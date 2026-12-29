@@ -54,24 +54,21 @@
 
 | 偏好 | 设置位置 |
 | --- | --- |
-| 界面语言 | 在「设置 → 游戏管理 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
-| 游戏语言 | 在「设置 → 游戏管理」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
+| 界面语言 | 在「设置 → 常规 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
+| 游戏语言 | 在「设置 → 常规」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
 | 外观 | 在「设置 → 外观」切换深色、浅色或跟随系统，也可以更换主题色和壁纸。 |
 
 [查看默认外观设置](ui/docs/previews/launcher-theme.png)
 
 ## 管理实例
 
-| 查看当前配置 | 查找游戏资源 |
-| --- | --- |
-| [![实例概览，查看加载器、Java、内存和游戏内容](ui/docs/previews/launcher-overview.png)](ui/docs/previews/launcher-overview.png) | [![资源页，按版本和加载器筛选并查看项目详情](ui/docs/previews/launcher-resources.png)](ui/docs/previews/launcher-resources.png) |
-| 在「概览」核对运行环境，点击右侧条目管理模组、材质包和世界存档。 | 在「资源」选定分类和版本。安装模组前，先确认目标实例与加载器。 |
+在实例详情中，直接打开「模组」「材质包」或「世界存档」管理内容。要添加模组，在[资源页](ui/docs/previews/launcher-resources.png)筛选游戏版本和加载器，安装前确认目标实例。
 
-**准备更新整合包？** 先在「工具 → 实例恢复点」创建快照。只想备份一个世界时，打开「概览 → 世界存档 → 备份管理」。
+**准备更新整合包？** 先在「工具 → 实例恢复点」创建快照。只想备份一个世界时，打开「世界存档 → 备份管理」。
 
 **启动失败？** 先运行「工具 → 实例健康检查」。怀疑模组冲突时，用「安全启动」临时停用模组。在「日志」选择对应的启动时间，查看检查结果、游戏输出和退出原因。
 
-**磁盘快满了？** 在「设置 → 游戏目录」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
+**磁盘快满了？** 在「设置 → 存储」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
 
 ## 多人联机
 

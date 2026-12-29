@@ -51,24 +51,21 @@ The screenshots show the default dark theme at 100% scale with a solid backgroun
 
 | Preference | Where to change it |
 | --- | --- |
-| Interface language | **Settings → Game management → Language**. Choose English (US), Simplified Chinese or Auto to follow your system. |
-| Minecraft language | Under **Game management**, turn off **Match Minecraft language** to keep the game's language independent. |
+| Interface language | **Settings → General → Language**. Choose English (US), Simplified Chinese or Auto to follow your system. |
+| Minecraft language | Under **General**, turn off **Match Minecraft language** to keep the game's language independent. |
 | Appearance | **Settings → Appearance**. Switch between Dark, Light and System, choose an accent color or set a wallpaper. |
 
 [View the default appearance settings](ui/docs/previews/launcher-theme-en.png)
 
 ## Manage instances
 
-| Overview | Discover |
-| --- | --- |
-| [![Instance configuration, Java and installed content](ui/docs/previews/launcher-overview-en.png)](ui/docs/previews/launcher-overview-en.png) | [![Modpack search with version filters and project details](ui/docs/previews/launcher-resources-en.png)](ui/docs/previews/launcher-resources-en.png) |
-| Check the loader, Java runtime and memory allocation. Open a category to manage mods, resource packs or worlds. | Filter by game version and loader. Check the target instance before installing a mod. |
+Open an instance and select **Mods**, **Resource packs** or **Worlds** to manage its content. To add mods, filter by game version and loader in [Discover](ui/docs/previews/launcher-resources-en.png) and check the target instance before installing.
 
-**Updating a modpack?** Create a snapshot under **Tools → Instance restore points**. To back up one world, open **Overview → Worlds → World backups**.
+**Updating a modpack?** Create a snapshot under **Tools → Instance restore points**. To back up one world, open **Worlds → World backups**.
 
 **Game won't start?** Run **Tools → Instance health**. Try **Safe launch** to temporarily disable mods, then open **Logs** and select the failed launch to inspect the output.
 
-**Running out of space?** Open **Settings → Game folders** to see disk usage. On Linux, the default data directory is `~/.local/share/BambooLauncher`. Shared files live in `minecraft/` and instance data in `instances/`.
+**Running out of space?** Open **Settings → Storage** to see disk usage. On Linux, the default data directory is `~/.local/share/BambooLauncher`. Shared files live in `minecraft/` and instance data in `instances/`.
 
 ## Multiplayer
 
