@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::Arc,
@@ -16,7 +16,10 @@ use crate::minecraft::{
     files::{self, FileSpec},
     local_mods::LocalModFiles,
     manifest::safe_name,
-    pack::{Overrides, PackRecord, PackTarget, StagedPack, stage_game, staging_dir},
+    pack::{
+        Overrides, PackRecord, PackTarget, StagedPack, loader_selection, read_manifest,
+        scan_installed_mods, shared_hashes, stage_game, staging_dir,
+    },
 };
 use bamboo_modpack::{PackPreview, local_pack_target};
 
@@ -89,20 +92,14 @@ impl Index {
     }
 
     fn read<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Self> {
-        let mut index = archive
-            .by_name(INDEX_NAME)
-            .context(tr!("整合包缺少安装清单"))?;
-        ensure!(
-            index.is_file() && index.size() <= INDEX_LIMIT,
-            tr!("整合包清单无效或过大")
-        );
-        let mut bytes = Vec::new();
-        index
-            .by_ref()
-            .take(INDEX_LIMIT + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= INDEX_LIMIT, tr!("整合包清单过大"));
-        let index: Self = serde_json::from_slice(&bytes).context(tr!("解析整合包清单"))?;
+        let index: Self = read_manifest(
+            archive,
+            INDEX_NAME,
+            INDEX_LIMIT,
+            tr!("整合包缺少安装清单"),
+            tr!("整合包清单无效或过大"),
+            tr!("解析整合包清单"),
+        )?;
         ensure!(
             index.format_version == 1,
             tr_format!("不支持整合包格式版本 {}", index.format_version)
@@ -130,18 +127,7 @@ impl Index {
                 _ => anyhow::bail!(tr_format!("暂不支持整合包依赖 {key}", key = key)),
             };
             ensure!(loader.is_none(), tr!("整合包指定了多个加载器"));
-
-            let build = if kind == Loader::Forge || (kind == Loader::NeoForge && game == "1.20.1") {
-                build.strip_prefix(&format!("{game}-")).unwrap_or(build)
-            } else {
-                build
-            };
-
-            loader = Some(LoaderSelection {
-                loader: kind,
-                build: safe_name(build)?.to_owned(),
-                java: None,
-            });
+            loader = Some(loader_selection(kind, game, build)?);
         }
 
         Ok((game, loader))
@@ -330,13 +316,13 @@ fn stage_archive(
     )?;
 
     let mut mod_hashes: HashMap<_, _> = client_files
-        .into_iter()
+        .iter()
         .filter(|file| file.path.parent() == Some(Path::new("mods")))
-        .map(|file| (file.path, file.sha1.to_ascii_lowercase()))
+        .map(|file| (file.path.clone(), file.sha1.to_ascii_lowercase()))
         .collect();
 
     control.stage(Stage::PackOverrides, None);
-    overrides.apply(&mut archive, &game_dir, &mut mod_hashes, control)?;
+    let hashes = overrides.apply(&mut archive, &game_dir, &mut mod_hashes, control)?;
     let mods = installed_mods(&game_dir, &mod_hashes, control)?;
     let icon = target
         .icon_url
@@ -353,6 +339,7 @@ fn stage_archive(
         loader,
         runtime,
         location: target.location,
+        shared_hashes: shared_hashes(target.location, &client_files, hashes),
         mods,
     })
 }
@@ -383,11 +370,9 @@ fn installed_mods(
     hashes: &HashMap<PathBuf, String>,
     control: &Control,
 ) -> Result<Vec<ModRecord>> {
-    let mods = match fs::read_dir(game.join("mods")) {
-        Ok(mods) => mods,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).context(tr!("读取整合包模组目录")),
-    };
+    if !game.join("mods").exists() {
+        return Ok(Vec::new());
+    }
     control.stage(Stage::PackOverrides, Some(tr!("整理模组记录").into()));
     let mut identified = HashMap::new();
     let mut values: Vec<_> = hashes.values().map(String::as_str).collect();
@@ -404,18 +389,8 @@ fn installed_mods(
         identified.extend(versions);
     }
 
-    let mut records = Vec::new();
-    for entry in mods {
-        let entry = entry?;
-        let filename = entry.file_name().into_string().unwrap_or_default();
-
-        if !entry.file_type()?.is_file() || !valid_filename(&filename) {
-            continue;
-        }
-
-        let stem = filename[..filename.len() - 4].to_owned();
-        let hash = hashes.get(&Path::new("mods").join(&filename));
-
+    scan_installed_mods(game, valid_filename, |relative, filename, stem| {
+        let hash = hashes.get(relative);
         let record = match hash.and_then(|hash| identified.get(hash)) {
             Some(version)
                 if checked_id(&version.project_id).is_ok() && checked_id(&version.id).is_ok() =>
@@ -424,34 +399,28 @@ fn installed_mods(
                     project_id: version.project_id.clone(),
                     version_id: version.id.clone(),
                     name: if version.name.trim().is_empty() {
-                        stem
+                        stem.to_owned()
                     } else {
                         version.name.clone()
                     },
                     version: version.version_number.clone(),
-                    filename,
+                    filename: filename.to_owned(),
                 }
             }
             _ => ModRecord {
                 project_id: format!("local:{filename}"),
                 version_id: hash.cloned().unwrap_or_default(),
-                name: stem,
+                name: stem.to_owned(),
                 version: "整合包随附".into(),
-                filename,
+                filename: filename.to_owned(),
             },
         };
-
-        records.push(record);
-    }
-
-    records.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| a.filename.cmp(&b.filename))
-    });
-
-    Ok(records)
+        Some(record)
+    })
 }
+
+#[cfg(test)]
+use std::fs;
 
 #[cfg(test)]
 #[path = "../../../../../test/core/minecraft/modrinth/pack.rs"]

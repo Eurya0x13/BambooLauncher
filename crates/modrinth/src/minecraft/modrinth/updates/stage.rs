@@ -65,6 +65,38 @@ pub struct ModUpdateRequest {
     pub inputs: Vec<ModUpdateInput>,
 }
 
+impl ModUpdateRequest {
+    /// The queue ticket may survive a successful publication of mods.json.
+    pub fn committed(&self, manifest: &[ModRecord]) -> Result<bool> {
+        let mut targets = Vec::new();
+
+        for input in self.inputs.iter().filter(|item| item.selected) {
+            let version = input.version(true).context(tr!("缺少目标版本"))?;
+            let file = version
+                .main_file()
+                .context(tr!("没有可安装的主 JAR 文件"))?;
+
+            if !manifest.iter().any(|record| {
+                record.project_id == version.project_id
+                    && record.version_id == version.id
+                    && record.filename == file.filename
+            }) {
+                return Ok(false);
+            }
+
+            targets.push(file);
+        }
+
+        let mods = self.directory.join("game/mods");
+        for file in &targets {
+            let path = installed_file(&mods, &file.filename)?;
+            verify_replacement(&path, &file.hashes.sha1)?;
+        }
+
+        Ok(!targets.is_empty())
+    }
+}
+
 pub struct PreparedModUpdate {
     pub before: InstalledMod,
     pub after: ModRecord,

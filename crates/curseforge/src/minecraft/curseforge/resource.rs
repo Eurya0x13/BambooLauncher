@@ -9,11 +9,14 @@ use anyhow::{Context as _, Result, ensure};
 use super::{Client, Dependency, ProjectType, Release};
 use crate::minecraft::{
     Control, Loader, Resource, Stage,
-    modrinth::{
-        ContentKind, ContentRecord, ContentRelease, InstalledMod, MAX_MODS_PER_INSTALL, ModRecord,
-        StagedMods, stage_content_file, stage_mod_files,
-    },
     world::{WorldRequest, stage_world},
+};
+use bamboo_modpack::{
+    ModRecord,
+    resources::{
+        ContentKind, ContentRecord, ContentRelease, InstalledMod, MAX_MODS_PER_INSTALL, StagedMods,
+        stage_content_file, stage_mod_files,
+    },
 };
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]

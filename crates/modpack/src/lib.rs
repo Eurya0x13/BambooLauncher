@@ -5,6 +5,7 @@ use bamboo_instance::{LoaderSelection, manifest::Version, settings};
 use serde::{Deserialize, Serialize};
 
 pub mod pack;
+pub mod resources;
 
 pub const SAVES: &[&str] = &["saves"];
 pub const LOCAL_CONTENT: &[&str] = &[
