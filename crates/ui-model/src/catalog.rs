@@ -96,16 +96,6 @@ impl ResourceKind {
         }
     }
 
-    pub fn install_action(self) -> &'static str {
-        match self {
-            Self::Pack => tr!("安装为新实例"),
-            Self::Mod => tr!("安装到实例"),
-            Self::Texture | Self::Shader => tr!("添加到实例"),
-            Self::Data => tr!("添加到存档"),
-            Self::World => tr!("导入到实例"),
-        }
-    }
-
     pub fn content_hint(self) -> &'static str {
         match self {
             Self::Texture => tr!("在游戏内的「资源包」设置中启用。"),

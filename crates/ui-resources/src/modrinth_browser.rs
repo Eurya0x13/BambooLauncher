@@ -120,7 +120,6 @@ impl<T> Remote<T> {
 
 #[derive(Default)]
 pub struct ModrinthBrowser {
-    pub offset: usize,
     pub game_versions: modrinth::GameVersions,
     pub requested_game_versions: bool,
     pub pack_games: HashMap<Option<Loader>, PackGameOptions>,

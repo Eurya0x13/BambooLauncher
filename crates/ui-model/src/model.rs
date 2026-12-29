@@ -107,31 +107,15 @@ impl Instance {
             .or(self.directory.as_deref())
     }
 
-    /// Count the category and borrow up to two names without a second pass.
-    pub fn content_summary(&self, kind: ResourceKind) -> (usize, [&str; 2]) {
-        let mut names = [""; 2];
-        let count = if kind == ResourceKind::World {
-            for (slot, world) in names.iter_mut().zip(&self.worlds) {
-                *slot = &world.record.name;
-            }
+    pub fn content_count(&self, kind: ResourceKind) -> usize {
+        if kind == ResourceKind::World {
+            return self.worlds.len();
+        }
 
-            self.worlds.len()
-        } else {
-            let mut count = 0;
-            for asset in &self.assets {
-                if ResourceKind::from(asset.record.kind) == kind {
-                    if let Some(slot) = names.get_mut(count) {
-                        *slot = &asset.record.name;
-                    }
-
-                    count += 1;
-                }
-            }
-
-            count
-        };
-
-        (count, names)
+        self.assets
+            .iter()
+            .filter(|asset| ResourceKind::from(asset.record.kind) == kind)
+            .count()
     }
 
     fn copy_content_from(&mut self, source: &Self) {

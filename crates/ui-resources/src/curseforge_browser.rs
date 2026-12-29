@@ -30,7 +30,6 @@ pub struct CurseForgeBrowser {
     pub categories: HashMap<ProjectType, Remote<Vec<Category>>>,
     pub available_games: HashMap<(ProjectType, Option<Loader>), HashSet<String>>,
     pub pack_games_requested_at: Option<Instant>,
-    pub offset: usize,
     pub key: Option<Search>,
     pub results: Remote<curseforge::Page<Project>>,
     pub search_task: Option<Task<()>>,
@@ -47,7 +46,6 @@ impl CurseForgeBrowser {
             categories: HashMap::new(),
             available_games: HashMap::new(),
             pack_games_requested_at: None,
-            offset: 0,
             key: None,
             results: Remote::Idle,
             search_task: None,
@@ -115,7 +113,6 @@ impl CurseForgeBrowser {
     }
 
     pub fn clear_search(&mut self) {
-        self.offset = 0;
         self.key = None;
         self.search_task = None;
         self.results = Remote::Idle;

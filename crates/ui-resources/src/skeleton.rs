@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 
 use super::{column, palette, row};
-pub use crate::design_system::skeleton_pulse as pulse;
+use crate::design_system::skeleton_pulse as pulse;
 use crate::design_system::{Continuous as _, Curve, tokens::*};
 
 fn bar(width: f32, height: f32, cx: &App) -> Div {

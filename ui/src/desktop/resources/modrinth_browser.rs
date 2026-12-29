@@ -15,16 +15,17 @@ use crate::{
 use super::{
     super::{
         model::{Instance, WorldSave},
-        widgets::{column, empty, muted, row},
+        widgets::{column, empty, row},
     },
-    AppShell, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE, SearchAction, Sort,
+    ResourceKind, ResourceRow, ResourceSource, ResourcesView, SEARCH_DEBOUNCE, SearchAction, Sort,
     install::InstallIssue,
     project_icon,
 };
 
 use bamboo_ui_resources::modrinth_browser::*;
+use bamboo_ui_widgets::feedback::failure;
 
-impl AppShell {
+impl ResourcesView {
     fn load_modrinth_game_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.resources.remote.requested_game_versions
             || !self.resources.remote.game_versions.names.is_empty()
@@ -129,7 +130,10 @@ impl AppShell {
     }
 
     pub(super) fn pack_game_retry(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.resources.kind != ResourceKind::Pack {
+        // A failed search already explains the outage and offers one retry for both requests.
+        if self.resources.kind != ResourceKind::Pack
+            || matches!(self.resources.remote.results, Remote::Failed(_))
+        {
             return None;
         }
         let loader = self.resources.search_loader(&self.library, cx);
@@ -166,7 +170,10 @@ impl AppShell {
             return;
         };
         if kind == ProjectType::Pack {
-            self.load_pack_games(false, window, cx);
+            let loader = self.resources.search_loader(&self.library, cx);
+            let games = self.resources.remote.pack_games.get(&loader);
+            let failed = games.is_some_and(|entry| matches!(entry.status, Remote::Failed(_)));
+            self.load_pack_games(action == SearchAction::Retry && failed, window, cx);
         } else {
             self.load_modrinth_game_versions(window, cx);
         }
@@ -190,13 +197,15 @@ impl AppShell {
             loader: browser.search_loader(&self.library, cx),
             game,
             sort,
-            offset: browser.remote.offset,
+            offset: browser.offset,
         };
-        let state = &mut self.resources.remote;
+        let state = &self.resources.remote;
         if action != SearchAction::Retry && state.key.as_ref() == Some(&search) {
             cx.notify();
             return;
         }
+        self.dismiss_detail();
+        let state = &mut self.resources.remote;
         state.release_icons(cx);
         self.resources.results_shown = None;
         state.key = Some(search.clone());
@@ -204,7 +213,7 @@ impl AppShell {
         state.project = None;
         state.versions = Remote::Idle;
         state.versions_task = None;
-        self.resources.picker.release = None;
+        self.resources.release = None;
         state.search_task = Some(cx.spawn_in(window, async move |view, cx| {
             let executor = cx.background_executor();
             if action == SearchAction::Type {
@@ -214,30 +223,19 @@ impl AppShell {
             let result = executor
                 .spawn(async move { modrinth::search(&requested) })
                 .await;
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = view.update_in(cx, |view, _, cx| {
                 if view.resources.source() != super::ResourceSource::Modrinth
                     || view.resources.kind.modrinth() != Some(search.kind)
                     || view.resources.remote.key.as_ref() != Some(&search)
                 {
                     return;
                 }
-                let first = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|page| page.hits.first())
-                    .map(|project| project.project_id.clone());
-                view.resources
-                    .reset_result_rows(result.as_ref().map_or(0, |page| page.hits.len()));
+                let count = result.as_ref().map_or(0, |page| page.hits.len());
+                view.resources.show_results(count, action);
                 view.resources.remote.results = match result {
                     Ok(page) => Remote::Ready(page),
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
-                view.resources.results_shown = first.as_ref().map(|_| Instant::now());
-                if !view.compact_resources(window)
-                    && let Some(first) = first
-                {
-                    view.select_modrinth_project(first, false, window, cx);
-                }
                 cx.notify();
             });
         }));
@@ -248,24 +246,16 @@ impl AppShell {
     pub(super) fn select_modrinth_project(
         &mut self,
         project: String,
-        retry: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.resources.remote;
-        if !retry && state.project.as_deref() == Some(&project) {
-            state.project = None;
-            state.versions_task = None;
-            self.resources.wheel.set(None);
-            cx.notify();
-            return;
-        }
         let Some(search) = state.key.clone() else {
             return;
         };
         state.project = Some(project.clone());
         state.versions = Remote::Loading;
-        self.resources.picker = Default::default();
+        self.resources.release = None;
         state.versions_task = Some(cx.spawn_in(window, async move |view, cx| {
             let requested = project.clone();
             let game = search.game.clone();
@@ -276,7 +266,7 @@ impl AppShell {
                     modrinth::versions(search.kind, &requested, game.as_deref(), loader)
                 })
                 .await;
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = view.update_in(cx, |view, _, cx| {
                 let state = &view.resources.remote;
                 if view.resources.source() != super::ResourceSource::Modrinth
                     || view.resources.kind.modrinth() != Some(search.kind)
@@ -302,13 +292,11 @@ impl AppShell {
                                 ProjectType::Pack => false,
                             });
                         }
-                        view.resources.picker.release =
-                            versions.first().map(|version| version.id.clone());
+                        view.resources.release = versions.first().map(|version| version.id.clone());
                         Remote::Ready(versions)
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
-                view.finish_quick_install(window, cx);
                 cx.notify();
             });
         }));
@@ -334,16 +322,20 @@ impl AppShell {
             Remote::Failed(error) => {
                 return (
                     None,
-                    list.items_start()
-                        .child(status(tr!("Modrinth 搜索失败"), StatusTone::Danger, cx))
-                        .child(TEXT_CAPTION.apply(muted(error.clone(), cx)))
-                        .child(
-                            Button::new("retry-modrinth-search", tr!("重试"))
-                                .tile()
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.refresh_modrinth_search(SearchAction::Retry, window, cx)
-                                })),
-                        ),
+                    failure(
+                        "modrinth-search-error",
+                        tr!("Modrinth 搜索失败"),
+                        error,
+                        self.compact,
+                        cx,
+                    )
+                    .child(
+                        Button::new("retry-modrinth-search", tr!("重试"))
+                            .tile()
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.refresh_modrinth_search(SearchAction::Retry, window, cx)
+                            })),
+                    ),
                 );
             }
             Remote::Ready(page) => page,
@@ -359,7 +351,6 @@ impl AppShell {
         }
         let header = super::ResourcePager {
             total: page.total_hits,
-            offset: state.offset,
             page_size: modrinth::PAGE_SIZE,
             hint: None,
         };
@@ -389,7 +380,7 @@ impl AppShell {
                                 .any(|tag| loader.label().eq_ignore_ascii_case(tag))
                         })
                     });
-                    let selected = state.project.as_deref() == Some(id.as_str());
+
                     Some(super::stage::result_row(
                         ResourceRow {
                             id: &project.project_id,
@@ -398,13 +389,11 @@ impl AppShell {
                             source: "Modrinth",
                             icon: project_icon(&project.slug),
                             remote_icon: project.icon_url.as_deref(),
-                            selected,
                         },
                         view.stage_row_state(
                             layout,
                             &id,
                             project.downloads,
-                            selected,
                             (game, loader.map(super::Loader::label)),
                             cx,
                         ),
@@ -449,21 +438,17 @@ impl AppShell {
             })
     }
 
-    pub(super) fn install_modrinth_selection(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn install_modrinth_selection(&mut self, cx: &mut Context<Self>) {
         match self.resources.kind.modrinth() {
-            Some(ProjectType::Mod) => self.confirm_modrinth_install(window, cx),
-            Some(ProjectType::Pack) => self.confirm_modrinth_pack(window, cx),
-            Some(ProjectType::Content(kind)) => self.confirm_modrinth_content(kind, window, cx),
+            Some(ProjectType::Mod) => self.submit_modrinth_install(cx),
+            Some(ProjectType::Pack) => self.submit_modrinth_pack(cx),
+            Some(ProjectType::Content(kind)) => self.submit_modrinth_content(kind, cx),
             None => {}
         }
     }
 
     pub(super) fn picked_modrinth_version(&self) -> Option<&Arc<modrinth::Version>> {
-        let id = self.resources.picker.release.as_deref()?;
+        let id = self.resources.release.as_deref()?;
         self.resources.remote.release(id)
     }
 
@@ -503,26 +488,13 @@ impl AppShell {
                 target.version
             )));
         }
-        if target.assets.iter().any(|item| {
-            item.record.kind == kind
-                && item.record.world.as_deref() == world.map(|world| world.record.folder.as_str())
-                && item
-                    .record
-                    .release
-                    .as_ref()
-                    .is_some_and(|release| release.project_id == version.project_id)
-        }) {
+        if super::install::installed_content(target, kind, &version.project_id, world) {
             return Err(InstallIssue::ProjectInstalled);
         }
         Ok((target, world))
     }
 
-    fn confirm_modrinth_content(
-        &mut self,
-        kind: ContentKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn submit_modrinth_content(&mut self, kind: ContentKind, cx: &mut Context<Self>) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
             self.picked_modrinth_version(),
@@ -532,7 +504,7 @@ impl AppShell {
         let Ok((target, world)) = self.content_target(kind, version, cx) else {
             return;
         };
-        let (Some(directory), Some(file)) = (
+        let (Some(directory), Some(_)) = (
             target.content_directory().map(std::path::Path::to_owned),
             version.download_file(ProjectType::Content(kind)),
         ) else {
@@ -540,23 +512,6 @@ impl AppShell {
         };
         let target_id = target.id;
         let origin = self.resource_return_route(target_id);
-        let description = tr_format!("将「{}」添加到「{}」", project.title, target.name);
-        let mut lines = vec![
-            format!("Minecraft {}", target.version),
-            format!("{} - {}", version.version_number, file.filename),
-        ];
-        if let Some(world) = world {
-            lines.push(tr_format!("目标存档 - {}", world.record.name));
-        } else if kind == ContentKind::DataPack {
-            lines.push(tr!("保存到实例的 datapacks 文件夹，可在游戏中手动导入。").into());
-        }
-        if kind == ContentKind::Shader {
-            lines.push(tr_format!(
-                "所需光影加载器 - {}",
-                shader_requirement(version)
-            ));
-            lines.push(shader_hint(version).into());
-        }
         let cached_file = if kind == ContentKind::DataPack && world.is_some() {
             super::install::cached_data_pack(target, &directory, &version.project_id, &version.id)
         } else {
@@ -571,27 +526,12 @@ impl AppShell {
             title: project.title.clone(),
             version: version.clone(),
         };
-        self.confirm(
-            if kind == ContentKind::DataPack && world.is_none() {
-                tr!("下载到实例")
-            } else {
-                ResourceKind::from(kind).install_action()
-            },
-            description,
-            lines,
-            if kind == ContentKind::DataPack && world.is_none() {
-                tr!("下载")
-            } else {
-                tr!("安装")
-            },
-            ButtonVariant::Primary,
-            window,
-            cx,
-            move |view, window, cx| view.install_content(target_id, request, origin, window, cx),
-        );
+        cx.emit(super::ResourcesEvent::Install(Box::new(
+            super::Install::Content(target_id, request, origin),
+        )));
     }
 
-    fn confirm_modrinth_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_modrinth_install(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
             self.picked_modrinth_version(),
@@ -604,19 +544,11 @@ impl AppShell {
         let Some(directory) = target.content_directory().map(std::path::Path::to_owned) else {
             return;
         };
-        let Some(file) = version.main_file() else {
+        let Some(_) = version.main_file() else {
             return;
         };
         let target_id = target.id;
         let origin = self.resource_return_route(target_id);
-        let description = tr_format!("将「{}」安装到「{}」", project.title, target.name);
-        let mut lines = vec![
-            format!("Minecraft {} - {}", target.version, target.loader.label()),
-            format!("{} - {}", version.version_number, file.filename),
-        ];
-        if version.required_count() > 0 {
-            lines.push(tr!("安装时同时解析并下载必需依赖。").into());
-        }
         let request = modrinth::InstallRequest {
             title: project.title.clone(),
             directory,
@@ -632,60 +564,31 @@ impl AppShell {
                 })
                 .collect(),
         };
-        self.confirm(
-            tr!("安装模组"),
-            description,
-            lines,
-            tr!("安装"),
-            ButtonVariant::Primary,
-            window,
-            cx,
-            move |view, window, cx| view.install_mod(target_id, request, origin, window, cx),
-        );
+        cx.emit(super::ResourcesEvent::Install(Box::new(
+            super::Install::Mod(target_id, request, origin),
+        )));
     }
 
-    fn confirm_modrinth_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_modrinth_pack(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
             self.picked_modrinth_version(),
         ) else {
             return;
         };
-        let Some(file) = version.download_file(ProjectType::Pack) else {
+        let Some(_) = version.download_file(ProjectType::Pack) else {
             return;
         };
-        if let Some(id) = self.pack_download(&version.id) {
-            self.open_download(id, window, cx);
-            return;
-        }
-        let description = tr_format!("将「{}」安装为新实例", project.title);
-        let lines = vec![
-            format!("{} - {}", version.version_number, file.filename),
-            tr!("按整合包清单安装游戏、加载器和客户端必需文件。").into(),
-            tr!("可选文件默认跳过。").into(),
-        ];
-        #[cfg(target_os = "android")]
-        let lines = lines
-            .into_iter()
-            .chain(version.android_pack_notes())
-            .collect();
         let request = modrinth::PackRequest {
-            isolation: self.game_settings.saved.isolation,
+            isolation: self.isolation,
             #[cfg(not(target_os = "android"))]
-            java: self.game_settings.saved.game.java.clone(),
+            java: self.java.clone(),
             title: project.title.clone(),
             icon_url: project.icon_url.clone(),
             version: version.clone(),
         };
-        self.confirm(
-            tr!("安装整合包"),
-            description,
-            lines,
-            tr!("开始安装"),
-            ButtonVariant::Primary,
-            window,
-            cx,
-            move |view, window, cx| view.install_pack(request, window, cx),
-        );
+        cx.emit(super::ResourcesEvent::Install(Box::new(
+            super::Install::Pack(request),
+        )));
     }
 }

@@ -381,3 +381,72 @@ fn asset_mark(
 #[cfg(test)]
 #[path = "../../../test/ui/desktop/assets.rs"]
 mod tests;
+
+/// Project descriptions are untrusted. Never send provider credentials, accept
+/// local file paths or follow arbitrary redirects from author-supplied markup.
+struct ProjectMedia;
+
+impl bamboo_download::SourcePolicy for ProjectMedia {
+    fn allows(&self, url: &url::Url, _: bool) -> bool {
+        bamboo_install::files::secure_url(url)
+            && matches!(
+                url.host_str(),
+                Some(
+                    "cdn.modrinth.com"
+                        | "media.forgecdn.net"
+                        | "mediafilez.forgecdn.net"
+                        | "raw.githubusercontent.com"
+                        | "i.imgur.com"
+                )
+            )
+    }
+}
+
+#[derive(Default)]
+struct ProjectMediaCache(VecDeque<SharedString>);
+
+impl Global for ProjectMediaCache {}
+
+impl Asset for ProjectMedia {
+    type Source = SharedString;
+    type Output = Option<Arc<RenderImage>>;
+
+    fn load(
+        url: SharedString,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        use bamboo_download as transfer;
+        let cache = &mut cx.default_global::<ProjectMediaCache>().0;
+        cache.push_back(url.clone());
+        if cache.len() > 24
+            && let Some(old) = cache.pop_front()
+        {
+            cx.remove_asset::<Self>(&old);
+        }
+        async move {
+            let bytes = transfer::run(transfer::metadata(
+                &url,
+                transfer::Policy::Source(&ProjectMedia),
+                8 * 1024 * 1024,
+                false,
+                &bamboo_install::Control::default(),
+            ))
+            .ok()?;
+            let image = images::decode(&bytes)?;
+            let image = if image.width() > 1280 || image.height() > 960 {
+                image.thumbnail(1280, 960)
+            } else {
+                image
+            };
+            Some(render_icon(image.into_rgba8()))
+        }
+    }
+}
+
+pub fn project_media(url: SharedString) -> gpui_kit::ImageSource {
+    gpui_kit::ImageSource::Custom(Arc::new(move |window, cx| {
+        window.use_asset::<ProjectMedia>(&url, cx).map(|image| {
+            image.ok_or_else(|| gpui_kit::ImageCacheError::Asset("project-media".into()))
+        })
+    }))
+}

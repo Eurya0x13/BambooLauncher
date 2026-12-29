@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{AppShell, Instance, ItemId, Route, WorldSave};
+use super::{Instance, ItemId, ResourcesView, Route, WorldSave};
 use crate::minecraft::modrinth::{ContentKind, PackDirectory};
 use gpui_kit::App;
 
@@ -33,7 +33,7 @@ impl InstallIssue {
     }
 }
 
-impl AppShell {
+impl ResourcesView {
     pub(super) fn resource_install_target(&self, cx: &App) -> Result<&Instance, InstallIssue> {
         let target = self
             .resources
@@ -71,6 +71,19 @@ impl AppShell {
     }
 }
 
+pub(super) fn installed_content(
+    target: &Instance,
+    kind: ContentKind,
+    project: &str,
+    world: Option<&WorldSave>,
+) -> bool {
+    let folder = world.map(|save| save.record.folder.as_str());
+    target
+        .assets
+        .iter()
+        .any(|item| item.record.matches_project(kind, project, folder))
+}
+
 pub(super) fn cached_data_pack(
     target: &Instance,
     directory: &Path,
@@ -81,11 +94,13 @@ pub(super) fn cached_data_pack(
         .assets
         .iter()
         .find(|item| {
-            item.record.kind == ContentKind::DataPack
-                && item.record.world.is_none()
-                && item.record.release.as_ref().is_some_and(|release| {
-                    release.project_id == project && release.version_id == version
-                })
+            item.record
+                .matches_project(ContentKind::DataPack, project, None)
+                && item
+                    .record
+                    .release
+                    .as_ref()
+                    .is_some_and(|release| release.version_id == version)
         })
         .map(|item| {
             directory

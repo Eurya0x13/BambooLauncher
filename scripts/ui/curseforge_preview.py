@@ -181,6 +181,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.data([category] if category is not None else [])
                 case ["v1", "mods", "search"] if params.get("gameId") == "432":
                     self.page(self.search(params), params)
+                case ["v1", "mods", project, "description"] if int(project) in catalog.projects:
+                    item = catalog.projects[int(project)]
+                    self.data(f"<h2>{item['name']}</h2><p>{item['summary']}</p>")
                 case ["v1", "mods", project, "files"]:
                     files = [
                         file for file in catalog.files.values()

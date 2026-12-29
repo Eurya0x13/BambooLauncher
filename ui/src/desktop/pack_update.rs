@@ -1,5 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+use bamboo_ui_widgets::settings::select_field;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
@@ -9,7 +10,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, SelectFieldState, StatusTone,
-        loading_indicator, select_field_on, status, tokens::*,
+        loading_indicator, status, tokens::*,
     },
     minecraft::{
         self,
@@ -281,7 +282,7 @@ impl AppShell {
     }
 
     pub(super) fn pack_update_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
-        let mut page = PageScaffold::new("pack-update", tr!("更新整合包"), DESKTOP_MAIN_PADDING);
+        let mut page = PageScaffold::new("pack-update", tr!("更新整合包"), REGULAR_PAGE_PADDING);
         page.place_back(Button::back("pack-update-back", tr!("实例详情")).on_click(
             cx.listener(move |view, _, window, cx| view.leave_pack_update(id, window, cx)),
         ));
@@ -362,12 +363,11 @@ impl AppShell {
                             ),
                         ),
                 )
-                .child(div().flex_1().min_w_0().child(select_field_on(
+                .child(div().flex_1().min_w_0().child(select_field(
                     "pack-update-target",
                     tr!("目标版本"),
                     tr!("没有可用的更新"),
                     &versions.selected,
-                    self.appearance.workspace_surface(cx),
                     cx,
                 ))),
         );
