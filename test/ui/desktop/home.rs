@@ -60,7 +60,7 @@ fn camera_retargets_and_reduced_motion_reaches_the_same_pose() {
 
 #[test]
 fn reversing_immersive_mode_retains_current_scale_and_center() {
-    let layout = layout::Layout::new(1440., 900., 1., false);
+    let layout = layout::Layout::new(1440., 900., 1.);
     let mut reveal = motion::Reveal::default();
     reveal.change(true);
     let shown = reveal.advance(0.31, layout.stage, layout.wide);
@@ -197,7 +197,7 @@ fn seeded_islands_are_stable_across_reloads_and_legacy_folders_are_distinct() {
 
 #[test]
 fn generated_geometry_preserves_routes_and_survives_poster_requests() {
-    use terrain::generator::{field, paint, poster};
+    use terrain::generator::{field, paint};
 
     let checksum = |bytes: &[u8]| {
         bytes.iter().fold(2166136261u32, |n, b| {
@@ -205,16 +205,16 @@ fn generated_geometry_preserves_routes_and_survives_poster_requests() {
         })
     };
 
-    // Both platforms generate the same porch, cutaway and poster.
+    // Both platforms generate the same porch, market, cutaway and poster.
     let seeds = [
         (0, 0, 2965992422),
         (134295341, 1, 1722259042),
         (268590682, 2, 2970229291),
     ];
     let geometry = [
-        (1818592339, 2637707206, 2691326182),
-        (395413946, 4259740746, 1665289233),
-        (1207463551, 1273426420, 3732801628),
+        (1259631139, 3420587546, 2036795321),
+        (472319853, 2922585649, 3495045421),
+        (3446787874, 3784311241, 3128401224),
     ];
 
     for ((seed, biome, routes), (baseline, faces, closeup)) in seeds.into_iter().zip(geometry) {
@@ -228,8 +228,8 @@ fn generated_geometry_preserves_routes_and_survives_poster_requests() {
         assert_eq!(large.dimensions(), (768, 720));
         assert_eq!(checksum(&large), closeup);
 
-        let night = poster(seed, biome, true);
-        let day = poster(seed, biome, false);
+        let night = paint(seed, biome, true, false);
+        let day = paint(seed, biome, false, false);
         assert_ne!(day, night);
         assert_eq!(day.dimensions(), (384, 360));
         let replay = field(seed, biome);

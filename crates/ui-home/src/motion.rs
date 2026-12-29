@@ -4,18 +4,7 @@ pub use bamboo_design::design_system::spring_progress as rise;
 use bamboo_design::design_system::{spring_phase, spring_step};
 use std::f32::consts::PI;
 
-pub const SCENE_DURATION: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(target_os = "android") {
-        460
-    } else {
-        320
-    });
-
-pub(crate) const PREVIEW_GAIN: f32 = if cfg!(target_os = "android") {
-    1.
-} else {
-    0.82
-};
+pub const SCENE_DURATION: std::time::Duration = std::time::Duration::from_millis(320);
 
 pub const MIN_ZOOM: f32 = 0.65;
 pub const MAX_ZOOM: f32 = 12.;
@@ -123,6 +112,7 @@ impl Slot {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Reveal {
+    pub(crate) compact: bool,
     from: f32,
     full: bool,
     elapsed: f32,
@@ -134,16 +124,22 @@ impl Default for Reveal {
             from: 0.,
             full: false,
             elapsed: 1.,
+            compact: false,
         }
     }
 }
 
 impl Reveal {
+    pub(crate) fn preview_gain(&self) -> f32 {
+        if self.compact { 1. } else { 0.82 }
+    }
+
     pub(crate) fn settled(full: bool) -> Self {
         Self {
             from: f32::from(full),
             full,
             elapsed: 1.,
+            compact: false,
         }
     }
 
@@ -156,7 +152,7 @@ impl Reveal {
     }
 
     fn amount(&self) -> f32 {
-        if !cfg!(target_os = "android") {
+        if !self.compact {
             return self.from + (f32::from(self.full) - self.from) * spring_phase(self.elapsed);
         }
         if self.full {
@@ -168,11 +164,7 @@ impl Reveal {
 
     /// The shelf may return as the last part of the zoom settles into the home slot.
     pub(crate) fn home_visibility(&self) -> f32 {
-        let tail = if cfg!(target_os = "android") {
-            0.16
-        } else {
-            0.08
-        };
+        let tail = if self.compact { 0.16 } else { 0.08 };
         (1. - self.amount() / tail).clamp(0., 1.)
     }
 
@@ -181,7 +173,7 @@ impl Reveal {
     }
 
     pub fn advance(&mut self, dt: f32, home: Slot, full: Slot) -> (Slot, f32, [f32; 2]) {
-        let duration = if !cfg!(target_os = "android") {
+        let duration = if !self.compact {
             SCENE_DURATION.as_secs_f32()
         } else if self.full {
             0.64
@@ -198,15 +190,18 @@ impl Reveal {
         let [x, y] = home.center();
         let [a, b] = full.center();
         let mut shift = [(x - a) / full.width * t, (y - b) / full.height * t];
-        if !cfg!(target_os = "android") {
+        if !self.compact {
             shift[0] -= (x - a) / full.width * 0.6 * t * (1. - t);
         }
-        let gain = PREVIEW_GAIN + (home.span() / full.span() - PREVIEW_GAIN) * t;
+        let preview = self.preview_gain();
+        let gain = preview + (home.span() / full.span() - preview) * t;
         (full, gain, shift)
     }
 }
 
 pub struct Rig {
+    pub(crate) compact: bool,
+    sensor_look: bool,
     current: Camera,
     goal: Camera,
     flight: f32,
@@ -223,6 +218,8 @@ pub struct Rig {
 impl Default for Rig {
     fn default() -> Self {
         Self {
+            compact: false,
+            sensor_look: false,
             current: Shot::Panorama.camera(),
             goal: Shot::Panorama.camera(),
             flight: 1.,
@@ -299,8 +296,8 @@ impl Rig {
         self.shot == Shot::Panorama && self.goal.zoom == 1. && self.goal.pan == [0.; 2]
     }
 
-    fn camera_duration(full: bool) -> f32 {
-        if !cfg!(target_os = "android") {
+    fn camera_duration(&self, full: bool) -> f32 {
+        if !self.compact {
             SCENE_DURATION.as_secs_f32()
         } else if full {
             1.04
@@ -314,7 +311,7 @@ impl Rig {
         if self.flight >= 1. {
             dt
         } else {
-            (phase - self.flight).max(0.) * Self::camera_duration(full)
+            (phase - self.flight).max(0.) * self.camera_duration(full)
         }
     }
 
@@ -339,6 +336,7 @@ impl Rig {
 
     pub fn look(&mut self, relative: [f32; 2]) {
         self.look_angles([relative[0] * 0.19, relative[1] * 0.086]);
+        self.sensor_look = false;
     }
 
     pub(crate) fn look_angles(&mut self, angles: [f32; 2]) {
@@ -347,6 +345,7 @@ impl Rig {
             // Keep the camera above the horizon even after those interruptions.
             let pitch = angles[1].clamp(MIN_TILT - self.goal.tilt, MAX_TILT - self.goal.tilt);
             self.parallax = [angles[0], pitch];
+            self.sensor_look = true;
         }
     }
 
@@ -359,7 +358,7 @@ impl Rig {
     }
 
     pub fn stop(&mut self) {
-        let preview = cfg!(target_os = "android") && self.can_look();
+        let preview = self.sensor_look && self.can_look();
         self.spin = false;
         self.velocity = 0.;
         self.parallax = [0.; 2];
@@ -408,7 +407,7 @@ impl Rig {
         for k in 0..2 {
             let target = anchor[k] + (self.goal.pan[k] - anchor[k]) * ratio + pan[k];
             let excess = (next - 1.).max(0.);
-            let bound = if !cfg!(target_os = "android") && self.shot == Shot::Panorama && !direct {
+            let bound = if self.shot == Shot::Panorama && !direct {
                 // Bring the overview back to center when zooming out at a different cursor.
                 0.455 * excess
             } else {
@@ -445,7 +444,7 @@ impl Rig {
         }
 
         let done = spring_phase(self.flight);
-        self.flight = (self.flight + dt / Self::camera_duration(full)).min(1.);
+        self.flight = (self.flight + dt / self.camera_duration(full)).min(1.);
         let flight = if self.flight == 1. || still {
             self.flight = 1.;
             1.
@@ -469,11 +468,7 @@ impl Rig {
                 &mut self.zoom_speed,
                 self.goal.zoom.ln(),
                 dt,
-                if cfg!(target_os = "android") {
-                    0.34
-                } else {
-                    0.46
-                },
+                if self.compact { 0.34 } else { 0.46 },
             )
             .exp()
             .clamp(MIN_ZOOM, MAX_ZOOM)
@@ -497,15 +492,15 @@ impl Rig {
         } else {
             self.parallax
         };
-        let turn = if !cfg!(target_os = "android") && done < 1. {
+        let turn = if done < 1. {
             SCENE_DURATION.as_secs_f32()
-        } else if cfg!(target_os = "android") && parallax != [0.; 2] {
+        } else if self.sensor_look && parallax != [0.; 2] {
             // The rotation vector already has a low-pass filter.
             0.12
         } else {
             0.47
         };
-        let pin = cfg!(target_os = "android") && holding && !full && !locked && self.can_look();
+        let pin = self.sensor_look && holding && !full && !locked && self.can_look();
         let look = |a, b, v: &mut f32| {
             if pin {
                 a

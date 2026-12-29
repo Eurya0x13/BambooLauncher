@@ -1,6 +1,8 @@
 //! Interactive landscape and transitions for the launcher's home screen.
+pub mod brand;
 pub mod layout;
 pub mod motion;
+pub mod recent;
 pub mod stage;
 pub mod terrain;
 pub mod thumbnail;
