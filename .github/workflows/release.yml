@@ -15,8 +15,10 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x86_64.tar.gz
+            symbols: bamboo-launcher
           - runner: windows-2025
             platform: windows-x86_64.zip
+            symbols: bamboo_launcher.pdb
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -47,6 +49,18 @@ jobs:
         shell: bash
         run: |
           cargo build-platform desktop --release --locked -j 2
+      - name: Prepare Linux distribution copy
+        if: runner.os == 'Linux'
+        run: |
+          readelf -WS target/release/bamboo-launcher > target/sections.txt
+          grep -F '.debug_info' target/sections.txt
+          strip --strip-unneeded -o target/bamboo-launcher target/release/bamboo-launcher
+      - name: Retain symbols separately from public packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ runner.os }}-${{ github.sha }}
+          path: target/release/${{ matrix.symbols }}
+          if-no-files-found: error
       - name: Package launcher
         shell: bash
         env:
@@ -61,7 +75,7 @@ jobs:
           name = f'BambooLauncher-{os.environ["GITHUB_REF_NAME"]}-{platform}'
           if platform.startswith("linux"):
               with tarfile.open(name, "w:gz") as archive:
-                  archive.add(Path("target/release/bamboo-launcher"), arcname="bamboo-launcher")
+                  archive.add(Path("target/bamboo-launcher"), arcname="bamboo-launcher")
                   archive.add("LICENSE", arcname="LICENSE")
           else:
               with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -71,7 +85,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.platform }}
+          name: package-${{ matrix.platform }}
           path: BambooLauncher-v*
           if-no-files-found: error
 
@@ -83,6 +97,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: package-*
           path: packages
           merge-multiple: true
       - name: Upload release draft
