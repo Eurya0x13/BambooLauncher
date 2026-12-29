@@ -1,152 +1,179 @@
+//! Pages of islands sized from the page, so the pager never changes its own input.
 use bamboo_design::design_system::tokens::*;
-use gpui_kit::{Pixels, px};
+use bamboo_ui_widgets::staging::stage_top;
 
-/// Size from the safe viewport. A partially populated last row keeps the same tracks.
-#[derive(Clone, Copy)]
-pub struct Shelf {
-    pub padding: Pixels,
-    pub gap: Pixels,
-    pub top: Pixels,
-    pub card: Pixels,
-    pub columns: usize,
-    pub scene: Pixels,
-    pub inset: Pixels,
-    pub short: bool,
-    pub scale: f32,
-}
-
-impl Shelf {
-    pub fn new(width: Pixels, height: Pixels, scale: f32, compact: bool) -> Self {
-        let short = compact || height <= px(580.);
-        let narrow = width < px(700.) * scale;
-        let padding = if !cfg!(target_os = "android") {
-            px(desktop_gutter(f32::from(width) / scale))
-        } else if narrow {
-            px(12.)
-        } else if short {
-            (width * 0.033).clamp(px(16.), px(38.))
-        } else if width <= px(1300.) {
-            width * 0.04
-        } else {
-            (width * 0.06).min(px(104.))
-        };
-        let gap = if short {
-            px(12.)
-        } else {
-            (width * 0.0135).clamp(px(14.), px(22.))
-        };
-        let body = (width - padding * (2. * scale)).max(px(1.));
-        let min = px(if short { 228. } else { 277. }) * scale;
-        let max = px(if short { 360. } else { 376. }) * scale;
-        let count = ((body + gap) / (min + gap)).floor().max(1.);
-        // Round only at paint time so fractional gaps do not accumulate at the right edge.
-        let card = ((body + gap) / count - gap).min(max);
-        let scene = if short {
-            (height * 0.22).clamp(px(78.), px(120.))
-        } else {
-            (width * 0.115).min(height * 0.18).clamp(px(129.), px(175.))
-        };
-        let top = if short {
-            px(10.)
-        } else {
-            (height * 0.03).clamp(px(18.), px(32.))
-        };
-        let inset = if short {
-            px(12.)
-        } else {
-            (width * 0.0141).clamp(px(16.), px(22.))
-        };
-
-        Self {
-            padding,
-            gap,
-            top,
-            card,
-            columns: count as usize,
-            scene,
-            inset,
-            short,
-            scale,
-        }
-    }
-
-    pub fn indices(self, row: usize, len: usize) -> std::ops::Range<usize> {
-        let first = row.saturating_mul(self.columns).min(len);
-        first..first.saturating_add(self.columns).min(len)
-    }
-}
-
-#[derive(Clone, Copy)]
+/// Islands without cards. Every length is in unscaled layout units.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
-    /// Unscaled page inset, shared by the header and the card grid.
-    pub padding: Pixels,
-    pub card: Pixels,
-    pub row: Pixels,
-    pub row_gap: Pixels,
-    pub gap: Pixels,
-    pub left: Pixels,
+    pub padding: f32,
+    pub width: f32,
+    pub card: [f32; 2],
+    pub gap: f32,
     pub columns: usize,
     pub size: usize,
-    pub wide: bool,
-    pub short: bool,
+    /// Height of the bar with the selected instance. Zero when the islands need its room.
+    pub strip: f32,
+    pub paged: bool,
+    pub stacked_toolbar: bool,
+}
+
+struct Cells {
+    width: f32,
+    gap: f32,
+    strip: f32,
+    /// A page shorter than this gives the bar's height to the islands.
+    strip_from: f32,
+    top: f32,
+    bottom: f32,
+}
+
+impl Cells {
+    fn new(compact: bool) -> Self {
+        if compact {
+            Self {
+                width: MEASURE_ISLAND_COMPACT_MIN,
+                gap: logical::SPACE_S2,
+                strip: logical::METRIC_LIBRARY_STRIP_COMPACT,
+                strip_from: MEASURE_COMPACT_STRIP_PAGE,
+                top: stage_top(compact),
+                bottom: logical::SPACE_S2,
+            }
+        } else {
+            Self {
+                width: MEASURE_ISLAND_MIN,
+                gap: logical::SPACE_S4,
+                strip: logical::METRIC_LIBRARY_STRIP,
+                strip_from: BREAKPOINT_COMPACT_HEIGHT,
+                top: stage_top(compact),
+                bottom: logical::SPACE_S5,
+            }
+        }
+    }
 }
 
 impl Grid {
-    pub fn has_scene(width: f32, height: f32) -> bool {
-        width >= BREAKPOINT_LIBRARY_SCENE && height >= BREAKPOINT_SCENE_HEIGHT
+    pub const PAGER: f32 = logical::METRIC_LIBRARY_PAGER;
+
+    /// `width` and `height` are the page below its header. `strip` is false while a
+    /// selection has no single instance to show. `dense` fits smaller islands.
+    pub fn new(
+        [width, height]: [f32; 2],
+        compact: bool,
+        dense: bool,
+        strip: bool,
+        total: usize,
+    ) -> Self {
+        Self::measure([width, height], compact, dense, strip, total, |_| false)
     }
 
-    pub fn new(width: Pixels, height: Pixels, scale: f32, shelf: Shelf) -> Self {
-        let w = f32::from(width) / scale;
-        let h = f32::from(height) / scale;
-        let wide = Self::has_scene(w, h);
-        let padding = if wide {
-            shelf.padding.max(SPACE_S12)
+    /// Reserve the actual tab strip height, plus the action line only when needed.
+    pub fn measure(
+        [width, height]: [f32; 2],
+        compact: bool,
+        dense: bool,
+        strip: bool,
+        total: usize,
+        stack_touch: impl FnOnce(f32) -> bool,
+    ) -> Self {
+        let cells = Cells::new(compact);
+        let density = if dense { 0.75 } else { 1. };
+        let minimum = (cells.width * density).max(MEASURE_ISLAND_COMPACT_MIN);
+        let padding = if compact {
+            compact_gutter(width)
         } else {
-            shelf.padding
+            regular_gutter(width)
         };
-        let body = w - 2. * f32::from(padding);
-        let columns = if body < BREAKPOINT_LIBRARY_PAIR { 1 } else { 2 };
-        let gap = if columns == 1 { 0. } else { logical::SPACE_S4 };
-        // The two columns share two thirds of the wide layout, including their gap.
-        let card = if wide {
-            (body / 3. - gap / 2.).max(MEASURE_CARD_MIN)
+        let body = (width - padding * 2.).max(1.);
+        let gap = cells.gap * density;
+        let stacked_toolbar = if compact {
+            stack_touch(body)
         } else {
-            (body - gap) / columns as f32
+            body < BREAKPOINT_LIBRARY_TOOLBAR
         };
-        let left = body - card * columns as f32 - gap;
-        let short = h < BREAKPOINT_SCENE_HEIGHT;
-        let row = if wide {
-            // Preserve the reference proportions down to the minimum usable height.
-            (card * MEASURE_CARD_HEIGHT / MEASURE_CARD_WIDTH).max(MEASURE_CARD_MIN_HEIGHT)
-        } else if short {
-            MEASURE_CARD_MIN_HEIGHT
+        let mut toolbar = f32::from(BUTTON_LARGE);
+        if stacked_toolbar {
+            let lines_gap = if compact { logical::SPACE_S2 } else { gap };
+            toolbar += f32::from(TOOLBAR_FIELD_HEIGHT) + lines_gap;
+        }
+
+        let strip = if strip && height >= cells.strip_from {
+            cells.strip
         } else {
-            MEASURE_CARD_HEIGHT
+            0.
         };
-        let reserved = if short {
-            MEASURE_GRID_RESERVED_SHORT
-        } else if wide {
-            MEASURE_GRID_RESERVED_SCENE
+        // The compact setting affects spacing within the grid only.
+        let [top, bottom, margin] = Self::frame(compact);
+        let foot = if strip > 0. { strip + margin } else { 0. };
+        let mut room = (height - top - toolbar - margin - foot - bottom).max(1.);
+
+        // First determine whether the full results fit at readable sizes. The pager
+        // must never make itself necessary by consuming the height of the last row.
+        let columns_at = |width: f32| ((body + gap) / (width + gap)).floor().clamp(1., 9.) as usize;
+        let span = |count: usize| ((body + gap) / count as f32 - gap).max(1.);
+        let capacity = columns_at(minimum);
+        let text = island_caption_height(compact);
+        let caption = if compact {
+            text
         } else {
-            MEASURE_GRID_RESERVED_PLAIN
+            text.max(logical::METRIC_LIBRARY_CAPTION)
         };
-        let row_gap = logical::SPACE_S3;
-        let lines = ((h - reserved + row_gap) / (row + row_gap))
-            .floor()
-            .clamp(1., 5.) as usize;
+        let least = if compact {
+            caption + MEASURE_ISLAND_COMPACT_ART_MIN
+        } else {
+            // Preserve the desktop grid's row density and space for a wrapped name.
+            (span(capacity) * Self::RATIO + caption) * 0.8
+        };
+        let lines = |room: f32| ((room + gap) / (least + gap)).floor().clamp(1., 4.) as usize;
+        let paged = total > capacity * lines(room);
+        if paged {
+            room = (room - Self::PAGER).max(1.);
+        }
+        let rows = if compact && !paged {
+            // A short set of search results can use the height of otherwise empty rows.
+            total.div_ceil(capacity).max(1)
+        } else {
+            lines(room)
+        };
+        let budget = (room + gap) / rows as f32 - gap;
+
+        // Match Card::gallery's artwork and side clearance to the actual row height.
+        // A tall single row can spend its height on wider islands and longer names.
+        let mut columns = capacity;
+        if compact {
+            let art = (budget - caption).max(0.) / Self::RATIO;
+            let preferred = (art + logical::SPACE_S3) * density;
+            columns = columns_at(preferred.clamp(minimum, MEASURE_ISLAND_MIN));
+            if !paged {
+                columns = columns.max(total.div_ceil(rows));
+            }
+        }
+        let card = span(columns);
+        let ideal = card * Self::RATIO + caption;
+        // At extreme zoom the existing results scroller keeps a single row accessible.
+        let row = budget
+            .min(ideal * 1.1)
+            .max(text + logical::CONTROL_TOUCH_MIN_TARGET);
+
         Self {
             padding,
-            card: px(card) * scale,
-            gap: px(gap) * scale,
-            left: px(left.max(0.)) * scale,
-            row: px(row) * scale,
-            row_gap: px(row_gap) * scale,
+            width: body,
+            card: [card, row],
+            gap,
             columns,
-            size: columns * lines,
-            wide,
-            short,
+            size: columns * rows,
+            strip,
+            paged,
+            stacked_toolbar,
         }
+    }
+
+    /// The island renders are 16 by 15.
+    const RATIO: f32 = 15. / 16.;
+
+    /// Space above the toolbar, below the page and between its parts.
+    pub fn frame(compact: bool) -> [f32; 3] {
+        let cells = Cells::new(compact);
+        [cells.top, cells.bottom, cells.gap]
     }
 
     pub fn range(self, anchor: usize, total: usize) -> std::ops::Range<usize> {
@@ -155,16 +182,13 @@ impl Grid {
     }
 }
 
-/// Fixed number tracks keep card actions aligned as the library scan completes.
-#[derive(Clone, Copy)]
-pub struct CardCounts {
-    pub font: Pixels,
-    pub gap: Pixels,
-    pub number: Pixels,
-    pub mods: Pixels,
-    pub saves: Pixels,
-    pub saves_label: &'static str,
+/// Make a common instance name fit before truncating it. Keep it readable at body size.
+pub fn fit_title(size: f32, available: f32, measured: f32) -> f32 {
+    (size * available / measured.ceil().max(1.)).clamp(f32::from(TEXT_BODY.size), size)
 }
+
+/// Mod and world totals on cards and detail tabs stay short once they pass two digits.
+pub struct CardCounts;
 
 impl CardCounts {
     pub const LIMIT: &'static str = "99+";
@@ -174,140 +198,6 @@ impl CardCounts {
             Self::LIMIT.to_owned()
         } else {
             count.to_string()
-        }
-    }
-
-    /// In a phone row both shortcuts have the same hit area. Reserve the number
-    /// first and keep both captions only when neither needs ellipsis.
-    pub fn phone(
-        track: Pixels,
-        scale: f32,
-        values: [&str; 2],
-        measure: impl Fn(&str, Pixels, gpui_kit::FontWeight) -> Pixels,
-    ) -> Self {
-        use gpui_kit::FontWeight;
-
-        let mut font = TEXT_LABEL.size * scale;
-        let gap = px(2.) * scale;
-        let saves_label = tr!("存档");
-        let caption = |text| measure(text, font, FontWeight::NORMAL).ceil();
-        let labels = caption(tr!("模组")).max(caption(saves_label));
-        let mut number = values
-            .map(|value| measure(value, font, FontWeight::SEMIBOLD).ceil())
-            .into_iter()
-            .fold(px(1.), Pixels::max);
-
-        // Two pixels of clearance around a 12 dp glyph and its following gap.
-        let room = (track - px(14.) * scale - gap).max(px(1.));
-        let label = if labels + gap + number <= room {
-            labels
-        } else {
-            if number > room {
-                font *= room / number;
-                number = room;
-            }
-            px(0.)
-        };
-
-        Self {
-            font,
-            gap,
-            number,
-            mods: label,
-            saves: label,
-            saves_label,
-        }
-    }
-
-    pub fn new(
-        card: Pixels,
-        scale: f32,
-        measure: impl Fn(&str, Pixels, gpui_kit::FontWeight) -> Pixels,
-    ) -> Self {
-        use gpui_kit::FontWeight;
-
-        let tight = card < px(390.) * scale;
-        let font = if tight {
-            TEXT_LABEL.size
-        } else {
-            TEXT_BODY.size
-        } * scale;
-        let gap = px(if tight { 3. } else { 6. }) * scale;
-        let number = measure(Self::LIMIT, font, FontWeight::SEMIBOLD).ceil();
-        let width = |label| measure(label, font, FontWeight::NORMAL).ceil();
-        let mut mods = width(tr!("模组"));
-        let mut saves_label = tr!("游戏存档");
-        let mut saves = width(saves_label);
-
-        // Budget for normal mode even in multi-select, so entering it cannot move a column.
-        let left = Self::text_left(f32::from(card) / scale);
-        let action = px(3. + 16. + 4. + 3.) * scale + gap + number;
-        let space = (card - px(left + 89. - 3.) * scale - action * 2.).max(px(0.));
-        if mods + saves > space {
-            let short = tr!("存档");
-            let shorter = width(short);
-            if shorter < saves {
-                saves_label = short;
-                saves = shorter;
-            }
-            // Only the labels may elide. Keep the count and both icons readable.
-            if mods + saves > space {
-                let ratio = space / (mods + saves);
-                mods *= ratio;
-                saves *= ratio;
-            }
-        }
-
-        Self {
-            font,
-            gap,
-            number,
-            mods,
-            saves,
-            saves_label,
-        }
-    }
-
-    pub fn text_left(card: f32) -> f32 {
-        if card < 390. {
-            76.
-        } else {
-            88. + 20. * ((card - 360.) / 80.).clamp(0., 1.)
-        }
-    }
-}
-
-#[test]
-fn phone_counts_keep_short_captions_without_clipping_large_values() {
-    for scale in [0.9, 1., 1.25, 1.5] {
-        for (track, value, caption, visible) in [
-            (64., 0, 22., true),
-            (64., 9, 33., true),
-            (64., 99, 22., true),
-            (64., 128, 22., true),
-            (64., 128, 33., false),
-            (48., 0, 22., true),
-            (48., 9, 22., true),
-            (48., 9, 33., false),
-            (48., 12, 22., false),
-            (40., 128, 22., false),
-            (80., 128, 33., true),
-        ] {
-            let count = CardCounts::display(value);
-            let track = px(track) * scale;
-            let counts = CardCounts::phone(track, scale, [&count, "0"], |s, _, weight| {
-                let width = if weight == gpui_kit::FontWeight::NORMAL {
-                    caption
-                } else {
-                    7. * s.len() as f32
-                };
-                px(width) * scale
-            });
-            assert_eq!(counts.mods > px(0.), visible);
-            assert_eq!(counts.mods, counts.saves);
-            let gap = if visible { counts.gap } else { px(0.) };
-            let used = px(14.) * scale + counts.gap + counts.mods + gap + counts.number;
-            assert!(used <= track + px(0.01));
         }
     }
 }

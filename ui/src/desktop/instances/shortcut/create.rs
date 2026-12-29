@@ -1,6 +1,7 @@
 use super::*;
 use crate::design_system::{SelectFieldState, new_select, text_field_on};
 use anyhow::Context as _;
+use bamboo_ui_widgets::settings::select_field;
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -47,12 +48,11 @@ impl AppShell {
 
         column()
             .gap(SPACE_S3)
-            .child(select_field_on(
+            .child(select_field(
                 "shortcut-account",
                 tr!("启动账户"),
                 tr!("跟随启动器账户"),
                 &draft.account,
-                bg,
                 cx,
             ))
             .child(text_field_on(

@@ -1,204 +1,179 @@
 use super::*;
-use crate::desktop::{
-    home::night,
-    staging::{line_width, touch_tabs_width, units},
+use crate::desktop::staging::{
+    FilterSheet, FilterText, TITLE_GAP, filter_sheet, filter_toggle, line_width,
+    scrollable_tab_width,
 };
-use bamboo_ui_home::thumbnail::Thumbnail;
+use bamboo_ui_instances::library::TouchBar;
+use bamboo_ui_widgets::action::primary::{ActionInk, LaunchSize, SplitButton};
+use gpui_kit::ClickEvent;
 
 impl AppShell {
-    /// The page and the live island share these measurements, taken from the translated labels.
-    pub(in crate::desktop::instances) fn mobile_library_metrics(&self, window: &Window) -> Library {
-        let (_, _, width, height) = viewport(window);
-        let scale = self.appearance.ui_scale();
-        let bar = Layout::new(width.max(1.), height.max(1.), scale, true);
-        // Count every group, so choosing one never moves the island.
-        let updates = self
-            .library
-            .instances
-            .iter()
-            .filter(|item| item.has_mod_updates())
-            .count();
-        let mut style = window.text_style();
-        style.font_weight = FontWeight::MEDIUM;
-        let measure = |text: &str| {
-            let width = line_width(text, TEXT_ACTION.size * scale, &style, window);
-            (width / scale).ceil()
-        };
-        let tabs =
-            touch_tabs_width(Self::scope_choices(updates, true).map(|(_, label)| measure(&label)));
-        // Each labeled button has two paddings, an icon and a gap before its text.
-        let labels = measure(tr!("导入")) + measure(tr!("新建实例"));
-        let button = BUTTON_DESKTOP_PADDING * 2. + ICON_INLINE + SPACE_S2;
-        let gaps = SPACE_S1 + SPACE_S2;
-        // Reserve the clear action even when inactive, so a query never moves the island.
-        let actions = labels + f32::from(button * 2. + gaps) + f32::from(BUTTON_LARGE);
-        Library::new(
-            width / scale,
-            (height - bar.header) / scale,
-            self.bar_names_page(),
-            tabs,
-            actions,
-        )
-    }
-
-    fn library_scopes(&self, updates: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
-        crate::desktop::staging::touch_tabs(
-            "instance-scopes",
-            tr!("实例管理"),
-            Self::scope_choices(updates, true),
-            self.instance_list.scope,
-            cx,
-            |scope, button| {
-                button.on_click(cx.listener(move |view, _, _, cx| {
-                    view.select_scope(scope, cx);
-                }))
-            },
-        )
-        .min_w_0()
-        .w_full()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::desktop::instances) fn mobile_library_header(
+    /// Measure the translated labels before choosing one or two toolbar rows.
+    pub(in crate::desktop::instances) fn touch_bar(
         &self,
-        page: PageScaffold,
-        metrics: Library,
-        count: String,
+        width: f32,
         updates: usize,
-        actions: Div,
+        window: &Window,
+    ) -> TouchBar {
+        let create = self.create_size(window);
+        let tabs = Self::scope_choices(updates)
+            .iter()
+            .map(|(_, label)| scrollable_tab_width(label, window))
+            .sum();
+        let icons = (BUTTON_MEDIUM + SPACE_S2) * 2.;
+        let actions = (create.main + create.side) / create.scale + f32::from(icons);
+
+        let title = self.stage_title.width(Route::Instances.title(), window);
+        TouchBar::new(width, title + f32::from(TITLE_GAP), tabs, actions)
+    }
+
+    fn create_size(&self, window: &Window) -> LaunchSize {
+        let scale = self.appearance.ui_scale();
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::SEMIBOLD;
+        let width = line_width(tr!("新建实例"), TEXT_ACTION.size * scale, &style, window);
+        LaunchSize::toolbar((width / scale).ceil(), scale)
+    }
+
+    /// Create fills the button. The arrow holds the ways to import.
+    fn new_instance_split(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let colors = palette(cx);
+        let split = SplitButton {
+            size: self.create_size(window),
+            colors,
+            ink: ActionInk::new(colors),
+        };
+        let focus = self.instance_list.create_focus.clone();
+        let create = cx.listener(|view, _, window, cx| view.open_create(window, cx));
+        let trigger = move |open| {
+            split
+                .button("new-instance", tr!("新建实例"), Some(IconName::Plus), open)
+                .track_focus(&focus)
+                .on_click(create)
+        };
+        row().flex_none().child(bamboo_ui_widgets::menu::dropdown(
+            "instance-import-menu",
+            trigger,
+            tr!("导入").to_owned(),
+            self.instance_import_entries(cx),
+        ))
+    }
+
+    /// Scopes and actions share one row. The search takes the place of the scopes.
+    pub(in crate::desktop::instances) fn compact_library_toolbar(
+        &self,
+        grid: Grid,
+        updates: usize,
+        actions: Option<Div>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> PageScaffold {
-        let scale = self.appearance.ui_scale();
-        let body = metrics.side + metrics.content;
-        let tabs = metrics.tabs.unwrap_or_default();
-        let heading = if metrics.inline_heading {
-            MEASURE_TOUCH_INLINE_HEADING
+    ) -> Div {
+        use bamboo_ui_instances::toolbar::CompactToolbar;
+        let list = &self.instance_list;
+        let metrics = self.touch_bar(grid.width, updates, window);
+        let toolbar = if let Some(selection) = actions {
+            CompactToolbar::Selection(selection)
+        } else if list.search_open || !list.query.read(cx).value().is_empty() {
+            // A query stays visible for as long as it hides instances.
+            let (search_width, create) = metrics.search();
+            let width = px(search_width) * self.appearance.ui_scale();
+            CompactToolbar::Search {
+                field: self.instance_search(width, window, cx),
+                create: create.then(|| self.new_instance_split(window, cx)),
+            }
         } else {
-            0.
+            CompactToolbar::Browse {
+                filters: self.instance_filter_toggle(cx),
+                create: self.new_instance_split(window, cx),
+            }
         };
-        let reserved = heading + tabs + metrics.actions;
-        let search = self.instance_search(px(body - reserved) * scale, window, cx);
-        let scopes = metrics.tabs.map(|width| {
-            div()
-                .flex_none()
-                .w(ui_length(px(width)))
-                .pr(ui_length(px(Library::GUTTER)))
-                .child(self.library_scopes(updates, cx))
-        });
-        let primary = row()
-            .w_full()
-            .gap_0()
-            .when(metrics.inline_heading, |bar| {
-                bar.child(
-                    TEXT_ACTION
-                        .apply(div())
-                        .id("instance-list-heading")
-                        .role(Role::Heading)
-                        .aria_level(1)
-                        .w(ui_length(px(heading)))
-                        .flex_none()
-                        .truncate()
-                        .child(format!("{} {count}", Route::Instances.title())),
-                )
-            })
-            .children(scopes)
-            .child(div().flex_1().min_w_0().child(search))
-            .child(self.header_filters(cx))
-            .child(actions.flex_none());
 
-        let width = metrics.content.max(Library::MIN_FIELDS);
-        let secondary = self.library_controls(px(width) * scale, window, cx);
-        let toolbar = column()
-            .w_full()
-            .gap(ui_length(SPACE_S1))
-            .child(
-                div()
-                    .id("instance-actions-row")
-                    .overflow_x_scroll()
-                    .child(primary.min_w(ui_length(px(reserved + Library::SEARCH)))),
-            )
-            .child(
-                div().pl(units(metrics.side)).child(
-                    div()
-                        .id("instance-fields-row")
-                        .overflow_x_scroll()
-                        .child(secondary.w(units(width))),
-                ),
-            );
-        let page = page.gutter(px(metrics.padding));
-        if self.bar_names_page() || metrics.inline_heading {
-            return page
-                .headerless()
-                .body_header(Some(toolbar.pt(ui_length(SPACE_S1))));
-        }
-
-        page.large_title(metrics.side > 0.)
-            .header_padding(SPACE_TIGHT, SPACE_S1)
-            .title_companion(Some(
-                muted(count, cx)
-                    .id("instance-result-count")
-                    .role(Role::Status)
-                    .min_w_0()
-                    .truncate()
-                    .text_size(ui_length(TEXT_CAPTION.size)),
-            ))
-            .toolbar(toolbar)
+        let (title, _) = self.stage_title.slot(
+            Route::Instances.title(),
+            self.route == Route::Instances,
+            window,
+            cx,
+        );
+        toolbar.render(
+            metrics.stacked,
+            title.mr(ui_length(TITLE_GAP - SPACE_S2)),
+            || {
+                self.scope_strip(updates, metrics.scope_width, window, cx)
+                    .flex_1()
+            },
+            bamboo_ui_widgets::Dispatch::new(cx, Self::toolbar_action),
+        )
     }
 
-    pub(in crate::desktop::instances) fn mobile_library_body(
-        &self,
-        metrics: Library,
-        updates: usize,
-        body: impl IntoElement,
-        cx: &Context<Self>,
-    ) -> Div {
-        let scopes = metrics
-            .tabs
-            .is_none()
-            .then(|| self.library_scopes(updates, cx));
-        let content = column().flex_1().min_w_0().min_h_0().gap_0().child(body);
-
-        if metrics.side == 0. {
-            return column()
-                .min_h_0()
-                .flex_1()
-                .gap(SPACE_S1)
-                .children(scopes)
-                .child(content);
+    /// Hiding the field also clears it, so no query filters the cards out of sight.
+    pub(in crate::desktop::instances) fn close_instance_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let list = &mut self.instance_list;
+        let filled = !list.query.read(cx).value().is_empty();
+        if !std::mem::take(&mut list.search_open) && !filled {
+            return false;
         }
 
-        let preview = !self.appearance.staged;
-        let side = column()
-            .flex_shrink_0()
-            .h_full()
-            .w(ui_length(px(metrics.side)))
-            .pr(SPACE_S2)
-            .gap_0()
-            .children(scopes)
-            .when(preview, |side| {
-                side.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .relative()
-                        .child(rows::grid_floor(night(cx)))
-                        .child(Thumbnail {
-                            id: "instance-library-landscape".into(),
-                            world: self.home_world(),
-                            night: night(cx),
-                            card_shadow: true,
-                            scale: 1.,
-                            shift: 0.,
-                        }),
-                )
-            });
+        if filled {
+            list.query
+                .update(cx, |query, cx| query.set_value("", window, cx));
+            self.instance_filter_changed(cx);
+        }
+        self.page_focus.focus(window, cx);
+        cx.notify();
+        true
+    }
 
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(side)
-            .child(content.pt(ui_length(SPACE_S2)))
+    fn instance_filter_toggle(&self, cx: &Context<Self>) -> Div {
+        let open = self.instance_list.filters_open;
+        let count = self.instance_list.filter_count(cx);
+        let toggle = cx.listener(move |view, _: &ClickEvent, window, cx| {
+            // The panel covers the field, so the keyboard has nothing left to type into.
+            view.page_focus.focus(window, cx);
+            view.instance_list.filters_open = !open;
+            cx.notify();
+        });
+
+        filter_toggle("instance-filters", open, count, cx, toggle).flex_none()
+    }
+
+    /// Group, version, loader and order. Every choice applies at once.
+    pub(in crate::desktop::instances) fn instance_filter_sheet(
+        &self,
+        frame: FilterSheet,
+        results: usize,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let count = self.instance_list.filter_count(cx);
+        let reset = cx.listener(|view, _: &ClickEvent, window, cx| {
+            view.instance_list.clear_filters(window, cx);
+            view.instance_filter_changed(cx);
+        });
+        let close = cx.listener(|view, _: &ClickEvent, window, cx| {
+            view.close_instance_filters(window, cx);
+        });
+        let text = FilterText {
+            title: tr!("筛选与排序"),
+            finish: if results == 1 {
+                tr!("查看 1 个实例").into()
+            } else {
+                tr_format!("查看 {} 个实例", results).into()
+            },
+        };
+
+        filter_sheet(
+            frame,
+            text,
+            self.instance_filter_chips(true, cx),
+            count > 0,
+            reset,
+            close,
+            window,
+            cx,
+        )
     }
 }

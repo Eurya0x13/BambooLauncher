@@ -8,7 +8,7 @@ pub(super) fn new_organizer(
     cx: &mut Context<AppShell>,
 ) -> Organizer {
     let entries = instances.iter().map(|i| (i.id, load(i))).collect();
-    let groups = choices(&entries);
+    let (groups, group_counts) = choices(&entries);
     let filter = select(groups.clone(), Filter::All, window, cx, |view, _, cx| {
         view.instance_filter_changed(cx)
     });
@@ -17,6 +17,7 @@ pub(super) fn new_organizer(
     Organizer {
         entries,
         groups: groups.into(),
+        group_counts,
         filter,
         group,
         draft: Default::default(),
@@ -139,7 +140,7 @@ impl AppShell {
                 tr!("自定义分组"),
                 &org.group,
                 None,
-                if cfg!(target_os = "android") {
+                if self.appearance.compact {
                     palette(cx).surface
                 } else {
                     palette(cx).canvas

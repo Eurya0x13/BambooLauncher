@@ -1,71 +1,19 @@
-//! On a roomy desktop window the instance stands beside its own landscape.
-//! The left column launches and picks a section. The right panel edits it.
+//! The left column shows and launches the instance. The right side holds its sections.
+//! Phones use the same two columns. A narrow page puts the name above the content.
 use super::*;
-use crate::design_system::{action_glyph, animated_icon, sized_icon, tokens::inline_label_lift};
+use crate::design_system::sized_icon;
 use crate::desktop::home::Wings;
-use crate::desktop::settings::game::graphics_api_label;
-use crate::desktop::staging::stage_hover;
-use crate::desktop::staging::{
-    BOTTOM, GAP, TOP, face, figure, fit_title, icon_duration, icon_ink, stage_panel, units,
-};
-use crate::desktop::widgets::kind_icon;
-use crate::minecraft::settings::MemoryMode;
+use crate::desktop::staging::{BOTTOM, fit_title, stage_panel, stage_top, units};
 use bamboo_ui_home::layout::Layout;
+use bamboo_ui_instances::rows::CardCounts;
+use bamboo_ui_widgets::feedback::{ActionKind, Notice, ProgressAction};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{FontWeight, MouseButton};
 
-const LAUNCH_PAD: f32 = logical::SPACE_TIGHT;
-const CONFIG_MIN: f32 = MEASURE_CONFIG_MIN;
-const CONFIG_MAX: f32 = MEASURE_CONFIG_MAX;
-
-/// Heights share one budget, so the column ends level with the panel.
-#[derive(Clone, Copy)]
-struct Column {
-    title: f32,
-    launch: f32,
-    main: f32,
-    small: f32,
-    line: f32,
-    gap: f32,
-    short: bool,
-}
-
-impl Column {
-    const BACK: f32 = MEASURE_BACK_ROW;
-    const TAGS: f32 = MEASURE_TAGS_ROW;
-
-    fn new(room: f32) -> Self {
-        if room < 750. {
-            Self {
-                title: 46.,
-                launch: 52.,
-                main: 76.,
-                small: 56.,
-                line: 46.,
-                gap: 14.,
-                short: true,
-            }
-        } else {
-            Self {
-                title: 60.,
-                launch: 60.,
-                main: 112.,
-                small: 88.,
-                line: 56.,
-                gap: 22.,
-                short: false,
-            }
-        }
-    }
-
-    fn section_height(self) -> f32 {
-        f32::from(BUTTON_MEDIUM + SPACE_S1 * 2.)
-    }
-
-    fn used(self) -> f32 {
-        let head = Self::BACK + self.title + Self::TAGS + self.launch + self.gap * 2. + GAP;
-        head + self.main + self.small * 2. + self.section_height() + GAP * 4.
-    }
+/// The content kinds share one tab of the saved state. The strip shows each on its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Page(DetailTab),
+    Content(ResourceKind),
 }
 
 #[derive(Clone, Copy)]
@@ -73,8 +21,7 @@ enum StripAction {
     Launch,
     Progress,
     Retry,
-    Repair,
-    Stop(uuid::Uuid),
+    Running(Option<uuid::Uuid>),
 }
 
 struct LaunchStrip {
@@ -86,15 +33,52 @@ struct LaunchStrip {
     glyph: IconName,
 }
 
-fn tile_glyph(
-    name: IconName,
-    side: gpui_kit::Pixels,
-    motion: crate::design_system::ButtonMotion,
-) -> gpui_kit::AnyElement {
-    action_glyph(name, ui_length(side), motion)
+/// The island column and its content. A narrow page stacks them, with no left column.
+fn detail_wings(width: f32, scale: f32, compact: bool) -> Wings {
+    let span = width / scale;
+    let gutter = if compact {
+        compact_gutter(span)
+    } else {
+        regular_gutter(span)
+    };
+    let free = span - 2. * gutter;
+    let (left, gap) = match () {
+        _ if span < BREAKPOINT_DETAIL_WIDTH => (0., 0.),
+        _ if compact => {
+            let side = free * 0.27;
+            let side = side.clamp(MEASURE_DETAIL_SIDE_MIN, MEASURE_DETAIL_SIDE_MAX);
+            (side, logical::SPACE_S4)
+        }
+        _ => {
+            let side = free * 0.27;
+            let side = side.clamp(MEASURE_DETAIL_COLUMN_MIN, MEASURE_DETAIL_COLUMN_MAX);
+            (side, logical::SPACE_S8)
+        }
+    };
+
+    Wings {
+        left: left * scale,
+        right: (free - left - gap).max(1.) * scale,
+        inset: gutter * scale,
+        scale,
+    }
+}
+
+/// Space above and below both columns.
+fn margins(compact: bool) -> (f32, f32) {
+    let bottom = if compact { logical::SPACE_S2 } else { BOTTOM };
+    (stage_top(compact), bottom)
 }
 
 impl AppShell {
+    pub(in crate::desktop) fn detail_wings(&self, chrome: Layout) -> Wings {
+        detail_wings(
+            chrome.width,
+            self.appearance.ui_scale(),
+            self.appearance.compact,
+        )
+    }
+
     pub(in crate::desktop) fn instance_stage(
         &self,
         id: ItemId,
@@ -107,48 +91,164 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return div().size_full().child(page);
         };
-        let room = (chrome.height - chrome.header) / wings.scale - TOP - BOTTOM;
-        let column = self.instance_column(instance, wings, room, window, cx);
-        let gap = wings.gap(chrome.width);
+        if wings.left > 0. {
+            return self.detail_columns(instance, wings, chrome, page, window, cx);
+        }
 
-        let side = div().absolute().inset_0().child(
-            div()
-                .id("instance-column")
-                // An unclaimed click on the terrain requests the panorama.
-                .occlude()
-                .absolute()
-                .left(px(wings.inset))
-                .top(units(TOP))
-                .w(px(wings.left))
-                .h(units(room))
-                .overflow_y_scroll()
-                .child(column),
-        );
-        let lens = div()
+        let (top, bottom) = margins(true);
+        let height = (chrome.height - chrome.header) / wings.scale - top - bottom;
+        column()
+            .size_full()
+            .px(px(wings.inset))
+            .pt(units(top))
+            .pb(units(bottom))
+            .gap(units(logical::SPACE_S2))
+            .child(self.detail_head(instance, wings.right / wings.scale, height, window, cx))
+            .child(stage_panel(cx).flex_1().min_h_0().child(page))
+    }
+
+    /// The island, its name and its actions on the left. Tabs and their content on the right.
+    fn detail_columns(
+        &self,
+        instance: &Instance,
+        wings: Wings,
+        chrome: Layout,
+        page: PageScaffold,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let scale = wings.scale;
+        let compact = self.appearance.compact;
+        let (top, bottom) = margins(compact);
+        let room = (chrome.height - chrome.header) / scale - top - bottom;
+        let side = (!self.live_instance_column(instance.id, wings))
+            .then(|| self.detail_column(instance, wings, chrome, window, cx));
+        let (tabs, page) = self.detail_tabs(instance, wings.right / scale, page, window, cx);
+        let panel = column()
+            .occlude()
             .absolute()
-            .left(px(wings.inset + wings.left))
-            .bottom(units(BOTTOM))
-            .w(px(gap))
-            .flex()
-            .justify_center()
-            .opacity(self.entry(cx))
-            .child(self.scene_lens(id, cx));
-        let panel = div().absolute().inset_0().child(
-            stage_panel(cx)
-                .absolute()
-                .right(px(wings.inset))
-                .top(units(TOP))
-                .w(px(wings.right))
-                .h(units(room))
-                .child(page),
-        );
+            .right(px(wings.inset))
+            .top(units(top))
+            .w(px(wings.right))
+            .h(units(room))
+            .gap(units(if compact {
+                logical::SPACE_S2
+            } else {
+                logical::SPACE_S4
+            }))
+            .child(tabs)
+            .child(
+                stage_panel(cx)
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(page),
+            );
+
+        div().relative().size_full().children(side).child(panel)
+    }
+
+    pub(in crate::desktop) fn live_instance_column(&self, id: ItemId, wings: Wings) -> bool {
+        wings.left > 0.
+            && self
+                .downloads
+                .iter()
+                .any(|job| job.id == id && job.in_progress())
+    }
+
+    pub(in crate::desktop) fn detail_column(
+        &self,
+        instance: &Instance,
+        wings: Wings,
+        chrome: Layout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (top, bottom) = margins(self.appearance.compact);
+        let room = (chrome.height - chrome.header) / wings.scale - top - bottom;
+        let content = self
+            .instance_column(instance, wings, room, window, cx)
+            .id("instance-column")
+            .size_full()
+            .map(crate::design_system::elastic_viewport);
 
         div()
-            .relative()
-            .size_full()
-            .child(self.enter_from(side, -1., cx))
-            .child(lens)
-            .child(self.enter_from(panel, 1., cx))
+            .occlude()
+            .absolute()
+            .left(px(wings.inset))
+            .top(units(top))
+            .w(px(wings.left))
+            .h(units(room))
+            .child(content)
+    }
+
+    /// Everything the instance holds, then the ways to change and inspect it.
+    fn detail_tabs(
+        &self,
+        instance: &Instance,
+        width: f32,
+        page: PageScaffold,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> (impl IntoElement + use<>, Div) {
+        use View::{Content, Page};
+
+        let views = [
+            Page(DetailTab::Mods),
+            Content(ResourceKind::Texture),
+            Content(ResourceKind::Shader),
+            Content(ResourceKind::Data),
+            Content(ResourceKind::World),
+            Page(DetailTab::Settings),
+            Page(DetailTab::Tools),
+            Page(DetailTab::Logs),
+        ];
+        let label = |view: View| -> gpui_kit::SharedString {
+            let (title, count) = match view {
+                Page(DetailTab::Mods) => (tr!("模组"), instance.mods.len()),
+                Page(DetailTab::Tools) => (tr!("工具"), 0),
+                Page(DetailTab::Logs) => (tr!("日志"), 0),
+                Page(_) => (tr!("设置"), 0),
+                Content(kind) => (kind.label(), instance.content_count(kind)),
+            };
+            if count == 0 {
+                title.into()
+            } else {
+                format!("{title} {}", CardCounts::display(count)).into()
+            }
+        };
+        let current = match self.detail.tab {
+            DetailTab::Content => Content(self.detail.content.kind),
+            tab => Page(tab),
+        };
+        let (strip, body) = self.detail.tabs.pager(
+            "instance-view",
+            views.map(|view| (view, label(view))),
+            current,
+            width,
+            page,
+            window,
+            cx,
+            cx.listener(|shell, &view, window, cx| match view {
+                Page(tab) => shell.set_detail_tab(tab, window, cx),
+                Content(kind) => shell.open_content_category(kind, window, cx),
+            }),
+        );
+
+        let tabs = div()
+            .id("instance-views")
+            .role(Role::TabList)
+            .aria_label(tr!("实例详情"))
+            .flex_none()
+            .w_full()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(self.detail.tabs.handle())
+            .on_scroll(cx.listener(|view, _, _, _| view.detail.tabs.stop()))
+            .child(strip);
+        (tabs, body)
     }
 
     fn instance_column(
@@ -159,43 +259,17 @@ impl AppShell {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let colors = palette(cx);
         let id = instance.id;
         let width = wings.left / wings.scale;
-        let mut size = Column::new(room);
         let detail = &self.detail;
         let parent = self.detail_parent();
-        let back = Button::animated("back-from-instance", parent, 240, move |f| {
-            row()
-                .gap(SPACE_S2)
-                .h(units(Column::BACK))
-                .text_size(ui_length(TEXT_BODY.size))
-                .text_color(colors.text_muted.blend(colors.text.opacity(f.tint)))
-                .child(
-                    div()
-                        .relative()
-                        .left(px(-3. * f.hover))
-                        .child(sized_icon(IconName::ArrowLeft, ICON_SMALL)),
-                )
-                .child(parent)
-        })
-        .track_focus(&detail.back_focus)
-        .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
+        let back = Button::back("back-from-instance", parent)
+            .track_focus(&detail.back_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
 
         let loader = match &instance.build {
             Some(build) => format!("{} {build}", instance.loader.label()),
             None => instance.loader.label().to_owned(),
-        };
-        let tag = |text: String| {
-            div()
-                .flex_shrink_0()
-                .px(SPACE_S2)
-                .py(SPACE_S1)
-                .bg(colors.surface_pressed.opacity(0.85))
-                .g2(Curve::Chip)
-                .text_size(ui_length(TEXT_CAPTION.size))
-                .line_height(ui_length(TEXT_CAPTION.line_height))
-                .child(text)
         };
         let icon = detail
             .settings
@@ -204,52 +278,90 @@ impl AppShell {
             .map_or(&instance.icon, |form| &form.icon.selected);
         let changed = *icon != instance.icon;
         let custom = !matches!(icon, crate::desktop::model::InstanceIcon::Auto);
-        let tags = row()
-            .gap(SPACE_S2)
-            .h(units(Column::TAGS))
-            .overflow_hidden()
-            .when(custom || changed, |tags| {
-                tags.child(instance_icon_mark(
-                    instance,
-                    icon,
-                    px(24. * wings.scale),
-                    cx,
-                ))
-            })
-            .child(tag(instance.version.clone()))
-            .child(tag(loader))
-            .when(changed, |tags| {
-                let label = tr_format!("{label} - 待保存", label = icon.label());
-                tags.child(TEXT_CAPTION.apply(muted(label, cx).min_w_0().truncate()))
-            });
+        let entry = self.instance_list.organizer.entries.get(&id);
+        let played = Self::library_played(entry.and_then(|entry| entry.played));
+        let facts = column()
+            .w_full()
+            .gap_0()
+            .child(
+                row()
+                    .gap(ui_length(SPACE_S2))
+                    .when(custom || changed, |line| {
+                        let size = px(logical::ICON_MEDIUM * wings.scale);
+                        line.child(instance_icon_mark(instance, icon, size, cx))
+                    })
+                    .child(
+                        TEXT_ACTION
+                            .apply(muted(format!("{} · {loader}", instance.version), cx))
+                            .min_w_0()
+                            .truncate(),
+                    ),
+            )
+            .child(TEXT_LABEL.apply(muted(
+                if changed {
+                    tr_format!("{label} - 待保存", label = icon.label())
+                } else {
+                    played
+                },
+                cx,
+            )));
 
+        // A short page gives up the picture before the name or an action.
         let strip = self.launch_strip(id);
-        let has_jobs = strip.note.is_some();
-        let extra = if has_jobs { 40. + LAUNCH_PAD } else { 0. };
-        size.launch += 4.;
-        if has_jobs && !size.short {
-            size.main -= 24.;
-        }
-        let rest = room - size.used() - extra - GAP;
+        let notice = if strip.note.is_some() {
+            f32::from(BUTTON_LARGE + SPACE_S2)
+        } else {
+            0.
+        };
+        let (title, actions, least) = if self.appearance.compact {
+            (
+                TEXT_H1.line_height,
+                MEASURE_DETAIL_ACTIONS_COMPACT,
+                MEASURE_DETAIL_ART_COMPACT,
+            )
+        } else {
+            (
+                TEXT_HERO.line_height,
+                MEASURE_DETAIL_ACTIONS,
+                MEASURE_DETAIL_ART_MIN,
+            )
+        };
+        let used = f32::from(BUTTON_MEDIUM) + actions + notice;
+        let art = (room - used).min(width * 0.94);
+        let picture = (art >= least).then(|| {
+            div().relative().w_full().h(units(art)).flex_none().child(
+                bamboo_ui_home::thumbnail::Thumbnail {
+                    card_shadow: true,
+                    id: ("detail-island", id).into(),
+                    world: crate::desktop::home::landscape(instance),
+                    night: crate::desktop::home::night(cx),
+                    scale: 1.,
+                    shift: 0.,
+                },
+            )
+        });
 
         column()
             .gap_0()
-            .w_full()
             .items_start()
             .child(back)
-            .child(fit_title(&instance.name, width, size.title, window, cx))
-            .child(tags.mt(units(GAP)))
+            .children(picture)
+            .child(fit_title(
+                &instance.name,
+                width,
+                f32::from(title),
+                window,
+                cx,
+            ))
+            .child(facts)
             .child(
-                self.instance_launch(instance, width, size.launch, strip, window, cx)
-                    .mt(units(size.gap)),
-            )
-            .child(
-                self.section_tiles(instance, width, size, window, cx)
-                    .mt(units(size.gap)),
-            )
-            .child(
-                self.configuration_tile(instance, width, rest, size.line, cx)
-                    .mt(units(GAP)),
+                self.instance_launch(instance, width, strip, cx)
+                    .w_full()
+                    .mt(units(if self.appearance.compact {
+                        logical::SPACE_S3
+                    } else {
+                        logical::SPACE_S5
+                    })),
             )
     }
 
@@ -278,10 +390,20 @@ impl AppShell {
                 tr!("查看日志"),
                 StatusTone::Success,
             ));
-            strip.action = StripAction::Stop(game.record_id);
-            strip.glyph = IconName::CircleX;
-            strip.caption = tr!("结束游戏").to_owned();
-            strip.blocked = game.process.is_none();
+            #[cfg(not(target_os = "android"))]
+            let stop = game.process.as_ref().map(|_| game.record_id);
+            #[cfg(target_os = "android")]
+            let stop = None;
+
+            strip.action = StripAction::Running(stop);
+            strip.blocked = false;
+            if stop.is_some() {
+                strip.glyph = IconName::CircleX;
+                strip.caption = tr!("结束游戏").to_owned();
+            } else {
+                strip.glyph = IconName::ChevronRight;
+                strip.caption = tr!("查看日志").to_owned();
+            }
             return strip;
         }
         if session.is_some_and(|s| s.state.is_active()) {
@@ -312,15 +434,6 @@ impl AppShell {
                 strip.caption = tr!("重试安装").to_owned();
                 strip.glyph = IconName::RefreshCw;
             }
-        } else if self.needs_file_repair(id) {
-            strip.note = Some((
-                tr!("游戏文件不完整").into(),
-                tr!("查看"),
-                StatusTone::Warning,
-            ));
-            strip.caption = tr!("修复并启动").to_owned();
-            strip.glyph = IconName::Wrench;
-            strip.action = StripAction::Repair;
         } else if session.is_some_and(|session| session.state == LaunchState::Failed) {
             strip.note = Some((
                 tr!("上次启动失败").into(),
@@ -336,16 +449,13 @@ impl AppShell {
         &self,
         instance: &Instance,
         width: f32,
-        height: f32,
         strip: LaunchStrip,
-        window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let c = palette(cx);
         let id = instance.id;
-        let height = height - 2. * LAUNCH_PAD;
-        let main = width - 4. * LAUNCH_PAD - height * 2.;
-        let inner = Curve::PanelInset(units(LAUNCH_PAD).to_pixels(window.rem_size()));
+        let height = f32::from(BUTTON_LARGE);
+        let inner = Curve::Pill;
 
         let LaunchStrip {
             caption,
@@ -363,483 +473,105 @@ impl AppShell {
                 StatusTone::Success => IconName::Play,
                 _ => IconName::Download,
             };
-            Button::animated(
-                "launch-notice",
-                format!("{text} · {link}"),
-                180,
-                move |f| {
-                    row()
-                        .w(units(width - 2. * LAUNCH_PAD))
-                        .h(ui_length(METRIC_SECTION_HEADER))
-                        .px(SPACE_S3)
-                        .gap(SPACE_S2)
-                        .bg(ink.opacity(0.09 + 0.08 * f.hover))
-                        .g2(inner)
-                        .text_size(ui_length(TEXT_LABEL.size))
-                        .text_color(ink)
-                        .when_else(
-                            matches!(action, StripAction::Stop(_)),
-                            |r| {
-                                r.child(
-                                    gpui_kit::svg()
-                                        .path("desktop/gamepad.svg")
-                                        .size(ui_length(ICON_SMALL))
-                                        .text_color(ink),
-                                )
-                            },
-                            |r| r.child(sized_icon(glyph, ICON_SMALL)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(c.text)
-                                .child(text),
-                        )
-                        .child(link)
-                        .child(sized_icon(IconName::ChevronRight, ICON_SMALL))
-                },
-            )
+            let icon = if matches!(action, StripAction::Running(_)) {
+                gpui_kit::svg()
+                    .path("desktop/gamepad.svg")
+                    .size(ui_length(ICON_SMALL))
+                    .text_color(ink)
+                    .into_any_element()
+            } else {
+                sized_icon(glyph, ICON_SMALL).into_any_element()
+            };
+            Notice {
+                text,
+                link,
+                ink,
+                width,
+                inner,
+            }
+            .button("launch-notice", icon, c)
             .on_click(cx.listener(move |view, _, window, cx| match action {
                 StripAction::Retry | StripAction::Progress => view.open_download(id, window, cx),
-                StripAction::Repair => view.open_tool(id, tools::Tool::Health, window, cx),
-                StripAction::Stop(_) => view.set_detail_tab(DetailTab::Logs, window, cx),
+                StripAction::Running(_) => view.set_detail_tab(DetailTab::Logs, window, cx),
                 StripAction::Launch => view.navigate(Route::Launch(id), window, cx),
             }))
         });
-        let launch = Button::animated("detail-launch", caption.clone(), 220, move |f| {
-            let (fill, ink) = match action {
-                StripAction::Progress => (c.accent.opacity(0.12), c.accent),
-                StripAction::Stop(_) => (c.danger.opacity(0.09 + 0.09 * f.hover), c.danger),
-                _ if blocked => (c.surface_disabled, c.text_disabled),
-                _ => (c.accent.blend(c.accent_hover.opacity(f.hover)), c.on_accent),
-            };
-            row()
-                .relative()
-                .top(px(f.depth))
-                .justify_center()
-                .gap(SPACE_S2)
-                .w(units(main))
-                .h(units(height))
-                .bg(fill)
-                .g2(inner)
-                .overflow_hidden()
-                .text_size(ui_length(TEXT_CARD_TITLE.size))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink)
-                .children(progress.map(|fraction| {
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        .w(relative(fraction.clamp(0., 1.)))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(units(main))
-                                .h_full()
-                                .bg(c.accent.opacity(0.25))
-                                .g2(inner),
-                        )
-                }))
-                .child(sized_icon(glyph, ICON_MEDIUM))
-                .child(caption)
-        })
-        .state(ButtonState::disabled_if(blocked))
+        let kind = match action {
+            StripAction::Progress => ActionKind::Progress,
+            StripAction::Running(Some(_)) => ActionKind::Danger,
+            _ => ActionKind::Primary,
+        };
+        let launch = ProgressAction {
+            kind,
+            caption,
+            glyph,
+            progress,
+            blocked,
+        }
+        .button(("detail-launch", id), width, height, inner, c)
         .on_click(cx.listener(move |view, _, window, cx| match action {
             StripAction::Retry => view.retry_download(id, window, cx),
             StripAction::Progress => {}
-            StripAction::Stop(record) => view.stop_instance(
+            #[cfg(not(target_os = "android"))]
+            StripAction::Running(Some(record)) => view.stop_instance(
                 id,
                 record,
                 crate::minecraft::launch::process::Stop::Request,
                 cx,
             ),
-            StripAction::Repair | StripAction::Launch => view.launch_game(id, window, cx),
+            StripAction::Running(_) => view.set_detail_tab(DetailTab::Logs, window, cx),
+            StripAction::Launch => view.launch_game(id, window, cx),
         }));
-        let square = |id: &'static str, label: &'static str, glyph, enabled: bool| {
-            Button::animated(id, label, icon_duration(180), move |f| {
-                let ink = if !enabled {
-                    c.text_disabled
-                } else {
-                    icon_ink(c, f.hover)
-                };
-
-                row()
-                    .size(units(height))
-                    .justify_center()
-                    .bg(c.surface_raised.blend(stage_hover(c, f.hover)))
-                    .g2(inner)
-                    .text_color(ink)
-                    .child(animated_icon(glyph, ICON_MEDIUM, f))
-            })
-            .state(ButtonState::disabled_if(!enabled))
+        let organizer = &self.instance_list.organizer;
+        let starred = organizer
+            .entries
+            .get(&id)
+            .is_some_and(|entry| entry.tags.favorite);
+        let scale = self.appearance.ui_scale();
+        let cell = |id, label, icon, active| {
+            bamboo_ui_widgets::action::shortcut(id, label, icon, active, scale, c)
         };
-        let folder = instance.content_directory().map(|path| path.join("game"));
-        let open = square(
+        let favorite = cell(
+            "detail-favorite",
+            tr!("收藏"),
+            bamboo_ui_widgets::action::favorite_icon(starred),
+            starred,
+        )
+        .selected_in_content(starred)
+        .state(ButtonState::disabled_if(self.instance_busy(id)))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.edit_tags(id, |tags| tags.favorite = !tags.favorite, window, cx);
+        }));
+        let folder = cell(
             "open-instance-directory",
-            tr!("打开目录"),
-            IconName::FolderOpen,
-            folder.is_some(),
-        )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            let Some(path) = folder.as_deref().filter(|path| path.is_dir()) else {
-                view.notify_error(tr!("目录不可用，请重新扫描。"), cx);
-                return;
-            };
-            cx.open_with_system(path);
-        }));
-        let more = square(
-            "instance-overflow",
-            tr!("更多操作"),
-            IconName::Ellipsis,
-            true,
-        );
-
-        column()
-            .p(units(LAUNCH_PAD))
-            .gap(units(LAUNCH_PAD))
-            .bg(c.surface)
-            .g2(Curve::Panel)
-            .rounded(RADIUS_PANEL)
-            .shadow_sm()
-            .children(banner)
-            .child(
-                row()
-                    .gap(units(LAUNCH_PAD))
-                    .child(launch)
-                    .child(open)
-                    .child(self.instance_actions(
-                        instance,
-                        more,
-                        cx.weak_entity(),
-                        MouseButton::Left,
-                    )),
-            )
-    }
-
-    fn section_tiles(
-        &self,
-        instance: &Instance,
-        width: f32,
-        size: Column,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let c = palette(cx);
-        let tab = self.detail.tab;
-        let half = (width - GAP) * 0.5;
-        let count = instance.mods.len();
-        let updates = instance.available_mod_updates();
-        let short = size.short;
-        let snug = size.main < 100.;
-        let mods = face(
-            "overview-mods",
-            format!("{} · {count}", tr!("模组")),
-            (width, size.main),
-            tab == DetailTab::Mods,
-            cx,
-            move |ink, _, motion| {
-                let badge = (updates != 0).then(|| {
-                    row()
-                        .gap(SPACE_S1)
-                        .px(SPACE_S2)
-                        .py(SPACE_S1)
-                        .bg(c.warning_fill)
-                        .g2(Curve::Chip)
-                        .text_color(c.on_warning)
-                        .text_size(ui_length(TEXT_CAPTION.size))
-                        .line_height(ui_length(TEXT_CAPTION.line_height))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(sized_icon(IconName::ArrowUp, ICON_INLINE))
-                        .child(tr_format!("{count} 个更新", count = updates))
-                });
-                let label = div()
-                    .text_size(ui_length(TEXT_CARD_TITLE.size))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr!("模组"));
-                let glyph =
-                    div()
-                        .text_color(ink)
-                        .child(tile_glyph(IconName::Puzzle, px(26.), motion));
-
-                if short {
-                    return row()
-                        .px(SPACE_S4)
-                        .gap(SPACE_S3)
-                        .child(glyph)
-                        .child(label)
-                        .child(div().flex_1())
-                        .children(badge)
-                        .child(figure(count.to_string(), 30.));
-                }
-
-                column()
-                    .justify_between()
-                    .gap_0()
-                    .px(SPACE_S4)
-                    .py(if snug { SPACE_S2 } else { SPACE_S4 })
-                    .child(
-                        row()
-                            .items_start()
-                            .justify_between()
-                            .child(glyph)
-                            .child(figure(count.to_string(), 36.)),
-                    )
-                    .child(row().justify_between().child(label).children(badge))
+            if management::COPY_PATH_ONLY {
+                tr!("复制路径")
+            } else {
+                tr!("文件夹")
             },
+            management::path_icon(),
+            false,
         )
-        .on_click(
-            cx.listener(|view, _, window, cx| view.set_detail_tab(DetailTab::Mods, window, cx)),
-        );
-
-        let current = (tab == DetailTab::Content).then_some(self.detail.content.kind);
-        let grid = ResourceKind::CONTENT.chunks(2).map(|pair| {
-            row().gap(units(GAP)).children(pair.iter().map(|&kind| {
-                let (count, _) = instance.content_summary(kind);
-                let title = kind.label();
-
-                face(
-                    ("overview-content", kind as usize),
-                    format!("{title} · {count}"),
-                    (half, size.small),
-                    current == Some(kind),
-                    cx,
-                    move |ink, dim, motion| {
-                        let tone = if count == 0 { dim } else { ink };
-                        let compact = short;
-                        let total = figure(count.to_string(), if compact { 20. } else { 24. })
-                            .flex_shrink_0()
-                            .text_color(tone);
-                        let glyph = div().text_color(dim).child(tile_glyph(
-                            kind_icon(kind),
-                            ICON_MEDIUM,
-                            motion,
-                        ));
-                        let label = div()
-                            .min_w_0()
-                            .when_else(
-                                compact,
-                                |el| {
-                                    el.text_size(ui_length(TEXT_BODY.size))
-                                        .line_height(ui_length(TEXT_CAPTION.line_height))
-                                        .whitespace_normal()
-                                        .line_clamp(2)
-                                },
-                                |el| el.truncate().text_size(ui_length(TEXT_ACTION.size)),
-                            )
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title);
-
-                        if short {
-                            return row()
-                                .px(SPACE_S3)
-                                .gap(SPACE_S2)
-                                .child(glyph)
-                                .child(label.flex_1())
-                                .child(total);
-                        }
-
-                        column()
-                            .justify_between()
-                            .px(SPACE_S4)
-                            .py(SPACE_S3)
-                            .child(
-                                row()
-                                    .items_start()
-                                    .justify_between()
-                                    .child(glyph)
-                                    .child(total),
-                            )
-                            .child(label)
-                    },
-                )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.open_content_category(kind, window, cx);
-                }))
-            }))
-        });
-
-        let pad = f32::from(SPACE_S1);
-        let inset = units(pad).to_pixels(window.rem_size());
-        let gap = pad;
-        let height = size.section_height();
-        let items = [
-            (DetailTab::Settings, tr!("设置"), IconName::Settings2),
-            (DetailTab::Tools, tr!("工具"), IconName::Wrench),
-            (DetailTab::Logs, tr!("日志"), IconName::ScrollText),
-        ];
-        let widths = {
-            let scale = f32::from(window.rem_size()) / 16.;
-            let mut style = window.text_style();
-            style.font_weight = FontWeight::MEDIUM;
-            let content = items.each_ref().map(|(_, label, _)| {
-                let text =
-                    crate::desktop::staging::line_width(label, px(15. * scale), &style, window);
-                (text / scale).round() + f32::from(ICON_INLINE + SPACE_S2)
-            });
-            // Share the spare width as padding, keeping longer translations intact.
-            let spare = width - 2. * (pad + gap) - content.iter().sum::<f32>();
-            let padding = (spare / 3.).clamp(0., f32::from(BUTTON_DESKTOP_PADDING) * 2.);
-            content.map(|w| w + padding)
-        };
-        let mut end = pad;
-        let slots = widths.map(|w| {
-            let left = end;
-            end += w + gap;
-            [left, w]
-        });
-        let bar_width = end - gap + pad;
-        let goal = items
-            .iter()
-            .position(|item| item.0 == tab)
-            .map(|i| slots[i]);
-        let frame = self.detail.section_marker.frame(goal, inset, window, cx);
-        let marker = div()
-            .absolute()
-            .top(units(pad))
-            .left(units(frame.left))
-            .w(units(frame.width))
-            .h(units(height - 2. * pad))
-            .bg(c.text)
-            .g2(frame.curve);
-        let bar = row()
-            .relative()
-            .gap(units(gap))
-            .p(units(pad))
-            .ml(units((width - bar_width) * 0.5))
-            .w(units(bar_width))
-            .h(units(height))
-            .bg(c.surface)
-            .g2(Curve::Panel)
-            .child(marker)
-            .children(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (target, label, glyph))| {
-                        let active = tab == target;
-                        let bounds = slots[i];
-
-                        frame
-                            .button(
-                                ("instance-section", target as usize),
-                                label,
-                                bounds,
-                                active,
-                                c,
-                                move |motion| {
-                                    let depth = motion.icon_depth;
-                                    let icon = action_glyph(glyph, ui_length(ICON_INLINE), motion);
-
-                                    row()
-                                        .justify_center()
-                                        .w(units(bounds[1]))
-                                        .h(units(height - 2. * pad))
-                                        .text_size(ui_length(TEXT_ACTION.size))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(
-                                            row()
-                                                .relative()
-                                                .top(px(depth))
-                                                .gap(ui_length(SPACE_S2))
-                                                .child(icon)
-                                                .child(
-                                                    div()
-                                                        .relative()
-                                                        .top(units(-15. * inline_label_lift(label)))
-                                                        .child(label),
-                                                ),
-                                        )
-                                },
-                            )
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.set_detail_tab(target, window, cx)
-                            }))
-                    }),
-            );
+        .state(ButtonState::disabled_if(
+            instance.content_directory().is_none(),
+        ))
+        .on_click(cx.listener(move |view, _, _, cx| view.open_game_folder(id, cx)));
+        let more = cell("instance-overflow", tr!("更多"), IconName::Ellipsis, false);
+        let more = super::menu::Trigger::Action(more);
+        let more = self.instance_actions(instance, more, cx.weak_entity());
+        let actions = [favorite.into_any_element(), folder.into_any_element(), more];
 
         column()
-            .gap(units(GAP))
-            .child(mods)
-            .children(grid)
-            .child(bar)
-    }
-
-    fn configuration_tile(
-        &self,
-        instance: &Instance,
-        width: f32,
-        rest: f32,
-        line: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let full = rest >= CONFIG_MIN;
-        let height = if full { rest.min(CONFIG_MAX) } else { line };
-        let game = instance.options.resolve(&self.game_settings.saved.game);
-        let memory = match game.memory.mode {
-            MemoryMode::Auto => tr!("自动分配").to_owned(),
-            MemoryMode::Manual => format!("{} MiB", game.memory.limit_mib),
-        };
-        let rows = [
-            (
-                "Java",
-                self.game_settings
-                    .java_label(&game.java, instance.required_java()),
-            ),
-            (tr!("内存"), memory),
-            (tr!("图形 API"), graphics_api_label(game.api).to_owned()),
-        ];
-        let title = tr!("运行配置");
-
-        div().child(
-            face(
-                "instance-configuration",
-                title,
-                (width, height),
-                false,
-                cx,
-                move |_, dim, _| {
-                    let head = row()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(ui_length(TEXT_ACTION.size))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_color(dim)
-                                .child(sized_icon(IconName::ChevronRight, ICON_SMALL)),
-                        );
-
-                    if !full {
-                        return head.px(SPACE_S4);
-                    }
-
-                    column()
-                        .justify_between()
-                        .px(SPACE_S4)
-                        .py(SPACE_S3)
-                        .child(head)
-                        .children(rows.map(|(name, value)| {
-                            row()
-                                .justify_between()
-                                .gap(SPACE_S3)
-                                .text_size(ui_length(TEXT_BODY.size))
-                                .child(div().flex_shrink_0().text_color(dim).child(name))
-                                .child(div().min_w_0().truncate().child(value))
-                        }))
-                },
+            .gap(units(logical::SPACE_S2))
+            .children(banner)
+            .child(launch)
+            .child(
+                row().w_full().gap_0().children(
+                    actions
+                        .into_iter()
+                        .map(|action| div().flex_1().min_w_0().child(action)),
+                ),
             )
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.set_detail_tab(DetailTab::Settings, window, cx)
-            })),
-        )
     }
 }
 
@@ -848,8 +580,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn column_fits_the_room_it_was_sized_for() {
-        assert!(Column::new(750.).used() + GAP + 56. <= 750.);
-        assert!(Column::new(535.).used() + GAP + 46. <= 555.);
+    fn columns_share_the_safe_width_across_breakpoints() {
+        for scale in [0.88, 1., 1.5] {
+            for span in [360., 500., 583., 584., 740., 839., 840., 960., 1179., 1280.] {
+                let compact = span < BREAKPOINT_COMPACT_WIDTH;
+                let wings = super::detail_wings(span * scale, scale, compact);
+                let grid = Grid::new([span, 360.], compact, false, true, 12);
+                assert!((wings.inset / scale - grid.padding).abs() < 0.01);
+                assert_eq!(wings.left == 0., span < BREAKPOINT_DETAIL_WIDTH);
+                assert!(wings.right / scale >= MEASURE_DETAIL_PANEL_PREFERRED);
+
+                let gap = match () {
+                    _ if wings.left == 0. => 0.,
+                    _ if compact => logical::SPACE_S4,
+                    _ => logical::SPACE_S8,
+                };
+                assert!((wings.gap(span * scale) / scale - gap).abs() < 0.01);
+            }
+        }
     }
 }

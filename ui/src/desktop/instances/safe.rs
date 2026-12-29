@@ -8,7 +8,7 @@ impl AppShell {
         let mut choices = row()
             .flex_wrap()
             .gap(SPACE_S3)
-            .when(!cfg!(target_os = "android"), |el| el.w_full().gap(SPACE_S2));
+            .when(!self.appearance.compact, |el| el.w_full().gap(SPACE_S2));
 
         for (key, label, value) in [
             ("skip-mods", tr!("模组"), skip.mods),
@@ -35,7 +35,7 @@ impl AppShell {
         }
 
         column()
-            .gap(if cfg!(target_os = "android") {
+            .gap(if self.appearance.compact {
                 SPACE_S2
             } else {
                 SPACE_S3
@@ -47,7 +47,7 @@ impl AppShell {
             .child(
                 row()
                     .when_else(
-                        cfg!(target_os = "android"),
+                        self.appearance.compact,
                         |el| el.justify_between(),
                         |el| el.justify_end(),
                     )

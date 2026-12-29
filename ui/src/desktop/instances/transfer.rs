@@ -1,12 +1,13 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use anyhow::{Result, anyhow};
+use bamboo_ui_widgets::settings::select_field;
 use gpui_kit::{
     Context, IntoElement as _, ParentElement as _, PathPromptOptions, Styled as _, Window,
 };
 
 use crate::{
-    design_system::{ButtonVariant, Choice, select_field, tokens::*},
+    design_system::{ButtonVariant, Choice, tokens::*},
     minecraft::{migration, world::WorldSource},
 };
 
@@ -284,18 +285,11 @@ impl AppShell {
                         cx.notify();
                     }),
                 );
-                if cfg!(target_os = "android") {
-                    column()
-                        .items_start()
-                        .child(save_option)
-                        .child(content_option)
-                } else {
-                    column()
-                        .gap(SPACE_S2)
-                        .child(row().child(save_option))
-                        .child(row().child(content_option))
-                }
-                .into_any_element()
+                column()
+                    .gap(SPACE_S2)
+                    .child(row().child(save_option))
+                    .child(row().child(content_option))
+                    .into_any_element()
             })),
             move |view, name, window, cx| view.copy_instance(id, name, options.get(), window, cx),
         );
@@ -373,7 +367,7 @@ impl AppShell {
                             view.show_detail(
                                 new_id,
                                 Route::Instances,
-                                DetailTab::Overview,
+                                DetailTab::Settings,
                                 window,
                                 cx,
                             );
@@ -430,7 +424,7 @@ impl AppShell {
         let selected = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: !cfg!(target_os = "android"),
+            multiple: false,
             prompt: Some(tr!("请选择本地模组文件").into()),
         });
         cx.spawn_in(window, async move |view, cx| {

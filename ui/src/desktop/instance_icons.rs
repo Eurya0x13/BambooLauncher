@@ -6,8 +6,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Continuous as _, Curve, FormDialog, IconName, StatusTone,
-    choice_mark, palette, status, tokens::*,
+    Button, ButtonState, ButtonVariant, Curve, FormDialog, IconName, StatusTone, choice_mark,
+    palette, status, tokens::*,
 };
 use crate::desktop::{
     app_shell::{AppShell, Route},
@@ -17,38 +17,6 @@ use crate::desktop::{
 };
 
 const IMAGE_LIMIT: usize = 8 * 1024 * 1024;
-
-/// Keep the island visible when a player chooses a specific instance icon.
-pub(super) fn landscape_badge(
-    instance: &Instance,
-    side: gpui_kit::Pixels,
-    cx: &gpui_kit::App,
-) -> Option<gpui_kit::Div> {
-    if cfg!(target_os = "android") || matches!(instance.icon, InstanceIcon::Auto) {
-        return None;
-    }
-
-    let colors = palette(cx);
-    Some(
-        div()
-            .absolute()
-            .size(side)
-            .bottom_0()
-            .right_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(colors.floating_surface())
-            .rounded(side * 0.3)
-            .g2(Curve::Uniform(side * 0.3))
-            .child(instance_icon_mark(
-                instance,
-                &instance.icon,
-                side * 0.76,
-                cx,
-            )),
-    )
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IconTarget {
@@ -191,6 +159,9 @@ impl AppShell {
         {
             if let Some(icon) = selected {
                 draft.select(icon);
+                if let IconTarget::Instance(id) = picker.target {
+                    self.persist_instance_edits(id, window, cx);
+                }
             }
 
             picker.trigger.focus(window, cx);
@@ -325,7 +296,6 @@ impl AppShell {
                             }));
                         let preset = preset.clone();
                         let button = Button::with_content(id, label, content)
-                            .tile()
                             .variant(ButtonVariant::Ghost)
                             .selected(selected)
                             .focus_inside(Curve::Control)
@@ -386,7 +356,6 @@ impl AppShell {
                                     let image = image.clone();
 
                                     Button::new("reuse-local-icon", tr!("使用已选图片"))
-                                        .tile()
                                         .variant(ButtonVariant::Outline)
                                         .state(ButtonState::disabled_if(picker.loading))
                                         .on_click(cx.listener(move |view, _, window, cx| {
@@ -407,7 +376,6 @@ impl AppShell {
                                         tr!("选择本地图片")
                                     },
                                 )
-                                .tile()
                                 .variant(ButtonVariant::Outline)
                                 .track_focus(&picker.browse_focus)
                                 .state(if picker.loading {

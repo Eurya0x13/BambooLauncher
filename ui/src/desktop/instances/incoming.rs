@@ -422,7 +422,7 @@ impl Preview {
                 .map(|i| {
                     let (name, kind) = &items[i];
                     let (glyph, label, ink) = match kind {
-                        Some(category) => (kind_icon(*category), category.label(), c.accent),
+                        Some(category) => (kind_icon(*category), category.label(), c.accent_ink),
                         None => (IconName::CircleX, tr!("已跳过"), c.warning),
                     };
                     let hint = if kind.is_some() {

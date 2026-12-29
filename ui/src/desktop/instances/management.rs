@@ -26,8 +26,17 @@ enum Command {
     Remove,
 }
 
+// A sandboxed file manager cannot reveal the launcher's private paths.
+pub(super) const COPY_PATH_ONLY: bool = cfg!(target_os = "android");
+pub(super) fn path_icon() -> IconName {
+    if COPY_PATH_ONLY {
+        IconName::Copy
+    } else {
+        IconName::FolderOpen
+    }
+}
 pub(super) fn file_label() -> &'static str {
-    if cfg!(target_os = "android") {
+    if COPY_PATH_ONLY {
         tr!("复制路径")
     } else {
         tr!("定位文件")
@@ -35,7 +44,7 @@ pub(super) fn file_label() -> &'static str {
 }
 
 pub(super) fn show_file(path: &Path, view: &mut AppShell, cx: &mut Context<AppShell>) {
-    if cfg!(target_os = "android") {
+    if COPY_PATH_ONLY {
         cx.write_to_clipboard(ClipboardItem::new_string(
             path.to_string_lossy().into_owned(),
         ));
@@ -53,14 +62,7 @@ impl Command {
             Self::Disable => (tr!("停用"), IconName::CircleX),
             Self::Update => (tr!("更新"), IconName::RefreshCw),
             Self::CopyName => (tr!("复制名称"), IconName::Copy),
-            Self::File => (
-                file_label(),
-                if cfg!(target_os = "android") {
-                    IconName::Copy
-                } else {
-                    IconName::FolderOpen
-                },
-            ),
+            Self::File => (file_label(), path_icon()),
             Self::Packs => (tr!("查看数据包"), IconName::Package),
             Self::Backup => (tr!("备份"), IconName::ArchiveRestore),
             Self::Rename => (tr!("重命名"), IconName::Pencil),
@@ -87,7 +89,12 @@ impl Target {
         row: impl IntoElement + 'static,
         cx: &Context<AppShell>,
     ) -> AnyElement {
-        self.attach(instance, name, row, MouseButton::Right, cx)
+        let key = match self {
+            Self::Mod(id) => ("mod-menu", id),
+            Self::Asset(id) => ("asset-menu", id),
+            Self::World(id) => ("world-menu", id),
+        };
+        menu::attach_context(key, row, name.to_owned(), self.entries(instance, cx))
     }
 
     /// The same commands behind a visible button.
@@ -98,29 +105,27 @@ impl Target {
         trigger: Button,
         cx: &Context<AppShell>,
     ) -> AnyElement {
-        self.attach(instance, name, trigger, MouseButton::Left, cx)
+        let key = match self {
+            Self::Mod(id) => ("mod-overflow", id),
+            Self::Asset(id) => ("asset-overflow", id),
+            Self::World(id) => ("world-overflow", id),
+        };
+        menu::attach(
+            key,
+            trigger,
+            MouseButton::Left,
+            name.to_owned(),
+            self.entries(instance, cx),
+        )
     }
 
-    fn attach(
+    fn entries(
         self,
         instance: ItemId,
-        name: &str,
-        trigger: impl IntoElement + 'static,
-        button: MouseButton,
         cx: &Context<AppShell>,
-    ) -> AnyElement {
-        let left = button == MouseButton::Left;
-        let key = match self {
-            Self::Mod(id) if left => ("mod-overflow", id),
-            Self::Mod(id) => ("mod-menu", id),
-            Self::Asset(id) if left => ("asset-overflow", id),
-            Self::World(id) if left => ("world-overflow", id),
-            Self::Asset(id) => ("asset-menu", id),
-            Self::World(id) => ("world-menu", id),
-        };
+    ) -> impl FnOnce(menu::Handle, &gpui_kit::App) -> Vec<menu::Item> + use<> {
         let owner = cx.weak_entity();
-
-        menu::attach(key, trigger, button, name.to_owned(), move |popup, cx| {
+        move |popup, cx| {
             let Some(shell) = owner.upgrade() else {
                 return vec![];
             };
@@ -147,7 +152,7 @@ impl Target {
                             glyph: icon,
                             detail: None,
                             danger,
-                            divider: danger || (!cfg!(target_os = "android") && files),
+                            divider: danger || (!view.appearance.compact && files),
                         },
                         popup.clone(),
                         cx,
@@ -159,7 +164,7 @@ impl Target {
                     )
                 })
                 .collect()
-        })
+        }
     }
 
     fn commands(self, instance: &Instance, busy: bool) -> Vec<Command> {

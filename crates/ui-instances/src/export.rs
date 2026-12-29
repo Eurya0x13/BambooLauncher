@@ -1,13 +1,13 @@
 use bamboo_design::{
     design_system::{
         Button, ButtonState, ButtonVariant, SelectFieldState, StatusTone, labeled_checkbox,
-        list_scrollbar, loading_indicator, palette, progress, select_field_on, status, tokens::*,
+        list_scrollbar, loading_indicator, palette, progress, status, tokens::*,
     },
     page_scaffold::PageScaffold,
 };
 use bamboo_modrinth::modrinth::{ExportFileKind, ExportOptions, ExportPlan};
 use bamboo_ui_model::model::ItemId;
-use bamboo_ui_widgets::{Dispatch, column, muted, row};
+use bamboo_ui_widgets::{Dispatch, column, muted, row, settings::select_field};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     App, Entity, Hsla, InteractiveElement as _, ParentElement as _, Role,
@@ -72,7 +72,7 @@ pub fn render(
     cx: &App,
 ) -> PageScaffold {
     let mut scaffold =
-        PageScaffold::new("instance-export", tr!("导出整合包"), DESKTOP_MAIN_PADDING);
+        PageScaffold::new("instance-export", tr!("导出整合包"), REGULAR_PAGE_PADDING);
 
     scaffold
         .place_back(Button::back("export-back", tr!("实例")).on_click(actions.click(Action::Back)));
@@ -133,12 +133,11 @@ pub fn render(
         row()
             .flex_wrap()
             .items_end()
-            .child(div().flex_1().min_w(SPACE_S12 * 4.).child(select_field_on(
+            .child(div().flex_1().min_w(SPACE_S12 * 4.).child(select_field(
                 "export-instance-picker",
                 tr!("核对实例"),
                 tr!("选择实例"),
                 &page.active,
-                surface,
                 cx,
             )));
 

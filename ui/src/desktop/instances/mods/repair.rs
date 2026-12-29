@@ -90,16 +90,12 @@ impl AppShell {
 
         let mut lines = Vec::new();
 
-        if cfg!(target_os = "android") && instance.shared_directory.is_some() {
-            lines.push(tr!("该实例使用共享游戏目录。请核对其中的文件。").to_owned());
-        }
-
         for (index, file) in plan.files().iter().enumerate() {
             let new = &file.record;
             if index == 0
                 && let Some((old, version)) = plan.original()
             {
-                if !cfg!(target_os = "android") {
+                if !self.appearance.compact {
                     let title = tr_format!("替换「{}」", new.name);
                     lines.push(format!(
                         "{title}\n{version} → {}\n{} → {}",
@@ -115,7 +111,7 @@ impl AppShell {
                     old.filename,
                     new.filename
                 ));
-            } else if !cfg!(target_os = "android") {
+            } else if !self.appearance.compact {
                 lines.push(format!(
                     "{} · {} {}\n{}",
                     tr!("添加"),

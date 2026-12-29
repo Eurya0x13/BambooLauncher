@@ -121,7 +121,7 @@ impl AppShell {
                 let tones = [
                     colors.accent,
                     colors.memory_used,
-                    colors.memory_allocated,
+                    colors.accent.opacity(0.5),
                     colors.warning,
                     colors.info,
                     colors.text_muted,
@@ -144,8 +144,8 @@ impl AppShell {
                                         div()
                                             .h_full()
                                             .w(relative(*bytes as f32 / total as f32))
-                                            .rounded_full()
                                             .bg(tones[index % tones.len()])
+                                            .g2(Curve::Pill)
                                     }),
                             ),
                     );

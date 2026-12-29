@@ -37,23 +37,29 @@ fn actions(ready: bool, home: bool, busy: bool, blocked: bool) -> Vec<Action> {
     actions
 }
 
+pub(super) enum Trigger {
+    Overflow(gpui_kit::Pixels),
+    Action(Button),
+    Card(Button),
+}
+
 impl AppShell {
     pub(super) fn instance_actions(
         &self,
         instance: &Instance,
-        trigger: Button,
+        trigger: Trigger,
         owner: WeakEntity<Self>,
-        button: MouseButton,
     ) -> AnyElement {
         let id = instance.id;
-        let key = if button == MouseButton::Left {
+        let explicit = !matches!(trigger, Trigger::Card(_));
+        let key = if explicit {
             "instance-overflow-menu"
         } else {
             "instance-menu"
         };
         let title = instance.name.clone();
 
-        menu::attach((key, id), trigger, button, title, move |popup, cx| {
+        let entries = move |popup: WeakEntity<_>, cx: &App| {
             let Some(shell) = owner.upgrade() else {
                 return vec![];
             };
@@ -81,16 +87,15 @@ impl AppShell {
             }
 
             // The page itself already shows both.
-            if button == MouseButton::Left {
+            if explicit {
                 options.insert(0, Action::Logs);
                 options.insert(1, Action::Advanced);
             }
-            if view.appearance.staged && !cfg!(target_os = "android") {
-                options.retain(|action| !matches!(action, Action::Launch | Action::Details));
-            }
-            #[cfg(target_os = "android")]
             if view.route == Route::Detail(id) {
-                options.retain(|action| !matches!(action, Action::Launch | Action::Logs));
+                options.retain(|action| !matches!(action, Action::Launch | Action::Details));
+                if view.appearance.compact {
+                    options.retain(|action| *action != Action::Logs);
+                }
                 if item.directory.is_none() && !view.instance_busy(id) {
                     options.push(Action::Delete);
                 }
@@ -105,20 +110,17 @@ impl AppShell {
                         Action::Landscape => (tr!("查看地景"), IconName::Maximize),
                         Action::Logs => (tr!("启动日志"), IconName::ScrollText),
                         Action::Advanced => (tr!("高级游戏设置"), IconName::Settings),
-                        #[cfg(target_os = "android")]
-                        Action::Details if view.route == Route::Detail(id) => {
-                            (tr!("概览"), IconName::Info)
-                        }
                         Action::Details => (tr!("查看详情"), IconName::Info),
                         Action::Edit => (tr!("编辑实例"), IconName::Pencil),
-                        Action::Favorite => (
-                            if tags.is_some_and(|tags| tags.favorite) {
+                        Action::Favorite => {
+                            let starred = tags.is_some_and(|tags| tags.favorite);
+                            let label = if starred {
                                 tr!("取消收藏")
                             } else {
                                 tr!("收藏")
-                            },
-                            IconName::Star,
-                        ),
+                            };
+                            (label, bamboo_ui_widgets::action::favorite_icon(starred))
+                        }
                         Action::Pin => (
                             if tags.is_some_and(|tags| tags.pinned) {
                                 tr!("取消置顶")
@@ -143,8 +145,8 @@ impl AppShell {
                             danger,
                             divider: danger
                                 || (i > 0
-                                    && action == Action::Edit
-                                    && !cfg!(target_os = "android")),
+                                    && action == Action::Favorite
+                                    && !view.appearance.compact),
                         },
                         popup.clone(),
                         cx,
@@ -162,8 +164,7 @@ impl AppShell {
                                         | Action::Advanced
                                 ) && (view.instance_busy(id)
                                     || item.directory.is_none()
-                                        && !(cfg!(target_os = "android")
-                                            && action == Action::Delete
+                                        && !(action == Action::Delete
                                             && view.route == Route::Detail(id)))
                                 {
                                     return;
@@ -196,13 +197,11 @@ impl AppShell {
                                             cx.notify();
                                         }
                                     }
-                                    #[cfg(target_os = "android")]
-                                    Action::Details if view.route == Route::Detail(id) => {
-                                        view.set_detail_tab(DetailTab::Overview, window, cx)
-                                    }
                                     Action::Details => view.open_detail(id, window, cx),
-                                    #[cfg(target_os = "android")]
-                                    Action::Edit if view.route == Route::Detail(id) => {
+                                    Action::Edit
+                                        if view.appearance.compact
+                                            && view.route == Route::Detail(id) =>
+                                    {
                                         view.set_detail_tab(DetailTab::Settings, window, cx);
                                         reset_scroll(&view.detail.scroll);
                                         if let Some(form) = view.detail.settings.get(&id) {
@@ -225,6 +224,9 @@ impl AppShell {
 
                                         view.write_instance_tags(id, tags, window, cx);
                                     }
+                                    Action::Home if view.route == Route::Instances => {
+                                        view.pick_library_instance(id, cx);
+                                    }
                                     Action::Home => view.select_home_instance(id, cx),
                                     Action::Copy => view.choose_instance_copy(id, window, cx),
                                     Action::Delete => view.confirm_remove_instance(id, window, cx),
@@ -234,7 +236,22 @@ impl AppShell {
                     )
                 })
                 .collect()
-        })
+        };
+
+        // Installed cards reserve a primary hold for batch selection. Their
+        // secondary button and explicit overflow trigger still open this menu.
+        match trigger {
+            Trigger::Overflow(side) => {
+                menu::sized_icon_dropdown((key, id), title, IconName::Ellipsis, side, entries)
+            }
+            Trigger::Card(body) if instance.directory.is_some() => {
+                menu::attach_right_click((key, id), body, title, entries)
+            }
+            Trigger::Card(body) => menu::attach_context((key, id), body, title, entries),
+            Trigger::Action(button) => {
+                menu::attach((key, id), button, MouseButton::Left, title, entries)
+            }
+        }
     }
 }
 

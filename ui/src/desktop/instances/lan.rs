@@ -501,7 +501,7 @@ impl AppShell {
                     tr!("配对码"),
                     &panel.input,
                     None,
-                    if cfg!(target_os = "android") {
+                    if self.appearance.compact {
                         self.appearance.workspace_surface(cx)
                     } else {
                         palette(cx).canvas
