@@ -66,17 +66,48 @@ fn instance_removal_respects_the_game_directory_locks() -> Result<()> {
     );
     instance.directory = Some(directory.clone());
 
+    let target = RemovalTarget::new(&instance)?;
     let preparing = minecraft::game_directory::lock(&directory)?;
-    assert!(remove(&instance).is_err());
+    assert!(target.remove().is_err());
     drop(preparing);
     let running = lock(&directory.join(minecraft::settings::GAME_USE_LOCK))?;
-    assert!(remove(&instance).is_err());
+    assert!(target.remove().is_err());
     assert_eq!(fs::read(&save)?, b"keep this save");
     drop(running);
 
-    remove(&instance)?;
+    target.remove()?;
     assert!(!directory.exists());
 
+    Ok(())
+}
+
+#[test]
+fn removal_target_checks_both_paths_and_keeps_shared_content() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let directory = root.path().join("instance");
+    let shared = root.path().join("shared");
+    fs::create_dir_all(&directory)?;
+    fs::create_dir_all(&shared)?;
+    fs::write(shared.join("world"), b"keep")?;
+
+    let mut instance = Instance::new(1, "Shared".into(), "1.21".into(), Loader::Vanilla, None);
+    instance.directory = Some(directory.clone());
+    instance.shared_directory = Some(shared.clone());
+    let target = RemovalTarget::new(&instance)?;
+    assert!(target.matches(&instance));
+
+    instance.shared_directory = None;
+    assert!(!target.matches(&instance));
+    instance.shared_directory = Some(shared.clone());
+    instance.directory = Some(root.path().join("another"));
+    assert!(!target.matches(&instance));
+
+    let active = minecraft::game_directory::lock(&shared)?;
+    assert!(target.remove().is_err());
+    drop(active);
+    target.remove()?;
+    assert!(!directory.exists());
+    assert_eq!(fs::read(shared.join("world"))?, b"keep");
     Ok(())
 }
 
@@ -358,5 +389,35 @@ fn save_scan_rechecks_each_world_and_rejects_linked_data_packs() -> Result<()> {
     fs::remove_file(folder.join("level.dat"))?;
     assert!(installed_content(root.path(), &worlds).is_err());
 
+    Ok(())
+}
+
+#[test]
+fn shared_recovery_failure_keeps_isolated_instances_visible() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let private = root.path();
+    let shared = private.join("shared-game");
+    fs::create_dir_all(&shared)?;
+    fs::write(shared.join(".rollback-pending"), b"invalid")?;
+
+    for (name, location) in [
+        ("isolated", GameLocation::Isolated),
+        ("shared", GameLocation::Shared),
+    ] {
+        let directory = private.join("instances").join(format!("instance-{name}"));
+        fs::create_dir_all(directory.join("game"))?;
+        let mut record: Record =
+            serde_json::from_str(r#"{"name":"Instance","version":"1.21.4","icon":"auto"}"#)?;
+        record.game_location = location;
+        write(&directory.join(CONFIG_FILE), &record)?;
+    }
+
+    let (library, failed) = load_library_from(private, Some(private))?;
+    assert_eq!(failed, 1);
+    assert_eq!(library.instances.len(), 1);
+    assert_eq!(
+        library.instances[0].directory.as_ref().unwrap(),
+        &private.join("instances/instance-isolated")
+    );
     Ok(())
 }
