@@ -7,8 +7,16 @@ int tops[S][S];
 float ox, oy, scale, rx, ry, sx, sy, sz;
 bool dark;
 int bridgeX;
+using OccWord = unsigned long long;
+OccWord occ[H][S][3];
+int activeZ;
+
 inline bool solid(int x, int y, int z) {
     return unsigned(x) < S && unsigned(y) < S && unsigned(z) < H && a[z][y][x];
+}
+inline bool solidOcc(int x, int y, int z) {
+    return unsigned(x) < S && unsigned(y) < S && unsigned(z) < unsigned(activeZ) &&
+           ((occ[z][y][x >> 6] >> (x & 63)) & 1ULL);
 }
 inline unsigned hash(unsigned x) {
     x ^= x >> 16;
@@ -22,9 +30,58 @@ void gatherLight() {
     float upper = 0, bottom = 999, left = 999, right = 0;
     std::memset(sunMap, 0, sizeof(sunMap));
     std::memset(tops, 0, sizeof(tops));
+    if (animated) {
+        std::memset(occ, 0, sizeof(occ));
+        activeZ = 0;
+        // Build an L2-resident 1-bit occupancy grid while sweeping rays upward.
+        for (int k = 0; k < H; k++) {
+            int dx[3], dy[3];
+            for (int j = 0; j < 3; j++) {
+                dx[j] = int(lx[j] * k + .5f);
+                dy[j] = int(ly[j] * k + .5f);
+            }
 
-    // Sweep contiguous rows instead of walking three vertical stacks for
-    // each column. The last caster written is the highest on that ray.
+            bool anyInSlice = false;
+            for (int y = 0; y < S; y++) {
+                const int *row = a[k][y];
+                OccWord words[3] = {0, 0, 0};
+                for (int x = 0; x < S; x += 4) {
+                    int r0 = row[x], r1 = row[x + 1], r2 = row[x + 2], r3 = row[x + 3];
+                    if (!(r0 | r1 | r2 | r3))
+                        continue;
+                    OccWord m = (OccWord(r0 != 0)) | (OccWord(r1 != 0) << 1) |
+                                (OccWord(r2 != 0) << 2) | (OccWord(r3 != 0) << 3);
+                    words[x >> 6] |= m << (x & 63);
+                }
+                if (!(words[0] | words[1] | words[2]))
+                    continue;
+
+                anyInSlice = true;
+                occ[k][y][0] = words[0];
+                occ[k][y][1] = words[1];
+                occ[k][y][2] = words[2];
+
+                for (int wi = 0; wi < 3; wi++) {
+                    OccWord word = words[wi];
+                    while (word) {
+                        int x = (wi << 6) + std::countr_zero(word);
+                        word &= word - 1;
+                        tops[y][x] = k + 1;
+                        if (k + 1 < H && x && y && a[k + 1][y][x] && a[k][y - 1][x] &&
+                            a[k][y][x - 1])
+                            continue;
+
+                        for (int j = 0; j < 3; j++)
+                            sunMap[j][y + dy[j]][x + dx[j]] = k;
+                    }
+                }
+            }
+            if (anyInSlice)
+                activeZ = k + 1;
+        }
+        return;
+    }
+
     for (int k = 0; k < H; k++) {
         int dx[3], dy[3];
         for (int j = 0; j < 3; j++) {
@@ -46,9 +103,6 @@ void gatherLight() {
         }
     }
 
-    if (animated)
-        return;
-
     for (int y = 0; y < S; y++) {
         for (int x = 0; x < S; x++) {
             if (!tops[y][x])
@@ -64,7 +118,8 @@ void gatherLight() {
     ox = (widthPx * SS - (right + left) * scale) * .5f;
     oy = (heightPx * SS + (upper + bottom) * scale) * .5f;
 }
-float ambient(int x, int y, int z, int axis, int sign = 0) {
+template <bool UseOcc>
+inline float ambientImpl(int x, int y, int z, int axis, int sign) {
     const int ax = axis == 0, ay = axis == 1, az = axis == 2;
     float shade = 0;
     for (int d : {1, 3, 7, 14}) {
@@ -73,12 +128,21 @@ float ambient(int x, int y, int z, int axis, int sign = 0) {
         int w = z + (sign < 0 ? -az : az) * (1 + d / 2);
         int n = 0;
         for (int f : {-1, 1}) {
-            n += solid(u + d * f * (1 - ax), v + d * f * ax, w);
-            n += solid(u, v + d * f * az, w + d * f * (1 - az));
+            if constexpr (UseOcc) {
+                n += solidOcc(u + d * f * (1 - ax), v + d * f * ax, w);
+                n += solidOcc(u, v + d * f * az, w + d * f * (1 - az));
+            } else {
+                n += solid(u + d * f * (1 - ax), v + d * f * ax, w);
+                n += solid(u, v + d * f * az, w + d * f * (1 - az));
+            }
         }
         shade += n * (d == 1 ? .074f : d == 3 ? .057f : d == 7 ? .045f : .027f);
     }
     return max(.16f, 1 - shade);
+}
+float ambient(int x, int y, int z, int axis, int sign = 0) {
+    return animated ? ambientImpl<true>(x, y, z, axis, sign)
+                    : ambientImpl<false>(x, y, z, axis, sign);
 }
 inline unsigned byte(float n) {
     return unsigned(clamp(n, 0.f, 255.f));
@@ -263,7 +327,8 @@ void draw() {
                                : 0;
         }
 }
-extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int large) {
+extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int large,
+                                         const int (*shop)[8], int count) {
     widthPx = large ? W : W / 2;
     heightPx = large ? T : T / 2;
     animated = false;
@@ -273,9 +338,9 @@ extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int la
     dark = night;
     build(code);
     bridgeX = river(plan.bridge);
-    decorate();
+    decorate(shop, count);
     cutaway(code);
-    populate();
+    populate(dark);
     draw();
     return pixels;
 }

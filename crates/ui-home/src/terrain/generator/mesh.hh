@@ -37,34 +37,61 @@ struct Exposure {
 
     void collect() {
         std::memset(this, 0, sizeof(*this));
-        for (int z = 0; z < H; z++) {
+        for (int z = 0; z < activeZ; z++) {
             for (int y = 0; y < S; y++) {
-                for (int x = 0; x < S; x++) {
-                    if (!a[z][y][x])
+                const OccWord *row = occ[z][y];
+                if (!(row[0] | row[1] | row[2]))
+                    continue;
+                const OccWord *ym = y > 0 ? occ[z][y - 1] : nullptr;
+                const OccWord *yp = y + 1 < S ? occ[z][y + 1] : nullptr;
+                const OccWord *zp = z + 1 < activeZ ? occ[z + 1][y] : nullptr;
+
+                for (int w = 0; w < 3; w++) {
+                    const OccWord cur = row[w];
+                    if (!cur)
                         continue;
-                    if (!x || !a[z][y][x - 1])
-                        sides[0][x][z].set(y);
-                    if (x + 1 == S || !a[z][y][x + 1])
-                        sides[1][x][z].set(y);
-                    if (!y || !a[z][y - 1][x])
-                        sides[2][y][x].set(z);
-                    if (y + 1 == S || !a[z][y + 1][x])
-                        sides[3][y][x].set(z);
-                    if (z + 1 == H || !a[z + 1][y][x])
-                        roof[z][y].set(x);
+                    const int base = w << 6;
+                    roof[z][y].bits[w] = cur & ~(zp ? zp[w] : 0ULL);
+
+                    const OccWord prevBit = w > 0 ? (row[w - 1] >> 63) : 0ULL;
+                    OccWord expXm = cur & ~((cur << 1) | prevBit);
+                    while (expXm) {
+                        sides[0][base + std::countr_zero(expXm)][z].set(y);
+                        expXm &= expXm - 1;
+                    }
+
+                    const OccWord nextBit = w < 2 ? (row[w + 1] << 63) : 0ULL;
+                    OccWord expXp = cur & ~((cur >> 1) | nextBit);
+                    while (expXp) {
+                        sides[1][base + std::countr_zero(expXp)][z].set(y);
+                        expXp &= expXp - 1;
+                    }
+
+                    OccWord expYm = cur & ~(ym ? ym[w] : 0ULL);
+                    while (expYm) {
+                        sides[2][y][base + std::countr_zero(expYm)].set(z);
+                        expYm &= expYm - 1;
+                    }
+
+                    OccWord expYp = cur & ~(yp ? yp[w] : 0ULL);
+                    while (expYp) {
+                        sides[3][y][base + std::countr_zero(expYp)].set(z);
+                        expYp &= expYp - 1;
+                    }
                 }
             }
         }
     }
 };
 
-extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate) {
+extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
+                                  const int (*shop)[8], int count) {
     animated = true;
     std::memset(a, 0, sizeof(a));
     std::memset(kinds, 0, sizeof(kinds));
     mode = biome;
     build(code);
-    decorate();
+    decorate(shop, count);
     cave = {};
     if (excavate)
         cutaway(code);
@@ -74,15 +101,18 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate) {
         for (int z = 0; z < H; z++)
             for (int y = 0; y < S; y++)
                 for (int x = 0; x < S - y - 1; x++) {
-                    auto flip = [&](auto &grid) {
-                        auto &l = grid[z][y][x];
-                        auto &r = grid[z][S - 1 - x][S - 1 - y];
-                        auto t = l;
-                        l = r;
-                        r = t;
-                    };
-                    flip(a);
-                    flip(kinds);
+                    int &la = a[z][y][x];
+                    int &ra = a[z][S - 1 - x][S - 1 - y];
+                    if (!(la | ra))
+                        continue;
+                    int ta = la;
+                    la = ra;
+                    ra = ta;
+                    unsigned char &lk = kinds[z][y][x];
+                    unsigned char &rk = kinds[z][S - 1 - x][S - 1 - y];
+                    unsigned char tk = lk;
+                    lk = rk;
+                    rk = tk;
                 }
     }
     gatherLight();
@@ -161,7 +191,7 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate) {
     static Exposure visible;
     visible.collect();
 
-    const int dims[] = {S, S, H};
+    const int dims[] = {S, S, activeZ};
     for (int face : {0, 1, 2, 3, 5}) {
         const int axis = face / 2, b = (axis + 1) % 3, d = (axis + 2) % 3;
         const int sign = face % 2 ? 1 : -1;

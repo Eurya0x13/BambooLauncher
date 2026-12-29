@@ -243,7 +243,7 @@ fn woodland_and_shore_animals_fit_their_individual_box_budgets() {
                 rig.bamboo_bear(&habitat, &m, 1.);
             }
             6 => {
-                rig.seabird(&habitat, 1., 0.);
+                rig.otter(Joint::ROOT, 1.);
             }
             7 | 20 => {
                 rig.duckling(&habitat, 1., f32::from(kind == 20));

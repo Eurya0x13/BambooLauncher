@@ -83,8 +83,7 @@ fn filtered(uv: vec2f, at: vec2i) -> vec4f {
     return (first + last) * .25;
 }
 
-@fragment
-fn resolve(@builtin(position) point: vec4f) -> @location(0) vec4f {
+fn compose(point: vec4f, previous_bgra: bool) -> vec4f {
     let uv = point.xy / c.output;
     let layer = filtered(uv, vec2i(point.xy));
     var color = layer;
@@ -107,10 +106,26 @@ fn resolve(@builtin(position) point: vec4f) -> @location(0) vec4f {
         let edge = dot(cell, vec2f(.7, .3)) / 54. + jitter;
         let a = smoothstep(edge - .18, edge + .18, mix(-.2, 1.24, t));
         let sample_uv = (uv - .5) * (1. + t * t * .12) + .5 + vec2f(.032, .02) * t;
-        let old = textureSampleLevel(previous, bilinear, sample_uv, 0.).bgra;
+        let sampled = textureSampleLevel(previous, bilinear, sample_uv, 0.);
+        let old = select(sampled, sampled.bgra, previous_bgra);
         color = mix(vec4f(old.rgb * old.a, old.a), color, a);
     }
 
+    return color;
+}
+
+@fragment
+fn resolve(@builtin(position) point: vec4f) -> @location(0) vec4f {
+    let color = compose(point, true);
     // RenderImage accepts straight-alpha BGRA bytes. Avoid a second CPU swizzle pass.
-    return vec4f(color.bgr / max(color.a, .0001), color.a);
+    let rgb = select(color.bgr / max(color.a, .0001), color.bgr, color.a >= .999);
+    return vec4f(rgb, color.a);
+}
+
+@fragment
+fn resolve_rgba(@builtin(position) point: vec4f) -> @location(0) vec4f {
+    let color = compose(point, false);
+    // Zero-copy GPUI textures sample straight RGBA directly without channel swizzling.
+    let rgb = select(color.rgb / max(color.a, .0001), color.rgb, color.a >= .999);
+    return vec4f(rgb, color.a);
 }

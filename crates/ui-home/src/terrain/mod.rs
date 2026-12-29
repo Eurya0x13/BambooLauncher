@@ -2,9 +2,10 @@
 mod animals;
 mod dress;
 pub(crate) mod generator;
-mod gpu;
+pub(crate) mod gpu;
 mod lighting;
 pub mod lodge;
+pub mod market;
 mod regions;
 
 use animals::Pose;
@@ -155,13 +156,7 @@ impl World {
 
     pub fn still(self, night: bool, small: bool) -> &'static [u8] {
         macro_rules! picture {
-            ($world:literal, $suffix:literal) => {{
-                #[cfg(target_os = "android")]
-                let picture = include_bytes!(concat!("../../assets/", $world, $suffix));
-                #[cfg(not(target_os = "android"))]
-                let picture = include_bytes!(concat!("../../assets/desktop/", $world, $suffix));
-                picture
-            }};
+            ($world:literal, $suffix:literal) => {{ include_bytes!(concat!("../../assets/desktop/", $world, $suffix)) }};
         }
         macro_rules! plate {
             ($world:literal) => {
@@ -234,6 +229,8 @@ pub enum Framing {
     /// Blend the tight phone composition out as the full viewer opens.
     PhoneHome(f32),
     Gathering,
+    /// Elapsed seconds since a pet, independent of the island patrol clock.
+    Market(Option<f32>),
     /// Transparent island for the instance picker and preview cache.
     Cutout,
 }
@@ -260,6 +257,8 @@ pub struct Request {
 pub struct Projection {
     /// Invert the displayed home fit before anchoring a pinch in the full viewer.
     pub(crate) home_transform: [f32; 3],
+    /// Normalized left/right static drafting-paper margins outside the world + particle AABB.
+    pub(crate) static_margins: [f32; 2],
     pub(crate) portrait: Option<lodge::Portrait>,
     params: [[f32; 4]; PARAMS],
     pub(crate) world: World,
@@ -336,6 +335,17 @@ impl Request {
         heights: &[u8],
         island: Option<&generator::Island>,
         porch: Option<&lodge::Porch>,
+    ) -> Projection {
+        self.project_with_bounds(pose, heights, island, porch, None)
+    }
+
+    fn project_with_bounds(
+        &self,
+        pose: Pose,
+        heights: &[u8],
+        island: Option<&generator::Island>,
+        porch: Option<&lodge::Porch>,
+        mesh_bounds: Option<([f32; 3], [f32; 3])>,
     ) -> Projection {
         let cam = self.camera;
         let [width, height] = self.logical;
@@ -448,8 +458,15 @@ impl Request {
         ];
 
         let [side, cutoff, level] = porch.map_or([0.; 3], |p| p.foreground(close));
+        let lamp_pulse = 1. + 0.04 * (self.time * 3.4).sin();
+        let warmth_scale = (self.night * 0.779 + 0.024) * (0.98 + 0.02 * (self.time * 4.).sin());
+        let hearth_flicker =
+            (0.84 + 0.09 * (self.time * 7.).sin() + 0.07 * (self.time * 11.).cos())
+                * (0.37 + self.night * 0.24);
+        let vent_base = 0.91 + 0.08 * (self.time * 4.4).sin();
         let mut projection = Projection {
             home_transform,
+            static_margins: [0.; 2],
             portrait: porch.map(|p| p.portrait(scale, pixel)),
             world: self.world,
             views: island.map(|i| i.colony.views),
@@ -462,10 +479,15 @@ impl Request {
                 lens,
                 [self.time, self.time, self.night, self.enter],
                 [self.world.index() as f32, detail, 0., 0.],
-                [bridge - 18.5, 72.5, 37.5, 0.],
-                [bridge + 19.5, 72.5, 37.5, 0.],
-                [109., 90., altitude + if gate { 25. } else { 7.5 }, 0.],
-                [101., 103., chimney, 0.],
+                [bridge - 18.5, 72.5, 37.5, lamp_pulse],
+                [bridge + 19.5, 72.5, 37.5, warmth_scale],
+                [
+                    109.,
+                    90.,
+                    altitude + if gate { 25. } else { 7.5 },
+                    hearth_flicker,
+                ],
+                [101., 103., chimney, vent_base],
                 with(pose.fox, pose.gait[0]),
                 with(pose.duck, pose.gait[1]),
                 with(pose.chick, 0.),
@@ -518,11 +540,12 @@ impl Request {
             let field = &island.colony;
             let p = &mut projection.params;
             p[6] = [f32::from(biome % 6), detail, 1., field.scene as f32];
+            let light_w = [lamp_pulse, warmth_scale, hearth_flicker];
             for (i, light) in island.lights.iter().enumerate() {
-                p[7 + i] = with(*light, 0.);
+                p[7 + i] = with(*light, light_w[i]);
             }
 
-            p[10] = with(field.chimney, 0.);
+            p[10] = with(field.chimney, vent_base);
             for (i, anchor) in pose.shadows.iter().enumerate() {
                 p[11 + i] = with(*anchor, 0.);
             }
@@ -539,15 +562,77 @@ impl Request {
                 projection.radii[1] = 7.1;
             }
             projection.targets[4..].fill([-1e5; 2]);
-            if field.species == 6 {
-                projection.targets[4] = projection.targets[3];
-                projection.targets[5] = projection.targets[3];
-            }
             projection.targets[3] = if field.guest < 0 && field.swim != 0. {
                 pixel(pose.shadows[2])
             } else {
                 projection.targets[1]
             };
+        }
+
+        if self.enter >= 1. && porch.is_none() && self.size[0] > 0 {
+            let p = &projection.params;
+            let (mut lo, mut hi) = mesh_bounds.unwrap_or(([0.; 3], [144., 144., 164.]));
+            let snow = p[6][0] == 1.;
+            let expand = |lo: &mut [f32; 3], hi: &mut [f32; 3], a: [f32; 3], b: [f32; 3]| {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(a[k]);
+                    hi[k] = hi[k].max(b[k]);
+                }
+            };
+            // Ambient particles (snow/fireflies/leaves) + birds + foliage sway.
+            expand(
+                &mut lo,
+                &mut hi,
+                [-19., -16., 0.],
+                [163., 160., if snow { 126. } else { 96. }],
+            );
+            // Chimney smoke and volcanic vent sparks.
+            if p[10][2] > 0. {
+                let c = p[10];
+                expand(
+                    &mut lo,
+                    &mut hi,
+                    [c[0] - 8., c[1] - 8., c[2] - 8.],
+                    [c[0] + 18., c[1] + 14., c[2] + 34.],
+                );
+            }
+            if p[17][2] > 0. {
+                let v = p[17];
+                expand(
+                    &mut lo,
+                    &mut hi,
+                    [v[0] - 20., v[1] - 20., v[2] - 2.],
+                    [v[0] + 20., v[1] + 20., v[2] + 34.],
+                );
+            }
+
+            let [fx, fy, _, _] = p[3];
+            let [lx, _, lz, _] = p[4];
+            let yaw_shifts: &[f32] = if cam.weights == [0.; 3] {
+                &[-0.032, 0., 0.032]
+            } else {
+                &[0.]
+            };
+            let mut min_x = f32::MAX;
+            let mut max_x = f32::MIN;
+            for &dyaw in yaw_shifts {
+                let (s, c) = (cam.yaw + dyaw).sin_cos();
+                for &x in &[lo[0], hi[0]] {
+                    for &y in &[lo[1], hi[1]] {
+                        let px = (x - fx) * s + (y - fy) * c;
+                        let nx = (px * lx + lz) * 0.5 + 0.5;
+                        min_x = min_x.min(nx);
+                        max_x = max_x.max(nx);
+                    }
+                }
+            }
+            let guard = 4. / self.size[0] as f32;
+            let left = (min_x - guard).clamp(0., 0.45);
+            let right = (1. - max_x - guard).clamp(0., 0.45);
+            projection.static_margins = [
+                if left >= 0.04 { left } else { 0. },
+                if right >= 0.04 { right } else { 0. },
+            ];
         }
 
         projection
@@ -565,16 +650,12 @@ impl Projection {
     }
 
     pub fn hit(&self, at: [f32; 2]) -> Option<Shot> {
-        self.hit_subject(at, true)
+        self.hit_subject(at, true, false)
     }
 
-    pub(crate) fn hit_subject(&self, at: [f32; 2], panorama: bool) -> Option<Shot> {
+    pub(crate) fn hit_subject(&self, at: [f32; 2], panorama: bool, touch: bool) -> Option<Shot> {
         let scale = self.params[4][0] * self.composition[4] * self.composition[14] * 0.5;
-        let minimum = if cfg!(target_os = "android") {
-            26.
-        } else {
-            21.
-        };
+        let minimum = if touch { 26. } else { 21. };
         let mut best = 1.;
         let mut result = None;
 
@@ -651,7 +732,7 @@ mod tests {
     #[test]
     fn phone_fit_uses_the_occupied_columns_and_preserves_the_full_view() {
         let mut r = scene_request();
-        let stage = crate::layout::Layout::new(773., 360., 1., true).stage;
+        let stage = crate::layout::Layout::new(773., 360., 1.).stage;
         r.logical = [stage.width, stage.height];
         r.camera = Shot::Panorama.camera();
 
@@ -711,10 +792,10 @@ mod tests {
             ..Pose::default()
         };
         let p = r.project(pose, &[32; 1296], None, None);
-        assert_eq!(p.hit_subject([720., 450.], false), Some(Shot::Fox));
-        assert_eq!(p.hit_subject([835., 450.], false), Some(Shot::Fox));
-        assert_eq!(p.hit_subject(p.targets[5], false), None);
-        assert_eq!(p.hit_subject([35., 65.], false), None);
+        assert_eq!(p.hit_subject([720., 450.], false, false), Some(Shot::Fox));
+        assert_eq!(p.hit_subject([835., 450.], false, false), Some(Shot::Fox));
+        assert_eq!(p.hit_subject(p.targets[5], false, false), None);
+        assert_eq!(p.hit_subject([35., 65.], false, false), None);
         assert_eq!(p.hit(p.targets[5]), Some(Shot::Fox));
     }
 }

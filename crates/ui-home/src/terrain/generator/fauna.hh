@@ -116,22 +116,26 @@ void companion(int x, int y, int z, int animal) {
         box(x - len - 7, y - 1, z + 5, 3, 4, 4, cream);
     }
 }
-void populate() {
+void populate(bool asleep) {
     if (animated)
         return;
     current = CREATURE;
-    if (site.species == GULL) {
-        for (int i = 0; i < 2; i++) {
-            int x = site.x + i * 13, y = site.y + i * 9, z = site.z + i * 7;
-            box(x - 4, y, z, 8, 3, 2, 0xf9f9ee);
-            box(x + 3, y, z + 1, 3, 3, 3, 0xf9f9ee);
-            box(x + 6, y, z + 1, 2, 2, 1, 0xffb329);
-            for (int s : {-1, 1})
-                for (int k = 0; k < 4; k++) {
-                    box(x - 1 - k, y + 1 + s * (k + 1) * 2, z + 1 + (k < 2 ? k : 3 - k), 3, 3, 1,
-                        k == 3 ? 0x323640 : 0xfffdf7);
-                }
+    if (site.species == OTTER) {
+        const int x = site.x, y = site.y, z = site.z;
+        const int h = asleep ? 2 : 4;
+        const int coat = 0x885237, cream = 0xffdeb0, ink = 0x34222a;
+        box(x - 2, y - 1, z, 5, 3, h, coat);
+        box(x - 1, y - 2, z + 1, 3, 2, h - 1, cream);
+        box(x - 2, y - 2, z + h, 5, 4, 4, coat);
+        box(x - 2, y - 3, z + h, 5, 1, 3, cream);
+        for (int side : {-1, 1}) {
+            box(x + side * 2, y - 1, z + h + 3, 1, 2, 2, 0x593426);
+            box(x + side, y - 4, z + h + (asleep ? 1 : 2), 1, 1, 1, ink);
+            box(x + side * 2, y - 2, z, 1, 2, 1, 0x58352b);
         }
+        box(x, y - 4, z + h, 1, 1, 1, ink);
+        if (!asleep)
+            box(x - 1, y - 3, z + 1, 3, 1, 2, 0xf49883);
     } else if (site.species != DUCK) {
         companion(site.x, site.y, site.z, site.species);
     }

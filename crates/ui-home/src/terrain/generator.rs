@@ -1,19 +1,36 @@
 //! Jobs copy their results out before another request reuses the shared voxel field.
+use super::market::island::{Part, model};
 use super::{Quad, animals::Colony, lighting::LightField};
 use image::RgbaImage;
 use std::sync::Mutex;
 
 static FIELD: Mutex<()> = Mutex::new(());
 unsafe extern "C" {
-    fn bamboo_island_mesh(seed: u32, biome: i32, excavate: bool) -> i32;
+    fn bamboo_island_mesh(
+        seed: u32,
+        biome: i32,
+        excavate: bool,
+        shop: *const Part,
+        count: i32,
+    ) -> i32;
     fn bamboo_island_faces() -> *const u8;
     fn bamboo_island_markers() -> *const [i32; 57];
     fn bamboo_island_paths() -> *const [u8; 1376];
-    fn bamboo_island_paint(seed: u32, biome: i32, night: i32, large: i32) -> *const u8;
+    fn bamboo_island_paint(
+        seed: u32,
+        biome: i32,
+        night: i32,
+        large: i32,
+        shop: *const Part,
+        count: i32,
+    ) -> *const u8;
+    fn bamboo_island_market() -> *const [f32; 3];
     fn bamboo_island_porch() -> *const [f32; 17];
 }
 
 pub(crate) struct Field {
+    #[cfg(test)]
+    pub(super) market_site: [f32; 3],
     pub(super) porch: super::lodge::Porch,
     pub faces: Vec<u8>,
     pub anchors: [f32; 57],
@@ -30,14 +47,23 @@ pub(crate) fn original(seed: u32, biome: u8) -> Field {
 }
 
 fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
+    let shop = model(usize::from(biome % 6));
     let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
 
     // SAFETY: all entry points operate on fixed, static storage in mesh.hh.
     // The generator checks the 17-byte face capacity before writing each record.
     unsafe {
-        let bytes = bamboo_island_mesh(seed, i32::from(biome % 6), excavate) as usize;
+        let bytes = bamboo_island_mesh(
+            seed,
+            i32::from(biome % 6),
+            excavate,
+            shop.as_ptr(),
+            shop.len() as i32,
+        ) as usize;
         assert!((17..=180000 * 17).contains(&bytes));
         Field {
+            #[cfg(test)]
+            market_site: *bamboo_island_market(),
             porch: super::lodge::Porch::from_markers(*bamboo_island_porch()),
             faces: std::slice::from_raw_parts(bamboo_island_faces(), bytes).to_vec(),
             anchors: (*bamboo_island_markers()).map(|v| v as f32),
@@ -46,21 +72,30 @@ fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
     }
 }
 
-pub(crate) fn poster(seed: u32, biome: u8, night: bool) -> RgbaImage {
-    paint(seed, biome, night, false)
+pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage {
+    paint_with_site(seed, biome, night, large).0
 }
 
-pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage {
+fn paint_with_site(seed: u32, biome: u8, night: bool, large: bool) -> (RgbaImage, [f32; 3]) {
+    let shop = model(usize::from(biome % 6));
     let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
     let (width, height) = if large { (768, 720) } else { (384, 360) };
 
     // SAFETY: light.hh fills width * height packed pixels. Copy before releasing FIELD.
-    let rgba = unsafe {
-        let ptr = bamboo_island_paint(seed, i32::from(biome % 6), night.into(), large.into());
-        std::slice::from_raw_parts(ptr, (width * height * 4) as usize).to_vec()
+    let (rgba, site) = unsafe {
+        let ptr = bamboo_island_paint(
+            seed,
+            i32::from(biome % 6),
+            night.into(),
+            large.into(),
+            shop.as_ptr(),
+            shop.len() as i32,
+        );
+        let pixels = std::slice::from_raw_parts(ptr, (width * height * 4) as usize).to_vec();
+        (pixels, *bamboo_island_market())
     };
 
-    RgbaImage::from_raw(width, height, rgba).unwrap()
+    (RgbaImage::from_raw(width, height, rgba).unwrap(), site)
 }
 
 pub(super) struct Island {
@@ -178,4 +213,37 @@ impl Field {
             light,
         )
     }
+}
+
+#[test]
+fn market_stays_at_the_same_site_in_stills_and_live_geometry() {
+    let mut mirrors = [false; 2];
+    // All layouts, including the lighthouse dock and two narrow shores.
+    for (seed, mode) in (0..8).map(|i| ((i << 21) + 37, (i % 6) as u8)).chain([
+        (4_194_341, 0),
+        (3_964_193_037, 5),
+        (3_872_769_170, 4),
+    ]) {
+        let field = field(seed, mode);
+        mirrors[field.anchors[19] as usize] = true;
+        let [x, y, z] = field.market_site;
+        assert!(z > 0., "no market for {seed}/{mode}");
+        if seed == 4_194_341 && mode == 0 {
+            // The lighthouse used to hide this stall on the far bank.
+            assert!(x > 96. && y > 96.);
+        }
+        let (_, site) = paint_with_site(seed, mode, false, false);
+        assert_eq!(field.market_site, site, "{seed}/{mode}");
+        assert!(
+            field.faces.as_chunks::<17>().0.iter().any(|face| {
+                face[3] == 21 * 8 + 5
+                    && face[6..9] == [0xf6, 0xe3, 0xc0]
+                    && (f32::from(face[0]) - x).abs() <= 10.
+                    && (f32::from(face[1]) - y).abs() <= 10.
+                    && f32::from(face[2]) > z
+            }),
+            "missing canopy at {site:?}"
+        );
+    }
+    assert!(mirrors.into_iter().all(|seen| seen));
 }

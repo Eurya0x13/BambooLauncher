@@ -293,8 +293,6 @@ impl WorldBrain {
                 Actor::Chick => c.chick.as_ref(),
                 _ => None,
             });
-            let flying =
-                colony.is_some_and(|c| c.species == 6) && matches!(id, Actor::Lead | Actor::Finch);
             let dark = night > 0.68 || night > 0.32 && a.night_s.is_some();
             let clock = a.patrol;
             let rooftop = id == Actor::Finch && colony.is_none();
@@ -305,7 +303,7 @@ impl WorldBrain {
 
             let swimmer = matches!(id, Actor::Duck | Actor::Young | Actor::Last);
             let bird = id == Actor::Lead && colony.is_some_and(|c| c.species == 8);
-            let in_flight = flying || rooftop && self.roost.flying();
+            let in_flight = rooftop && self.roost.flying();
             if dark || in_flight || swimmer || a.wake > 0. || a.poke_age < 0. || a.poke_age > 1.1 {
                 a.queued = false;
             }

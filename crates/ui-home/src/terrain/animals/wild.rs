@@ -2,7 +2,7 @@
 use super::{ABSENT, Joint, Path, across};
 
 const ISLAND_SPECIES: [&str; 18] = [
-    "熊猫", "雪狐", "沙狐", "兔子", "绵羊", "赤狐", "海鸥", "水鸟", "林鸟", "山羊", "奶牛", "小猪",
+    "熊猫", "雪狐", "沙狐", "兔子", "绵羊", "赤狐", "海獭", "水鸟", "林鸟", "山羊", "奶牛", "小猪",
     "鸡群", "青蛙", "海龟", "猫咪", "灰狼", "小马",
 ];
 
@@ -394,8 +394,10 @@ pub fn plan_routes(
     } else {
         1.12
     };
-    let wide = scene == 2 || scene == 4;
-    let one = if wide {
+    let one = if scene == 2 {
+        // Stay on the open side of the sail in both mirrored layouts.
+        [front, 0.37, 4.46]
+    } else if scene == 4 {
         [0.8, 0.34, 3.65]
     } else {
         let tilt = if species == 7 { 0.55 } else { 0.37 };
@@ -539,33 +541,22 @@ fn place_bees(a: &mut Habitat, columns: &[u8; 20736], routes: [&[[f32; 3]]; 2]) 
 }
 
 fn flight_paths(a: &mut Habitat, columns: &[u8; 20736]) {
-    if a.species != 6 && a.species != 8 {
+    if a.species != 8 {
         return;
     }
 
     const N: usize = 96;
     // Smooth the altitude envelope over a full orbit before the first frame.
     let cycle = std::f64::consts::TAU;
-    let gull = a.species == 6;
     let mut raw = [0.0f32; N];
     let mut profile = [0.0f32; N];
 
     for (i, height) in raw.iter_mut().enumerate() {
         let u = cycle * i as f64 / N as f64;
-        let x = (if gull { 42.0 } else { a.x as f64 }) + (if gull { 28.0 } else { 17.0 }) * u.sin();
-        let y = if gull {
-            39.0 - 17.0 * u.cos()
-        } else {
-            a.y as f64 - 20.0 * (1.0 - u.cos())
-        };
-        let z = if gull {
-            71.0 + 8.0 * (2.0 * u + 0.4).sin()
-        } else {
-            a.z as f64 + 18.0 * (u * 0.5).sin()
-        };
-        let radius = if gull { 12.0 } else { 7.0 };
-        let ground = a.clearance(columns, x, y, radius);
-        let rise = ground + (if gull { 10.0 } else { 4.0 }) - z;
+        let x = a.x as f64 + 17.0 * u.sin();
+        let y = a.y as f64 - 20.0 * (1.0 - u.cos());
+        let z = a.z as f64 + 18.0 * (u * 0.5).sin();
+        let rise = a.clearance(columns, x, y, 7.0) + 4.0 - z;
         *height = rise.max(0.0) as f32;
     }
 
