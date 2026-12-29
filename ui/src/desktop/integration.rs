@@ -71,7 +71,7 @@ impl AppShell {
             "在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"
         );
 
-        cards::panel(cx)
+        self.settings_panel(cx)
             .gap(ui_length(SPACE_S3))
             .child(cards::heading(tr!("整合包文件关联"), cx))
             .child(muted(description, cx))

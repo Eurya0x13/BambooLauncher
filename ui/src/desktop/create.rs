@@ -19,9 +19,8 @@ use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, IconName, list_scrollbar, loading_indicator, palette,
-    search_field, tokens::*,
+    tokens::*,
 };
-use crate::design_system::{Continuous as _, Curve};
 
 use crate::minecraft::{self, LoaderCatalog, Version};
 use bamboo_ui_home::{terrain::World, thumbnail::Thumbnail};
@@ -32,7 +31,7 @@ use super::{
     instance_icons::IconTarget,
     model::{Instance, ItemId},
     page_scaffold::PageScaffold,
-    widgets::{column, empty, focus_text_on_desktop, input, muted, row},
+    widgets::{column, empty, focus_text_or_container, input, muted, row},
 };
 
 use bamboo_ui_create::*;
@@ -402,7 +401,7 @@ impl AppShell {
         let mut page = PageScaffold::new(
             "instance-loader-change",
             tr!("更换 Mod 加载器"),
-            DESKTOP_MAIN_PADDING,
+            REGULAR_PAGE_PADDING,
         );
 
         page.place_back(
@@ -436,7 +435,6 @@ impl AppShell {
                     ))
                     .child(
                         Button::new("retry-loader-change-game", tr!("重试"))
-                            .tile()
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.load_game_versions(window, cx)
@@ -476,13 +474,12 @@ impl AppShell {
             column()
                 .child(heading)
                 .children(catalog_status)
-                .child(self.create_loaders(wizard, room, width - 80., window, cx))
+                .child(self.create_loaders(wizard, room, width - 80., None, window, cx))
         };
 
         page.body(body).footer(
             row().justify_end().child(
                 Button::new("apply-loader-change", tr!("应用更改"))
-                    .tile()
                     .variant(ButtonVariant::Primary)
                     .state(ButtonState::disabled_if(!available))
                     .on_click(
@@ -708,7 +705,7 @@ impl AppShell {
                     wizard
                         .query
                         .update(cx, |query, cx| query.set_value("", window, cx));
-                    focus_text_on_desktop(&wizard.query, &wizard.step_focus, window, cx);
+                    focus_text_or_container(&wizard.query, &wizard.step_focus, window, cx);
                 }
             }
             PickerAction::Loader(loader) => {
@@ -780,7 +777,7 @@ impl AppShell {
         if picker.closing.is_some() {
             return;
         }
-        if !cfg!(target_os = "android") || cx.reduce_motion() {
+        if !self.appearance.compact || cx.reduce_motion() {
             return self.finish_loader_picker(window, cx);
         }
 

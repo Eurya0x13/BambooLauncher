@@ -130,13 +130,7 @@ impl AppShell {
     }
 
     pub(super) fn bundle_page(&self, page: &PreviewPage, cx: &Context<Self>) -> Div {
-        let panel = if self.appearance.staged {
-            column()
-        } else {
-            self.workspace_panel(cx)
-        }
-        .gap(SPACE_S3)
-        .min_w_0();
+        let panel = column().gap(SPACE_S3).min_w_0();
         let sections = match &page.sections {
             None => return panel.child(loading_indicator("bundle-load", tr!("正在脱敏"), cx)),
             Some(Err(e)) => return panel.child(status(e.clone(), StatusTone::Danger, cx)),
@@ -144,7 +138,7 @@ impl AppShell {
         };
         let selected = page.selected.clone();
         let busy = self.archive_exporting;
-        let surface = self.appearance.workspace_surface(cx);
+        let surface = palette(cx).surface;
         let options = row()
             .flex_wrap()
             .gap(SPACE_S3)
@@ -177,7 +171,7 @@ impl AppShell {
                     }),
                 )
             }));
-        let tabs = if cfg!(target_os = "android") {
+        let tabs = if self.appearance.compact {
             row().flex_wrap().gap(SPACE_S2)
         } else {
             source_strip(cx)
@@ -193,7 +187,7 @@ impl AppShell {
                         .tile()
                         .size(LOG_ACTION)
                         .map(|button| {
-                            if cfg!(target_os = "android") {
+                            if self.appearance.compact {
                                 button
                                     .variant(ButtonVariant::Outline)
                                     .selected_on_panel(page.active == kind, surface)
@@ -226,7 +220,7 @@ impl AppShell {
             },
         )
         .tile()
-        .when(!cfg!(target_os = "android"), |button| {
+        .when(!self.appearance.compact, |button| {
             button.variant(ButtonVariant::Primary)
         })
         .state(ButtonState::disabled_if(selected.is_empty() || busy))
@@ -240,7 +234,7 @@ impl AppShell {
         let hint = tr!(
             "日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。"
         );
-        let actions = if cfg!(target_os = "android") {
+        let actions = if self.appearance.compact {
             row()
                 .justify_between()
                 .flex_wrap()
@@ -253,7 +247,7 @@ impl AppShell {
         panel
             .child(muted(hint, cx))
             .child(actions)
-            .when(active.is_some() || cfg!(target_os = "android"), |panel| {
+            .when(active.is_some() || self.appearance.compact, |panel| {
                 panel.child(tabs)
             })
             .child(match active {

@@ -1,4 +1,4 @@
-//! Desktop history filters operate on the loaded archive. Never change the scope of deletion.
+//! History filters operate on the loaded archive. Never change the scope of deletion.
 use super::*;
 use crate::design_system::PickerBar;
 
@@ -11,9 +11,9 @@ impl HistoryPage {
 }
 
 impl AppShell {
-    pub(super) fn record_filters(&self, id: ItemId, locked: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn record_filters(&self, cx: &Context<Self>) -> gpui_kit::Stateful<Div> {
         let filtered = self.detail.logs.failures_only;
-        let filters = PickerBar::segmented(
+        PickerBar::segmented(
             "history-filter",
             tr!("启动记录"),
             &[(None, tr!("全部")), (None, tr!("失败"))],
@@ -30,20 +30,7 @@ impl AppShell {
                 cx.notify();
             }),
             cx,
-        );
-        row()
-            .justify_between()
-            .flex_wrap()
-            .gap(SPACE_S2)
-            .child(filters)
-            .children((!filtered).then(|| {
-                Button::new("clear-history", tr!("清空历史"))
-                    .variant(ButtonVariant::DangerOutline)
-                    .state(ButtonState::disabled_if(locked))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.confirm_log_removal(id, None, window, cx)
-                    }))
-            }))
+        )
     }
 }
 

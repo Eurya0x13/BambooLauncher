@@ -3,30 +3,11 @@ use crate::design_system::SheetFields;
 use crate::design_system::{Continuous, Curve};
 use crate::desktop::home::{effects, lift, night, palette, progress, scene_name, shadow};
 use bamboo_ui_home::thumbnail::Thumbnail;
+use bamboo_ui_widgets::action::{primary, sheet};
 use gpui_kit::{
-    Div, Edges, Hsla, InteractiveElement as _, PathBuilder, Pixels,
-    StatefulInteractiveElement as _, base::Dialog, canvas, linear_color_stop, linear_gradient,
-    point, px,
+    Div, Edges, Hsla, InteractiveElement as _, PathBuilder, Pixels, base::Dialog, canvas,
+    linear_color_stop, linear_gradient, point, px,
 };
-
-fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> Button {
-    Button::animated(id, label, 220, move |f| {
-        row()
-            .relative()
-            .top(px(f.depth))
-            .h(BUTTON_MEDIUM)
-            .px(if compact { SPACE_S1 } else { SPACE_TIGHT })
-            .text_size(if compact {
-                TEXT_LABEL.size
-            } else {
-                TEXT_BODY.size
-            })
-            .bg(c.surface_hover.opacity(f.tint))
-            .g2(Curve::Control)
-            .text_color(c.text.blend(c.accent.opacity(f.tint)))
-            .child(label)
-    })
-}
 
 fn drafting_grid(color: Hsla) -> impl IntoElement {
     canvas(
@@ -102,8 +83,8 @@ impl Composer {
                     .inset_0()
                     .bg(linear_gradient(
                         157.,
-                        linear_color_stop(c.accent.opacity(0.03), 0.),
-                        linear_color_stop(c.accent.opacity(0.105), 1.),
+                        linear_color_stop(c.text.opacity(0.02), 0.),
+                        linear_color_stop(c.text.opacity(0.05), 1.),
                     ))
                     .g2(if stacked {
                         Curve::FloatingTop
@@ -116,7 +97,7 @@ impl Composer {
                 row()
                     .gap(SPACE_S2)
                     .text_size(TEXT_LABEL.size)
-                    .text_color(c.accent)
+                    .text_color(c.text)
                     .child(effects::glyph(IconName::Package, 18., 0., 1.))
                     .child(tr!("实例地景")),
             )
@@ -175,8 +156,8 @@ impl Composer {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .bg(c.accent.opacity(0.06))
-                    .when(cfg!(target_os = "android"), |el| el.g2(Curve::Panel))
+                    .bg(c.text.opacity(0.04))
+                    .g2(Curve::Panel)
                     .child(drafting_grid(c.text_muted.opacity(0.055)))
                     .child(div().absolute().inset(SPACE_S3).child(art)),
             )
@@ -219,14 +200,14 @@ impl AppShell {
             .flex_none()
             .child(div().flex_1())
             .child(
-                bare("sheet-cancel", tr!("取消"), compact, c).on_click(cx.listener(
+                sheet::cancel("sheet-cancel", tr!("取消"), compact, c).on_click(cx.listener(
                     |view, _, window, cx| {
                         view.dismiss_composer(window, cx);
                     },
                 )),
             )
             .child(
-                effects::action("sheet-save", label, glyph, compact, ready, cx).on_click(
+                primary::button("sheet-save", label, glyph, compact, ready, cx).on_click(
                     cx.listener(|view, _, window, cx| {
                         view.submit_rename(window, cx);
                     }),
@@ -259,8 +240,7 @@ impl AppShell {
             .justify_between()
             .gap(if compact { SPACE_S1 } else { SPACE_S4 })
             .p(SPACE_S1)
-            .mx(-SPACE_S1)
-            .overflow_y_scroll();
+            .mx(-SPACE_S1);
         let input = inputs.text("quick-name", tr!("实例名称"), name, error, cx);
         body = body.child(sheet.reveal(1, window, cx).child(input));
         if let Some(item) = self.library.instance(id) {
@@ -293,7 +273,10 @@ impl AppShell {
             .flex_1()
             .min_h_0()
             .gap(if compact { SPACE_S1 } else { SPACE_S5 })
-            .child(body.child(sheet.reveal(3, window, cx).child(landscape)))
+            .child(
+                body.child(sheet.reveal(3, window, cx).child(landscape))
+                    .map(crate::design_system::elastic_viewport),
+            )
             .child(
                 sheet
                     .reveal(4, window, cx)
@@ -312,11 +295,7 @@ impl AppShell {
         let (title, standard) = match sheet.content {
             // Reserve one validation line without shifting the save button during typing.
             Content::Edit { .. } => {
-                let height = if cfg!(target_os = "android") {
-                    368.
-                } else {
-                    396.
-                };
+                let height = if self.appearance.compact { 368. } else { 396. };
                 (tr!("编辑实例"), height)
             }
             Content::Landscape { .. } => (tr!("查看地景"), 622.),
@@ -351,26 +330,15 @@ impl AppShell {
         };
         let h = (s * h).min(height).max(1.);
         let pad = if compact { 16. } else { 32. } * s;
-        let t = progress(Some(sheet.opened), 0., 355., window, cx);
+        // Arrive like every other dialog.
+        let arrival = crate::design_system::tokens::MOTION_NORMAL.as_millis() as f32;
+        let t = progress(Some(sheet.opened), 0., arrival, window, cx);
         let gap = if compact { 1. } else { 17. };
-        let action = Button::animated("quick-dismiss", tr!("关闭"), 330, move |f| {
-            row()
-                .size(BUTTON_SMALL)
-                .justify_center()
-                .bg(c.surface_hover.opacity(f.tint))
-                .g2(Curve::Control)
-                .text_color(c.text.blend(c.accent.opacity(f.tint)))
-                .child(effects::glyph(
-                    IconName::X,
-                    19.,
-                    90. * f.icon_hover,
-                    f.icon_scale(),
-                ))
-        })
-        .layout_scale(0.89)
-        .on_click(cx.listener(|view, _, window, cx| {
-            view.dismiss_composer(window, cx);
-        }));
+        let action = sheet::dismiss("quick-dismiss", tr!("关闭"), c).on_click(cx.listener(
+            |view, _, window, cx| {
+                view.dismiss_composer(window, cx);
+            },
+        ));
 
         let panel = column()
             .gap(px(gap))
@@ -385,8 +353,9 @@ impl AppShell {
                     .justify_between()
                     .child(
                         div()
-                            .text_size((if compact { TEXT_H2.size } else { TEXT_H1.size }) * s)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(TEXT_NAV_TITLE.size * s)
+                            .line_height(TEXT_NAV_TITLE.line_height * s)
+                            .font(title_font(FontWeight::BOLD))
                             .min_w_0()
                             .truncate()
                             .child(match sheet.content {
@@ -409,11 +378,12 @@ impl AppShell {
             .relative()
             .flex()
             .when(stacked, |el| el.flex_col())
-            .w(px(w * (0.985 + t * 0.015)))
-            .h(px(h * (0.985 + t * 0.015)))
-            .top(px(12. * (1. - t)))
-            .opacity(0.06 + 0.94 * t)
+            .w(px(w))
+            .h(px(h))
+            .top(crate::design_system::tokens::SPACE_S5 * (1. - t))
+            .opacity(t)
             .bg(c.surface_raised)
+            // The artwork shares this corner.
             .g2(Curve::Floating)
             .rounded(crate::design_system::tokens::RADIUS_FLOATING)
             .shadow(effects::panel_shadow(cx))

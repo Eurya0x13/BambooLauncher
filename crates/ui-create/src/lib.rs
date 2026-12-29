@@ -6,7 +6,7 @@ pub use loader_options::LoaderOptions;
 
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Image, IntoElement, ParentElement as _,
-    Styled as _, UniformListScrollHandle, Window, div,
+    Styled as _, UniformListScrollHandle, Window,
 };
 use std::{
     collections::HashMap,
@@ -14,7 +14,7 @@ use std::{
 };
 
 use bamboo_design::design_system::{
-    Button, ButtonVariant, ControlSize, IconName, InputState, inline_icon, tokens::*,
+    Button, ButtonVariant, ControlSize, InputState, palette, tokens::*,
 };
 use bamboo_instance::{Loader, manifest::Version};
 use bamboo_loaders::{LoaderBuild, LoaderCatalog};
@@ -23,7 +23,9 @@ use bamboo_ui_model::{
     model::{Instance, InstanceIcon, ItemId},
 };
 use bamboo_ui_settings::game::{AdvancedForm, GameHost, GameSettings};
-use bamboo_ui_widgets::{Dispatch, column, focus_text_on_desktop, input, muted, picture, row};
+use bamboo_ui_widgets::{
+    Dispatch, focus_text_or_container, input, list::ListRow, muted, picture, row,
+};
 
 pub struct IconDraft {
     pub selected: InstanceIcon,
@@ -86,7 +88,7 @@ impl InstanceForm {
     }
 
     pub fn focus_on_entry(&self, container: &FocusHandle, window: &mut Window, cx: &mut App) {
-        focus_text_on_desktop(&self.name, container, window, cx);
+        focus_text_or_container(&self.name, container, window, cx);
     }
 }
 
@@ -274,7 +276,7 @@ impl Wizard {
 
     pub fn focus_step(&self, window: &mut Window, cx: &mut Context<impl GameHost>) {
         match self.step {
-            Step::Game => focus_text_on_desktop(&self.query, &self.step_focus, window, cx),
+            Step::Game => focus_text_or_container(&self.query, &self.step_focus, window, cx),
             Step::Loader if self.loader_chosen => self.loader_focus.focus(window, cx),
             Step::Loader => self.step_focus.focus(window, cx),
             Step::Settings => {
@@ -489,12 +491,6 @@ impl Wizard {
     }
 }
 
-const CONTROL_VARIANT: ButtonVariant = if cfg!(target_os = "android") {
-    ButtonVariant::AccentGhost
-} else {
-    ButtonVariant::Secondary
-};
-
 #[derive(Clone)]
 pub enum PickerAction {
     Reload,
@@ -558,9 +554,8 @@ impl VersionPicker {
                 )))
                 .child(
                     Button::new("retry-loader-versions", tr!("重试"))
-                        .tile()
                         .size(ControlSize::Small)
-                        .variant(CONTROL_VARIANT)
+                        .variant(ButtonVariant::AccentGhost)
                         .on_click(self.actions.click(PickerAction::RetryLoaders)),
                 )
                 .into_any_element(),
@@ -577,33 +572,26 @@ impl VersionPicker {
             .build
             .clone()
             .unwrap_or_else(|| tr!("请选择版本").to_owned());
-        let mark = loader_icon(wizard.loader);
+        let c = palette(cx);
+        let summary =
+            ListRow::summary(Some(tr!("加载器版本")), Some(current.clone()), c.text_muted);
         let content = row()
-            .w_full()
-            .children(mark.map(|path| picture(path, ICON_LARGE)))
-            .child(TEXT_LABEL.centered_label(div().flex_1(), current.clone(), 1.0))
-            .children(build.map(|build| loader_build_tag(build, cx)))
-            .child(TEXT_LABEL.centered_label(div(), tr!("选择版本"), 1.0))
-            .child(inline_icon(IconName::ChevronRight));
-
-        Some(
-            column()
-                .gap(SPACE_S1)
-                .child(TEXT_LABEL.apply(div().child(tr!("加载器版本"))))
-                .child(
-                    Button::with_content(
-                        "open-loader-picker",
-                        tr_format!("选择加载器版本，当前 {}", current),
-                        content,
-                    )
-                    .tile()
-                    .full_width()
-                    .variant(CONTROL_VARIANT)
-                    .track_focus(&wizard.build_focus)
-                    .on_click(self.actions.click(PickerAction::Build)),
-                )
-                .into_any_element(),
+            .gap(ui_length(SPACE_S2))
+            .children(loader_icon(wizard.loader).map(|path| picture(path, ICON_LARGE)))
+            .child(summary.flex_1().min_w_0())
+            .children(build.map(|build| loader_build_tag(build, cx)));
+        let entry = ListRow::navigation(
+            "open-loader-picker",
+            tr_format!("选择加载器版本，当前 {}", current),
+            false,
+            None,
+            content,
+            c,
         )
+        .track_focus(&wizard.build_focus)
+        .on_click(self.actions.click(PickerAction::Build));
+
+        Some(ListRow::group([entry], cx).build().into_any_element())
     }
 }
 

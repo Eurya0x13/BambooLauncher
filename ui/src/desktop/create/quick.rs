@@ -33,7 +33,7 @@ fn can_edit(route: Route, target: ItemId, busy: bool) -> bool {
     }
     match route {
         Route::Home | Route::Instances => true,
-        Route::Detail(id) => !cfg!(target_os = "android") && target == id,
+        Route::Detail(id) => target == id,
         _ => false,
     }
 }
@@ -146,7 +146,7 @@ impl AppShell {
         );
         let name = Self::quick_name(window, cx);
         name.update(cx, |field, cx| field.set_value(value, window, cx));
-        focus_text_on_desktop(&name, &focus, window, cx);
+        focus_text_or_container(&name, &focus, window, cx);
         self.home.composer = Some(Composer {
             content: Content::Edit {
                 id,

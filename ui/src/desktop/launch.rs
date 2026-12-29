@@ -235,7 +235,7 @@ impl AppShell {
         };
 
         let global = &self.game_settings.saved;
-        let check_integrity = global.check_integrity || self.needs_file_repair(id);
+        let check_integrity = global.check_integrity;
         let game = instance.options.resolve(&global.game);
         let instance_dir = instance.directory.clone().expect("installed instance");
         let isolated = match overrides
@@ -671,8 +671,6 @@ impl AppShell {
 
                 if started && successful && stopped.is_none() && !isolated {
                     self.backup_after_exit(id, cx);
-                } else {
-                    self.refresh_launch_health(id, cx);
                 }
 
                 if started {
@@ -710,7 +708,7 @@ impl AppShell {
             .session(id)
             .map_or(Route::Instances, |s| s.origin);
         let mut page =
-            PageScaffold::new(("game-launch", id), tr!("游戏启动"), DESKTOP_MAIN_PADDING);
+            PageScaffold::new(("game-launch", id), tr!("游戏启动"), REGULAR_PAGE_PADDING);
         page.place_back(
             Button::back("launch-back", origin.title())
                 .on_click(Dispatch::new(cx, Self::launch_action).click(Action::Back(id))),

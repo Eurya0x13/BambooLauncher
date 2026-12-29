@@ -3,7 +3,7 @@ mod motion;
 mod projection;
 
 use super::*;
-use crate::design_system::skeleton_pulse;
+use crate::design_system::{Continuous as _, Curve, skeleton_pulse};
 use gpui_kit::base::GlobalState;
 use gpui_kit::{
     App, AppContext as _, EntityId, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -53,7 +53,7 @@ fn java_label(number: Option<u8>, loading: bool, cx: &App) -> Div {
             .w(ui_length(METRIC_PLACEHOLDER_SHORT))
             .h(ui_length(METRIC_PLACEHOLDER_LINE))
             .bg(palette(cx).text_muted.opacity(0.26))
-            .rounded_full();
+            .g2(Curve::Pill);
         skeleton_pulse("game-java-loading", bar, cx)
     } else {
         let text = number.map_or_else(|| "—".into(), |v| v.to_string());
@@ -182,7 +182,7 @@ impl Roller {
         let game = self.version(index);
         let kind = version_kind(game);
         let c = palette(cx);
-        let ink = c.text_muted.blend(c.accent.opacity(band.emphasis));
+        let ink = c.text_muted.blend(c.text.opacity(band.emphasis));
         let mut style = window.text_style();
         style.font_weight = FontWeight::SEMIBOLD;
         // Cache one measurement per version, even while the projected size changes.
@@ -323,7 +323,7 @@ impl Render for Roller {
             .top(units(projection.center - mark_height * 0.5))
             .h(units(mark_height))
             .gap_0()
-            .text_color(c.accent)
+            .text_color(c.accent_ink)
             .child(
                 div()
                     .w(ui_length(if focused {
@@ -332,8 +332,8 @@ impl Render for Roller {
                         STROKE_SELECTION
                     }))
                     .h_full()
-                    .rounded_full()
-                    .bg(c.accent.opacity(if focused { 1. } else { 0.6 })),
+                    .bg(c.accent_ink.opacity(if focused { 1. } else { 0.6 }))
+                    .g2(Curve::Pill),
             )
             .children(focused.then(|| sized_icon(IconName::ChevronRight, ICON_SMALL)));
 

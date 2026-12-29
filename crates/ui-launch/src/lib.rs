@@ -463,7 +463,7 @@ impl LaunchSession {
                     }
                     CheckResult::Passed(detail) => {
                         marker = marker
-                            .text_color(c.accent)
+                            .text_color(c.accent_ink)
                             .child(sized_icon(IconName::Check, ICON_SMALL));
                         detail.clone()
                     }
