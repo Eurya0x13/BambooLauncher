@@ -45,7 +45,7 @@ impl Versions {
         items: &[Choice<T>],
         version: fn(&T) -> Option<&str>,
         popup: WeakEntity<PopoverState>,
-        select: Rc<impl Fn(&T, &mut Window, &mut App) + 'static>,
+        select: impl Fn(&T, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -60,7 +60,6 @@ impl Versions {
             search.confirm = first.map(|index| {
                 let value = items[index].value.clone();
                 Box::new(move |window: &mut Window, cx: &mut App| {
-                    let _ = popup.update(cx, |state, cx| state.dismiss(window, cx));
                     select(&value, window, cx);
                 }) as Confirm
             });

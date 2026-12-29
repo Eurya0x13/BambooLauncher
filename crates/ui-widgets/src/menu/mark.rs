@@ -1,28 +1,15 @@
 //! Leading artwork keeps a constant slot as the pointer or finger moves.
 use super::*;
 use crate::design_system::{ButtonMotion, action_glyph};
-use crate::desktop::catalog::{Loader, VersionKind, loader_icon};
-use crate::desktop::widgets::picture;
+use crate::picture;
 
 #[derive(Clone, Copy)]
-pub(in crate::desktop) enum Mark {
+pub enum Mark {
     Glyph(IconName),
     Picture(&'static str),
 }
 
 impl Mark {
-    pub(in crate::desktop) fn loader(loader: Option<Loader>) -> Self {
-        match loader {
-            None => Self::Glyph(IconName::Layers),
-            Some(Loader::Vanilla) => Self::Picture(VersionKind::Release.icon()),
-            Some(Loader::OptiFine) => Self::Glyph(IconName::Sun),
-            Some(Loader::LiteLoader) => Self::Glyph(IconName::Feather),
-            Some(loader) => {
-                loader_icon(loader).map_or(Self::Glyph(IconName::Package), Self::Picture)
-            }
-        }
-    }
-
     pub(super) fn paint(self, side: Pixels, motion: ButtonMotion) -> Div {
         let t = motion.icon_hover;
         let scale = motion.icon_scale();

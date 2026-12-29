@@ -1,7 +1,10 @@
 //! Draw the small toolbar glyphs as coverage paths at the final display scale.
 //! A sprite scaled or rotated after rasterization loses its one-pixel details.
-use super::*;
-use gpui_kit::{Path, Point};
+use crate::design_system::{IconName, control_glyph};
+use gpui_kit::{
+    AnyElement, IntoElement as _, Path, PathBuilder, Pixels, Point, Styled as _, Transformation,
+    canvas, point, px, radians, size,
+};
 use std::cell::RefCell;
 use svgtypes::{SimplePathSegment as Part, SimplifyingPathParser};
 
@@ -144,7 +147,7 @@ fn outline(icon: IconName) -> Option<Key> {
     })
 }
 
-pub(in crate::desktop) fn glyph(icon: IconName, side: f32, degrees: f32, scale: f32) -> AnyElement {
+pub fn glyph(icon: IconName, side: f32, degrees: f32, scale: f32) -> AnyElement {
     let Some(source) = outline(icon.clone()) else {
         let transform =
             Transformation::rotate(radians(degrees.to_radians())).with_scaling(size(scale, scale));

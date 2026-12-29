@@ -3,9 +3,23 @@ extern crate bamboo_i18n;
 
 use bamboo_design::design_system;
 
+pub mod action;
+pub mod card;
+pub mod feedback;
+mod glyph;
 mod hold;
-pub use hold::{dragged, on_hold};
+pub mod list;
 pub mod menu;
+pub mod motion;
+pub mod navigation;
+pub mod pagination;
+pub mod safe_area;
+pub mod settings;
+pub mod staging;
+
+pub use glyph::glyph;
+pub use hold::{dragged, on_hold, on_hold_drag};
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement as _, Pixels, Role,
@@ -14,16 +28,16 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, Choice, Continuous as _, Curve, IconName, InputEvent, InputState,
-    SelectEvent, SelectFieldState, icon, localized_placeholder, new_select, palette, tokens::*,
+    Button, Choice, Continuous as _, Curve, IconName, InputEvent, InputState, SelectEvent,
+    SelectFieldState, icon, localized_placeholder, new_select, palette, tokens::*,
 };
 
 pub fn row() -> Div {
-    div().flex().items_center().gap(SPACE_S3)
+    div().flex().items_center().gap(ui_length(SPACE_S3))
 }
 
 pub fn column() -> Div {
-    div().flex().flex_col().min_w_0().gap(SPACE_S3)
+    div().flex().flex_col().min_w_0().gap(ui_length(SPACE_S3))
 }
 
 /// A full-width choice that leads to another step in a dialog.
@@ -35,47 +49,28 @@ pub fn dialog_item(
     cx: &App,
 ) -> Button {
     let label = label.into();
-    let caption = detail
-        .into()
-        .map(|text| TEXT_CAPTION.apply(muted(text, cx)));
-    let content = row()
-        .w_full()
-        .py(SPACE_S2)
-        .child(icon_tile(BUTTON_SMALL, cx).child(icon(glyph)))
-        .child(
-            column()
-                .flex_1()
-                .gap(SPACE_S1)
-                .child(TEXT_H3.apply(div().child(label.clone())))
-                .children(caption),
-        )
-        .child(icon(IconName::ChevronRight));
-
-    Button::with_content(id, label, content)
-        .tile()
-        .full_width()
-        .variant(ButtonVariant::Ghost)
+    let hint = detail.into().unwrap_or_default();
+    let text = list::ListRow::navigation_labels(label.clone(), hint, cx);
+    list::ListRow::navigation(id, label, false, Some(glyph), text, palette(cx)).full_width()
 }
 
-pub fn focus_text_on_desktop(
+pub fn focus_text_or_container(
     input: &Entity<InputState>,
     container: &FocusHandle,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if cfg!(target_os = "android") {
+    if window.last_input_was_touch() {
         container.focus(window, cx);
     } else {
         input.focus_handle(cx).focus(window, cx);
     }
 }
 
-pub fn panel_on(surface: Hsla, cx: &App) -> Div {
+pub fn panel_on(surface: Hsla, _cx: &App) -> Div {
     column()
         .bg(surface)
-        .p(SPACE_S4)
-        .border(STROKE_DIVIDER)
-        .border_color(palette(cx).divider())
+        .p(ui_length(SPACE_S4))
         .rounded(RADIUS_PANEL)
         .g2(Curve::Panel)
 }
@@ -88,7 +83,7 @@ pub fn empty(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     muted(text, cx)
         .id("empty-state")
         .role(Role::Status)
-        .py(SPACE_S4)
+        .py(ui_length(SPACE_S4))
 }
 
 pub fn picture(path: &'static str, size: Pixels) -> impl IntoElement {
@@ -127,7 +122,7 @@ fn field_row_element(label: &'static str, value: AnyElement, cx: &App) -> Div {
         row()
             .justify_between()
             .flex_wrap()
-            .py(SPACE_S1)
+            .py(ui_length(SPACE_S1))
             .border_b(STROKE_DIVIDER)
             .border_color(palette(cx).divider())
             .child(muted(label, cx))
@@ -142,17 +137,13 @@ pub fn configuration_row(label: &'static str, value: impl IntoElement, cx: &App)
 fn configuration_row_element(label: &'static str, value: AnyElement, cx: &App) -> Div {
     TEXT_DETAIL.apply(
         row()
-            .min_h(BUTTON_MEDIUM)
-            .py(SPACE_S1)
+            .min_h(ui_length(BUTTON_MEDIUM))
+            .py(ui_length(SPACE_S1))
             .border_b(STROKE_DIVIDER)
             .border_color(palette(cx).divider())
             .child(muted(label, cx).flex_shrink_0())
             .child(div().flex_1().min_w_0().text_right().child(value)),
     )
-}
-
-pub fn required_java_label(java: Option<u8>) -> String {
-    java.map_or_else(|| tr!("待检测").into(), |version| format!("Java {version}"))
 }
 
 pub fn reset_scroll(scroll: &ScrollHandle) {
@@ -246,46 +237,19 @@ pub fn icon_tile(size: impl Clone + Into<Length>, cx: &App) -> Div {
         .items_center()
         .justify_center()
         .bg(colors.surface_selected)
-        .text_color(colors.accent)
+        .text_color(colors.accent_ink)
         .g2(Curve::Control)
 }
 
 /// Names a group by purpose. Groups have no sequence numbers.
 pub fn group_label(glyph: IconName, label: impl Into<SharedString>, cx: &App) -> Div {
     row()
-        .gap(SPACE_S2)
+        .gap(ui_length(SPACE_S2))
         .child(
             div()
                 .flex_shrink_0()
-                .text_color(palette(cx).accent)
+                .text_color(palette(cx).accent_ink)
                 .child(icon(glyph)),
         )
         .child(TEXT_H3.apply(div().child(label.into())))
-}
-
-pub fn group_heading(glyph: IconName, label: impl Into<SharedString>, cx: &App) -> Div {
-    row()
-        .min_h(ui_length(BUTTON_MEDIUM))
-        .flex_wrap()
-        .justify_between()
-        .gap(SPACE_S2)
-        .child(group_label(glyph, label, cx))
-}
-
-/// A group heading underlined for the rows below it.
-pub fn detail_section(
-    backdrop: bool,
-    glyph: IconName,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
-    group_heading(glyph, label, cx)
-        .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
-        .pb(SPACE_S2)
-        .border_b(STROKE_DIVIDER)
-        .border_color(if backdrop {
-            gpui_kit::transparent_black()
-        } else {
-            palette(cx).border
-        })
 }
