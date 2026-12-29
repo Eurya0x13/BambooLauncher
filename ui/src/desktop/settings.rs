@@ -5,16 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::design_system::Appearance;
 
-use super::{
-    app_shell::{AppShell, Route},
-    page_scaffold::PageMotion,
-};
+use super::app_shell::{AppShell, Route};
+
 pub(super) mod appearance;
 pub(in crate::desktop) mod cards;
 pub(super) mod controls;
 mod directories;
 pub(super) mod game;
-mod menus;
 mod navigation;
 mod search;
 mod stage;
@@ -22,7 +19,7 @@ pub(super) use navigation::SettingsNav;
 pub(super) mod update;
 use bamboo_ui_wallpaper as wallpaper;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SettingsTab {
     #[default]
     General,
@@ -101,15 +98,12 @@ impl AppShell {
         let previous = self.settings_tab;
         self.clear_settings_search(window, cx);
         if previous != tab {
+            self.settings_nav.return_to_top = None;
             super::widgets::reset_scroll(&self.settings_scroll);
             super::widgets::reset_scroll(&self.java_settings.scroll);
         }
         self.settings_tab = tab;
         self.open_settings_tab(window, cx);
-
-        if previous != tab && self.route == Route::Settings {
-            self.page_motion = Some(PageMotion::between_tabs(previous as usize, tab as usize));
-        }
 
         cx.notify();
     }

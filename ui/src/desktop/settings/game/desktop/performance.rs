@@ -2,10 +2,10 @@ use super::*;
 #[cfg(not(target_os = "android"))]
 use crate::design_system::ButtonState;
 use crate::design_system::{
-    IconName, StatusTone, TextareaState, disclosure_body, inline_icon, square_slider, status,
-    technical_field,
+    IconName, StatusTone, TextareaState, square_slider, status, technical_field,
 };
 use crate::minecraft::settings::{MemoryInfo, MemoryMode, MemorySetting};
+use bamboo_ui_widgets::settings::Section;
 
 impl AppShell {
     pub(in crate::desktop::settings) fn performance_settings_rows(
@@ -18,21 +18,17 @@ impl AppShell {
         let game = &form.game;
         let ui = game.ui.read(cx);
         let api = game.api.read(cx).selected_value().copied().flatten();
-        let graphics = self
-            .fold_settings(
-                ("graphics-fold", Group::Graphics),
-                tr!("图形设置"),
-                graphics_api_label(api.unwrap_or(settings.saved.game.api)),
-                ui.graphics_open,
-                game.ui.clone(),
-                |state| &mut state.graphics_open,
-                cx,
-            )
-            .child(disclosure_body(
-                "game-graphics-body",
-                ui.graphics_open
-                    .then(|| graphics_options(self, width, game, cx)),
-            ));
+        let graphics = self.fold_settings(
+            ("graphics-fold", Group::Graphics),
+            tr!("图形设置"),
+            graphics_api_label(api.unwrap_or(settings.saved.game.api)),
+            ui.graphics_open,
+            game.ui.clone(),
+            |state| &mut state.graphics_open,
+            cx,
+        );
+        let graphics = graphics_options(graphics, self, width, game, cx)
+            .disclosure("game-graphics-body", ui.graphics_open);
 
         let args = game.args.read(cx).value();
         let args_status = if args.trim().is_empty() {
@@ -52,23 +48,21 @@ impl AppShell {
                 |state| &mut state.args_open,
                 cx,
             )
-            .child(disclosure_body(
-                "game-args-body",
-                ui.args_open.then(|| {
-                    expanded()
-                        .child(self.setting_editor(
-                            "game-jvm-arguments",
-                            tr!("JVM 参数"),
-                            &game.args,
-                            cx,
-                        ))
-                        .children(
-                            jvm_arguments(&args)
-                                .err()
-                                .map(|error| status(error.to_string(), StatusTone::Danger, cx)),
-                        )
-                }),
-            ));
+            .child({
+                expanded()
+                    .child(self.setting_editor(
+                        "game-jvm-arguments",
+                        tr!("JVM 参数"),
+                        &game.args,
+                        cx,
+                    ))
+                    .children(
+                        jvm_arguments(&args)
+                            .err()
+                            .map(|error| status(error.to_string(), StatusTone::Danger, cx)),
+                    )
+            })
+            .disclosure("game-args-body", ui.args_open);
 
         Some(vec![
             (Group::Memory, memory(self, game, cx)),
@@ -130,9 +124,9 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
             )
     };
     let limit = MemoryInfo::allocation(host, value, false);
-    let top = line()
+    let top = SettingRow::line()
         .flex_wrap()
-        .child(heading(tr!("内存分配"), cx))
+        .child(SettingRow::label(tr!("内存分配"), cx))
         .child(picker);
     let amounts = row()
         .flex_wrap()
@@ -149,7 +143,8 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
             (!manual).then(|| amount(tr!("模组实例"), MemoryInfo::allocation(host, value, true))),
         )
         .children(host.map(|info| amount(tr!("可用"), info.available_mib).ml_auto()));
-    let card = panel(cx)
+    let card = view
+        .settings_panel(cx)
         .gap(ui_length(SPACE_S2))
         .child(view.setting_row(tr!("内存分配"), top))
         .child(amounts);
@@ -167,7 +162,7 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
         )));
     };
     let used = info.total_mib.saturating_sub(info.available_mib);
-    let details = line()
+    let details = SettingRow::line()
         .min_h(SPACE_S0)
         .flex_wrap()
         .child(muted(format!("{} {}", tr!("已使用内存"), gib(used)), cx))
@@ -193,12 +188,15 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     )
     .variant(ButtonVariant::Ghost)
     .on_click(cx.listener(|view, _, window, cx| view.open_java_settings(window, cx)));
-    let card = panel(cx)
-        .gap(ui_length(SPACE_S2))
-        .child(
+    let card = view
+        .settings_section(cx)
+        .with_symbols()
+        .header(
             view.setting_row(
                 tr!("管理 Java"),
-                line()
+                row()
+                    .w_full()
+                    .justify_between()
                     .flex_wrap()
                     .child(heading(tr!("Java 与进程"), cx))
                     .child(manage),
@@ -206,6 +204,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
         )
         .child(view.game_choice_row(
             width,
+            Some(IconName::Coffee),
             "game-java-runtime",
             tr!("默认 Java"),
             "",
@@ -216,6 +215,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let card = card.child(view.game_choice_row(
         width,
+        Some(IconName::Gauge),
         "game-process-priority",
         tr!("进程优先级"),
         "",
@@ -226,6 +226,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     #[cfg(any(windows, target_os = "linux"))]
     let card = card.child(view.game_choice_row(
         width,
+        Some(IconName::Cpu),
         "game-java-scheduling",
         tr!("Java 线程调度"),
         tr!("控制线程在处理器核心上的分配，下次启动时生效。"),
@@ -233,17 +234,24 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
         game.java_scheduling.items(),
         cx,
     ));
-    card
+    card.build()
 }
 
-fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) -> Div {
+fn graphics_options(
+    fields: Section,
+    view: &AppShell,
+    width: f32,
+    game: &AdvancedForm,
+    cx: &App,
+) -> Section {
     let scanning = view
         .game_settings
         .platform
         .as_ref()
         .is_some_and(|host| host.vulkan_scanning);
-    let fields = expanded().child(view.game_choice_row(
+    let fields = fields.child(view.game_choice_row(
         width,
+        None,
         "graphics-api",
         tr!("图形 API 优先级"),
         if cfg!(target_os = "android") {
@@ -258,6 +266,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
     #[cfg(target_os = "linux")]
     let fields = fields.child(view.game_choice_row(
         width,
+        None,
         "preferred-gpu",
         tr!("首选显卡"),
         if scanning {
@@ -272,6 +281,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
     fields
         .child(view.game_choice_row(
             width,
+            None,
             "opengl-renderer",
             tr!("OpenGL 渲染器"),
             if cfg!(target_os = "android") {
@@ -285,6 +295,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
         ))
         .child(view.game_choice_row(
             width,
+            None,
             "vulkan-renderer",
             tr!("Vulkan 驱动"),
             if scanning {
@@ -303,9 +314,8 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
 fn expanded() -> Div {
     column()
         .w_full()
-        .gap(ui_length(SPACE_COMPACT))
-        .pt(ui_length(SPACE_S2))
-        .pb(ui_length(SPACE_COMPACT))
+        .gap(ui_length(SPACE_S2))
+        .py(ui_length(SPACE_S3))
 }
 
 impl AppShell {
@@ -318,24 +328,12 @@ impl AppShell {
         state: Entity<T>,
         field: fn(&mut T) -> &mut bool,
         cx: &Context<AppShell>,
-    ) -> Div {
-        let arrow = if open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
+    ) -> Section {
         let action = if open { tr!("收起") } else { tr!("展开") };
-        let contents = line()
-            .gap(ui_length(SPACE_S2))
-            .child(heading(title, cx).flex_1())
-            .child(TEXT_LABEL.apply(muted(summary, cx)))
-            .child(inline_icon(arrow));
-        let trigger = Button::with_content(id, format!("{title} - {action}"), contents)
-            .full_width()
-            .tile()
-            .padding(SPACE_S2, SPACE_S0)
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(move |view, _, _, cx| {
+        // In a separate MochiListRow, a value without another subtitle goes below the title.
+        let contents = SettingRow::control(title, summary, SettingRow::arrow(id, open), cx);
+        let trigger = Button::with_content(id, format!("{title} - {action}"), contents).on_click(
+            cx.listener(move |view, _, _, cx| {
                 let opened = state.update(cx, |state, _| {
                     let open = field(state);
                     *open = !*open;
@@ -345,13 +343,12 @@ impl AppShell {
                     view.settings_nav.reveal(group);
                 }
                 cx.notify();
-            }));
+            }),
+        );
 
-        panel(cx).gap_0().py(ui_length(SPACE_TIGHT)).child(
-            div()
-                .mx(ui_length(-SPACE_S2))
-                .child(self.setting_row(title, trigger)),
-        )
+        let trigger = self.settings_layout().action_row(trigger, SPACE_S0);
+        self.settings_section(cx)
+            .child(self.setting_row(title, trigger))
     }
 
     fn setting_editor(
@@ -387,7 +384,7 @@ fn commands(view: &AppShell, form: &GlobalForm, cx: &Context<AppShell>) -> Div {
         |state| state,
         cx,
     )
-    .child(disclosure_body("game-automation-body", open.then(|| {
+    .child({
         let error = draft.validate().err();
         let save = Button::new("apply-launch-commands", tr!("应用更改"))
             .variant(ButtonVariant::Primary)
@@ -396,12 +393,29 @@ fn commands(view: &AppShell, form: &GlobalForm, cx: &Context<AppShell>) -> Div {
         let hint = |text: &'static str| TEXT_CAPTION.apply(muted(text, cx));
 
         expanded()
-            .child(hint(tr!("在游戏启动前或退出后运行本机程序。安全启动时跳过。")))
-            .child(hint(tr!("填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。")))
-            .child(view.setting_editor("game-command-before", tr!("启动前命令"), &commands.before, cx))
-            .child(view.setting_editor("game-command-after", tr!("退出后命令"), &commands.after, cx))
+            .child(hint(tr!(
+                "在游戏启动前或退出后运行本机程序。安全启动时跳过。"
+            )))
+            .child(hint(tr!(
+                "填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。"
+            )))
+            .child(view.setting_editor(
+                "game-command-before",
+                tr!("启动前命令"),
+                &commands.before,
+                cx,
+            ))
+            .child(view.setting_editor(
+                "game-command-after",
+                tr!("退出后命令"),
+                &commands.after,
+                cx,
+            ))
             .children(error.map(|e| status(format!("{e:#}"), StatusTone::Danger, cx)))
-            .child(hint(tr!("每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。")))
+            .child(hint(tr!(
+                "每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。"
+            )))
             .child(view.setting_row(tr!("应用更改"), row().justify_end().child(save)))
-    })))
+    })
+    .disclosure("game-automation-body", open)
 }

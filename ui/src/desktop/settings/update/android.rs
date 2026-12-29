@@ -6,112 +6,21 @@ use std::{
     time::Duration,
 };
 
-use crate::design_system::ButtonState;
 use bamboo_core::update::{AndroidPackage, AndroidTransfer};
-use gpui_kit::{App, Context, Div};
+use gpui_kit::Context;
 
-use super::{AppShell, Button, ButtonVariant, State, StatusTone, status};
-use crate::android::{InstallUpdate, Installer};
-
-pub(in crate::desktop) enum Phase {
-    Retry(AndroidPackage, String),
-    Downloading(AndroidPackage, AndroidTransfer, Arc<AtomicU64>),
-    Ready(AndroidPackage),
-    Installing(AndroidPackage),
-}
-
-impl Phase {
-    pub(super) fn busy(&self) -> bool {
-        matches!(self, Self::Downloading(..) | Self::Installing(_))
-    }
-
-    pub(super) fn version(&self) -> &str {
-        match self {
-            Self::Downloading(p, ..) | Self::Retry(p, _) | Self::Ready(p) | Self::Installing(p) => {
-                p.version()
-            }
-        }
-    }
-
-    pub(super) fn feedback(&self, cx: &App) -> Div {
-        match self {
-            Self::Retry(_, error) => status(error.clone(), StatusTone::Danger, cx),
-            Self::Downloading(package, _, bytes) => {
-                let pct = (bytes.load(Ordering::Relaxed) * 100 / package.size()).min(100);
-
-                status(
-                    format!(
-                        "{} · {} · {pct}%",
-                        tr!("下载并校验更新包"),
-                        package.version()
-                    ),
-                    StatusTone::Active,
-                    cx,
-                )
-            }
-            Self::Ready(p) => status(
-                format!(
-                    "{} · {}",
-                    tr!("更新包已下载，安装前将核对签名。"),
-                    p.version()
-                ),
-                StatusTone::Success,
-                cx,
-            ),
-            Self::Installing(_) => status(tr!("正在准备系统安装"), StatusTone::Active, cx),
-        }
-    }
-}
+use super::{AppShell, State, package::Phase};
+use crate::android::InstallUpdate;
 
 impl AppShell {
-    pub(super) fn android_update_button(&self, cx: &Context<Self>) -> Option<Button> {
-        let install = cx.global::<Installer>().0?;
-        let (package, ready) = match &self.updates {
-            State::Available(update) => (update.android.clone()?, false),
-            State::Android(Phase::Retry(package, _)) => (package.clone(), false),
-            State::Android(Phase::Downloading(_, transfer, _)) => {
-                let transfer = transfer.clone();
-                return Some(
-                    Button::new("cancel-android-update", tr!("取消下载"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(transfer.cancelled()))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            transfer.cancel();
-                            cx.notify();
-                        })),
-                );
-            }
-            State::Android(Phase::Ready(package)) => (package.clone(), true),
-            _ => return None,
-        };
-
-        let label = if ready {
-            tr!("安装更新")
-        } else {
-            tr!("下载新版本")
-        };
-
-        Some(
-            Button::new("download-update", label)
-                .tile()
-                .variant(ButtonVariant::Primary)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if !view.update_busy() {
-                        if ready {
-                            view.install_android_update(package.clone(), install, cx);
-                        } else {
-                            view.download_android_update(package.clone(), cx);
-                        }
-                    }
-                })),
-        )
-    }
-
-    fn download_android_update(&mut self, package: AndroidPackage, cx: &mut Context<Self>) {
+    pub(super) fn download_android_update(
+        &mut self,
+        package: AndroidPackage,
+        cx: &mut Context<Self>,
+    ) {
         let bytes = Arc::new(AtomicU64::new(0));
         let transfer = AndroidTransfer::default();
-        self.updates = State::Android(Phase::Downloading(
+        self.updates = State::Package(Phase::Downloading(
             package.clone(),
             transfer.clone(),
             bytes.clone(),
@@ -127,7 +36,7 @@ impl AppShell {
                     .update(cx, |view, cx| {
                         if matches!(
                             &view.updates,
-                            State::Android(Phase::Downloading(_, _, current))
+                            State::Package(Phase::Downloading(_, _, current))
                                 if Arc::ptr_eq(current, &observed)
                         ) {
                             cx.notify();
@@ -154,8 +63,8 @@ impl AppShell {
             let _ = view.update(cx, |view, cx| {
                 view.updates = match result {
                     (_, true, _) => State::Idle,
-                    (p, _, Ok(())) => State::Android(Phase::Ready(p)),
-                    (p, _, Err(_)) => State::Android(Phase::Retry(
+                    (p, _, Ok(())) => State::Package(Phase::Ready(p)),
+                    (p, _, Err(_)) => State::Package(Phase::Retry(
                         p,
                         tr!("下载或校验更新包失败，请重试。").into(),
                     )),
@@ -167,13 +76,13 @@ impl AppShell {
         cx.notify();
     }
 
-    fn install_android_update(
+    pub(super) fn install_android_update(
         &mut self,
         package: AndroidPackage,
         install: InstallUpdate,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(&self.updates, State::Android(Phase::Ready(p)) if *p == package) {
+        if !matches!(&self.updates, State::Package(Phase::Ready(p)) if *p == package) {
             return;
         }
 
@@ -192,7 +101,7 @@ impl AppShell {
             return;
         }
 
-        self.updates = State::Android(Phase::Installing(package.clone()));
+        self.updates = State::Package(Phase::Installing(package.clone()));
         cx.spawn(async move |view, cx| {
             let (package, result) = cx
                 .background_executor()
@@ -202,7 +111,7 @@ impl AppShell {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                view.updates = State::Android(Phase::Ready(package));
+                view.updates = State::Package(Phase::Ready(package));
 
                 if let Err(message) = result {
                     view.notify_warning(message, cx);

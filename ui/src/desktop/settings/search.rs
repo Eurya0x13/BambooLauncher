@@ -1,18 +1,15 @@
 //! Search the names of settings, never the contents of editable fields or paths.
 use gpui_kit::{
-    App, Context, Div, Entity, Focusable as _, FontWeight, KeyDownEvent, ParentElement as _,
-    ScrollHandle, Styled as _, Window, base::GlobalState, div, prelude::FluentBuilder as _,
+    App, Context, Div, Entity, Focusable as _, KeyDownEvent, ParentElement as _, ScrollHandle,
+    Styled as _, Window, base::GlobalState, div,
 };
 
-use super::{SettingsTab, cards::Group, controls};
-use crate::design_system::{
-    Button, Continuous as _, Curve, IconName, InputEvent, InputState, palette, search_field_on,
-    sized_icon, tokens::*,
-};
+use super::{SettingsTab, cards::Group};
+use crate::design_system::{IconName, InputEvent, InputState, palette, sized_icon, tokens::*};
 use crate::desktop::{
     app_shell::{AppShell, Route},
-    staging::search_shortcut,
-    widgets::{input, reset_scroll, row},
+    staging::ToolbarSearch,
+    widgets::{input, reset_scroll},
 };
 
 #[derive(Clone, Copy)]
@@ -106,7 +103,6 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
         ),
         (Display, "界面缩放", "scale zoom dpi 字号"),
         (Display, "减弱动画", "motion animation 动效"),
-        #[cfg(target_os = "android")]
         (Display, "紧凑模式", "compact instances 行内间距"),
         #[cfg(not(target_os = "android"))]
         (
@@ -167,7 +163,7 @@ impl Search {
         let query = input("搜索设置", window, cx, |view, cx| {
             let search = &mut view.settings_nav.search;
             let value = search.query.read(cx).value();
-            search.hits = matches_for(&value, controls::show_controls_tab());
+            search.hits = matches_for(&value, view.controls.available);
             search.cursor = 0;
             reset_scroll(&search.scroll);
         });
@@ -211,36 +207,19 @@ impl Search {
         } else {
             tr!("搜索设置")
         };
-        if self.query.read(cx).presentation().placeholder().as_ref() != label {
-            self.query
-                .update(cx, |input, cx| input.set_placeholder(label, window, cx));
-        }
-
-        let hint = !cfg!(target_os = "android")
-            && !narrow
-            && !self.query.focus_handle(cx).is_focused(window)
-            && self.query.read(cx).value().is_empty();
-        let colors = palette(cx);
-        let input = search_field_on(
-            "settings-query",
-            tr!("搜索设置"),
-            false,
-            &self.query,
-            colors.floating_surface().opacity(opacity),
-            cx,
-        );
-        div()
-            .relative()
+        ToolbarSearch::new("settings-query", tr!("搜索设置"), &self.query)
+            .placeholder(label, window, cx)
+            .render(!narrow)
+            .opacity(opacity)
             .w_full()
-            .child(input)
-            .when(hint, |el| el.child(search_shortcut(colors)))
     }
 
-    pub(super) fn results(&self, cx: &Context<AppShell>) -> Vec<Div> {
+    pub(super) fn results(&self, compact: bool, cx: &Context<AppShell>) -> Vec<Div> {
         let c = palette(cx);
         if self.hits.is_empty() {
             return vec![
-                super::cards::panel(cx)
+                bamboo_ui_widgets::settings::Panel::new(compact)
+                    .body(cx)
                     .items_center()
                     .py(ui_length(SPACE_S9))
                     .gap(ui_length(SPACE_COMPACT))
@@ -254,41 +233,12 @@ impl Search {
             .iter()
             .enumerate()
             .map(|(i, &hit)| {
-                let tab = hit.group.tab();
-                let label = tab.title();
-                let active = self.cursor == i;
-                let aria = format!("{} · {label}", hit.title);
-                let button = Button::animated(("setting-result", i), aria, 150, move |f| {
-                    let fill = if active {
-                        c.surface_selected
-                    } else {
-                        c.surface
-                    };
-                    let ink = if active { c.accent } else { c.text };
-                    row()
-                        .w_full()
-                        .h(ui_length(METRIC_MENU_ROW))
-                        .px(ui_length(SPACE_S4))
-                        .gap(ui_length(SPACE_S3))
-                        .bg(fill.blend(c.surface_hover.opacity(f.hover)))
-                        .g2(Curve::Control)
-                        .text_color(ink)
-                        .child(sized_icon(tab.icon(), ICON_SMALL))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(ui_length(TEXT_ACTION.size))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(hit.title),
-                        )
-                        .child(div().text_size(ui_length(TEXT_LABEL.size)).child(label))
-                        .child(sized_icon(IconName::ArrowRight, ICON_SMALL))
-                })
-                .full_width()
-                .selected_in_content(active)
-                .on_click(cx.listener(move |view, _, w, cx| view.visit_setting(hit, w, cx)));
+                let button = hit
+                    .group
+                    .tab()
+                    .destination()
+                    .result(("setting-result", i), hit.title, self.cursor == i, c)
+                    .on_click(cx.listener(move |view, _, w, cx| view.visit_setting(hit, w, cx)));
 
                 div().w_full().child(button)
             })

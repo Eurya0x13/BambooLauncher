@@ -506,7 +506,7 @@
                   <div class="controls">
                     <button id="choose-wallpaper" class="button" type="button" hidden>选择图片</button>
                     <select id="background-source" aria-labelledby="background-label">
-                      <option value="solid">纯色</option><option value="builtin">内置壁纸</option>
+                      <option value="solid">纯色</option>
                       <option value="custom">自定义图片</option>
                     </select>
                     <input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -1045,7 +1045,6 @@
 
     const settingsKey = "bamboo.appearance-preview.settings";
     const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-    const builtinWallpaper = {url: "./appearance-bamboo-wallpaper.png", label: "竹林烟岚"};
     const settings = {
       background: "solid", opacity: 45, blur: 0, scale: 100,
       instanceView: "list", compact: false, reduceMotion: null, material: "default",
@@ -1059,7 +1058,7 @@
     } catch {
       // Use defaults when the saved preview preferences cannot be read.
     }
-    if (settings.background === "panorama") settings.background = "builtin";
+    if (settings.background !== "custom") settings.background = "solid";
     let wallpaperFile = null;
     let customFont = null;
     let assetDatabase;
@@ -1098,8 +1097,7 @@
 
     function renderBackground() {
       const backdrop = get("wallpaper");
-      const image = settings.background === "custom" ? wallpaperFile
-        : settings.background === "builtin" ? builtinWallpaper : null;
+      const image = settings.background === "custom" ? wallpaperFile : null;
       get("background-source").value = settings.background;
       get("choose-wallpaper").hidden = settings.background !== "custom";
       get("choose-wallpaper").textContent = wallpaperFile ? "更换图片" : "选择图片";

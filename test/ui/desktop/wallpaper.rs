@@ -8,19 +8,19 @@ fn custom_first_frame_accepts_only_a_complete_preview_of_the_current_png() {
     let first = RgbaImage::from_pixel(63, 41, Rgba([21, 42, 36, 128]));
 
     first.save(&path).unwrap();
-    assert!(first_frame(Some(&path), 0).is_none());
+    assert!(first_frame(&path, 0).is_none());
     let (decoded, pending) = open_managed(&path, true).unwrap();
     assert_eq!(decoded, first);
     pending.unwrap().write(&decoded).unwrap();
-    let hit = first_frame(Some(&path), 0).unwrap();
+    let hit = first_frame(&path, 0).unwrap();
     assert_eq!(&hit.as_bytes(0).unwrap()[..4], &[36, 42, 21, 128]);
     assert!(open_managed(&path, false).unwrap().1.is_none());
 
     let second = RgbaImage::from_fn(800, 450, |x, y| Rgba([x as u8, y as u8, 83, 255]));
     second.save(&path).unwrap();
-    assert!(first_frame(Some(&path), 0).is_none());
+    assert!(first_frame(&path, 0).is_none());
     save(&second, &path).unwrap();
-    let updated = first_frame(Some(&path), 0).unwrap();
+    let updated = first_frame(&path, 0).unwrap();
     assert!(updated.size(0).width.0 <= 256);
     let cache = dir.path().join("wallpaper-preview-v1.rgba");
     File::options()
@@ -29,7 +29,7 @@ fn custom_first_frame_accepts_only_a_complete_preview_of_the_current_png() {
         .unwrap()
         .set_len(28)
         .unwrap();
-    assert!(first_frame(Some(&path), 0).is_none());
+    assert!(first_frame(&path, 0).is_none());
     assert_eq!(open_managed(&path, true).unwrap().0, second);
 }
 

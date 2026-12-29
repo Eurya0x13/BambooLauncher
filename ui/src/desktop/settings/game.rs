@@ -9,24 +9,22 @@ use crate::{
     },
 };
 pub(in crate::desktop) use bamboo_ui_settings::game::*;
-#[cfg(not(target_os = "android"))]
-use gpui_kit::AnyElement;
+use bamboo_ui_widgets::settings::Select;
 use gpui_kit::{
-    App, Context, Div, Entity, IntoElement, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, ParentElement as _, Styled as _, Window,
+    div,
 };
 
 mod desktop;
 
 impl GameHost for AppShell {
-    #[cfg(not(target_os = "android"))]
     fn setting_choice<T: Clone + PartialEq + 'static>(
         id: &'static str,
         label: &'static str,
         state: &SettingChoice<T>,
         cx: &App,
     ) -> AnyElement {
-        super::menus::selection(id, label, state, state.items(), cx)
+        Select::selection(id, label, state, state.items(), cx).into_any_element()
     }
 
     fn game_settings_mut(&mut self) -> &mut GameSettings {
@@ -285,9 +283,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) =
-            jvm_arguments(&value.game.jvm_args).and_then(|_| store::save_global_settings(&value))
-        {
+        if let Err(error) = jvm_arguments(&value.game.jvm_args) {
             self.notify_error(
                 tr_format!("保存游戏设置失败 - {error:#}", error = error),
                 cx,
@@ -295,6 +291,75 @@ impl AppShell {
             return;
         }
 
+        // Keep the UI responsive during fsync. A single writer picks up the latest
+        // complete settings after each write, including edits made while it was busy.
+        if self.game_save.is_none() {
+            let mut durable = self.game_settings.saved.clone();
+            let mut snapshot = value.clone();
+            self.game_save = Some(cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    let (written, result) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let result = store::save_global_settings(&snapshot);
+                            (snapshot, result)
+                        })
+                        .await;
+                    let next = view.update_in(cx, |view, window, cx| {
+                        let changed = written != view.game_settings.saved;
+                        if result.is_ok() {
+                            durable = written;
+                        }
+                        if changed && durable != view.game_settings.saved {
+                            return Some(view.game_settings.saved.clone());
+                        }
+                        view.game_save = None;
+                        if let Err(error) = result
+                            && !changed
+                        {
+                            view.close_after_save = false;
+                            view.restore_game_settings(&durable, window, cx);
+                            view.notify_error(
+                                tr_format!("保存游戏设置失败 - {error:#}", error = error),
+                                cx,
+                            );
+                        } else {
+                            view.finish_pending_close(window);
+                        }
+                        None
+                    });
+                    let Ok(Some(next)) = next else {
+                        break;
+                    };
+                    snapshot = next;
+                }
+            }));
+        }
+        self.apply_game_settings(value, window, cx);
+    }
+
+    fn restore_game_settings(
+        &mut self,
+        durable: &GlobalSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Preserve unrelated text drafts when reverting a rejected toggle.
+        if let Some(form) = &self.game_settings.form {
+            form.sync_game_language
+                .update(cx, |v, _| *v = durable.sync_game_language);
+            form.integrity
+                .update(cx, |v, _| *v = durable.check_integrity);
+        }
+        self.apply_game_settings(durable.clone(), window, cx);
+    }
+
+    fn apply_game_settings(
+        &mut self,
+        value: GlobalSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let locale = value.language.resolve();
         if value.download_source != self.game_settings.saved.download_source {
             self.game_versions = Default::default();
@@ -304,7 +369,8 @@ impl AppShell {
 
         if locale != Locale::current() {
             crate::i18n::apply(locale, cx);
-            self.resources.refresh_options(&self.library, window, cx);
+            self.resources
+                .update(cx, |view, cx| view.localize(window, cx));
         }
 
         let memory = self.game_settings.saved.game.memory;
@@ -317,18 +383,6 @@ impl AppShell {
         }
 
         cx.notify();
-    }
-
-    #[cfg(target_os = "android")]
-    pub(in crate::desktop) fn settings_group(&self, title: &'static str, cx: &App) -> Div {
-        self.settings_panel(cx)
-            .gap(SPACE_S2)
-            .child(super::cards::heading(title, cx))
-    }
-
-    #[cfg(target_os = "android")]
-    pub(in crate::desktop) fn settings_panel(&self, cx: &App) -> Div {
-        super::cards::panel(cx)
     }
 
     pub(in crate::desktop) fn apply_storage_policy(

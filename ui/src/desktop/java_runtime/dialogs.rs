@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use bamboo_ui_widgets::settings::select_field;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
     ParentElement as _, PathPromptOptions, Styled as _, Task, Window, div,
@@ -14,7 +15,8 @@ use crate::{
     minecraft::java::{self, Distribution, Release},
 };
 
-use super::{AppShell, column, muted, row};
+use super::super::widgets::{column, muted, row};
+use super::AppShell;
 
 pub(super) struct PathDialog {
     focus: FocusHandle,
@@ -61,7 +63,7 @@ impl AppShell {
 
         cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
             InputEvent::Change => {
-                if let Some(dialog) = &mut view.java_settings.path_dialog {
+                if let Some(dialog) = &mut view.java_settings.platform.path_dialog {
                     dialog.error = None;
                     cx.notify();
                 }
@@ -71,7 +73,7 @@ impl AppShell {
         })
         .detach();
         input.focus_handle(cx).focus(window, cx);
-        self.java_settings.path_dialog = Some(PathDialog {
+        self.java_settings.platform.path_dialog = Some(PathDialog {
             focus,
             return_focus,
             input,
@@ -82,7 +84,7 @@ impl AppShell {
     }
 
     fn browse_java_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = &mut self.java_settings.path_dialog else {
+        let Some(dialog) = &mut self.java_settings.platform.path_dialog else {
             return;
         };
 
@@ -99,6 +101,7 @@ impl AppShell {
             let _ = view.update_in(cx, |view, window, cx| {
                 let Some(dialog) = view
                     .java_settings
+                    .platform
                     .path_dialog
                     .as_mut()
                     .filter(|dialog| dialog.focus == identity)
@@ -130,6 +133,7 @@ impl AppShell {
     fn submit_java_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self
             .java_settings
+            .platform
             .path_dialog
             .as_mut()
             .filter(|dialog| dialog.saving.is_none())
@@ -157,6 +161,7 @@ impl AppShell {
             let _ = view.update_in(cx, |view, window, cx| {
                 let Some(dialog) = view
                     .java_settings
+                    .platform
                     .path_dialog
                     .as_mut()
                     .filter(|dialog| dialog.focus == identity)
@@ -187,6 +192,7 @@ impl AppShell {
     fn close_java_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .java_settings
+            .platform
             .path_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.saving.is_some())
@@ -194,7 +200,7 @@ impl AppShell {
             return;
         }
 
-        if let Some(dialog) = self.java_settings.path_dialog.take() {
+        if let Some(dialog) = self.java_settings.platform.path_dialog.take() {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
             }
@@ -226,6 +232,7 @@ impl AppShell {
             if let SelectEvent::Confirm(Some(Some(major))) = event
                 && let Some(vendor) = view
                     .java_settings
+                    .platform
                     .download_dialog
                     .as_ref()
                     .and_then(|dialog| dialog.selection)
@@ -238,7 +245,7 @@ impl AppShell {
             .detach();
         let return_focus = window.focused(cx);
         vendor.focus_handle(cx).focus(window, cx);
-        self.java_settings.download_dialog = Some(DownloadDialog {
+        self.java_settings.platform.download_dialog = Some(DownloadDialog {
             focus: cx.focus_handle().tab_stop(false),
             return_focus,
             vendor,
@@ -261,6 +268,7 @@ impl AppShell {
     ) {
         let Some(dialog) = self
             .java_settings
+            .platform
             .download_dialog
             .as_mut()
             .filter(|dialog| dialog.selection != Some(vendor))
@@ -298,7 +306,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dialog) = &mut self.java_settings.download_dialog else {
+        let Some(dialog) = &mut self.java_settings.platform.download_dialog else {
             return;
         };
 
@@ -315,13 +323,14 @@ impl AppShell {
         dialog.query = Some(cx.spawn_in(window, async move |view, cx| {
             let result = request.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                let Some(dialog) = view
-                    .java_settings
-                    .download_dialog
-                    .as_mut()
-                    .filter(|dialog| {
-                        dialog.focus == identity && dialog.catalog_key == Some((vendor, major))
-                    })
+                let Some(dialog) =
+                    view.java_settings
+                        .platform
+                        .download_dialog
+                        .as_mut()
+                        .filter(|dialog| {
+                            dialog.focus == identity && dialog.catalog_key == Some((vendor, major))
+                        })
                 else {
                     return;
                 };
@@ -357,7 +366,7 @@ impl AppShell {
     }
 
     fn close_jre_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.java_settings.download_dialog.take() {
+        if let Some(dialog) = self.java_settings.platform.download_dialog.take() {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
             }
@@ -369,6 +378,7 @@ impl AppShell {
     fn submit_jre_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(release) = self
             .java_settings
+            .platform
             .download_dialog
             .as_ref()
             .and_then(|dialog| dialog.selected(cx))
@@ -406,7 +416,7 @@ impl AppShell {
                 background
             },
         };
-        if let Some(dialog) = &self.java_settings.path_dialog {
+        if let Some(dialog) = &self.java_settings.platform.path_dialog {
             let saving = dialog.saving.is_some();
             let browse =
                 Button::labeled_icon("browse-java-path", tr!("选择文件"), IconName::FolderOpen)
@@ -481,7 +491,7 @@ impl AppShell {
             );
         }
 
-        let dialog = self.java_settings.download_dialog.as_ref()?;
+        let dialog = self.java_settings.platform.download_dialog.as_ref()?;
         let release = dialog.selected(cx);
         let installed = release.is_some_and(|release| {
             self.java_settings
@@ -492,7 +502,7 @@ impl AppShell {
         let queued = release
             .and_then(|release| self.java_download(release))
             .is_some();
-        let vendor = fields.select(
+        let vendor = select_field(
             "jre-vendor",
             tr!("发行版"),
             tr!("选择发行版"),
@@ -500,15 +510,14 @@ impl AppShell {
             cx,
         );
         let major = if dialog.selection.is_some() {
-            fields
-                .select(
-                    "jre-major",
-                    tr!("Java 主版本"),
-                    tr!("选择版本"),
-                    &dialog.major,
-                    cx,
-                )
-                .into_any_element()
+            select_field(
+                "jre-major",
+                tr!("Java 主版本"),
+                tr!("选择版本"),
+                &dialog.major,
+                cx,
+            )
+            .into_any_element()
         } else {
             column()
                 .gap(SPACE_S1)
@@ -556,7 +565,7 @@ impl AppShell {
                     cx,
                 ));
             } else {
-                body = body.child(fields.select(
+                body = body.child(select_field(
                     "jre-version",
                     tr!("具体版本"),
                     tr!("选择具体版本"),

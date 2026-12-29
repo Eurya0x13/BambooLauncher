@@ -1,18 +1,16 @@
-//! A section owns its padding. The viewport owns the outside gutter and scrolling.
-use crate::design_system::tokens::*;
-use std::cell::Cell;
-
+//! Settings navigation targets and focus tracking.
+use crate::design_system::{
+    IconName,
+    tokens::{SPACE_S2, ui_length},
+};
+use crate::desktop::app_shell::AppShell;
+use bamboo_ui_widgets::settings::{Panel, Section, SettingRow};
+pub(in crate::desktop) use bamboo_ui_widgets::settings::{heading, stack};
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    ScrollHandle, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-
-use crate::design_system::{Continuous as _, Curve, palette};
-use crate::desktop::{
-    app_shell::AppShell,
-    staging::{STAGE_RADIUS, units},
-    widgets::column,
-};
+use std::cell::Cell;
 
 /// Targets identify a live group, even when a platform omits another group.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,44 +37,23 @@ pub(in crate::desktop) enum Group {
 
 pub(super) type Groups = Vec<(Group, Div)>;
 
-pub(in crate::desktop) fn stack() -> Div {
-    column().w_full().flex_none().gap(ui_length(SPACE_S4))
-}
-
-pub(super) const PANEL_INSET: f32 = if cfg!(target_os = "android") {
-    logical::SPACE_S3
-} else {
-    logical::SPACE_S5
-};
-
-pub(in crate::desktop) fn panel(cx: &App) -> Div {
-    // Only the scrolling viewport occludes the scene. Occluding a card would
-    // prevent the wheel from reaching that viewport while over the card.
-    column()
-        .bg(palette(cx).surface)
-        .g2(Curve::Floating)
-        .rounded(STAGE_RADIUS)
-        .w_full()
-        .flex_none()
-        .px(units(PANEL_INSET))
-        .py(ui_length(if cfg!(target_os = "android") {
-            SPACE_S2
-        } else {
-            SPACE_S4
-        }))
-}
-
-pub(in crate::desktop) fn heading(title: &'static str, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .text_size(ui_length(TEXT_H3.size))
-        .line_height(ui_length(TEXT_H3.line_height))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette(cx).text)
-        .child(title)
-}
-
 impl AppShell {
+    pub(super) fn settings_layout(&self) -> Panel {
+        Panel::new(self.appearance.compact)
+    }
+
+    pub(super) fn settings_section(&self, cx: &App) -> Section {
+        self.settings_layout().section(cx)
+    }
+
+    pub(super) fn settings_group(&self, title: &'static str, cx: &App) -> Section {
+        self.settings_layout().group(title, cx)
+    }
+
+    pub(in crate::desktop) fn settings_panel(&self, cx: &App) -> Div {
+        self.settings_layout().body(cx)
+    }
+
     /// Keep a named setting in view on search and keyboard entry. This uses
     /// measured bounds so wrapping a translated label doesn't change the target.
     pub(super) fn setting_row(&self, title: &'static str, control: impl IntoElement) -> TrackedRow {
@@ -85,6 +62,7 @@ impl AppShell {
             content: control.into_any_element(),
             scroll: self.settings_scroll.clone(),
             requested: self.settings_nav.field == Some(title),
+            icon: None,
         }
     }
 }
@@ -95,6 +73,15 @@ pub(super) struct TrackedRow {
     content: AnyElement,
     scroll: ScrollHandle,
     requested: bool,
+    icon: Option<IconName>,
+}
+
+impl TrackedRow {
+    /// A muted glyph before the title makes a long list quicker to scan.
+    pub(super) fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
 }
 
 impl RenderOnce for TrackedRow {
@@ -109,15 +96,15 @@ impl RenderOnce for TrackedRow {
         div()
             .w_full()
             .flex_none()
+            .child(SettingRow::with_icon(self.icon, self.content, cx))
             .track_focus(focus)
-            .child(self.content)
             .when(self.requested || entering, |el| {
                 el.on_children_prepainted(move |children, window, _| {
                     let Some(field) = children.first() else {
                         return;
                     };
                     let viewport = self.scroll.bounds();
-                    let padding = units(8.).to_pixels(window.rem_size());
+                    let padding = ui_length(SPACE_S2).to_pixels(window.rem_size());
                     let top = viewport.top() + padding - field.top();
                     let bottom = viewport.bottom() - padding - field.bottom();
                     let dy = if top > px(0.) {

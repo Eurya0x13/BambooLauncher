@@ -5,14 +5,14 @@ use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Hsla, IntoElement,
-    ParentElement as _, Pixels, Styled as _, Window, div, px, relative,
+    ParentElement as _, Styled as _, Window, div, relative,
 };
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, SelectEvent,
-        SelectFieldState, TextareaState, disclosure_body, inline_icon, menu_field, new_select,
-        palette, segmented, square_slider, technical_field, tokens::*,
+        Button, ButtonVariant, Choice, Continuous as _, ControlSize, Curve, InputEvent,
+        SelectEvent, SelectFieldState, TextareaState, disclosure_body, new_select, palette,
+        segmented, square_slider, technical_field, tokens::*,
     },
     i18n::{LanguageChanged, LanguagePreference},
 };
@@ -22,12 +22,10 @@ use bamboo_instance::settings::{
     VulkanDriver, WindowMode, jvm_arguments,
 };
 
-use bamboo_ui_widgets::{column, muted, panel_on, row, select};
-
-const SETTING_ROW_HEIGHT: Pixels = METRIC_SETTINGS_ROW;
+use bamboo_ui_widgets::settings::{Section, Select, SettingRow, heading};
+use bamboo_ui_widgets::{column, muted, row, select};
 
 pub trait GameHost: Sized + 'static {
-    #[cfg(not(target_os = "android"))]
     fn setting_choice<T: Clone + PartialEq + 'static>(
         id: &'static str,
         label: &'static str,
@@ -401,32 +399,15 @@ impl GlobalForm {
 
         // Subscribe only to confirmed edits on the global form. Instance overrides
         // and programmatic choice refreshes must not write global preferences.
-        fn watch<T: Clone + PartialEq + 'static>(
-            field: &Entity<SelectFieldState<T>>,
-            window: &mut Window,
-            cx: &mut Context<impl GameHost>,
-        ) {
-            cx.subscribe_in(field, window, |view, _, event, window, cx| {
-                if matches!(event, SelectEvent::Confirm(Some(_))) {
-                    view.save_global_game(window, cx);
-                }
-            })
-            .detach();
-        }
-
-        watch(&form.language, window, cx);
-        watch(&form.window_mode, window, cx);
-        watch(&form.download_source, window, cx);
-        watch(&form.game.java, window, cx);
-        watch(&form.game.priority, window, cx);
-        watch(&form.game.java_scheduling, window, cx);
-        watch(&form.game.api, window, cx);
-        watch(&form.game.render_percent, window, cx);
-        watch(&form.game.touch_profile, window, cx);
-        watch(&form.game.opengl, window, cx);
-        watch(&form.game.vulkan, window, cx);
-        #[cfg(target_os = "linux")]
-        watch(&form.game.gpu, window, cx);
+        watch_choice(&form.language, window, cx, GameHost::save_global_game);
+        watch_choice(&form.window_mode, window, cx, GameHost::save_global_game);
+        watch_choice(
+            &form.download_source,
+            window,
+            cx,
+            GameHost::save_global_game,
+        );
+        form.game.on_confirm(window, cx, GameHost::save_global_game);
         cx.subscribe_in(
             &form.game.args,
             window,
@@ -536,6 +517,20 @@ pub struct AdvancedForm {
     pub args: Entity<TextareaState>,
 }
 
+fn watch_choice<V: 'static, T: Clone + PartialEq + 'static>(
+    field: &Entity<SelectFieldState<T>>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    commit: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) {
+    cx.subscribe_in(field, window, move |view, _, event, window, cx| {
+        if matches!(event, SelectEvent::Confirm(Some(_))) {
+            commit(view, window, cx);
+        }
+    })
+    .detach();
+}
+
 impl AdvancedForm {
     pub fn instance(
         settings: &GameSettings,
@@ -593,8 +588,6 @@ impl AdvancedForm {
                 }
 
                 cx.notify();
-            } else if !local {
-                view.save_global_game(window, cx);
             }
         })
         .detach();
@@ -790,6 +783,33 @@ impl AdvancedForm {
         self.sync_java(settings, window, cx);
     }
 
+    /// Listen to committed controls only. Refilling choices or resetting the slider
+    /// programmatically is not a user edit.
+    pub fn on_confirm<V: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        commit: impl Fn(&mut V, &mut Window, &mut Context<V>) + Copy + 'static,
+    ) {
+        watch_choice(&self.java, window, cx, commit);
+        watch_choice(&self.priority, window, cx, commit);
+        watch_choice(&self.java_scheduling, window, cx, commit);
+        watch_choice(&self.api, window, cx, commit);
+        watch_choice(&self.render_percent, window, cx, commit);
+        watch_choice(&self.touch_profile, window, cx, commit);
+        watch_choice(&self.opengl, window, cx, commit);
+        watch_choice(&self.vulkan, window, cx, commit);
+        watch_choice(&self.custom_args, window, cx, commit);
+        #[cfg(target_os = "linux")]
+        watch_choice(&self.gpu, window, cx, commit);
+        cx.subscribe_in(&self.slider, window, move |view, _, event, window, cx| {
+            if matches!(event, SliderEvent::Release(_)) {
+                commit(view, window, cx);
+            }
+        })
+        .detach();
+    }
+
     pub fn values(&self, cx: &App) -> InstanceOptions {
         InstanceOptions {
             java: self.java.read(cx).selected_value().cloned().flatten(),
@@ -886,18 +906,6 @@ impl AdvancedForm {
         surface: Hsla,
         cx: &Context<impl GameHost>,
     ) -> impl IntoElement {
-        column()
-            .gap(SPACE_S1)
-            .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
-            .child(self.instance_game_rows(settings, surface, cx))
-    }
-
-    fn instance_game_rows(
-        &self,
-        settings: &GameSettings,
-        surface: Hsla,
-        cx: &Context<impl GameHost>,
-    ) -> Div {
         let ui = self.ui.read(cx);
         let customized = self.values(cx) != InstanceOptions::default();
         let restore = customized.then(|| {
@@ -929,12 +937,8 @@ impl AdvancedForm {
             ),
             row()
                 .gap(SPACE_S1)
-                .child(TEXT_LABEL.centered_label(div(), status, 1.0))
-                .child(inline_icon(if ui.expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })),
+                .child(TEXT_LABEL.label(div(), status))
+                .child(SettingRow::arrow("instance-game-fold", ui.expanded)),
         )
         .tile()
         .size(ControlSize::Small)
@@ -944,20 +948,26 @@ impl AdvancedForm {
             cx.notify();
         }));
 
-        card(surface, cx)
-            .child(
-                setting_row(
-                    tr!("高级游戏设置"),
-                    tr!("按项覆盖全局游戏设置。"),
-                    row().gap(SPACE_S1).children(restore).child(collapse),
-                    cx,
-                )
-                .border_t(px(0.)),
-            )
-            .child(disclosure_body(
-                "instance-game-body",
-                ui.expanded.then(|| self.instance_rows(settings, cx)),
+        let summary = Section::on(surface)
+            .header(heading(tr!("实例游戏设置"), cx))
+            .child(SettingRow::control(
+                tr!("高级游戏设置"),
+                tr!("按项覆盖全局游戏设置。"),
+                row()
+                    .gap(ui_length(SPACE_S1))
+                    .children(restore)
+                    .child(collapse),
+                cx,
             ))
+            .build();
+
+        column().gap_0().child(summary).child(
+            disclosure_body(
+                "instance-game-body",
+                Some(self.instance_rows(settings, surface, cx)),
+            )
+            .expanded(ui.expanded),
+        )
     }
 
     fn choice<T: Clone + PartialEq + 'static, H: GameHost>(
@@ -967,14 +977,15 @@ impl AdvancedForm {
         state: &SettingChoice<T>,
         cx: &Context<H>,
     ) -> AnyElement {
-        #[cfg(not(target_os = "android"))]
-        let control = H::setting_choice(id, label, state, cx);
-        #[cfg(target_os = "android")]
-        let control = menu(id, label, state, cx);
-        control
+        H::setting_choice(id, label, state, cx)
     }
 
-    fn instance_rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
+    fn instance_rows(
+        &self,
+        settings: &GameSettings,
+        surface: Hsla,
+        cx: &Context<impl GameHost>,
+    ) -> Div {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
         let game = values.resolve(&settings.saved.game);
@@ -1003,8 +1014,7 @@ impl AdvancedForm {
             graphics_api_label(game.api)
         };
 
-        div()
-            .w_full()
+        let java = Section::on(surface)
             .child(self.fold(
                 "java-choice-fold",
                 tr!("Java 选择"),
@@ -1014,19 +1024,16 @@ impl AdvancedForm {
                 |state| &mut state.java_open,
                 cx,
             ))
-            .child(disclosure_body(
-                "game-java-body",
-                ui.java_open.then(|| {
-                    let runtime =
-                        self.choice("game-java-runtime", tr!("Java 运行时"), &self.java, cx);
-                    let description = settings.java_label(&game.java, self.required);
-                    #[cfg(target_os = "android")]
-                    let runtime = row().gap(SPACE_S2).child(runtime);
+            .child({
+                let runtime = self.choice("game-java-runtime", tr!("Java 运行时"), &self.java, cx);
+                let description = settings.java_label(&game.java, self.required);
 
-                    setting_row(tr!("实例 Java"), &description, runtime, cx)
-                }),
-            ))
-            .child(setting_row(
+                SettingRow::control(tr!("实例 Java"), &description, runtime, cx)
+            })
+            .disclosure("game-java-body", ui.java_open);
+
+        let memory = Section::on(surface)
+            .child(SettingRow::control(
                 tr!("内存分配"),
                 if values.memory.is_none() {
                     tr!("跟随全局游戏设置。")
@@ -1074,7 +1081,7 @@ impl AdvancedForm {
             )
             .children(
                 cfg!(any(windows, target_os = "linux", target_os = "macos")).then(|| {
-                    setting_row(
+                    SettingRow::control(
                         tr!("进程优先级"),
                         tr!("设置游戏进程的 CPU 调度优先级。"),
                         self.choice(
@@ -1088,7 +1095,7 @@ impl AdvancedForm {
                 }),
             )
             .children(cfg!(any(windows, target_os = "linux")).then(|| {
-                setting_row(
+                SettingRow::control(
                     tr!("Java 线程调度"),
                     tr!("控制线程在处理器核心上的分配，下次启动时生效。"),
                     self.choice(
@@ -1100,66 +1107,66 @@ impl AdvancedForm {
                     cx,
                 )
             }))
-            .child(self.fold(
-                "graphics-fold",
-                tr!("图形设置"),
-                tr!("选择渲染器和启动时优先使用的图形 API。"),
-                graphics,
-                ui.graphics_open,
-                |state| &mut state.graphics_open,
-                cx,
-            ))
-            .child(disclosure_body(
-                "game-graphics-body",
-                ui.graphics_open.then(|| self.graphics_rows(settings, cx)),
-            ))
-            .child(disclosure_body(
-                "game-args-body",
-                ui.args_open.then(|| {
-                    div()
-                        .child(setting_row(
-                            if cfg!(target_os = "android") {
-                                tr!("JVM 参数")
-                            } else {
-                                tr!("JVM 参数模式")
-                            },
-                            tr!("可为此实例指定独立的启动参数。"),
-                            self.choice(
-                                "game-args-mode",
-                                tr!("JVM 参数模式"),
-                                &self.custom_args,
+            .build();
+
+        let graphics = Section::on(surface).child(self.fold(
+            "graphics-fold",
+            tr!("图形设置"),
+            tr!("选择渲染器和启动时优先使用的图形 API。"),
+            graphics,
+            ui.graphics_open,
+            |state| &mut state.graphics_open,
+            cx,
+        ));
+        let graphics = self.graphics_rows(graphics, settings, cx);
+
+        column()
+            .w_full()
+            .pt(ui_length(SPACE_S2))
+            .gap(ui_length(SPACE_S2))
+            .child(java)
+            .child(memory)
+            .child(graphics.disclosure("game-graphics-body", ui.graphics_open))
+            .children(ui.args_open.then(|| {
+                Section::on(surface)
+                    .child(SettingRow::control(
+                        tr!("JVM 参数模式"),
+                        tr!("可为此实例指定独立的启动参数。"),
+                        self.choice("game-args-mode", tr!("JVM 参数模式"), &self.custom_args, cx),
+                        cx,
+                    ))
+                    .children(args_custom.then(|| {
+                        inset()
+                            .child(technical_field(
+                                "game-jvm-arguments",
+                                tr!("JVM 参数"),
+                                &self.args,
                                 cx,
-                            ),
-                            cx,
-                        ))
-                        .children(args_custom.then(|| {
-                            inset(cx)
-                                .child(technical_field(
-                                    "game-jvm-arguments",
-                                    tr!("JVM 参数"),
-                                    &self.args,
-                                    cx,
-                                ))
-                                .children(
-                                    jvm_arguments(&game.jvm_args)
-                                        .err()
-                                        .map(|error| error_label(error.to_string(), cx)),
-                                )
-                        }))
-                }),
-            ))
+                            ))
+                            .children(
+                                jvm_arguments(&game.jvm_args)
+                                    .err()
+                                    .map(|error| error_label(error.to_string(), cx)),
+                            )
+                    }))
+                    .build()
+            }))
             .children(
                 settings
                     .java_error(&game.java, self.required)
-                    .map(|error| inset(cx).child(error_label(error, cx))),
+                    .map(|error| inset().child(error_label(error, cx))),
             )
     }
 
-    fn graphics_rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
+    fn graphics_rows(
+        &self,
+        rows: Section,
+        settings: &GameSettings,
+        cx: &Context<impl GameHost>,
+    ) -> Section {
         let android = cfg!(target_os = "android");
-        let rows = div();
         #[cfg(target_os = "linux")]
-        let rows = rows.child(setting_row(
+        let rows = rows.child(SettingRow::control(
             tr!("首选显卡"),
             if settings
                 .platform
@@ -1175,15 +1182,21 @@ impl AdvancedForm {
         ));
 
         rows
-            .children(android.then(|| setting_row(
+            .children(android.then(|| SettingRow::control(
                 tr!("游戏分辨率"), tr!("按屏幕宽高缩放游戏画面，不影响启动器和触控布局。"),
-                menu("render-percent", tr!("游戏分辨率"), &self.render_percent, cx), cx,
+                Select::selection(
+                    "render-percent", tr!("游戏分辨率"), &self.render_percent,
+                    self.render_percent.read(cx).choices(), cx,
+                ), cx,
             )))
-            .children(android.then(|| setting_row(
+            .children(android.then(|| SettingRow::control(
                 tr!("触控方案"), tr!("方案被删除时使用全局方案。"),
-                menu("touch-profile", tr!("触控方案"), &self.touch_profile, cx), cx,
+                Select::selection(
+                    "touch-profile", tr!("触控方案"), &self.touch_profile,
+                    self.touch_profile.read(cx).choices(), cx,
+                ), cx,
             )))
-            .child(setting_row(
+            .child(SettingRow::control(
                 tr!("OpenGL 渲染器"),
                 if android {
                     tr!("默认使用 MobileGL。Zink 沿用下方的 Vulkan 驱动设置。")
@@ -1193,7 +1206,7 @@ impl AdvancedForm {
                 self.choice("opengl-renderer", tr!("OpenGL 渲染器"), &self.opengl, cx),
                 cx,
             ))
-            .child(setting_row(
+            .child(SettingRow::control(
                 tr!("Vulkan 驱动"),
                 if settings
                     .platform
@@ -1209,7 +1222,7 @@ impl AdvancedForm {
                 self.choice("vulkan-renderer", tr!("Vulkan 驱动"), &self.vulkan, cx),
                 cx,
             ))
-            .child(setting_row(
+            .child(SettingRow::control(
                 tr!("图形 API 优先级"),
                 if android {
                     tr!("自动跟随游戏默认设置。原版 26.4 起优先 Vulkan，不可用时使用所选 OpenGL 渲染器。")
@@ -1252,7 +1265,7 @@ impl AdvancedForm {
 
     fn memory_panel(&self, memory: MemorySetting, host: Option<MemoryInfo>, cx: &App) -> Div {
         let Some(host) = host else {
-            return inset(cx).child(muted(
+            return inset().child(muted(
                 tr_format!("分配给游戏 {} - 本机内存读数不可用", gib(memory.limit_mib)),
                 cx,
             ));
@@ -1265,8 +1278,8 @@ impl AdvancedForm {
         let allocation = limit.min(host.available_mib);
         let percent = |value| relative(value as f32 / host.total_mib as f32);
 
-        inset(cx)
-            .px(SLIDER_THUMB_SIZE / 2.)
+        inset()
+            .px(ui_length(SPACE_S2))
             .gap_0()
             .child(
                 row()
@@ -1275,7 +1288,7 @@ impl AdvancedForm {
                     .child(legend(
                         tr!("分配占用内存"),
                         gib(limit),
-                        Some(colors.memory_used),
+                        Some(colors.memory_allocated),
                         cx,
                     ))
                     .child(legend(tr!("可分配最大内存"), gib(host.total_mib), None, cx).ml_auto()),
@@ -1306,22 +1319,22 @@ impl AdvancedForm {
                             .flex()
                             .w_full()
                             .h(LINEAR_TRACK_HEIGHT)
-                            .rounded_full()
                             .overflow_hidden()
                             .bg(colors.surface_pressed)
+                            .g2(Curve::Pill)
                             .child(
                                 div()
                                     .h_full()
                                     .w(percent(used))
-                                    .rounded_l_full()
-                                    .bg(colors.memory_used),
+                                    .bg(colors.memory_used)
+                                    .g2(Curve::Left),
                             )
                             .child(
                                 div()
                                     .h_full()
                                     .w(percent(allocation))
-                                    .rounded_r_full()
-                                    .bg(colors.memory_allocated),
+                                    .bg(colors.memory_allocated)
+                                    .g2(Curve::Right),
                             ),
                     ),
             )
@@ -1408,41 +1421,8 @@ fn vulkan_choices(
     }
 }
 
-pub fn menu<T: Clone + PartialEq + 'static>(
-    id: &'static str,
-    label: &'static str,
-    state: &Entity<SelectFieldState<T>>,
-    cx: &App,
-) -> AnyElement {
-    fixed_menu(menu_field(id, label, state, tr!("请选择"), None, cx))
-}
-
-fn fixed_menu(control: impl IntoElement) -> AnyElement {
-    div()
-        .w(if cfg!(target_os = "android") {
-            SETTINGS_MENU_WIDTH + SPACE_S12
-        } else {
-            SETTINGS_MENU_WIDTH
-        })
-        .max_w_full()
-        .flex_shrink_0()
-        .child(control)
-        .into_any_element()
-}
-
-pub fn card(surface: Hsla, cx: &App) -> Div {
-    panel_on(surface, cx)
-        .w_full()
-        .gap_0()
-        .px(SPACE_S4)
-        .py(SPACE_S2)
-}
-
-fn inset(cx: &App) -> Div {
-    column()
-        .py(SPACE_S2)
-        .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).divider())
+fn inset() -> Div {
+    column().py(ui_length(SPACE_S2))
 }
 
 fn error_label(text: String, cx: &App) -> Div {
@@ -1470,62 +1450,6 @@ fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: 
     )
 }
 
-fn setting_labels(title: &'static str, description: &str, cx: &App) -> Div {
-    column()
-        .gap_0()
-        .child(
-            TEXT_BODY.apply(
-                div()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(title),
-            ),
-        )
-        .children(
-            (!description.is_empty())
-                .then(|| TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
-        )
-}
-
-// A variable number of buttons needs a bounded row before flex wrapping can work.
-pub fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &App) -> Div {
-    column()
-        .w_full()
-        .py(SPACE_S3)
-        .gap(SPACE_S2)
-        .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).divider())
-        .child(setting_labels(title, description, cx))
-        .child(buttons.w_full().min_w_0().flex_wrap().gap(SPACE_S2))
-}
-
-pub fn setting_row(
-    title: &'static str,
-    description: &str,
-    control: impl IntoElement,
-    cx: &App,
-) -> Div {
-    let content = row()
-        .justify_between()
-        .w_full()
-        .when_else(
-            cfg!(target_os = "android"),
-            |row| row.min_h(CONTROL_ANDROID_MIN_TARGET_DP),
-            |row| row.min_h(ui_length(SETTING_ROW_HEIGHT)),
-        )
-        .py(SPACE_S1)
-        .child(
-            setting_labels(title, description, cx)
-                .flex_1()
-                .when(!cfg!(target_os = "android"), |labels| labels.min_w_0())
-                .when(cfg!(target_os = "android"), |labels| labels.py(SPACE_S2)),
-        )
-        .child(control);
-
-    content
-        .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).divider())
-}
-
 fn disclosure(
     id: &'static str,
     title: &'static str,
@@ -1535,59 +1459,25 @@ fn disclosure(
     click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    div()
+    let summary = row()
+        .gap(ui_length(SPACE_S2))
         .min_w_0()
-        .flex_1()
-        .border_t(STROKE_DIVIDER)
-        .border_color(palette(cx).divider())
         .child(
-            Button::with_content(
-                id,
-                format!("{title} - {}", if open { tr!("收起") } else { tr!("展开") }),
-                row()
-                    .w_full()
-                    .justify_between()
-                    .when(!cfg!(target_os = "android"), |row| {
-                        row.min_h(ui_length(SETTING_ROW_HEIGHT - SPACE_S3))
-                    })
-                    .child(
-                        column()
-                            .flex_1()
-                            .gap_0()
-                            .child(
-                                TEXT_BODY.apply(
-                                    div()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .child(title),
-                                ),
-                            )
-                            .children(
-                                (!description.is_empty())
-                                    .then(|| TEXT_CAPTION.apply(muted(description, cx))),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .gap(SPACE_S2)
-                            .min_w_0()
-                            .child(
-                                TEXT_CAPTION.apply(
-                                    muted(value.to_owned(), cx)
-                                        .truncate()
-                                        .max_w(METRIC_OPTION_NARROW),
-                                ),
-                            )
-                            .child(inline_icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })),
-                    ),
-            )
-            .full_width()
-            .tile()
-            .padding(-STROKE_CONTROL, SPACE_S1)
-            .variant(ButtonVariant::Ghost)
-            .on_click(click),
+            TEXT_CAPTION.apply(
+                muted(value.to_owned(), cx)
+                    .truncate()
+                    .max_w(ui_length(METRIC_OPTION_NARROW)),
+            ),
         )
+        .child(SettingRow::arrow(id, open));
+
+    let action = if open { tr!("收起") } else { tr!("展开") };
+    let content = SettingRow::control(title, description, summary, cx);
+    let button = Button::with_content(id, format!("{title} - {action}"), content)
+        .full_width()
+        .tile()
+        .padding(-STROKE_CONTROL, SPACE_S0)
+        .variant(ButtonVariant::Ghost)
+        .on_click(click);
+    div().min_w_0().child(button)
 }
