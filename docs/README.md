@@ -15,6 +15,30 @@
 桌面入口调用 `bamboo_ui`，界面库依赖 `bamboo-core`。Android 启动入口装配同一份
 界面库和核心库，并注册应用目录、资源与游戏启动回调。
 
+## 上游依赖补丁
+
+在仓库根目录运行 `cargo build-platform prepare`。该工具有独立的 Cargo 工作区，
+可在主工作区解析本地依赖之前运行。需要 Git 和 Python 3.11 或更高版本。
+`cargo build-platform desktop` 和 Android 构建脚本自动执行此步骤。直接使用 Cargo
+或 rust-analyzer 时，在首次检出、清理 `target/` 或更新补丁后重新执行准备命令。
+
+[依赖清单](../vendor/sources.toml)固定 crates.io 发行包的版本、SHA-256 和补丁。
+构建工具优先复用 `target/vendor/archives/` 和 Cargo 注册表缓存中的已校验发行包，
+缺失时从 crates.io 下载。使用 `cargo build-platform prepare --offline` 可禁止下载。
+解包、应用补丁并核对包名和版本后，工具将结果放入 `target/vendor/sources/<包名>/`。
+缓存命中时保留源码时间戳。补丁冲突会中止构建并保留原目录。
+
+| 依赖 | 本地修改 | 上游许可 |
+| --- | --- | --- |
+| [cosmic-text](../vendor/cosmic-text.patch) | Linux Fontconfig 索引与字重缓存 | [MIT](licenses/cosmic-text-LICENSE-MIT) 或 [Apache-2.0](licenses/cosmic-text-LICENSE-APACHE) |
+| [gpui_renderer_wgpu](../vendor/gpui_renderer_wgpu.patch) | 共享 GPU 设备、外部纹理和无窗口渲染 | [Apache-2.0](licenses/gpui-renderers-LICENSE-APACHE) |
+| [gpui_renderer_d3d11](../vendor/gpui_renderer_d3d11.patch) | 原生模糊遮罩与图集复用 | [Apache-2.0](licenses/gpui-renderers-LICENSE-APACHE) |
+
+升级时在 `target/` 下对同一发行包的原始目录和修改目录运行
+`git diff --no-index --no-prefix a b`，将差异写回对应补丁并更新清单。
+版本变更时同步检查主工作区和 Android 的锁文件。Windows 交叉构建指定
+`GPUI_SHADERS_DIR` 时需提供同版着色器产物，包括 `blur_vs.cso` 和 `blur_ps.cso`。
+
 ## Rust 模块与增量编译
 
 [根清单](../Cargo.toml)统一维护版本、依赖和构建配置。`core` 保留对外接口，
@@ -39,9 +63,12 @@
 在仓库根目录执行所需命令。
 
 ```sh
-cargo build --profile fast -p bamboo-launcher
+cargo build-platform desktop --profile fast --locked
 cargo build-platform android target/android-validation
 cargo test --profile fast --workspace --locked
+cargo test --profile fast --locked --target-dir target \
+  --manifest-path scripts/build-platform/Cargo.toml
+python3 -B -m unittest discover -s test/build-platform
 bash scripts/core/test.sh --locked
 python3 scripts/ui/check_theme.py
 bash scripts/android/check-pacing.sh
@@ -52,8 +79,9 @@ bash scripts/android/check-pacing.sh
 
 ## 源码和生成文件
 
-`scripts/{core,ui,android}/` 存放构建、回归与采集入口。
-`test/{core,ui,android}/` 存放用例、辅助源码和固定输入。
+`scripts/build-platform/` 负责平台构建分发和上游补丁准备。
+`scripts/{core,ui,android}/` 存放各模块的构建、回归与采集入口。
+`test/{build-platform,core,ui,android}/` 存放用例、辅助源码和固定输入。
 Cargo、CMake 等构建描述随所属模块维护。
 
 生成的编译产物和本地验证资料位于 `target/`。清理编译缓存时选择具体构建目录。

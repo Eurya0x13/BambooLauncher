@@ -16,11 +16,12 @@ use uuid::Uuid;
 
 mod rooms;
 mod stage;
+mod state;
 
-pub(super) use bamboo_ui_multiplayer::Multiplayer;
-use bamboo_ui_multiplayer::{Ping, SavedServer};
 use bamboo_ui_widgets::Dispatch;
 pub(super) use stage::Lounge;
+pub(super) use state::Multiplayer;
+use state::{Ping, RoomPage, SavedServer};
 
 #[derive(Clone)]
 enum Action {
@@ -61,7 +62,7 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
         servers: Vec::new(),
         pings: HashMap::new(),
         read_error: None,
-        room: bamboo_ui_multiplayer::RoomPage::new(window, cx),
+        room: RoomPage::new(window, cx),
     }
 }
 
@@ -321,7 +322,7 @@ impl AppShell {
                 self.multiplayer
                     .scroll
                     .scroll_to_top_of_item(1 + usize::from(self.show_join_panel()));
-                if !cfg!(target_os = "android") {
+                if !window.last_input_was_touch() {
                     self.multiplayer.name.focus_handle(cx).focus(window, cx);
                 }
 

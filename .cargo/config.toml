@@ -1,5 +1,8 @@
 [alias]
-build-platform = "run --quiet --profile fast --package bamboo-platform-build --"
+build-platform = [
+    "run", "--quiet", "--locked", "--profile", "fast", "--target-dir", "target",
+    "--manifest-path", "scripts/build-platform/Cargo.toml", "--",
+]
 
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"

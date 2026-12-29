@@ -1,0 +1,23 @@
+[package]
+name = "bamboo-gpui-effects"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[features]
+gallery = []
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+image = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))'.dependencies]
+bytemuck = { workspace = true }
+gpui_renderer_wgpu = { version = "=0.3.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+gpui_renderer_d3d11 = "=0.3.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))'.dev-dependencies]
+gpui_renderer_wgpu = { version = "=0.3.0", default-features = false, features = ["headless"] }

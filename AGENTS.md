@@ -15,7 +15,8 @@ Android 使用授权真机。缺设备时继续其他验收并明确列出真机
 ## 交付与验收
 按受影响的平台验证实际入口。日常开发、调试、测试和 UI 验证用 fast（继承 Release，保留完整调试信息与增量编译），不用 Debug。性能验收与正式构建用 Release，保留 CARGO_PROFILE_RELEASE_DEBUG=2 和 CARGO_PROFILE_RELEASE_STRIP=none，仅剥离打包副本。
 
-- 桌面日常构建 `cargo build --profile fast -p bamboo-launcher`，测试 `cargo test --profile fast`，产物在 `target/fast/`。
+- 首次检出、清空 `target/` 或更新补丁后，直接调用 Cargo 前先运行 `cargo build-platform prepare`。平台构建自动准备依赖。
+- 桌面日常构建 `cargo build-platform desktop --profile fast`，测试 `cargo test --profile fast`，产物在 `target/fast/`。
 - Android 日常验证 `cargo build-platform android target/android-validation`，性能验收 `cargo build-platform android --profile release target/android-validation`。核对 `target/android-validation/apk/` 中的 APK 和 `target/aarch64-linux-android/<profile>/libbamboo_launcher.so` 原始符号。正式签名发布按 [Android 构建文档](android/docs/README.md) 使用 `--release <版本标签>`。
 
 ## 构建边界

@@ -1,14 +1,15 @@
-#[macro_use]
-extern crate bamboo_i18n;
+use std::{collections::HashMap, sync::mpsc::Sender, thread::JoinHandle};
 
-use bamboo_design::design_system::{InputState, SelectFieldState};
-use bamboo_multiplayer::multiplayer::{ServerAddress, ServerStatus, terracotta::RoomState};
-use bamboo_ui_types::ItemId;
-use bamboo_ui_widgets::input;
 use gpui_kit::{Context, Entity, FocusHandle, ScrollHandle, Window};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::mpsc::Sender, thread::JoinHandle};
 use uuid::Uuid;
+
+use crate::{
+    design_system::{InputState, SelectFieldState},
+    minecraft::multiplayer::{ServerAddress, ServerStatus, terracotta::RoomState},
+};
+
+use super::super::{model::ItemId, widgets::input};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedServer {

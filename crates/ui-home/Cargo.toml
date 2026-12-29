@@ -15,7 +15,14 @@ gpui-kit = { workspace = true }
 image = { workspace = true }
 log = { workspace = true }
 pollster = { workspace = true }
+resvg = { version = "0.46", default-features = false }
 wgpu = { workspace = true, features = ["std", "vulkan", "metal", "wgsl"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))'.dependencies]
+gpui-wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0", default-features = false }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))'.dev-dependencies]
+gpui-wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0", default-features = false, features = ["headless"] }
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }

@@ -1,0 +1,897 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 6d39194..3de9e56 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -33,6 +33,7 @@ bench-support = [
+ ]
+ default = []
+ font-kit = ["dep:font-kit"]
++headless = ["dep:image"]
+ test-support = [
+     "gpui/test-support",
+     "dep:image",
+diff --git a/src/external_texture.rs b/src/external_texture.rs
+new file mode 100644
+index 0000000..91ef9a6
+--- /dev/null
++++ b/src/external_texture.rs
+@@ -0,0 +1,482 @@
++use std::sync::{
++    Arc, Weak,
++    atomic::{AtomicU64, Ordering},
++};
++
++use gpui::{
++    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, Point, Size, TileId,
++};
++use gpui_util::collections::FxHashMap;
++use parking_lot::Mutex;
++
++use crate::{DeviceErrorState, WgpuBackend, WgpuContext, WgpuTextureInfo};
++
++/// High bit reserved in `AtlasTextureId::index` for zero-copy external textures.
++pub(crate) const EXTERNAL_TEXTURE_FLAG: u32 = 1 << 31;
++
++static NEXT_DEVICE_ID: AtomicU64 = AtomicU64::new(1);
++static NEXT_EXTERNAL_GENERATION: AtomicU64 = AtomicU64::new(1);
++
++pub(crate) fn allocate_device_id() -> u64 {
++    NEXT_DEVICE_ID.fetch_add(1, Ordering::Relaxed)
++}
++
++pub(crate) fn is_external_texture_id(id: AtlasTextureId) -> bool {
++    id.kind == AtlasTextureKind::Polychrome && (id.index & EXTERNAL_TEXTURE_FLAG) != 0
++}
++
++/// Shared GPU handles from GPUI's active onscreen `wgpu` renderer.
++#[derive(Clone)]
++pub struct SharedGpuDevice {
++    pub device_id: u64,
++    pub device: Arc<wgpu::Device>,
++    pub queue: Arc<wgpu::Queue>,
++    pub errors: Arc<DeviceErrorState>,
++    pub adapter_info: wgpu::AdapterInfo,
++}
++
++struct WeakSharedDevice {
++    device_id: u64,
++    device: Weak<wgpu::Device>,
++    queue: Weak<wgpu::Queue>,
++    errors: Weak<DeviceErrorState>,
++    adapter_info: wgpu::AdapterInfo,
++}
++
++static ACTIVE_DEVICE: Mutex<Option<WeakSharedDevice>> = Mutex::new(None);
++
++pub(crate) fn publish_active_device(context: &WgpuContext) {
++    let WgpuBackend::Native(backend) = context.backend() else {
++        return;
++    };
++    if !matches!(
++        backend,
++        wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12
++    ) {
++        return;
++    }
++
++    let adapter_info = context.adapter.get_info();
++    if adapter_info.device_type == wgpu::DeviceType::Cpu {
++        return;
++    }
++
++    *ACTIVE_DEVICE.lock() = Some(WeakSharedDevice {
++        device_id: context.device_id(),
++        device: Arc::downgrade(&context.device),
++        queue: Arc::downgrade(&context.queue),
++        errors: Arc::downgrade(context.errors()),
++        adapter_info,
++    });
++}
++
++/// Returns GPUI's active native GPU device when an onscreen hardware `WgpuRenderer` is live.
++pub fn shared_gpu_device() -> Option<SharedGpuDevice> {
++    let guard = ACTIVE_DEVICE.lock();
++    let entry = guard.as_ref()?;
++    let errors = entry.errors.upgrade()?;
++    if errors.device_lost() {
++        return None;
++    }
++
++    Some(SharedGpuDevice {
++        device_id: entry.device_id,
++        device: entry.device.upgrade()?,
++        queue: entry.queue.upgrade()?,
++        errors,
++        adapter_info: entry.adapter_info.clone(),
++    })
++}
++
++/// Returns the current active device ID without upgrading the device/queue `Arc`s.
++pub fn active_device_id() -> Option<u64> {
++    let guard = ACTIVE_DEVICE.lock();
++    let entry = guard.as_ref()?;
++    let errors = entry.errors.upgrade()?;
++    if errors.device_lost() || entry.device.strong_count() == 0 {
++        return None;
++    }
++    Some(entry.device_id)
++}
++
++struct ExternalSlotEntry {
++    device_id: u64,
++    generation: u64,
++    view: wgpu::TextureView,
++}
++
++struct ExternalBindingEntry {
++    device_id: u64,
++    slot_index: u32,
++    bounds: [u32; 4],
++}
++
++#[derive(Default)]
++struct ExternalRegistry {
++    slots: Vec<Option<ExternalSlotEntry>>,
++    free_slots: Vec<u32>,
++    bindings: FxHashMap<ImageId, ExternalBindingEntry>,
++}
++
++static REGISTRY: Mutex<Option<ExternalRegistry>> = Mutex::new(None);
++
++fn with_registry<R>(f: impl FnOnce(&mut ExternalRegistry) -> R) -> R {
++    let mut guard = REGISTRY.lock();
++    f(guard.get_or_insert_with(ExternalRegistry::default))
++}
++
++/// Owned GPU texture slot registered directly with `WgpuAtlas`.
++///
++/// Dropping the last `Arc<ExternalTextureSlot>` releases the slot index so
++/// `WgpuRenderer` drops its cached bind group on the next frame.
++pub struct ExternalTextureSlot {
++    device_id: u64,
++    slot_index: u32,
++}
++
++impl ExternalTextureSlot {
++    /// Registers a `wgpu::TextureView` belonging to `device_id` for zero-copy sprite sampling.
++    pub fn register(device_id: u64, view: wgpu::TextureView) -> Arc<Self> {
++        let generation = NEXT_EXTERNAL_GENERATION.fetch_add(1, Ordering::Relaxed);
++        let slot_index = with_registry(|reg| {
++            let entry = ExternalSlotEntry {
++                device_id,
++                generation,
++                view,
++            };
++            if let Some(index) = reg.free_slots.pop() {
++                reg.slots[index as usize] = Some(entry);
++                index
++            } else {
++                let index =
++                    u32::try_from(reg.slots.len()).expect("external texture slot index overflow");
++                assert!(
++                    (index & EXTERNAL_TEXTURE_FLAG) == 0,
++                    "external texture slot index collides with reserved flag"
++                );
++                reg.slots.push(Some(entry));
++                index
++            }
++        });
++
++        Arc::new(Self {
++            device_id,
++            slot_index,
++        })
++    }
++
++    /// Binds a GPUI `ImageId` (frame 0) to a sub-rectangle `[x, y, width, height]` of this slot.
++    pub fn bind(self: &Arc<Self>, image_id: ImageId, bounds: [u32; 4]) -> ExternalImageBinding {
++        with_registry(|reg| {
++            reg.bindings.insert(
++                image_id,
++                ExternalBindingEntry {
++                    device_id: self.device_id,
++                    slot_index: self.slot_index,
++                    bounds,
++                },
++            );
++        });
++
++        ExternalImageBinding {
++            image_id,
++            _slot: Arc::clone(self),
++        }
++    }
++
++    pub fn device_id(&self) -> u64 {
++        self.device_id
++    }
++}
++
++impl Drop for ExternalTextureSlot {
++    fn drop(&mut self) {
++        with_registry(|reg| {
++            if let Some(slot) = reg.slots.get_mut(self.slot_index as usize)
++                && slot.take().is_some()
++            {
++                reg.free_slots.push(self.slot_index);
++            }
++        });
++    }
++}
++
++/// RAII handle binding a `gpui::ImageId` to an [`ExternalTextureSlot`].
++///
++/// Keeping this handle alive guarantees the backing `wgpu::TextureView` remains
++/// registered while GPUI paints or displays the image.
++pub struct ExternalImageBinding {
++    image_id: ImageId,
++    _slot: Arc<ExternalTextureSlot>,
++}
++
++impl Drop for ExternalImageBinding {
++    fn drop(&mut self) {
++        with_registry(|reg| {
++            reg.bindings.remove(&self.image_id);
++        });
++    }
++}
++
++pub(crate) fn lookup_external_tile(device_id: u64, image_id: ImageId) -> Option<AtlasTile> {
++    with_registry(|reg| {
++        let binding = reg.bindings.get(&image_id)?;
++        if binding.device_id != device_id {
++            return None;
++        }
++        let slot = reg.slots.get(binding.slot_index as usize)?.as_ref()?;
++        if slot.device_id != device_id {
++            return None;
++        }
++
++        Some(AtlasTile {
++            texture_id: AtlasTextureId {
++                index: EXTERNAL_TEXTURE_FLAG | binding.slot_index,
++                kind: AtlasTextureKind::Polychrome,
++            },
++            tile_id: TileId(0),
++            padding: 0,
++            bounds: Bounds {
++                origin: Point {
++                    x: DevicePixels(binding.bounds[0] as i32),
++                    y: DevicePixels(binding.bounds[1] as i32),
++                },
++                size: Size {
++                    width: DevicePixels(binding.bounds[2] as i32),
++                    height: DevicePixels(binding.bounds[3] as i32),
++                },
++            },
++        })
++    })
++}
++
++pub(crate) fn lookup_external_texture_info(
++    device_id: u64,
++    id: AtlasTextureId,
++) -> Option<WgpuTextureInfo> {
++    if !is_external_texture_id(id) {
++        return None;
++    }
++
++    let slot_index = (id.index & !EXTERNAL_TEXTURE_FLAG) as usize;
++    with_registry(|reg| {
++        let slot = reg.slots.get(slot_index)?.as_ref()?;
++        if slot.device_id != device_id {
++            return None;
++        }
++        Some(WgpuTextureInfo {
++            view: slot.view.clone(),
++            generation: slot.generation,
++        })
++    })
++}
++
++#[cfg(all(test, not(target_family = "wasm"), feature = "test-support"))]
++mod tests {
++    use super::*;
++    use crate::{WgpuAtlas, WgpuHeadlessRenderer};
++    use gpui::{
++        AtlasKey, ContentMask, Corners, PlatformAtlas, PlatformHeadlessRenderer as _,
++        PolychromeSprite, RenderImageParams, ScaledPixels, Scene,
++    };
++    use std::borrow::Cow;
++
++    #[test]
++    fn external_slot_bypasses_atlas_upload_and_isolates_devices() -> anyhow::Result<()> {
++        let renderer = WgpuHeadlessRenderer::new()?;
++        let atlas = renderer.wgpu_atlas();
++        let device = renderer.device();
++        let texture = device.create_texture(&wgpu::TextureDescriptor {
++            label: Some("external_unit_test"),
++            size: wgpu::Extent3d {
++                width: 64,
++                height: 32,
++                depth_or_array_layers: 1,
++            },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format: wgpu::TextureFormat::Rgba8Unorm,
++            usage: wgpu::TextureUsages::TEXTURE_BINDING,
++            view_formats: &[],
++            texture_binding_view_dimension: None,
++        });
++        let view = texture.create_view(&Default::default());
++
++        let slot = ExternalTextureSlot::register(atlas.device_id(), view);
++        let image_id = ImageId(9_000_001);
++        let binding = slot.bind(image_id, [4, 6, 24, 16]);
++        let key = AtlasKey::Image(RenderImageParams {
++            image_id,
++            frame_index: 0,
++        });
++
++        let mut build_called = false;
++        let tile = atlas
++            .get_or_insert_with(key.clone(), &mut || {
++                build_called = true;
++                Ok(None)
++            })?
++            .expect("external tile should be returned");
++        assert!(
++            !build_called,
++            "external slot must bypass CPU upload callback"
++        );
++        assert!(is_external_texture_id(tile.texture_id));
++        assert!(atlas.contains(&key));
++        assert_eq!(atlas.texture_bytes(tile.texture_id), 0);
++        assert_eq!(tile.bounds.origin.x.0, 4);
++        assert_eq!(tile.bounds.origin.y.0, 6);
++        assert_eq!(tile.bounds.size.width.0, 24);
++        assert_eq!(tile.bounds.size.height.0, 16);
++
++        let info = atlas
++            .get_texture_info(tile.texture_id)
++            .expect("external texture info should exist");
++        let first_gen = info.generation;
++
++        // A second atlas with a different device_id must not observe this slot.
++        let foreign = WgpuAtlas::new(
++            Arc::clone(device),
++            Arc::clone(renderer.queue()),
++            wgpu::TextureFormat::Bgra8Unorm,
++        );
++        assert!(foreign.get_texture_info(tile.texture_id).is_none());
++        assert!(!foreign.contains(&key));
++
++        drop(binding);
++        assert!(!atlas.contains(&key));
++        drop(slot);
++        assert!(atlas.get_texture_info(tile.texture_id).is_none());
++
++        // Reusing a freed slot index must bump generation.
++        let slot2 = ExternalTextureSlot::register(
++            atlas.device_id(),
++            texture.create_view(&Default::default()),
++        );
++        let binding2 = slot2.bind(image_id, [0, 0, 64, 32]);
++        let tile2 = atlas
++            .get_or_insert_with(key, &mut || Ok(None))?
++            .expect("re-registered external tile should exist");
++        let info2 = atlas
++            .get_texture_info(tile2.texture_id)
++            .expect("re-registered info should exist");
++        assert_ne!(info2.generation, first_gen);
++        drop(binding2);
++        drop(slot2);
++        Ok(())
++    }
++
++    #[test]
++    fn headless_renderer_samples_external_rgba_subrect_accurately() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let atlas = renderer.wgpu_atlas();
++        let device = Arc::clone(renderer.device());
++        let queue = Arc::clone(renderer.queue());
++
++        // 16x16 texture: left = red-orange (220, 120, 40, 255), right = teal (30, 180, 210, 255).
++        let mut pixels = vec![0u8; 16 * 16 * 4];
++        for y in 0..16 {
++            for x in 0..16 {
++                let off = (y * 16 + x) * 4;
++                if x < 8 {
++                    pixels[off..off + 4].copy_from_slice(&[220, 120, 40, 255]);
++                } else {
++                    pixels[off..off + 4].copy_from_slice(&[30, 180, 210, 255]);
++                }
++            }
++        }
++
++        let texture = device.create_texture(&wgpu::TextureDescriptor {
++            label: Some("external_color_test"),
++            size: wgpu::Extent3d {
++                width: 16,
++                height: 16,
++                depth_or_array_layers: 1,
++            },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format: wgpu::TextureFormat::Rgba8Unorm,
++            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
++            view_formats: &[],
++            texture_binding_view_dimension: None,
++        });
++        queue.write_texture(
++            wgpu::TexelCopyTextureInfo {
++                texture: &texture,
++                mip_level: 0,
++                origin: wgpu::Origin3d::ZERO,
++                aspect: wgpu::TextureAspect::All,
++            },
++            &pixels,
++            wgpu::TexelCopyBufferLayout {
++                offset: 0,
++                bytes_per_row: Some(16 * 4),
++                rows_per_image: None,
++            },
++            wgpu::Extent3d {
++                width: 16,
++                height: 16,
++                depth_or_array_layers: 1,
++            },
++        );
++
++        let slot = ExternalTextureSlot::register(
++            atlas.device_id(),
++            texture.create_view(&Default::default()),
++        );
++        let left_id = ImageId(9_000_010);
++        let right_id = ImageId(9_000_011);
++        let _left_bind = slot.bind(left_id, [0, 0, 8, 16]);
++        let _right_bind = slot.bind(right_id, [8, 0, 8, 16]);
++
++        let tile_right = atlas
++            .get_or_insert_with(
++                AtlasKey::Image(RenderImageParams {
++                    image_id: right_id,
++                    frame_index: 0,
++                }),
++                &mut || Ok(Some((Size::default(), Cow::Borrowed(&[])))),
++            )?
++            .expect("right subrect tile");
++
++        let bounds = Bounds {
++            origin: Point {
++                x: ScaledPixels(0.),
++                y: ScaledPixels(0.),
++            },
++            size: Size {
++                width: ScaledPixels(16.),
++                height: ScaledPixels(16.),
++            },
++        };
++        let mut scene = Scene::default();
++        scene.insert_primitive(PolychromeSprite {
++            order: 0,
++            pad: 0,
++            grayscale: false.into(),
++            opacity: 1.0,
++            bounds,
++            content_mask: ContentMask { bounds },
++            corner_radii: Corners::default(),
++            tile: tile_right,
++        });
++        scene.finish();
++
++        let rendered = renderer.render_scene_to_image(
++            &scene,
++            Size {
++                width: DevicePixels(16),
++                height: DevicePixels(16),
++            },
++        )?;
++        let center = rendered.get_pixel(8, 8).0;
++        assert_eq!(
++            center,
++            [30, 180, 210, 255],
++            "external RGBA subrect should sample exact teal color without channel swap"
++        );
++        Ok(())
++    }
++}
+diff --git a/src/gpui_renderer_wgpu.rs b/src/gpui_renderer_wgpu.rs
+index 29a79af..fb85f4c 100644
+--- a/src/gpui_renderer_wgpu.rs
++++ b/src/gpui_renderer_wgpu.rs
+@@ -1,15 +1,24 @@
+ mod cosmic_text_system;
++mod external_texture;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;
+ 
+ pub use cosmic_text_system::*;
++pub use external_texture::{
++    ExternalImageBinding, ExternalTextureSlot, SharedGpuDevice, active_device_id, shared_gpu_device,
++};
+ pub use wgpu;
+ pub use wgpu_atlas::*;
+ pub use wgpu_context::*;
+ #[cfg(all(
+     not(target_family = "wasm"),
+-    any(test, feature = "bench-support", feature = "test-support")
++    any(
++        test,
++        feature = "headless",
++        feature = "bench-support",
++        feature = "test-support"
++    )
+ ))]
+ pub use wgpu_renderer::WgpuHeadlessRenderer;
+ pub use wgpu_renderer::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+diff --git a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
+index 29fe202..82efd6d 100644
+--- a/src/wgpu_atlas.rs
++++ b/src/wgpu_atlas.rs
+@@ -6,14 +6,21 @@ use gpui::{
+ };
+ use gpui_util::collections::FxHashMap;
+ use parking_lot::Mutex;
+-use std::{borrow::Cow, ops, sync::Arc};
+-#[cfg(not(target_family = "wasm"))]
+ use std::{
+-    sync::atomic::{AtomicBool, Ordering},
+-    time::Duration,
++    borrow::Cow,
++    ops,
++    sync::{
++        Arc,
++        atomic::{AtomicU64, Ordering},
++    },
+ };
++#[cfg(not(target_family = "wasm"))]
++use std::{sync::atomic::AtomicBool, time::Duration};
+ 
+ use crate::WgpuContext;
++use crate::external_texture::{
++    allocate_device_id, is_external_texture_id, lookup_external_texture_info, lookup_external_tile,
++};
+ 
+ const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+     width: DevicePixels(1024),
+@@ -48,6 +55,7 @@ struct ReclaimPollState {
+ 
+ pub struct WgpuAtlas {
+     state: Mutex<AtlasState<WgpuAtlasTextures>>,
++    device_id: AtomicU64,
+     glyphs_invalidated: AtlasInvalidationFlag,
+ }
+ 
+@@ -88,6 +96,15 @@ impl WgpuAtlas {
+         device: Arc<wgpu::Device>,
+         queue: Arc<wgpu::Queue>,
+         color_texture_format: wgpu::TextureFormat,
++    ) -> Self {
++        Self::new_with_device_id(device, queue, color_texture_format, allocate_device_id())
++    }
++
++    fn new_with_device_id(
++        device: Arc<wgpu::Device>,
++        queue: Arc<wgpu::Queue>,
++        color_texture_format: wgpu::TextureFormat,
++        device_id: u64,
+     ) -> Self {
+         let max_texture_size = device.limits().max_texture_dimension_2d;
+         let state = AtlasState::new(WgpuAtlasTextures {
+@@ -106,18 +123,33 @@ impl WgpuAtlas {
+         let glyphs_invalidated = state.glyphs_invalidated_flag();
+         WgpuAtlas {
+             state: Mutex::new(state),
++            device_id: AtomicU64::new(device_id),
+             glyphs_invalidated,
+         }
+     }
+ 
+     pub fn from_context(context: &WgpuContext) -> Self {
+-        Self::new(
++        Self::new_with_device_id(
+             context.device.clone(),
+             context.queue.clone(),
+             context.color_texture_format(),
++            context.device_id(),
+         )
+     }
+ 
++    pub fn device_id(&self) -> u64 {
++        self.device_id.load(Ordering::Acquire)
++    }
++
++    fn external_tile(&self, key: &AtlasKey) -> Option<AtlasTile> {
++        match key {
++            AtlasKey::Image(params) if params.frame_index == 0 => {
++                lookup_external_tile(self.device_id(), params.image_id)
++            }
++            _ => None,
++        }
++    }
++
+     pub fn before_frame(&self) {
+         self.state.lock().backend.flush_uploads();
+     }
+@@ -234,6 +266,10 @@ impl WgpuAtlas {
+     /// replays a paint from before the image was dropped, so callers must skip
+     /// those sprites rather than assume the texture exists.
+     pub fn get_texture_info(&self, id: AtlasTextureId) -> Option<WgpuTextureInfo> {
++        if is_external_texture_id(id) {
++            return lookup_external_texture_info(self.device_id(), id);
++        }
++
+         let lock = self.state.lock();
+         let texture = lock.backend.storage.get(id)?;
+         Some(WgpuTextureInfo {
+@@ -256,6 +292,7 @@ impl WgpuAtlas {
+     /// The atlas will lazily recreate textures as needed on subsequent frames.
+     pub fn handle_device_lost(&self, context: &WgpuContext) {
+         self.state.lock().clear(|textures| {
++            self.device_id.store(context.device_id(), Ordering::Release);
+             textures.device = context.device.clone();
+             textures.queue = context.queue.clone();
+             textures.color_texture_format = context.color_texture_format();
+@@ -277,9 +314,18 @@ impl PlatformAtlas for WgpuAtlas {
+         key: AtlasKey,
+         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+     ) -> Result<Option<AtlasTile>> {
++        if let Some(tile) = self.external_tile(&key) {
++            return Ok(Some(tile));
++        }
++
+         self.state.lock().get_or_insert_with(key, build)
+     }
+ 
++    #[cfg(any(feature = "test-support", feature = "bench-support"))]
++    fn contains(&self, key: &AtlasKey) -> bool {
++        self.external_tile(key).is_some() || self.state.lock().contains(key)
++    }
++
+     fn remove(&self, key: &AtlasKey) {
+         #[cfg(not(target_family = "wasm"))]
+         let reclaim_targets = {
+@@ -333,6 +379,11 @@ impl PlatformAtlas for WgpuAtlas {
+     }
+ 
+     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
++        // External slots own their textures independently of atlas eviction.
++        if is_external_texture_id(texture_id) {
++            return 0;
++        }
++
+         self.state.lock().texture_bytes(texture_id)
+     }
+ 
+diff --git a/src/wgpu_context.rs b/src/wgpu_context.rs
+index a8642f8..ab4a3cc 100644
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -15,6 +15,7 @@ pub struct WgpuContext {
+     pub adapter: wgpu::Adapter,
+     pub device: Arc<wgpu::Device>,
+     pub queue: Arc<wgpu::Queue>,
++    device_id: u64,
+     backend: WgpuBackend,
+     dual_source_blending: bool,
+     color_texture_format: wgpu::TextureFormat,
+@@ -183,7 +184,12 @@ impl WgpuContext {
+ 
+     #[cfg(all(
+         not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
++        any(
++            test,
++            feature = "headless",
++            feature = "bench-support",
++            feature = "test-support"
++        )
+     ))]
+     pub(crate) fn new_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+         // Creating a device takes tens of milliseconds, and benchmarks create a headless
+@@ -205,7 +211,12 @@ impl WgpuContext {
+ 
+     #[cfg(all(
+         not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
++        any(
++            test,
++            feature = "headless",
++            feature = "bench-support",
++            feature = "test-support"
++        )
+     ))]
+     fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+         let instance = Self::instance(None);
+@@ -271,7 +282,12 @@ impl WgpuContext {
+ 
+     #[cfg(all(
+         not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
++        any(
++            test,
++            feature = "headless",
++            feature = "bench-support",
++            feature = "test-support"
++        )
+     ))]
+     /// Both candidates are 8-bit RGBA-ordered or BGRA-ordered formats: headless readback
+     /// copies rows as 4 bytes per pixel and only swizzles, so no other formats may be added
+@@ -315,6 +331,7 @@ impl WgpuContext {
+             adapter,
+             device: Arc::new(device),
+             queue: Arc::new(queue),
++            device_id: crate::external_texture::allocate_device_id(),
+             backend,
+             dual_source_blending,
+             color_texture_format,
+@@ -426,6 +443,7 @@ impl WgpuContext {
+             adapter,
+             device: Arc::new(device),
+             queue: Arc::new(queue),
++            device_id: crate::external_texture::allocate_device_id(),
+             backend,
+             dual_source_blending,
+             color_texture_format,
+@@ -736,6 +754,11 @@ impl WgpuContext {
+             rgba_features.allowed_usages,
+         ))
+     }
++
++    pub fn device_id(&self) -> u64 {
++        self.device_id
++    }
++
+     pub fn backend(&self) -> WgpuBackend {
+         self.backend
+     }
+diff --git a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+index b25f2f4..bded98d 100644
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -228,7 +228,12 @@ struct WgpuRendererCore {
+     /// Read by the headless renderer to create its render target.
+     #[cfg(all(
+         not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
++        any(
++            test,
++            feature = "headless",
++            feature = "bench-support",
++            feature = "test-support"
++        )
+     ))]
+     target_format: wgpu::TextureFormat,
+     max_texture_size: u32,
+@@ -506,6 +511,7 @@ impl WgpuRenderer {
+         let alpha_mode = surface_config.alpha_mode;
+         let max_texture_size = context.device.limits().max_texture_dimension_2d;
+         let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
++        crate::external_texture::publish_active_device(context);
+ 
+         Ok(Self {
+             context: gpu_context,
+@@ -1303,7 +1309,12 @@ impl WgpuRendererCore {
+             depth_texture: None,
+             #[cfg(all(
+                 not(target_family = "wasm"),
+-                any(test, feature = "bench-support", feature = "test-support")
++                any(
++                    test,
++                    feature = "headless",
++                    feature = "bench-support",
++                    feature = "test-support"
++                )
+             ))]
+             target_format,
+             max_texture_size,
+@@ -1689,9 +1700,16 @@ impl WgpuRendererCore {
+             }
+         }
+ 
++        let atlas = Arc::clone(&self.atlas);
+         self.resources_mut()
+             .atlas_texture_bind_groups
+-            .retain(|texture_id, _| texture_ids.contains(texture_id));
++            .retain(|texture_id, cached| {
++                texture_ids.contains(texture_id)
++                    || (crate::external_texture::is_external_texture_id(*texture_id)
++                        && atlas
++                            .get_texture_info(*texture_id)
++                            .is_some_and(|info| info.generation == cached.texture_generation))
++            });
+ 
+         for texture_id in texture_ids {
+             let Some(texture_info) = self.atlas.get_texture_info(texture_id) else {
+@@ -2269,7 +2287,12 @@ impl WgpuRenderer {
+ 
+ #[cfg(all(
+     not(target_family = "wasm"),
+-    any(test, feature = "bench-support", feature = "test-support")
++    any(
++        test,
++        feature = "headless",
++        feature = "bench-support",
++        feature = "test-support"
++    )
+ ))]
+ struct HeadlessRenderTarget {
+     texture: wgpu::Texture,
+@@ -2278,7 +2301,12 @@ struct HeadlessRenderTarget {
+ 
+ #[cfg(all(
+     not(target_family = "wasm"),
+-    any(test, feature = "bench-support", feature = "test-support")
++    any(
++        test,
++        feature = "headless",
++        feature = "bench-support",
++        feature = "test-support"
++    )
+ ))]
+ impl HeadlessRenderTarget {
+     fn size(&self) -> Size<DevicePixels> {
+@@ -2291,7 +2319,12 @@ impl HeadlessRenderTarget {
+ 
+ #[cfg(all(
+     not(target_family = "wasm"),
+-    any(test, feature = "bench-support", feature = "test-support")
++    any(
++        test,
++        feature = "headless",
++        feature = "bench-support",
++        feature = "test-support"
++    )
+ ))]
+ pub struct WgpuHeadlessRenderer {
+     context: WgpuContext,
+@@ -2517,7 +2550,12 @@ impl QueryPool {
+ 
+ #[cfg(all(
+     not(target_family = "wasm"),
+-    any(test, feature = "bench-support", feature = "test-support")
++    any(
++        test,
++        feature = "headless",
++        feature = "bench-support",
++        feature = "test-support"
++    )
+ ))]
+ impl WgpuHeadlessRenderer {
+     pub fn new() -> anyhow::Result<Self> {
+@@ -2545,6 +2583,31 @@ impl WgpuHeadlessRenderer {
+         })
+     }
+ 
++    pub fn wgpu_atlas(&self) -> Arc<WgpuAtlas> {
++        Arc::clone(&self.core.atlas)
++    }
++
++    pub fn device(&self) -> &Arc<wgpu::Device> {
++        &self.context.device
++    }
++
++    pub fn queue(&self) -> &Arc<wgpu::Queue> {
++        &self.context.queue
++    }
++
++    pub fn device_id(&self) -> u64 {
++        self.context.device_id()
++    }
++
++    pub fn render_to_image(
++        &mut self,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++    ) -> anyhow::Result<image::RgbaImage> {
++        self.render(scene, size, false)?;
++        self.read_image()
++    }
++
+     fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
+         anyhow::ensure!(
+             size.width.0 > 0 && size.height.0 > 0,

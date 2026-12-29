@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/prepare-vendor
       - name: Download, start, close, and reopen a room
         run: >-
           cargo test --locked --profile fast -p bamboo-multiplayer --lib

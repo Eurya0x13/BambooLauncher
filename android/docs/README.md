@@ -23,6 +23,7 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 `aarch64-linux-android` 目标。可用 `ANDROID_SDK_ROOT` 或 `ANDROID_NDK_HOME`
 指定工具链目录。
 
+构建脚本先[准备共享依赖补丁](../../docs/README.md#上游依赖补丁)，再解析启动器清单。
 验证目录提供 `gpui-mobile/` 的 `7548ebc4b24f00494af9976af8852c7163ded9ce`
 检出与 `apk/validation.jks`。构建脚本会应用 GPUI 0.3.14 适配和 Android 平台补丁。
 启动器输入框通过 `gpui-mobile-inline-ime.patch` 接入系统输入法。构建会自动迁移

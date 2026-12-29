@@ -90,7 +90,7 @@ Android instances can load Linux ARM64 glibc JNI libraries bundled inside mod JA
 
 ## Build from source
 
-Install stable Rust and Python 3. On Linux, install the system dependencies first.
+Install stable Rust, Git and Python 3.11 or newer. On Linux, install the system dependencies first.
 
 <details>
 <summary><strong>Linux dependencies</strong></summary>
@@ -109,13 +109,15 @@ On Void Linux, start with `clang`, `mold`, `libxkbcommon-devel` and `fontconfig-
 
 From the repository root, use the `fast` profile for development. It inherits the release profile and keeps debug symbols. Keep build artifacts in `target/`.
 
+Platform builds prepare the patched dependencies automatically. Before using Cargo directly or starting rust-analyzer, run `cargo build-platform prepare` after a fresh checkout, a patch change or removal of `target/`.
+
 ```sh
-cargo build --profile fast -p bamboo-launcher
+cargo build-platform desktop --profile fast --locked
 cargo run --profile fast -p bamboo-launcher
 cargo test --profile fast --workspace --locked
 ```
 
-For desktop releases, set `CARGO_PROFILE_RELEASE_DEBUG=2` and `CARGO_PROFILE_RELEASE_STRIP=none` as described in the [workspace guidelines](AGENTS.md), then run `cargo build --release --locked -p bamboo-launcher`. The executable is in `target/release/`.
+For desktop releases, run `cargo build-platform desktop --release --locked`. The executable and debug symbols stay in `target/release/`.
 
 For Android, see the [APK build guide](android/docs/README.md#构建验证-apk) for toolchain, validation directory and signing requirements.
 

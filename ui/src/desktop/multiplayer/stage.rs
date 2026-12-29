@@ -8,7 +8,7 @@ use crate::design_system::{
     StatusTone, palette, sized_icon, status, tokens::*,
 };
 use crate::desktop::staging::{
-    BOTTOM, TOP, field_face, filter_menu, scrollbar_lane, stage_button, stage_title, units,
+    field_face, filter_menu, scrollbar_lane, stage_bottom, stage_button, stage_top, units,
 };
 use crate::desktop::{
     home::Wings,
@@ -23,42 +23,10 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, hsla, px,
 };
 
-const TOUCH: bool = cfg!(target_os = "android");
-const HEAD: f32 = if TOUCH { 38. } else { 46. };
-const ABOVE: f32 = if TOUCH { 8. } else { TOP };
-const BELOW: f32 = if TOUCH { 4. } else { BOTTOM };
-const GAP: f32 = if TOUCH {
-    logical::SPACE_S2
-} else {
-    logical::SPACE_S4
-};
-const PAD: f32 = if TOUCH {
-    logical::SPACE_S3
-} else {
-    logical::SPACE_S5
-};
-/// The narrowest scene whose header holds the instance picker and both scene controls.
-const PICKER_ROOM: f32 = BREAKPOINT_PICKER_ROOM;
+use bamboo_ui_widgets::{action::panel_action, card::floating as panel};
 
-fn panel_action(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    icon: Option<IconName>,
-    variant: ButtonVariant,
-    ready: bool,
-) -> Button {
-    let button = match icon {
-        Some(glyph) => Button::labeled_icon(id, label, glyph),
-        None => Button::new(id, label),
-    };
-    button
-        .tile()
-        .variant(variant)
-        .state(ButtonState::disabled_if(!ready))
-}
-
-#[cfg(target_os = "android")]
 fn summary_action(
+    compact: bool,
     title: &'static str,
     hint: &'static str,
     button: Option<Button>,
@@ -71,7 +39,7 @@ fn summary_action(
                 .min_w_0()
                 .flex_1()
                 .gap(ui_length(SPACE_MICRO))
-                .child(heading(title))
+                .child(heading(compact, title))
                 .child(TEXT_CAPTION.apply(muted(hint, cx))),
         )
         .children(button.map(|button| button.min_width(FOOTER_ACTION_MIN_WIDTH)))
@@ -87,18 +55,9 @@ fn server_color(address: &str) -> Hsla {
     hsla(HUES[sum as usize % HUES.len()], 0.42, 0.46, 1.)
 }
 
-fn heading(title: &'static str) -> Div {
-    TEXT_H2.apply(div().child(title))
-}
-
-fn panel(cx: &App) -> Div {
-    column()
-        .flex_shrink_0()
-        .bg(palette(cx).surface)
-        .g2(Curve::Floating)
-        .px(units(PAD))
-        .py(units(if TOUCH { logical::SPACE_S2 } else { PAD }))
-        .gap(units(GAP))
+fn heading(compact: bool, title: &'static str) -> Div {
+    let style = if compact { TEXT_CARD_TITLE } else { TEXT_H2 };
+    style.apply(div().child(title))
 }
 
 /// The controls keep the same scroll handle and item order with or without the island.
@@ -106,14 +65,11 @@ struct RoomLayout {
     scene: Option<Slot>,
     inset: f32,
     controls: f32,
-    picker_above: bool,
 }
 
 impl RoomLayout {
-    fn new(wings: Wings, chrome: Layout, staged: bool, titled: bool) -> Self {
+    fn new(wings: Wings, chrome: Layout, staged: bool) -> Self {
         let scene = staged.then(|| AppShell::company_slot(wings, chrome));
-        let picker_above =
-            titled && scene.is_some_and(|slot| slot.width >= PICKER_ROOM * wings.scale);
         let (inset, controls) = if staged {
             (wings.inset, wings.right)
         } else {
@@ -124,18 +80,29 @@ impl RoomLayout {
             scene,
             inset,
             controls,
-            picker_above,
         }
     }
 }
 
 impl AppShell {
     pub(in crate::desktop) fn company_slot(wings: Wings, chrome: Layout) -> Slot {
+        // The lounge is drawn inside its column, so its projection uses local coordinates.
         Slot {
-            width: wings.gap(chrome.width) - 28. * wings.scale,
-            height: chrome.height - chrome.header - (ABOVE + BELOW + HEAD) * wings.scale,
-            ..Slot::default()
+            x: 0.,
+            y: 0.,
+            ..wings.scene_slot(chrome)
         }
+    }
+
+    fn room_title(&self, window: &Window, cx: &Context<Self>) -> Div {
+        self.stage_title
+            .slot(
+                tr!("多人联机"),
+                self.route == Route::Multiplayer,
+                window,
+                cx,
+            )
+            .0
     }
 
     pub(in crate::desktop) fn multiplayer_stage(
@@ -145,7 +112,11 @@ impl AppShell {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Div {
-        let layout = RoomLayout::new(wings, chrome, self.appearance.staged, self.bar_names_page());
+        let layout = RoomLayout::new(
+            wings,
+            chrome,
+            self.relay.wings(Route::Multiplayer).is_some(),
+        );
         let join = self.show_join_panel();
         let attribution = "Terracotta - © burningtnt - AGPL-3.0-or-later";
         let credit = Button::new("terracotta-project", attribution)
@@ -153,19 +124,20 @@ impl AppShell {
             .size(ControlSize::Small)
             .variant(ButtonVariant::Ghost)
             .on_click(|_, _, cx| cx.open_url("https://github.com/burningtnt/Terracotta"));
+        let gap = if chrome.compact { SPACE_S2 } else { SPACE_S4 };
         let actions = column()
             .id("multiplayer-controls")
             .size_full()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.multiplayer.scroll)
-            .gap(units(GAP))
+            .gap(ui_length(gap))
             .child(self.room_panel(cx))
             .children(join.then(|| self.join_panel(cx)))
             .child(self.server_panel(cx))
             .child(row().flex_shrink_0().justify_center().child(credit));
         let bar = Scrollbar::vertical(&self.multiplayer.scroll).id("multiplayer-scrollbar");
-        let lane = if TOUCH {
+        let lane = if self.appearance.compact {
             div()
                 .absolute()
                 .inset_0()
@@ -173,27 +145,47 @@ impl AppShell {
         } else {
             scrollbar_lane(bar, self.appearance.ui_scale())
         };
-        let show_title = layout.scene.is_none() && !self.bar_names_page();
+        let show_title = layout.scene.is_none();
+        let label_picker = !show_title
+            || layout.controls / wings.scale
+                >= self.stage_title.width(Route::Multiplayer.title(), window)
+                    + logical::SPACE_S2
+                    + BREAKPOINT_PICKER_ROOM;
+        let exposure = self.relay.exposure(Route::Multiplayer);
+        let rise = if layout.scene.is_some() {
+            exposure.rise()
+        } else {
+            ui_length(SPACE_S0)
+        };
         let rail = column()
             .absolute()
             .right(px(layout.inset))
-            .top(units(ABOVE))
+            .top(units(stage_top(chrome.compact)) + rise)
             .w(px(layout.controls))
-            .bottom(units(BELOW))
-            .gap(units(GAP))
-            .children((!layout.picker_above).then(|| {
+            .bottom(units(stage_bottom(chrome.compact)) - rise)
+            .gap(ui_length(SPACE_S2))
+            .child(
                 row()
                     .flex_shrink_0()
-                    .gap(units(GAP))
-                    .children(show_title.then(|| heading(tr!("多人联机"))))
-                    .child(self.instance_picker(!show_title, cx).flex_1().min_w_0())
-            }))
+                    .gap(ui_length(SPACE_S2))
+                    .children(show_title.then(|| self.room_title(window, cx)))
+                    .child(
+                        self.instance_picker(label_picker, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .opacity(exposure.controls),
+                    ),
+            )
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(actions)
+                    .opacity(exposure.controls)
+                    .child(crate::design_system::elastic_scroll(
+                        &self.multiplayer.scroll,
+                        actions,
+                    ))
                     .child(lane),
             );
 
@@ -201,21 +193,13 @@ impl AppShell {
         let Some(slot) = layout.scene else {
             return page.child(rail);
         };
-        let scene = self.room_scene(slot, wings, layout.picker_above, window, cx);
+        let scene = self.room_scene(slot, wings, window, cx);
 
-        page.child(self.enter_from(div().absolute().inset_0().child(rail), 1., cx))
-            .child(self.enter_from(div().absolute().inset_0().child(scene), -1., cx))
+        page.child(rail).child(scene)
     }
 
-    fn room_scene(
-        &self,
-        slot: Slot,
-        wings: Wings,
-        picker_above: bool,
-        window: &mut Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let height = slot.height / wings.scale + HEAD;
+    fn room_scene(&self, slot: Slot, wings: Wings, window: &mut Window, cx: &Context<Self>) -> Div {
+        let height = slot.height / wings.scale + f32::from(BUTTON_LARGE);
         let width = slot.width / wings.scale;
         let rig = self.home.scene.read(cx).rig();
         let (label, icon, next) = if rig.shot == Shot::Panorama {
@@ -226,45 +210,30 @@ impl AppShell {
         let camera = Button::icon_only("lobby-camera", label, icon)
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(move |view, _, _, cx| view.camera(Command::View(next), cx)));
-        // The instance also sets the landscape, so its picker takes the place of the
-        // heading when the top bar shows that. The room controls gain a row.
-        let titled = self.bar_names_page();
-        let lead = if picker_above {
-            self.instance_picker(false, cx)
-                .flex_1()
-                .min_w_0()
-                .mr(units(GAP))
-        } else if titled {
-            div().flex_1()
-        } else {
-            let title = stage_title(tr!("多人联机"), cx);
-            if TOUCH {
-                let size = if width < 290. { 20. } else { 26. };
-                title.text_size(units(size)).line_height(units(HEAD))
-            } else {
-                title
-            }
-        };
+        let alpha = self.relay.exposure(Route::Multiplayer).scene;
         let title = row()
             .justify_between()
-            .h(units(HEAD))
+            .gap(ui_length(SPACE_S2))
+            .h(ui_length(BUTTON_LARGE))
             .flex_shrink_0()
-            .child(lead)
-            .child(
-                row()
-                    .gap(ui_length(SPACE_S1))
-                    .child(self.pose_button(width, cx))
-                    .child(camera),
-            );
+            .child(self.room_title(window, cx))
+            .child(div().opacity(alpha).child(Button::connected(
+                "lobby-actions",
+                self.pose_button(width, window, cx),
+                camera,
+            )));
         column()
             .absolute()
-            .gap(if TOUCH { SPACE_S0 } else { SPACE_S3 })
+            .gap_0()
             .left(px(wings.inset))
-            .top(units(ABOVE))
+            .top(units(stage_top(self.appearance.compact)))
             .w(units(width))
             .h(units(height))
             .child(title)
-            .child(self.company_figures(slot, wings.scale, window, cx))
+            .child(
+                self.company_figures(slot, wings.scale, window, cx)
+                    .opacity(alpha),
+            )
     }
 
     fn instance_picker(&self, labeled: bool, cx: &Context<Self>) -> Div {
@@ -283,8 +252,8 @@ impl AppShell {
         let face = field_face("multiplayer-instance-chip", name, false, false, cx);
         row()
             .flex_shrink_0()
-            .gap(ui_length(SPACE_S4))
-            .h(units(HEAD))
+            .gap(ui_length(SPACE_S2))
+            .h(ui_length(BUTTON_LARGE))
             .children(labeled.then(|| TEXT_LABEL.apply(muted(tr!("使用实例"), cx)).flex_shrink_0()))
             .child(div().flex_1().min_w_0().child(filter_menu(
                 "multiplayer-instance",
@@ -299,10 +268,10 @@ impl AppShell {
     fn room_panel(&self, cx: &Context<Self>) -> Div {
         let c = palette(cx);
         let room = &self.multiplayer.room;
-        let panel = panel(cx);
+        let panel = panel(self.appearance.compact, cx);
         if !terracotta::supported() {
             return panel
-                .child(heading(tr!("我的房间")))
+                .child(heading(self.appearance.compact, tr!("我的房间")))
                 .child(muted(tr!("此平台暂无可用的陶瓦联机组件。"), cx));
         }
 
@@ -324,7 +293,7 @@ impl AppShell {
                 tr!("可为已打开的游戏建房。进入世界后，请选择「对局域网开放」。")
             } else if selected.is_some_and(|id| self.game_launch.uses(id, None)) {
                 tr!("在游戏里选择「对局域网开放」，就能邀请朋友加入。")
-            } else if TOUCH {
+            } else if self.appearance.compact {
                 tr!("创建后启动游戏，进入世界后选择「对局域网开放」邀请朋友")
             } else {
                 tr!("创建后会启动游戏。进入世界，选择「对局域网开放」即可邀请朋友。")
@@ -338,21 +307,15 @@ impl AppShell {
             )
             .on_click(self.room_action(Action::Host, cx));
 
-            #[cfg(target_os = "android")]
             return panel
-                .child(summary_action(tr!("我的房间"), hint, Some(create), cx))
+                .child(summary_action(
+                    self.appearance.compact,
+                    tr!("我的房间"),
+                    hint,
+                    Some(create),
+                    cx,
+                ))
                 .children(error);
-
-            #[cfg(not(target_os = "android"))]
-            return panel
-                .child(
-                    row()
-                        .justify_between()
-                        .child(heading(tr!("我的房间")))
-                        .child(create),
-                )
-                .children(error)
-                .child(muted(hint, cx));
         }
         let guest = matches!(room.state, Some(RoomState::GuestOk { .. }));
         let title = if guest {
@@ -367,21 +330,27 @@ impl AppShell {
         };
         let leave = Button::labeled_icon("leave-terracotta", tr!("关闭联机"), IconName::X)
             .variant(ButtonVariant::Ghost)
-            .when(!TOUCH, |button| button.size(ControlSize::Small))
+            .when(!self.appearance.compact, |button| {
+                button.size(ControlSize::Small)
+            })
             .state(ButtonState::disabled_if(room.leaving));
         let head = row()
-            .gap(ui_length(if TOUCH { SPACE_TIGHT } else { SPACE_S3 }))
-            .child(heading(title))
+            .gap(ui_length(if self.appearance.compact {
+                SPACE_TIGHT
+            } else {
+                SPACE_S3
+            }))
+            .child(heading(self.appearance.compact, title))
             .children(ready.then(|| {
                 row()
                     .gap(ui_length(SPACE_S2))
                     .text_size(ui_length(TEXT_LABEL.size))
-                    .text_color(c.accent)
+                    .text_color(c.text)
                     .child(
                         div()
                             .size(ui_length(METRIC_STATUS_DOT))
                             .rounded_full()
-                            .bg(c.accent),
+                            .bg(c.accent_ink),
                     )
                     .child(badge)
             }))
@@ -473,8 +442,8 @@ impl AppShell {
             }));
 
         panel
-            .children((!TOUCH || ready).then_some(card))
-            .children((!TOUCH || !members.is_empty()).then_some(list))
+            .children((!self.appearance.compact || ready).then_some(card))
+            .children((!self.appearance.compact || !members.is_empty()).then_some(list))
     }
 
     fn room_action(
@@ -491,7 +460,11 @@ impl AppShell {
         column()
             .flex_shrink_0()
             .gap(ui_length(SPACE_TIGHT))
-            .p(ui_length(if TOUCH { SPACE_COMPACT } else { SPACE_S4 }))
+            .p(ui_length(if self.appearance.compact {
+                SPACE_COMPACT
+            } else {
+                SPACE_S4
+            }))
             .bg(c.surface_selected)
             .g2(Curve::Panel)
             .child(TEXT_CAPTION.apply(muted(label, cx)))
@@ -589,42 +562,44 @@ impl AppShell {
                 }
             }));
 
-        panel(cx).child(heading(tr!("加入朋友的房间"))).child(
-            row()
-                .gap(ui_length(SPACE_S2))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(crate::design_system::inline_text_field(
-                            "terracotta-code",
-                            tr!("房间邀请或房间码"),
-                            code,
-                            palette(cx).control_surface(),
-                            cx,
-                        )),
-                )
-                .child(paste)
-                .child(
-                    panel_action(
-                        "terracotta-join",
-                        tr!("加入"),
-                        None,
-                        if blank {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Primary
-                        },
-                        !blank,
+        panel(self.appearance.compact, cx)
+            .child(heading(self.appearance.compact, tr!("加入朋友的房间")))
+            .child(
+                row()
+                    .gap(ui_length(SPACE_S2))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(crate::design_system::inline_text_field(
+                                "terracotta-code",
+                                tr!("房间邀请或房间码"),
+                                code,
+                                palette(cx).control_surface(),
+                                cx,
+                            )),
                     )
-                    .min_width(if TOUCH {
-                        BUTTON_MIN_WIDTH_SMALL
-                    } else {
-                        CONTROL_DESKTOP_MIN_TARGET
-                    })
-                    .on_click(self.room_action(Action::Join, cx)),
-                ),
-        )
+                    .child(paste)
+                    .child(
+                        panel_action(
+                            "terracotta-join",
+                            tr!("加入"),
+                            None,
+                            if blank {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Primary
+                            },
+                            !blank,
+                        )
+                        .min_width(if self.appearance.compact {
+                            BUTTON_MIN_WIDTH_SMALL
+                        } else {
+                            CONTROL_MIN_TARGET
+                        })
+                        .on_click(self.room_action(Action::Join, cx)),
+                    ),
+            )
     }
 
     fn server_panel(&self, cx: &Context<Self>) -> Div {
@@ -664,7 +639,7 @@ impl AppShell {
         let message = if selected.is_none() {
             Some(tr!("安装实例后即可保存和直连服务器。"))
         } else if ready && !adding && state.servers.is_empty() {
-            Some(if TOUCH {
+            Some(if self.appearance.compact {
                 tr!("保存常去的服务器，启动后直接进入")
             } else {
                 tr!("把常去的服务器放在这里，启动游戏后会直接进入。")
@@ -679,20 +654,25 @@ impl AppShell {
                 cx,
             )
         });
-        #[cfg(target_os = "android")]
         if let Some(hint) = message
             && state.servers.is_empty()
         {
-            return panel(cx)
-                .child(summary_action(tr!("服务器"), hint, add, cx))
+            return panel(self.appearance.compact, cx)
+                .child(summary_action(
+                    self.appearance.compact,
+                    tr!("服务器"),
+                    hint,
+                    add,
+                    cx,
+                ))
                 .children(error);
         }
 
-        panel(cx)
+        panel(self.appearance.compact, cx)
             .child(
                 row()
                     .gap(ui_length(SPACE_COMPACT))
-                    .child(heading(tr!("服务器")))
+                    .child(heading(self.appearance.compact, tr!("服务器")))
                     .children(summary)
                     .child(div().flex_1())
                     .children(refresh)
@@ -781,7 +761,7 @@ impl AppShell {
                     info.version.name,
                 )
                 .into(),
-                c.accent,
+                c.success,
             ),
             Some(Ping::Unreachable) => (tr!("服务器未响应").into(), c.warning),
             _ => (tr!("正在检查服务器").into(), c.text_muted),
@@ -815,13 +795,21 @@ impl AppShell {
 
         row()
             .flex_shrink_0()
-            .gap(ui_length(if TOUCH { SPACE_TIGHT } else { SPACE_S3 }))
-            .h(ui_length(if TOUCH {
+            .gap(ui_length(if self.appearance.compact {
+                SPACE_TIGHT
+            } else {
+                SPACE_S3
+            }))
+            .h(ui_length(if self.appearance.compact {
                 METRIC_SERVER_ROW_COMPACT
             } else {
                 METRIC_SERVER_ROW
             }))
-            .px(ui_length(if TOUCH { SPACE_TIGHT } else { SPACE_S4 }))
+            .px(ui_length(if self.appearance.compact {
+                SPACE_TIGHT
+            } else {
+                SPACE_S4
+            }))
             .bg(c.surface_raised.opacity(0.8))
             .g2(Curve::Panel)
             .child(
@@ -923,35 +911,43 @@ mod tests {
 
     #[test]
     fn narrow_room_keeps_the_picker_and_all_controls_in_the_scroll_column() {
-        for (width, touch) in [(800., false), (528., false), (528., true)] {
+        for width in [800., 528.] {
             for scale in [1., 1.25] {
-                let chrome = Layout::new(width, 360., scale, touch);
+                let chrome = Layout::new(width, 360., scale);
                 let wings = Wings::new(width, scale);
-                let layout = RoomLayout::new(wings, chrome, false, touch);
+                let layout = RoomLayout::new(wings, chrome, false);
                 assert!(layout.scene.is_none());
-                assert!(!layout.picker_above);
                 assert!((layout.controls + 2. * layout.inset - width).abs() < 0.1);
-                assert!(layout.controls > PICKER_ROOM * scale);
+                assert!(layout.controls > BREAKPOINT_PICKER_ROOM * scale);
             }
         }
     }
 
     #[test]
     fn company_view_clears_the_actions_and_header_in_landscape() {
-        for (width, height, right, above) in [(772., 360., 362., true), (600., 300., 300., false)] {
-            let layout = Layout::new(width, height, 1., true);
-            let wings = Wings {
-                inset: 24.,
-                left: 0.,
-                right,
-                scale: 1.,
-            };
-            let slot = AppShell::company_slot(wings, layout);
-            assert!(slot.width >= 220.);
-            assert_eq!(slot.width >= PICKER_ROOM, above);
-            assert!(slot.height > 0.);
-            assert_eq!(slot.width + 2. * wings.inset + 28. + right, width);
-            assert_eq!(layout.header + ABOVE + HEAD + slot.height + BELOW, height);
+        let cases = [(772., 360., 362.), (600., 300., 300.), (1180., 850., 520.)];
+        for (width, height, right) in cases {
+            for scale in [0.8, 1., 1.25, 1.5] {
+                let layout = Layout::new(width * scale, height * scale, scale);
+                let wings = Wings {
+                    inset: 24. * scale,
+                    left: 0.,
+                    right: right * scale,
+                    scale,
+                };
+                let room = RoomLayout::new(wings, layout, true);
+                assert_eq!(room.controls, wings.right);
+                let slot = room.scene.unwrap();
+                assert!(slot.width >= 220. * scale);
+                assert!(slot.height > 0.);
+                let span = slot.width + 2. * wings.inset + logical::SPACE_S7 * scale + wings.right;
+                assert!((span - layout.width).abs() < 0.001);
+                let top = stage_top(layout.compact) + f32::from(BUTTON_LARGE);
+                let bottom = stage_bottom(layout.compact);
+                let total = layout.header + (top + bottom) * scale + slot.height;
+                assert!((total - layout.height).abs() < 0.001);
+                assert_eq!((slot.x, slot.y), (0., 0.));
+            }
         }
     }
 }

@@ -25,11 +25,18 @@ jobs:
           python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/prepare-vendor
       - name: Install Linux build dependencies
         run: |
           bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Check standalone build tool and offline patch preparation
+        run: |
+          python3 -B -m unittest discover -s test/build-platform
+          cargo test --locked --profile fast --target-dir target \
+            --manifest-path scripts/build-platform/Cargo.toml
+          cargo build-platform prepare --offline
       - run: cargo test --workspace --locked
 
   host:

@@ -16,24 +16,24 @@ pub(crate) use bamboo_core::minecraft;
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
     use gpui_kit::{
-        AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, application, init,
-        open_window, px, size,
+        AppContext as _, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, init,
+        open_window,
     };
 
-    use design_system::tokens::DESKTOP_MIN_CLIENT;
+    use design_system::tokens::{DESKTOP_INITIAL_CLIENT, PHONE_VIEWPORT};
     use design_system::{Appearance, register_fonts};
     use desktop::{AppShell, LauncherAssets};
 
-    application().with_assets(LauncherAssets).run(|cx| {
+    let platform = gpui_kit::platform::current_platform(false);
+    let fonts = platform.text_system();
+    let application = Application::with_platform(platform);
+    application.with_assets(LauncherAssets).run(move |cx| {
+        bamboo_gpui_effects::install(cx, fonts);
         init(cx);
         register_fonts(cx);
         Appearance::Dark.apply(cx);
-        let initial_size = size(
-            DESKTOP_MIN_CLIENT.width,
-            px(680.).max(DESKTOP_MIN_CLIENT.height),
-        );
-        let bounds = Bounds::centered(None, initial_size, cx);
-        open_window(
+        let bounds = Bounds::centered(None, DESKTOP_INITIAL_CLIENT, cx);
+        let opening = open_window(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some("com.eurya0x13.BambooLauncher".into()),
@@ -42,21 +42,30 @@ pub fn run_desktop() {
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(DESKTOP_MIN_CLIENT),
+                window_min_size: Some(PHONE_VIEWPORT),
                 ..Default::default()
             },
             cx,
             |window, cx| {
-                cx.new(|cx| {
+                #[cfg(target_os = "linux")]
+                if let Err(error) = desktop::x11::set_scaled_minimum(window, PHONE_VIEWPORT) {
+                    log::warn!("Could not update the X11 minimum window size: {error}");
+                }
+
+                let shell = cx.new(|cx| {
                     let view = AppShell::new(window, cx);
                     #[cfg(any(windows, target_os = "linux"))]
                     view.start_tray(window, cx);
                     view.schedule_desktop_request(window, cx);
                     view
-                })
+                });
+                AppShell::mount(shell, cx)
             },
-        )
-        .expect("failed to open window");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("failed to open window");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

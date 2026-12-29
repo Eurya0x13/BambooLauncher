@@ -1,0 +1,482 @@
+diff --git a/build.rs b/build.rs
+index 39447c4..6c7af89 100644
+--- a/build.rs
++++ b/build.rs
+@@ -5,7 +5,8 @@ use std::{
+     path::{Path, PathBuf},
+ };
+ 
+-const SHADER_MODULES: [&str; 8] = [
++const SHADER_MODULES: [&str; 9] = [
++    "blur",
+     "quad",
+     "opaque_quad",
+     "shadow",
+diff --git a/src/directx_atlas.rs b/src/directx_atlas.rs
+index 0bb1efb..2291f36 100644
+--- a/src/directx_atlas.rs
++++ b/src/directx_atlas.rs
+@@ -1,3 +1,4 @@
++use crate::directx_renderer::blurred_mask;
+ use etagere::AtlasAllocator;
+ use parking_lot::Mutex;
+ use windows::Win32::Graphics::{
+@@ -83,6 +84,14 @@ impl DirectXAtlas {
+         id: AtlasTextureId,
+     ) -> Option<[Option<ID3D11ShaderResourceView>; 1]> {
+         let lock = self.state.lock();
++        if blurred_mask::is_external(id) {
++            return blurred_mask::view(id, &lock.backend.device, &lock.backend.device_context)
++                .map_err(|error| log::error!("D3D11 mask rendering failed: {error:#}"))
++                .ok()
++                .flatten()
++                .map(|view| [Some(view)]);
++        }
++
+         let texture = lock.backend.texture(id)?;
+         Some(texture.view.clone())
+     }
+@@ -110,7 +119,15 @@ impl PlatformAtlas for DirectXAtlas {
+             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
+         >,
+     ) -> anyhow::Result<Option<AtlasTile>> {
+-        self.state.lock().get_or_insert_with(key, build)
++        let mut state = self.state.lock();
++        if let AtlasKey::Image(params) = &key
++            && params.frame_index == 0
++            && let Some(tile) = blurred_mask::tile(params.image_id, &state.backend.device)?
++        {
++            return Ok(Some(tile));
++        }
++
++        state.get_or_insert_with(key, build)
+     }
+ 
+     fn remove(&self, key: &AtlasKey) {
+@@ -415,7 +432,7 @@ mod tests {
+         },
+     };
+ 
+-    fn create_atlas() -> Option<DirectXAtlas> {
++    fn create_atlas() -> DirectXAtlas {
+         let mut device: Option<ID3D11Device> = None;
+         let mut device_context: Option<ID3D11DeviceContext> = None;
+         unsafe {
+@@ -431,8 +448,8 @@ mod tests {
+                 Some(&mut device_context),
+             )
+         }
+-        .ok()?;
+-        Some(DirectXAtlas::new(&device?, &device_context?))
++        .expect("Create D3D11 WARP device for atlas tests");
++        DirectXAtlas::new(&device.unwrap(), &device_context.unwrap())
+     }
+ 
+     fn make_image_key(image_id: usize) -> AtlasKey {
+@@ -453,10 +470,40 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn test_remove_deallocates_tile_space_for_reuse() {
+-        let Some(atlas) = create_atlas() else {
+-            return;
++    fn blurred_mask_reuses_its_view_and_retires_old_tiles() {
++        let atlas = create_atlas();
++
++        let image = ImageId(usize::MAX);
++        let bind = || crate::BlurredMask::new(image, [2, 2], [0, 255, 255, 0].into());
++        let lookup = || {
++            atlas
++                .get_or_insert_with(make_image_key(image.0), &mut || panic!("CPU fallback"))
++                .unwrap()
++                .unwrap()
+         };
++        let mask = bind().unwrap();
++        assert!(bind().is_err());
++        mask.update([1.0; 4], 0.0);
++        let tile = lookup();
++        assert_eq!(
++            tile.bounds.size,
++            gpui::size(DevicePixels(2), DevicePixels(2))
++        );
++        let view = atlas.get_texture_view(tile.texture_id).unwrap();
++
++        mask.update([0.5; 4], 2.0);
++        assert_eq!(lookup().texture_id, tile.texture_id);
++        assert_eq!(atlas.get_texture_view(tile.texture_id).unwrap(), view);
++
++        drop(mask);
++        let _next = bind().unwrap();
++        assert_ne!(lookup().texture_id, tile.texture_id);
++        assert!(atlas.get_texture_view(tile.texture_id).is_none());
++    }
++
++    #[test]
++    fn test_remove_deallocates_tile_space_for_reuse() {
++        let atlas = create_atlas();
+ 
+         let small = Size {
+             width: DevicePixels(64),
+@@ -486,9 +533,7 @@ mod tests {
+ 
+     #[test]
+     fn test_oversized_tiles_use_dedicated_exact_size_textures() {
+-        let Some(atlas) = create_atlas() else {
+-            return;
+-        };
++        let atlas = create_atlas();
+ 
+         let wide = Size {
+             width: DevicePixels(1400),
+@@ -513,9 +558,7 @@ mod tests {
+ 
+     #[test]
+     fn test_tiny_tile_churn_does_not_overlap_live_tile() {
+-        let Some(atlas) = create_atlas() else {
+-            return;
+-        };
++        let atlas = create_atlas();
+ 
+         let total = 65_535usize;
+         let tiny = Size {
+diff --git a/src/directx_renderer/blurred_mask.rs b/src/directx_renderer/blurred_mask.rs
+new file mode 100644
+index 0000000..2539298
+--- /dev/null
++++ b/src/directx_renderer/blurred_mask.rs
+@@ -0,0 +1,270 @@
++//! A live, single-frame GPUI image backed by a separable Gaussian filter.
++use std::sync::Arc;
++
++use anyhow::{Context, Result, ensure};
++use gpui::{AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, TileId};
++use parking_lot::{Mutex, MutexGuard};
++use windows::Win32::Graphics::{
++    Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
++    Direct3D11::{
++        D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA,
++        D3D11_TEXTURE2D_DESC, ID3D11Buffer, ID3D11CommandList, ID3D11Device, ID3D11DeviceContext,
++        ID3D11RenderTargetView, ID3D11ShaderResourceView,
++    },
++    Dxgi::Common::{
++        DXGI_FORMAT, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16_FLOAT,
++        DXGI_SAMPLE_DESC,
++    },
++};
++
++use super::{
++    create_constant_buffer, create_fragment_shader, create_vertex_shader, set_viewport,
++    update_buffer,
++};
++
++// Only live title masks are registered. Never reuse an index while cached scenes
++// might still refer to it. A dropped binding makes those draws harmlessly skip.
++const EXTERNAL: u32 = 1 << 31;
++static MASKS: Mutex<Vec<Arc<Mask>>> = Mutex::new(Vec::new());
++static NEXT_INDEX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(EXTERNAL);
++
++/// Keeps an image binding and its GPU resources live across frames.
++pub struct BlurredMask(Arc<Mask>);
++
++struct Mask {
++    image: ImageId,
++    index: u32,
++    size: [u32; 2],
++    bytes: Arc<[u8]>,
++    params: Mutex<Params>,
++    gpu: Mutex<Option<Filter>>,
++}
++
++#[derive(Clone, Copy, Default, PartialEq)]
++struct Params {
++    color: [f32; 4],
++    sigma: f32,
++}
++
++impl BlurredMask {
++    /// Binds a tightly packed R8 mask including its transparent border.
++    pub fn new(image: ImageId, size: [u32; 2], mask: Arc<[u8]>) -> Result<Self> {
++        ensure!(
++            size.iter().all(|n| (1..=16384).contains(n)),
++            "invalid mask size"
++        );
++        ensure!(
++            mask.len() == (size[0] * size[1]) as usize,
++            "invalid mask length"
++        );
++
++        let mut masks = MASKS.lock();
++        ensure!(
++            !masks.iter().any(|m| m.image == image),
++            "image already bound"
++        );
++
++        let index = NEXT_INDEX.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        ensure!(index >= EXTERNAL, "mask index exhausted");
++        let binding = Arc::new(Mask {
++            image,
++            index,
++            size,
++            bytes: mask,
++            params: Mutex::default(),
++            gpu: Mutex::default(),
++        });
++
++        masks.push(binding.clone());
++        Ok(Self(binding))
++    }
++
++    /// Sets straight RGBA and standard deviation in physical pixels for the next draw.
++    pub fn update(&self, color: [f32; 4], sigma: f32) {
++        *self.0.params.lock() = Params {
++            color,
++            sigma: sigma.max(0.0),
++        };
++    }
++}
++
++impl Drop for BlurredMask {
++    fn drop(&mut self) {
++        MASKS.lock().retain(|mask| mask.index != self.0.index);
++    }
++}
++
++impl Mask {
++    fn filter(&self, device: &ID3D11Device) -> Result<MutexGuard<'_, Option<Filter>>> {
++        let mut gpu = self.gpu.lock();
++        if gpu.as_ref().is_none_or(|filter| filter.device != *device) {
++            *gpu = Some(Filter::new(device, self)?);
++        }
++        Ok(gpu)
++    }
++}
++
++pub(crate) fn tile(image: ImageId, device: &ID3D11Device) -> Result<Option<AtlasTile>> {
++    let Some(mask) = MASKS.lock().iter().find(|m| m.image == image).cloned() else {
++        return Ok(None);
++    };
++
++    // Surface allocation failures to paint_image so the caller can paint plain text.
++    drop(mask.filter(device)?);
++    let [width, height] = mask.size.map(|n| DevicePixels(n as i32));
++
++    Ok(Some(AtlasTile {
++        texture_id: AtlasTextureId {
++            index: mask.index,
++            kind: AtlasTextureKind::Polychrome,
++        },
++        tile_id: TileId(0),
++        padding: 0,
++        bounds: Bounds {
++            origin: Default::default(),
++            size: gpui::size(width, height),
++        },
++    }))
++}
++
++pub(crate) fn is_external(id: AtlasTextureId) -> bool {
++    id.kind == AtlasTextureKind::Polychrome && id.index & EXTERNAL != 0
++}
++
++pub(crate) fn view(
++    id: AtlasTextureId,
++    device: &ID3D11Device,
++    context: &ID3D11DeviceContext,
++) -> Result<Option<ID3D11ShaderResourceView>> {
++    let Some(mask) = MASKS.lock().iter().find(|m| m.index == id.index).cloned() else {
++        return Ok(None);
++    };
++
++    let mut gpu = mask.filter(device)?;
++    let filter = gpu.as_mut().context("missing blur filter")?;
++    let params = *mask.params.lock();
++    if filter.last != Some(params) {
++        filter.apply(context, params)?;
++        filter.last = Some(params);
++    }
++    Ok(Some(filter.output.clone()))
++}
++
++// The command list owns the mask, intermediate texture, render targets and shaders.
++// Replaying it with state restoration leaves GPUI's in-progress batch untouched.
++struct Filter {
++    device: ID3D11Device,
++    commands: ID3D11CommandList,
++    constants: [ID3D11Buffer; 2],
++    output: ID3D11ShaderResourceView,
++    last: Option<Params>,
++}
++
++impl Filter {
++    fn new(device: &ID3D11Device, mask: &Mask) -> Result<Self> {
++        let vertex = create_vertex_shader(
++            device,
++            include_bytes!(concat!(env!("OUT_DIR"), "/blur_vs.cso")),
++        )?;
++        let fragment = create_fragment_shader(
++            device,
++            include_bytes!(concat!(env!("OUT_DIR"), "/blur_ps.cso")),
++        )?;
++        let constants = || create_constant_buffer::<[f32; 8]>(device)?.context("blur constants");
++        let constants = [constants()?, constants()?];
++
++        let (mut source, _) = texture(device, mask, None)?;
++        let mut deferred = None;
++        unsafe { device.CreateDeferredContext(0, Some(&mut deferred))? };
++        let deferred = deferred.context("create deferred context")?;
++        set_viewport(&deferred, mask.size[0] as f32, mask.size[1] as f32);
++        unsafe {
++            deferred.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++            deferred.VSSetShader(&vertex, None);
++            deferred.PSSetShader(&fragment, None);
++        }
++
++        for (format, buffer) in [DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM]
++            .into_iter()
++            .zip(&constants)
++        {
++            let (destination, target) = texture(device, mask, Some(format))?;
++            unsafe {
++                deferred.OMSetRenderTargets(Some(&[target]), None);
++                deferred.PSSetConstantBuffers(2, Some(&[Some(buffer.clone())]));
++                deferred.PSSetShaderResources(0, Some(&[Some(source)]));
++                deferred.Draw(3, 0);
++            }
++            source = destination;
++        }
++
++        let mut commands = None;
++        unsafe { deferred.FinishCommandList(false, Some(&mut commands))? };
++        Ok(Self {
++            device: device.clone(),
++            commands: commands.context("record blur passes")?,
++            constants,
++            output: source,
++            last: None,
++        })
++    }
++
++    fn apply(&self, context: &ID3D11DeviceContext, params: Params) -> Result<()> {
++        let [r, g, b, a] = params.color;
++        let radius = (3.0 * params.sigma).ceil().min(128.0);
++        let exponent = -0.5 / params.sigma.max(0.001).powi(2);
++
++        for ([x, y], buffer) in [[1.0, 0.0], [0.0, 1.0]].into_iter().zip(&self.constants) {
++            update_buffer(context, buffer, &[r, g, b, a, x, y, radius, exponent])?;
++        }
++
++        unsafe { context.ExecuteCommandList(&self.commands, true) };
++        Ok(())
++    }
++}
++
++fn texture(
++    device: &ID3D11Device,
++    mask: &Mask,
++    target_format: Option<DXGI_FORMAT>,
++) -> Result<(ID3D11ShaderResourceView, Option<ID3D11RenderTargetView>)> {
++    let [width, height] = mask.size;
++    let mut desc = D3D11_TEXTURE2D_DESC {
++        Width: width,
++        Height: height,
++        MipLevels: 1,
++        ArraySize: 1,
++        Format: target_format.unwrap_or(DXGI_FORMAT_R8_UNORM),
++        SampleDesc: DXGI_SAMPLE_DESC {
++            Count: 1,
++            Quality: 0,
++        },
++        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
++        ..Default::default()
++    };
++    let data = D3D11_SUBRESOURCE_DATA {
++        pSysMem: mask.bytes.as_ptr().cast(),
++        SysMemPitch: width,
++        SysMemSlicePitch: 0,
++    };
++    if target_format.is_some() {
++        desc.BindFlags |= D3D11_BIND_RENDER_TARGET.0 as u32;
++    }
++
++    let mut texture = None;
++    let mut view = None;
++    let mut target = None;
++    unsafe {
++        device.CreateTexture2D(
++            &desc,
++            target_format.is_none().then_some(&data),
++            Some(&mut texture),
++        )?;
++        let texture = texture.context("create blur texture")?;
++        device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
++        if target_format.is_some() {
++            device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
++        }
++    }
++    Ok((view.context("create blur SRV")?, target))
++}
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 56c05c8..7737fe0 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -1,3 +1,5 @@
++pub(crate) mod blurred_mask;
++
+ use std::{
+     ops::Range,
+     slice,
+diff --git a/src/gpui_renderer_d3d11.rs b/src/gpui_renderer_d3d11.rs
+index ae8cac6..2bd1420 100644
+--- a/src/gpui_renderer_d3d11.rs
++++ b/src/gpui_renderer_d3d11.rs
+@@ -15,6 +15,7 @@ use windows::Win32::Foundation::HWND;
+ 
+ use directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
+ pub use directx_renderer::D3D11Renderer;
++pub use directx_renderer::blurred_mask::BlurredMask;
+ 
+ /// Text rendering preferences used by the D3D11 glyph shaders.
+ #[derive(Clone, Copy)]
+diff --git a/src/shaders.hlsl b/src/shaders.hlsl
+index ae9484a..8183dda 100644
+--- a/src/shaders.hlsl
++++ b/src/shaders.hlsl
+@@ -1418,3 +1418,38 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
+     color.a *= input.opacity * saturate(0.5 - distance);
+     return color;
+ }
++
++// A separate full-screen draw for each axis. Texture.Load returns zero beyond the mask.
++cbuffer BlurParams: register(b2) {
++    float4 blur_color;
++    float2 blur_axis;
++    float blur_radius;
++    float blur_exponent;
++};
++
++float4 blur_vertex(uint id: SV_VertexID): SV_Position {
++    return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0);
++}
++
++float4 blur_fragment(float4 position: SV_Position): SV_Target {
++    int2 pixel = int2(position.xy);
++    float sum = t_sprite.Load(int3(pixel, 0)).r;
++    float total = 1.0;
++    [loop]
++    for (int i = 1; i <= (int)blur_radius; ++i) {
++        int2 delta = i * int2(blur_axis);
++        float weight = exp(blur_exponent * i * i);
++        float left = t_sprite.Load(int3(pixel - delta, 0)).r;
++        float right = t_sprite.Load(int3(pixel + delta, 0)).r;
++        sum += (left + right) * weight;
++        total += 2.0 * weight;
++    }
++
++    float coverage = sum / total;
++    if (blur_axis.x > 0.0) {
++        return float4(coverage, 0.0, 0.0, 1.0);
++    }
++
++    // The GPUI polychrome shader and blend state expect straight alpha.
++    return float4(blur_color.rgb, blur_color.a * coverage);
++}

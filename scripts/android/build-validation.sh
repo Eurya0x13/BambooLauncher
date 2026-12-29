@@ -153,6 +153,7 @@ if ! git -C "$mobile" apply --reverse --check "$ime_patch" 2>/dev/null &&
     ! git -C "$mobile" apply --check "$ime_patch" 2>/dev/null; then
     migrate_mobile_input
 fi
+python3 -B "$project_dir/scripts/build-platform/prepare.py"
 apply_mobile_patches "$mobile"
 
 launcher="$probe_dir/launcher"

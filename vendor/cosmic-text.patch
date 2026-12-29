@@ -1,0 +1,510 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 222c8bc..2751e96 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -38,6 +38,7 @@ default = [
+ ]
+ fontconfig = [
+     "fontdb/fontconfig",
+     "std",
++    "dep:fontconfig-sys",
+ ]
+ monospace_fallback = []
+@@ -68,6 +69,11 @@ vi = [
+ warn_on_missing_glyphs = []
+ wasm-web = ["sys-locale?/js"]
+ 
++[target.'cfg(target_os = "linux")'.dependencies.fontconfig-sys]
++package = "yeslogic-fontconfig-sys"
++version = "6.0.1"
++optional = true
++
+ [lib]
+ name = "cosmic_text"
+ path = "src/lib.rs"
+diff --git a/src/font/fallback/mod.rs b/src/font/fallback/mod.rs
+index 7ee9a6f..75057a8 100644
+--- a/src/font/fallback/mod.rs
++++ b/src/font/fallback/mod.rs
+@@ -10,7 +10,7 @@ use unicode_script::Script;
+ 
+ use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
+ 
+-#[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
++#[cfg(not(any(unix, target_os = "windows")))]
+ #[path = "other.rs"]
+ mod platform;
+ 
+@@ -18,7 +18,9 @@ mod platform;
+ #[path = "macos.rs"]
+ mod platform;
+ 
+-#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
++// Android also loads Noto Sans CJK collections. Choose the regional Han
++// face by locale instead of falling through to the first (Japanese) face.
++#[cfg(all(unix, not(target_os = "macos")))]
+ #[path = "unix.rs"]
+ mod platform;
+ 
+@@ -276,14 +278,19 @@ impl<'a> FontFallbackIter<'a> {
+             .is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name))
+     }
+ 
+-    fn default_font_match_key(&self) -> Option<&FontMatchKey> {
+-        let default_family = self.default_families[self.default_i - 1];
+-        let default_family_name = self.font_system.db().family_name(default_family);
++    fn accepts_weight(&mut self, key: &FontMatchKey) -> bool {
++        key.font_weight_diff == 0
++            || self
++                .font_system
++                .variable_weight_matches(key.id, self.ideal_weight)
++    }
+ 
+-        self.font_match_keys
+-            .iter()
+-            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
+-            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
++    fn default_font_match_key(&mut self) -> Option<&'a FontMatchKey> {
++        let default_family = self.default_families[self.default_i - 1];
++        self.font_match_keys.iter().find(|key| {
++            let family_name = self.font_system.db().family_name(default_family);
++            self.face_contains_family(key.id, family_name) && self.accepts_weight(key)
++        })
+     }
+ 
+     fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
+@@ -296,12 +303,6 @@ impl<'a> FontFallbackIter<'a> {
+             }
+         }
+ 
+-        let font_match_keys_iter = |is_mono| {
+-            self.font_match_keys.iter().filter(move |m_key| {
+-                m_key.font_weight_diff == 0 || m_key.variable_weight_match || is_mono
+-            })
+-        };
+-
+         'DEF_FAM: while self.default_i < self.default_families.len() {
+             self.default_i += 1;
+             let is_mono = self.default_families[self.default_i - 1] == &Family::Monospace;
+@@ -379,7 +380,8 @@ impl<'a> FontFallbackIter<'a> {
+                 Vec::new()
+             };
+ 
+-            for m_key in font_match_keys_iter(is_mono) {
++            // Only the monospace path reaches this loop. It accepts all weights.
++            for m_key in self.font_match_keys {
+                 if Some(m_key.id) != default_font_match_key.as_ref().map(|m_key| m_key.id) {
+                     let is_mono_id = if mono_ids_for_scripts.is_empty() {
+                         self.font_system.is_monospace(m_key.id)
+@@ -431,8 +433,13 @@ impl<'a> FontFallbackIter<'a> {
+             while self.script_i.1 < script_families.len() {
+                 let script_family = script_families[self.script_i.1];
+                 self.script_i.1 += 1;
+-                for m_key in font_match_keys_iter(false) {
+-                    if self.face_contains_family(m_key.id, script_family) {
++                for m_key in self.font_match_keys {
++                    // A CJK collection may only ship Regular. For Han, keep
++                    // the regional face at the closest available weight (keys
++                    // are sorted) before trying another region's glyphs.
++                    if self.face_contains_family(m_key.id, script_family)
++                        && (script == Script::Han || self.accepts_weight(m_key))
++                    {
+                         if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+                             return Some(font);
+                         }
+@@ -454,8 +461,9 @@ impl<'a> FontFallbackIter<'a> {
+         while self.common_i < common_families.len() {
+             let common_family = common_families[self.common_i];
+             self.common_i += 1;
+-            for m_key in font_match_keys_iter(false) {
+-                if self.face_contains_family(m_key.id, common_family) {
++            for m_key in self.font_match_keys {
++                if self.face_contains_family(m_key.id, common_family) && self.accepts_weight(m_key)
++                {
+                     if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+                         return Some(font);
+                     }
+diff --git a/src/font/fontconfig.rs b/src/font/fontconfig.rs
+new file mode 100644
+index 0000000..4c0919a
+--- /dev/null
++++ b/src/font/fontconfig.rs
+@@ -0,0 +1,190 @@
++use std::collections::HashSet;
++use std::ffi::CStr;
++use std::os::unix::ffi::OsStrExt;
++use std::path::Path;
++use std::ptr::{self, NonNull};
++use std::slice;
++
++use fontconfig_sys::constants::*;
++use fontconfig_sys::{
++    FcConfig, FcConfigDestroy, FcConfigGetFonts, FcInitLoadConfigAndFonts, FcPattern,
++    FcPatternGetBool, FcPatternGetDouble, FcPatternGetInteger, FcPatternGetString, FcResultMatch,
++    FcSetSystem,
++};
++use fontdb::{Database, FaceInfo, Language, Source, Stretch, Style, Weight, ID};
++
++// Fontconfig exports this in the same library as the functions in fontconfig_sys.
++extern "C" {
++    fn FcWeightToOpenTypeDouble(weight: f64) -> f64;
++}
++
++pub(super) fn load_system_fonts(db: &mut Database) -> bool {
++    let Some(config) = Config::load() else {
++        return false;
++    };
++
++    let mut seen = HashSet::new();
++    for &pattern in config.fonts() {
++        let Some(pattern) = NonNull::new(pattern) else {
++            continue;
++        };
++        // The catalog owns the pattern for the duration of this loop.
++        let Some(face) = Pattern(pattern).face_info() else {
++            continue;
++        };
++        let Source::File(path) = &face.source else {
++            continue;
++        };
++        if seen.insert((path.clone(), face.index)) {
++            db.push_face_info(face);
++        }
++    }
++    !seen.is_empty()
++}
++
++struct Config(NonNull<FcConfig>);
++
++impl Config {
++    fn load() -> Option<Self> {
++        // This returns a private configuration with one owned reference.
++        NonNull::new(unsafe { FcInitLoadConfigAndFonts() }).map(Self)
++    }
++
++    fn fonts(&self) -> &[*mut FcPattern] {
++        // The font set and its array are borrowed from this configuration.
++        let set = unsafe { FcConfigGetFonts(self.0.as_ptr(), FcSetSystem).as_ref() };
++        match set {
++            Some(set) if set.nfont > 0 && !set.fonts.is_null() => unsafe {
++                slice::from_raw_parts(set.fonts, set.nfont as usize)
++            },
++            _ => &[],
++        }
++    }
++}
++
++impl Drop for Config {
++    fn drop(&mut self) {
++        unsafe { FcConfigDestroy(self.0.as_ptr()) }
++    }
++}
++
++struct Pattern(NonNull<FcPattern>);
++
++impl Pattern {
++    fn face_info(&self) -> Option<FaceInfo> {
++        // High index bits encode a named variation. The shaper uses the base face
++        // and applies the requested weight itself. The variable range pattern
++        // duplicates that face with range values in place of the default values.
++        let index = u16::try_from(self.integer(FC_INDEX)?).ok()?;
++        if self.is_variable_range() {
++            return None;
++        }
++
++        let filename = self.string(FC_FILE, 0)?;
++        let path = Path::new(std::ffi::OsStr::from_bytes(filename.to_bytes()));
++        let extension = path.extension()?.to_str()?;
++        if !["ttf", "ttc", "otf", "otc"]
++            .iter()
++            .any(|format| extension.eq_ignore_ascii_case(format))
++        {
++            return None;
++        }
++
++        let mut families = Vec::new();
++        for index in 0.. {
++            let Some(family) = self.string(FC_FAMILY, index) else {
++                break;
++            };
++            let language = match self.string(FC_FAMILYLANG, index) {
++                Some(tag) if [c"en", c"en-us"].contains(&tag) => Language::English_UnitedStates,
++                _ => Language::Unknown,
++            };
++            families.push((family.to_string_lossy().into_owned(), language));
++        }
++        if families.is_empty() {
++            return None;
++        }
++        if let Some(index) = families
++            .iter()
++            .position(|(_, lang)| *lang == Language::English_UnitedStates)
++        {
++            families.swap(0, index);
++        }
++
++        let style = match self.integer(FC_SLANT) {
++            Some(FC_SLANT_ITALIC) => Style::Italic,
++            Some(FC_SLANT_OBLIQUE) => Style::Oblique,
++            _ => Style::Normal,
++        };
++        let weight = self
++            .number(FC_WEIGHT)
++            .map(|weight| unsafe { FcWeightToOpenTypeDouble(weight) })
++            .filter(|weight| (1.0..=1000.0).contains(weight))
++            .map_or(Weight::NORMAL, |weight| Weight(weight.round() as u16));
++        let stretch = self.integer(FC_WIDTH).map_or(Stretch::Normal, font_stretch);
++
++        Some(FaceInfo {
++            id: ID::dummy(),
++            source: Source::File(path.to_owned()),
++            index: u32::from(index),
++            families,
++            post_script_name: self
++                .string(FC_POSTSCRIPT_NAME, 0)?
++                .to_string_lossy()
++                .into_owned(),
++            style,
++            weight,
++            stretch,
++            monospaced: self
++                .integer(FC_SPACING)
++                .is_some_and(|spacing| spacing >= FC_MONO),
++        })
++    }
++
++    fn string(&self, key: &CStr, index: i32) -> Option<&CStr> {
++        let mut value = ptr::null_mut();
++        let result =
++            unsafe { FcPatternGetString(self.0.as_ptr(), key.as_ptr(), index, &mut value) };
++        if result != FcResultMatch || value.is_null() {
++            return None;
++        }
++        // The string borrows from the pattern and stays valid while it is alive.
++        Some(unsafe { CStr::from_ptr(value.cast()) })
++    }
++
++    fn integer(&self, key: &CStr) -> Option<i32> {
++        let mut value = 0;
++        let result = unsafe { FcPatternGetInteger(self.0.as_ptr(), key.as_ptr(), 0, &mut value) };
++        (result == FcResultMatch).then_some(value)
++    }
++
++    fn number(&self, key: &CStr) -> Option<f64> {
++        let mut value = 0.0;
++        let result = unsafe { FcPatternGetDouble(self.0.as_ptr(), key.as_ptr(), 0, &mut value) };
++        (result == FcResultMatch).then_some(value)
++    }
++
++    fn is_variable_range(&self) -> bool {
++        let mut value = 0;
++        let result =
++            unsafe { FcPatternGetBool(self.0.as_ptr(), FC_VARIABLE.as_ptr(), 0, &mut value) };
++        result == FcResultMatch && value != 0
++    }
++}
++
++fn font_stretch(width: i32) -> Stretch {
++    [
++        (FC_WIDTH_ULTRACONDENSED, Stretch::UltraCondensed),
++        (FC_WIDTH_EXTRACONDENSED, Stretch::ExtraCondensed),
++        (FC_WIDTH_CONDENSED, Stretch::Condensed),
++        (FC_WIDTH_SEMICONDENSED, Stretch::SemiCondensed),
++        (FC_WIDTH_NORMAL, Stretch::Normal),
++        (FC_WIDTH_SEMIEXPANDED, Stretch::SemiExpanded),
++        (FC_WIDTH_EXPANDED, Stretch::Expanded),
++        (FC_WIDTH_EXTRAEXPANDED, Stretch::ExtraExpanded),
++        (FC_WIDTH_ULTRAEXPANDED, Stretch::UltraExpanded),
++    ]
++    .into_iter()
++    .min_by_key(|(value, _)| width.abs_diff(*value))
++    .map_or(Stretch::Normal, |(_, stretch)| stretch)
++}
+diff --git a/src/font/mod.rs b/src/font/mod.rs
+index f7b09e0..415f971 100644
+--- a/src/font/mod.rs
++++ b/src/font/mod.rs
+@@ -21,6 +21,9 @@ use self_cell::self_cell;
+ pub mod fallback;
+ pub use fallback::{Fallback, PlatformFallback};
+ 
++#[cfg(all(target_os = "linux", feature = "fontconfig"))]
++mod fontconfig;
++
+ pub use self::system::*;
+ mod system;
+ 
+diff --git a/src/font/system.rs b/src/font/system.rs
+index 6542289..eb73504 100644
+--- a/src/font/system.rs
++++ b/src/font/system.rs
+@@ -26,22 +26,13 @@ pub struct FontMatchKey {
+     pub(crate) font_weight: u16,
+     pub(crate) font_stretch: u16,
+     pub(crate) id: fontdb::ID,
+-    pub(crate) variable_weight_match: bool,
+ }
+ 
+ impl FontMatchKey {
+-    fn new(attrs: &Attrs, face: &FaceInfo, db: &fontdb::Database) -> FontMatchKey {
++    fn new(attrs: &Attrs, face: &FaceInfo) -> FontMatchKey {
+         // TODO: smarter way of detecting emoji
+         let not_emoji = !face.post_script_name.contains("Emoji");
+         let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
+-
+-        let variable_weight_match = font_weight_diff != 0
+-            && db.with_face_data(face.id, |font_data, face_index| {
+-                let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
+-                let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
+-                let w = attrs.weight.0 as f32;
+-                Some(w >= axis.min_value() && w <= axis.max_value())
+-            }) == Some(Some(true));
+         let font_weight = face.weight.0;
+         let font_stretch_diff = attrs.stretch.to_number().abs_diff(face.stretch.to_number());
+         let font_stretch = face.stretch.to_number();
+@@ -64,7 +55,6 @@ impl FontMatchKey {
+             font_weight,
+             font_stretch,
+             id,
+-            variable_weight_match,
+         }
+     }
+ }
+@@ -153,6 +143,9 @@ pub struct FontSystem {
+     /// Cache for font matches.
+     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
+ 
++    /// Weight-axis limits by face, including faces with no weight axis.
++    weight_axis_ranges: HashMap<fontdb::ID, Option<(f32, f32)>>,
++
+     /// Scratch buffer for shaping and laying out.
+     pub(crate) shape_buffer: ShapeBuffer,
+ 
+@@ -262,6 +255,7 @@ impl FontSystem {
+             per_script_monospace_font_ids,
+             font_cache: HashMap::default(),
+             font_matches_cache: HashMap::default(),
++            weight_axis_ranges: HashMap::default(),
+             font_codepoint_support_info_cache: HashMap::default(),
+             monospace_fallbacks_buffer: BTreeSet::default(),
+             #[cfg(feature = "shape-run-cache")]
+@@ -290,6 +284,7 @@ impl FontSystem {
+     /// Get a mutable reference to the database.
+     pub fn db_mut(&mut self) -> &mut fontdb::Database {
+         self.font_matches_cache.clear();
++        self.weight_axis_ranges.clear();
+         &mut self.db
+     }
+ 
+@@ -373,7 +368,7 @@ impl FontSystem {
+                 let mut font_match_keys = self
+                     .db
+                     .faces()
+-                    .map(|face| FontMatchKey::new(attrs, face, &self.db))
++                    .map(|face| FontMatchKey::new(attrs, face))
+                     .collect::<Vec<_>>();
+ 
+                 // Sort so we get the keys with weight_offset=0 first
+@@ -399,7 +394,7 @@ impl FontSystem {
+                         font_match_keys.insert(0, match_key);
+                     } else if let Some(face) = self.db.face(id) {
+                         // else insert in front
+-                        let match_key = FontMatchKey::new(attrs, face, &self.db);
++                        let match_key = FontMatchKey::new(attrs, face);
+                         font_match_keys.insert(0, match_key);
+                     } else {
+                         log::error!("Could not get face from db, that should've been there.");
+@@ -417,6 +412,23 @@ impl FontSystem {
+             .clone()
+     }
+ 
++    pub(super) fn variable_weight_matches(
++        &mut self,
++        id: fontdb::ID,
++        weight: fontdb::Weight,
++    ) -> bool {
++        let range = self.weight_axis_ranges.entry(id).or_insert_with(|| {
++            self.db
++                .with_face_data(id, |data, index| {
++                    let font = skrifa::FontRef::from_index(data, index).ok()?;
++                    let axis = font.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
++                    Some((axis.min_value(), axis.max_value()))
++                })
++                .flatten()
++        });
++        range.is_some_and(|(min, max)| (min..=max).contains(&f32::from(weight.0)))
++    }
++
+     #[cfg(feature = "std")]
+     fn get_locale() -> String {
+         sys_locale::get_locale().unwrap_or_else(|| {
+@@ -435,6 +447,15 @@ impl FontSystem {
+         #[cfg(not(target_arch = "wasm32"))]
+         let now = std::time::Instant::now();
+ 
++        #[cfg(all(target_os = "linux", feature = "fontconfig"))]
++        if !super::fontconfig::load_system_fonts(db) {
++            log::warn!(
++                "Could not read the Fontconfig catalog, falling back to the font directory scan"
++            );
++            db.load_system_fonts();
++        }
++
++        #[cfg(not(all(target_os = "linux", feature = "fontconfig")))]
+         db.load_system_fonts();
+ 
+         for source in fonts {
+@@ -477,3 +498,53 @@ impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
+         self.inner
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use core::sync::atomic::{AtomicUsize, Ordering};
++    use fontdb::{Language, Source, Stretch, Weight, ID};
++
++    struct TrackedSource(Arc<AtomicUsize>);
++
++    impl AsRef<[u8]> for TrackedSource {
++        fn as_ref(&self) -> &[u8] {
++            self.0.fetch_add(1, Ordering::Relaxed);
++            &[]
++        }
++    }
++
++    #[test]
++    fn font_matches_open_only_selected_weight_axes_and_reuse_the_result() {
++        let reads = Arc::new(AtomicUsize::new(0));
++        let mut db = fontdb::Database::new();
++        let id = db.push_face_info(FaceInfo {
++            id: ID::dummy(),
++            source: Source::Binary(Arc::new(TrackedSource(Arc::clone(&reads)))),
++            index: 0,
++            families: alloc::vec![(String::from("Tracked"), Language::English_UnitedStates)],
++            post_script_name: String::from("Tracked-Regular"),
++            style: Style::Normal,
++            weight: Weight::NORMAL,
++            stretch: Stretch::Normal,
++            monospaced: false,
++        });
++        let mut fonts = FontSystem::new_with_locale_and_db(String::from("en-US"), db);
++
++        for weight in [Weight::MEDIUM, Weight::SEMIBOLD] {
++            assert_eq!(
++                fonts.get_font_matches(&Attrs::new().weight(weight)).len(),
++                1
++            );
++        }
++        assert_eq!(reads.load(Ordering::Relaxed), 0);
++
++        assert!(!fonts.variable_weight_matches(id, Weight::MEDIUM));
++        assert!(!fonts.variable_weight_matches(id, Weight::SEMIBOLD));
++        assert_eq!(reads.load(Ordering::Relaxed), 1);
++
++        fonts.db_mut();
++        assert!(!fonts.variable_weight_matches(id, Weight::SEMIBOLD));
++        assert_eq!(reads.load(Ordering::Relaxed), 2);
++    }
++}
