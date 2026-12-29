@@ -376,17 +376,15 @@ fn read_public_peers(cli: &Path, port: u16) -> Result<Vec<String>> {
 fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
     let verified =
         |bytes: &[u8]| bytes.len() as u64 == length && hex::encode(Sha256::digest(bytes)) == digest;
-    let mut bytes = Vec::with_capacity(length as usize + 1);
 
     match File::open(path) {
         Ok(file) => {
+            let mut bytes = Vec::with_capacity(length as usize + 1);
             file.take(length + 1).read_to_end(&mut bytes)?;
 
             if verified(&bytes) {
                 return Ok(bytes);
             }
-
-            bytes.clear();
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -399,7 +397,7 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
         .context("陶瓦下载名称无效")?;
     let client = bamboo_download::http_client(true, false, 4, Duration::from_secs(90))?;
     let url = format!("{RELEASE}/{name}");
-    bytes = bamboo_download::run(async {
+    let bytes = bamboo_download::run(async {
         let response = client.get(&url).send().await.context("下载陶瓦联机组件")?;
         ensure!(
             response.status().is_success(),
@@ -420,6 +418,21 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_archive_is_reused_without_fetching() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("fixture.tar.gz");
+        let archive = b"cached archive";
+        fs::write(&path, archive)?;
+        let digest = hex::encode(Sha256::digest(archive));
+
+        assert_eq!(
+            cached_archive(&path, archive.len() as u64, &digest)?,
+            archive
+        );
+        Ok(())
+    }
 
     #[test]
     #[ignore = "launches the pinned Terracotta binary using its local HTTP API"]

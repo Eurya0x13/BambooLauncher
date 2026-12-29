@@ -39,26 +39,29 @@ final class RoomConnection {
     }
     private Binding binding;
 
+    private void unbind(Context context) {
+        Binding old = binding;
+        binding = null;
+        old.dead = true;
+        try {
+            context.unbindService(old);
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
     synchronized String execute(Context context, String operation, String code, String player) {
         boolean closing = operation.equals("stop");
         boolean starting = operation.equals("host") || operation.equals("guest");
         boolean startedService = false;
         try {
-            if (binding != null && binding.dead) {
-                Binding old = binding;
-                binding = null;
-                try {
-                    context.unbindService(old);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
+            if (binding != null && binding.dead) unbind(context);
 
             if (starting && binding != null) {
                 return "{\"error\":" + JSONObject.quote("java.lang.IllegalStateException: "
                         + "Room already active") + "}";
             }
 
-            if (starting || binding == null) {
+            if (binding == null) {
                 Intent intent = new Intent(context, RoomService.class);
                 if (starting) {
                     context.startForegroundService(intent);
@@ -88,27 +91,19 @@ final class RoomConnection {
                     throw new IllegalStateException("Room service timed out");
             }
 
-            ITerracottaRoom service = binding == null ? null : binding.service;
+            ITerracottaRoom service = binding.service;
             if (service == null) throw new IllegalStateException("Room service disconnected");
 
             String result = service.command(operation, code, player);
-            if (operation.equals("state") && result.equals("{\"state\":\"waiting\"}")) {
-                closing = true;
+            if (operation.equals("state")) {
+                closing = "waiting".equals(new JSONObject(result).optString("state"));
             }
             return result;
         } catch (Exception e) {
             closing = true;
             return "{\"error\":" + JSONObject.quote(e.toString()) + "}";
         } finally {
-            if (closing && binding != null) {
-                Binding old = binding;
-                binding = null;
-                old.dead = true;
-                try {
-                    context.unbindService(old);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
+            if (closing && binding != null) unbind(context);
             if (closing && startedService) {
                 context.stopService(new Intent(context, RoomService.class));
             }

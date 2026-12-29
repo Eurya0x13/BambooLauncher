@@ -9,7 +9,6 @@ on:
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
-      - crates/ui-multiplayer/**
       - crates/multiplayer/Cargo.toml
       - Cargo.toml
       - .github/workflows/terracotta.yml
@@ -20,7 +19,6 @@ on:
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
-      - crates/ui-multiplayer/**
       - crates/multiplayer/Cargo.toml
       - Cargo.toml
       - .github/workflows/terracotta.yml

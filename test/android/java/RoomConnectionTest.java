@@ -12,6 +12,7 @@ public final class RoomConnectionTest {
         boolean room;
         boolean disconnectBeforeConnect;
         boolean rejectBinding;
+        String waiting = "{\"state\":\"waiting\"}";
 
         public ComponentName startForegroundService(Intent intent) {
             running = true;
@@ -54,7 +55,7 @@ public final class RoomConnectionTest {
                 room = false;
                 running = false;
             }
-            return room ? "{\"state\":\"host-scanning\"}" : "{\"state\":\"waiting\"}";
+            return room ? "{\"state\":\"host-scanning\"}" : waiting;
         }
     }
 
@@ -107,6 +108,15 @@ public final class RoomConnectionTest {
         assert restarted.execute(context, "state", "", "").contains("waiting");
         assert restarted.execute(context, "host", "", "player").contains("host-scanning");
         assert restarted.execute(context, "stop", "", "").contains("waiting");
+
+        context.waiting = "{ \"generation\": 2, \"state\" : \"waiting\" }";
+        context.running = true;
+        assert restarted.execute(context, "state", "", "").equals(context.waiting);
+        assert context.connection == null;
+        assert restarted.execute(context, "host", "", "player").contains("host-scanning");
+        assert restarted.execute(context, "state", "", "player").contains("host-scanning");
+        assert context.connection != null;
+        assert restarted.execute(context, "stop", "", "").equals(context.waiting);
 
         context.disconnectBeforeConnect = true;
         assert restarted.execute(context, "host", "", "player").contains("host-scanning");
