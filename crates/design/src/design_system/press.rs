@@ -1,5 +1,8 @@
 //! A fixed hit area drives the painted face. Reversals start at the displayed
 //! value, including a release while the pointer is still entering the button.
+mod action;
+pub(super) use action::{FixedAction, FixedButton};
+
 use std::{
     cell::Cell,
     rc::Rc,
@@ -7,14 +10,15 @@ use std::{
 };
 
 use gpui_kit::{
-    App, ElementId, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Styled, Window, canvas,
+    App, Bounds, Div, ElementId, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Styled, Window,
+    canvas, point, px,
 };
 #[cfg(target_os = "android")]
-use gpui_kit::{ScrollEvent, TouchDragEvent, TouchPhase};
+use gpui_kit::{TouchDragEvent, TouchPhase};
 
 use super::{
-    Spring,
+    FollowSpring, Spring,
     motion::settle_offset,
     spring_progress,
     tokens::{MOTION_FAST, MOTION_NORMAL},
@@ -26,31 +30,92 @@ pub struct ButtonMotion {
     pub tint: f32,
     pub depth: f32,
     pub held: bool,
+    pub touch: bool,
     /// Geometry is separate from the surface tint. A released icon can overshoot
     /// without overshooting the background or resizing its hit target.
     pub icon_depth: f32,
     pub icon_hover: f32,
+    /// Signed fractions of the permitted face travel, independent of hit testing.
+    pub follow: [f32; 2],
+    pub(crate) lift: f32,
+    pub(crate) face_size: [f32; 2],
+    pub(super) contact: Option<PressContact>,
     /// Milliseconds since entry, only while hovered (or touched).
     pub entered: Option<f32>,
 }
 
+/// Timing for the tab state layer, independent of the moving button face.
+#[derive(Clone, Copy)]
+pub(super) struct PressContact {
+    pub elapsed: Duration,
+    pub release: Option<Duration>,
+    pub reduced: bool,
+    pub from: f32,
+}
+
+/// The painted surface may move and grow. Input and keyboard focus stay in layout space.
+#[derive(Clone, Copy)]
+pub struct ButtonFace {
+    pub offset: Point<Pixels>,
+    pub outset: Point<Pixels>,
+    pub scale: f32,
+}
+
+impl ButtonFace {
+    pub fn place(self, surface: Div, stroke: Pixels) -> Div {
+        let x = -self.outset.x - stroke;
+        let y = -self.outset.y - stroke;
+        surface
+            .absolute()
+            .left(x + self.offset.x)
+            .right(x - self.offset.x)
+            .top(y + self.offset.y)
+            .bottom(y - self.offset.y)
+    }
+}
+
 impl ButtonMotion {
+    pub(super) fn button_face(self, unit: f32) -> ButtonFace {
+        self.transform(unit, 4., 6.)
+    }
+
+    /// MochiButtonDefaults.heroBehavior. A split action measures its joined outline once.
+    pub fn hero_face(self, unit: f32) -> ButtonFace {
+        self.transform(unit, 5., 8.)
+    }
+
+    // ButtonCore.rectIn expands along the direction of travel, after the uniform scale.
+    fn transform(self, unit: f32, follow: f32, max_grow: f32) -> ButtonFace {
+        let [width, height] = self.face_size;
+        let growth = (0.08_f32).min(max_grow * 2. * unit / width.max(1.)) * self.lift;
+        let [dx, dy] = self.follow.map(|v| px(v * follow * unit));
+        let expand =
+            |size, shift: Pixels| px(size * growth * 0.5) + shift.abs() * (0.3 * (1. + growth));
+        ButtonFace {
+            offset: point(dx, dy),
+            outset: point(expand(width, dx), expand(height, dy)),
+            scale: 1. + growth,
+        }
+    }
+
     pub fn icon_scale(self) -> f32 {
-        let compression = if cfg!(target_os = "android") {
-            0.14
-        } else {
-            0.22
-        };
+        let compression = if self.touch { 0.14 } else { 0.22 };
         1. - compression * self.icon_depth
     }
 }
 
-const PRESS_IN: Duration = Duration::from_millis(70);
+// Copyright 2026 mochi-compose contributors (Apache-2.0).
+// Adapted ButtonCore.kt and MochiPressRhythm.kt to GPUI's fixed hitboxes. The
+// shared spring returns the painted surface to rest without delaying activation.
+const PRESS_IN: Duration = Duration::from_millis(90);
+const FOLLOW: Duration = Duration::from_millis(300);
 const REBOUND: Duration = Duration::from_millis(280);
 
 #[derive(Clone, Copy)]
 struct Press {
     started: Instant,
+    origin: Option<Point<Pixels>>,
+    indicating: bool,
     release: Option<Instant>,
     from: f32,
     icon_from: f32,
@@ -64,6 +129,8 @@ impl Press {
     fn begin(now: Instant, previous: Option<Self>, touch: bool) -> Self {
         Self {
             started: now,
+            origin: None,
+            indicating: true,
             release: None,
             from: previous.map_or(0., |p| p.value(now)),
             icon_from: previous.map_or(0., |p| p.icon_value(now)),
@@ -149,9 +216,125 @@ const TINT: Duration = Duration::from_millis(260);
 struct State {
     press: Option<Press>,
     hover: Option<Hover>,
+    follow: Option<Face>,
+    grouped: bool,
+}
+
+// ButtonCore.kt uses two separate spring responses for scale and pointer follow.
+#[derive(Clone, Copy)]
+struct Face {
+    axes: [FollowSpring; 2],
+    lift: FollowSpring,
+    target: [f32; 2],
+    size: [f32; 2],
+    last: Instant,
+}
+
+impl Face {
+    fn advance(&mut self, now: Instant, held: bool, motion: &mut ButtonMotion) -> bool {
+        let elapsed = now.saturating_duration_since(self.last);
+        self.last = now;
+        if !held && elapsed >= FOLLOW {
+            return false;
+        }
+        let dt = elapsed.as_secs_f32();
+        let goal = f32::from(held);
+        let lift = self.lift.step(goal, dt, 0.26, 0.6);
+        let offset = std::array::from_fn(|i| self.axes[i].step(self.target[i], dt, 0.3, 0.7));
+        let moving = !self.lift.settled(goal, 0.5)
+            || self
+                .axes
+                .iter()
+                .zip(self.target)
+                .any(|(axis, t)| !axis.settled(t, 1.));
+        if moving || held {
+            motion.face_size = self.size;
+            motion.lift = lift;
+            motion.follow = offset;
+        }
+        moving
+    }
+}
+
+// Copyright 2026 mochi-compose contributors
+// SPDX-License-Identifier: Apache-2.0
+// MochiListRow and MochiMotionTokens. A scroll can claim a touch before
+// the highlight appears. A confirmed tap always starts a full release fade.
+const ROW_DELAY: Duration = Duration::from_millis(70);
+const ROW_RELEASE: Duration = Duration::from_millis(350);
+const ROW_CANCEL: Duration = Duration::from_millis(120);
+
+impl Press {
+    fn row_value(self, now: Instant, reduce: bool) -> (f32, bool) {
+        let lit = self.started + ROW_DELAY;
+        let Some(release) = self.release else {
+            return (f32::from(now >= lit), now < lit);
+        };
+        if reduce || (self.cancelled && release < lit) {
+            return (0., false);
+        }
+        let fade = if self.cancelled {
+            ROW_CANCEL
+        } else {
+            ROW_RELEASE
+        };
+        let elapsed = now.saturating_duration_since(release);
+        if elapsed >= fade {
+            return (0., false);
+        }
+        let t = elapsed.as_secs_f32() / fade.as_secs_f32();
+        (1. - super::motion::fade_easing(t, 0.2), true)
+    }
 }
 
 impl State {
+    fn mouse_held(self) -> bool {
+        self.press
+            .is_some_and(|press| !press.touch && press.release.is_none())
+    }
+
+    fn cancel_row(&mut self, now: Instant) -> bool {
+        if self.grouped
+            && let Some(press) = &mut self.press
+            && press.release.is_none()
+        {
+            press.cancelled = true;
+            press.release = Some(now);
+            return true;
+        }
+        false
+    }
+
+    fn track(&mut self, bounds: Bounds<Pixels>, point: Point<Pixels>, now: Instant) -> bool {
+        if self.press.is_none_or(|p| p.release.is_some()) {
+            return false;
+        }
+        let delta = point - bounds.center();
+        let axis = |distance: Pixels, span: Pixels| {
+            (f32::from(distance) / (f32::from(span) * 0.5).max(1.)).tanh()
+        };
+        let target = [
+            axis(delta.x, bounds.size.width),
+            axis(delta.y, bounds.size.height),
+        ];
+        let face = self.follow.get_or_insert_with(|| Face {
+            axes: [FollowSpring::rest(0.); 2],
+            lift: FollowSpring::rest(0.),
+            size: [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+            last: now,
+            target: [0.; 2],
+        });
+        let changed = face.target != target;
+        face.target = target;
+        changed
+    }
+
+    fn recenter(&mut self) {
+        if let Some(face) = &mut self.follow {
+            face.target = [0.; 2];
+        }
+    }
+
     fn enter(&mut self, entered: bool, now: Instant, duration: Duration) -> bool {
         if duration.is_zero() || self.hover.is_some_and(|h| h.entered) == entered {
             return false;
@@ -170,12 +353,31 @@ impl State {
         true
     }
 
-    // A drag off the face, a new occluding menu or a lost mouse-up cancels the
-    // press immediately. Returning the pointer must not replay a successful release.
+    // ButtonCore keeps following the original pointer outside the face. A drag can
+    // return before release. Rows still yield their highlight as soon as they leave.
+    fn move_mouse(&mut self, inside: bool, down: bool, now: Instant, duration: Duration) -> bool {
+        if down && self.mouse_held() && !self.grouped {
+            // Retire the local indication without dropping the held button.
+            return !inside
+                && self
+                    .press
+                    .as_mut()
+                    .is_some_and(|p| std::mem::take(&mut p.indicating));
+        }
+
+        self.pointer(inside && (!down || self.mouse_held()), down, now, duration)
+    }
+
+    // A lost button, obscured control, window exit or rejected release is a
+    // cancellation. Returning the pointer must not replay a successful release.
     fn pointer(&mut self, inside: bool, down: bool, now: Instant, duration: Duration) -> bool {
+        if self.grouped {
+            return (!inside || !down)
+                && self.press.is_some_and(|p| !p.touch)
+                && self.cancel_row(now);
+        }
         let mut changed = self.enter(inside, now, duration);
-        if !cfg!(target_os = "android")
-            && (!inside || !down)
+        if (!inside || !down)
             && let Some(press) = &mut self.press
             && !press.touch
             && press.release.is_none()
@@ -184,12 +386,17 @@ impl State {
             press.release = Some(now);
             press.duration = MOTION_FAST;
             press.cancelled = true;
+            self.recenter();
             changed = true;
         }
         changed
     }
 
     fn begin(&mut self, now: Instant, touch: bool, duration: Duration) {
+        if self.grouped {
+            self.press = Some(Press::begin(now, None, touch));
+            return;
+        }
         let mut press = Press::begin(now, self.press, touch);
         if !duration.is_zero() {
             let mut track = Spring::rest(press.from, now);
@@ -216,16 +423,69 @@ impl State {
             return false;
         }
 
+        if self.grouped {
+            press.release = Some(now);
+            return true;
+        }
         press.end(now);
         if press.touch {
             self.enter(false, now, duration);
         }
+        self.recenter();
+        true
+    }
+
+    #[cfg(any(test, target_os = "android"))]
+    fn finish_touch(&mut self, now: Instant, duration: Duration, cancelled: bool) -> bool {
+        if !cancelled {
+            return self.end(now, duration);
+        }
+        if self.grouped {
+            return self.cancel_row(now);
+        }
+        let Some(press) = &mut self.press else {
+            return false;
+        };
+        if !press.touch || press.release.is_some() {
+            return false;
+        }
+        // A system cancellation has no tap pulse or successful-release rebound.
+        press.shape = Some(Spring::rest(press.value(now), now));
+        press.release = Some(now);
+        press.duration = MOTION_FAST;
+        press.cancelled = true;
+        self.enter(false, now, duration);
+        self.recenter();
         true
     }
 
     fn sample(&mut self, now: Instant, duration: Duration, reduce: bool) -> (ButtonMotion, bool) {
         let mut motion = ButtonMotion::default();
         let mut moving = false;
+        if self.grouped {
+            if let Some(press) = self.press {
+                let (amount, pending) = press.row_value(now, reduce);
+                motion.depth = amount;
+                motion.held = press.release.is_none();
+                if !pending && !motion.held {
+                    self.press = None;
+                }
+                moving = pending;
+            }
+            return (motion, moving);
+        }
+
+        if reduce {
+            self.follow = None;
+        } else if let Some(face) = &mut self.follow {
+            let held = self
+                .press
+                .is_some_and(|p| p.release.is_none_or(|r| now < r));
+            moving = face.advance(now, held, &mut motion);
+            if !moving && !held {
+                self.follow = None;
+            }
+        }
 
         if let Some(press) = self.press {
             let rest = if press.duration.is_zero() {
@@ -236,18 +496,29 @@ impl State {
             if press.release.is_some_and(|r| now >= r + rest) {
                 self.press = None;
             } else {
+                motion.touch = press.touch;
                 motion.held = press.release.is_none();
+                if press.indicating && !press.cancelled {
+                    motion.contact = Some(PressContact {
+                        elapsed: now.saturating_duration_since(press.started),
+                        release: press
+                            .release
+                            .map(|r| r.saturating_duration_since(press.started)),
+                        reduced: reduce,
+                        from: press.from,
+                    });
+                }
                 motion.depth = if reduce {
                     f32::from(motion.held)
                 } else {
                     press.value(now)
                 };
-                if !reduce && !cfg!(target_os = "android") {
+                if !reduce && !press.touch {
                     motion.icon_depth = press.icon_value(now);
                 }
-                moving = press.release.is_some()
+                moving |= press.release.is_some()
                     || motion.depth < 1.
-                    || (!cfg!(target_os = "android") && motion.icon_depth < 1.);
+                    || (!press.touch && motion.icon_depth < 1.);
             }
         }
 
@@ -266,7 +537,7 @@ impl State {
             }
         }
 
-        if cfg!(target_os = "android") {
+        if motion.touch && !reduce {
             motion.icon_depth = motion.depth;
             motion.icon_hover = motion.hover;
         } else if !reduce {
@@ -276,27 +547,23 @@ impl State {
     }
 }
 
-/// For controls sharing one shadow or background, observe their common bounds
-/// without adding another button, taking focus, or consuming input events.
-pub fn motion_zone(
-    id: &'static str,
-    millis: u64,
-    window: &mut Window,
-    cx: &mut App,
-) -> (ButtonMotion, impl IntoElement + use<>) {
-    feedback(
-        id.into(),
-        Duration::from_millis(millis),
-        cx.reduce_motion(),
-        window,
-        cx,
-    )
-}
-
 pub(super) fn feedback(
     id: ElementId,
     duration: Duration,
     reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (ButtonMotion, impl IntoElement + use<>) {
+    button_feedback(id, duration, reduce, false, false, None, window, cx)
+}
+
+pub(super) fn button_feedback(
+    id: ElementId,
+    duration: Duration,
+    reduce: bool,
+    follow: bool,
+    grouped: bool,
+    fixed: Option<FixedAction>,
     window: &mut Window,
     cx: &mut App,
 ) -> (ButtonMotion, impl IntoElement + use<>) {
@@ -307,8 +574,11 @@ pub(super) fn feedback(
     });
     let state = state.read(cx).clone();
     let mut current = state.get();
-    if !window.is_window_active() {
-        current = State::default();
+    if !window.is_window_active() || current.grouped != grouped {
+        current = State {
+            grouped,
+            ..State::default()
+        };
     }
 
     let (motion, moving) = current.sample(Instant::now(), duration, reduce);
@@ -319,14 +589,18 @@ pub(super) fn feedback(
 
     let observer = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |_, hitbox, window, _| {
+        move |bounds, hitbox, window, _| {
             let view = window.current_view();
+            if let Some(action) = fixed {
+                action.observe(state.clone(), hitbox.clone(), duration, window);
+            }
             if !duration.is_zero() {
                 // GPUI recomputes the hit test before paint even when the mouse
                 // hasn't moved. Retire stale hover after a route or overlay change.
-                if !cfg!(target_os = "android")
+                if !window.last_input_was_touch()
                     && state.get().hover.is_some_and(|hover| hover.entered)
                     && !hitbox.is_hovered(window)
+                    && (!state.get().mouse_held() || bounds.contains(&window.mouse_position()))
                 {
                     let mut current = state.get();
                     current.pointer(false, false, Instant::now(), duration);
@@ -346,17 +620,26 @@ pub(super) fn feedback(
                             return;
                         }
 
-                        let down = event.pressed_button == Some(MouseButton::Left);
-                        if current.pointer(inside, down, Instant::now(), duration) {
+                        let down = event.pressed_button == Some(MouseButton::Left)
+                            && !cx.has_active_drag()
+                            && window.captured_hitbox().is_none()
+                            && (inside || !bounds.contains(&event.position));
+                        let now = Instant::now();
+                        let changed = current.move_mouse(inside, down, now, duration);
+                        let tracked = follow && down && current.track(bounds, event.position, now);
+                        if changed || tracked {
                             over.set(current);
                             cx.notify(view);
                         }
                     }
                 });
                 let exit = state.clone();
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseExitEvent, phase, _, cx| {
                     let mut current = exit.get();
-                    if phase.capture() && current.pointer(false, false, Instant::now(), duration) {
+                    if phase.capture()
+                        && (!current.mouse_held() || super::motion::lost_mouse_press(event))
+                        && current.pointer(false, false, Instant::now(), duration)
+                    {
                         exit.set(current);
                         cx.notify(view);
                     }
@@ -372,7 +655,11 @@ pub(super) fn feedback(
                     && !window.last_input_was_touch()
                 {
                     let mut current = down.get();
-                    current.begin(Instant::now(), false, duration);
+                    let now = Instant::now();
+                    current.begin(now, false, duration);
+                    if follow {
+                        current.track(bounds, e.position, now);
+                    }
                     down.set(current);
                     cx.notify(view);
                 }
@@ -388,7 +675,7 @@ pub(super) fn feedback(
                     }
 
                     let now = Instant::now();
-                    let changed = if !cfg!(target_os = "android") && !hit.is_hovered(window) {
+                    let changed = if !window.last_input_was_touch() && !hit.is_hovered(window) {
                         current.pointer(false, false, now, duration)
                     } else {
                         current.end(now, duration)
@@ -400,10 +687,57 @@ pub(super) fn feedback(
                 }
             });
 
+            if grouped {
+                let scroll = state.clone();
+                window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                    let mut current = scroll.get();
+                    if phase.capture() && current.cancel_row(Instant::now()) {
+                        scroll.set(current);
+                        cx.notify(view);
+                    }
+                });
+            }
+
             #[cfg(target_os = "android")]
             {
                 let start = state.clone();
                 window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                    if grouped
+                        && phase.capture()
+                        && (e.phase == TouchPhase::Cancelled
+                            || (e.phase == TouchPhase::Moved && !bounds.contains(&e.position)))
+                    {
+                        let mut current = start.get();
+                        if current.cancel_row(Instant::now()) {
+                            start.set(current);
+                            cx.notify(view);
+                        }
+                        return;
+                    }
+                    if phase.capture() && follow && e.phase != TouchPhase::Started {
+                        let mut current = start.get();
+                        if current
+                            .press
+                            .is_some_and(|p| p.touch && p.release.is_none())
+                        {
+                            let now = Instant::now();
+                            let changed =
+                                if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                    current.finish_touch(
+                                        now,
+                                        duration,
+                                        e.phase == TouchPhase::Cancelled,
+                                    )
+                                } else {
+                                    current.track(bounds, e.position, now)
+                                };
+                            if changed {
+                                start.set(current);
+                                cx.notify(view);
+                            }
+                        }
+                        return;
+                    }
                     if !phase.capture()
                         || e.phase != TouchPhase::Started
                         || !hitbox.is_hovered(window)
@@ -418,15 +752,22 @@ pub(super) fn feedback(
                     let at = Instant::now();
                     let mut current = start.get();
                     current.begin(at, true, duration);
+                    if follow {
+                        current.track(bounds, e.start_position, at);
+                    }
                     start.set(current);
                     cx.notify(view);
 
                     let active = start.clone();
                     cx.spawn(async move |cx| {
-                        if let Ok(end) = release.recv().await {
+                        if let Ok((end, phase)) = release.recv().await {
                             let mut current = active.get();
                             if current.press.is_some_and(|p| p.started == at)
-                                && current.end(end, duration)
+                                && current.finish_touch(
+                                    end,
+                                    duration,
+                                    phase == TouchPhase::Cancelled,
+                                )
                             {
                                 active.set(current);
                                 cx.update(|cx| cx.notify(view));
@@ -437,7 +778,7 @@ pub(super) fn feedback(
                 });
                 window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                     let mut current = state.get();
-                    if phase.capture() && current.end(Instant::now(), duration) {
+                    if phase.capture() && current.finish_touch(Instant::now(), duration, true) {
                         state.set(current);
                         cx.notify(view);
                     }
@@ -456,7 +797,161 @@ pub(super) fn feedback(
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn hero_uses_the_joined_width_and_shares_the_regular_button_transform() {
+        for unit in [0.88, 1., 1.25] {
+            let motion = ButtonMotion {
+                face_size: [214. * unit, 54. * unit],
+                lift: 1.,
+                follow: [0.5, -0.25],
+                ..Default::default()
+            };
+            let regular = motion.button_face(unit);
+            let hero = motion.hero_face(unit);
+            assert!((regular.scale - (1. + 12. / 214.)).abs() < 0.0001);
+            assert!((hero.scale - (1. + 16. / 214.)).abs() < 0.0001);
+            assert_eq!(hero.offset, point(px(2.5 * unit), px(-1.25 * unit)));
+            let expected = unit * (8. + 0.3 * 2.5 * hero.scale);
+            assert!((f32::from(hero.outset.x) - expected).abs() < 0.0001);
+
+            let resting = ButtonMotion::default().hero_face(unit);
+            assert_eq!(resting.outset, point(px(0.), px(0.)));
+            assert_eq!(resting.offset, resting.outset);
+            assert_eq!(resting.scale, 1.);
+        }
+    }
+
+    #[test]
+    fn indication_stops_on_drag_out_or_cancel() {
+        let start = Instant::now();
+        let mid = start + PRESS_IN;
+        for touch in [false, true] {
+            let mut state = State::default();
+            state.begin(start, touch, MOTION_FAST);
+            let contact = state.sample(mid, MOTION_FAST, false).0.contact.unwrap();
+            assert_eq!(contact.elapsed, PRESS_IN);
+            assert!(contact.release.is_none());
+            if touch {
+                assert!(state.finish_touch(mid, MOTION_FAST, true));
+            } else {
+                assert!(state.move_mouse(false, true, mid, MOTION_FAST));
+                assert!(state.mouse_held());
+                assert!(!state.move_mouse(true, true, mid, MOTION_FAST));
+            }
+            assert!(state.sample(mid, MOTION_FAST, false).0.contact.is_none());
+        }
+    }
+
+    #[test]
+    fn system_cancel_has_no_late_release_pulse() {
+        let now = Instant::now();
+        for grouped in [true, false] {
+            let mut state = State {
+                grouped,
+                ..State::default()
+            };
+            state.begin(now, true, MOTION_FAST);
+            assert!(state.finish_touch(now, MOTION_FAST, true));
+            assert!(!state.finish_touch(now + ROW_DELAY, MOTION_FAST, false));
+            assert_eq!(
+                state.sample(now + ROW_DELAY, MOTION_FAST, false).0.depth,
+                0.
+            );
+        }
+    }
+
+    #[test]
+    fn grouped_row_waits_for_scroll_then_shows_a_confirmed_short_tap() {
+        let start = Instant::now();
+        let mut state = State {
+            grouped: true,
+            ..State::default()
+        };
+        let sample = |state: &mut State, ms| {
+            state.sample(start + Duration::from_millis(ms), MOTION_FAST, false)
+        };
+        state.begin(start, true, MOTION_FAST);
+        assert_eq!(sample(&mut state, 19).0.depth, 0.);
+        assert!(state.end(start + Duration::from_millis(20), MOTION_FAST));
+        assert_eq!(sample(&mut state, 20).0.depth, 1.);
+        let middle = sample(&mut state, 195).0.depth;
+        assert!((middle - 0.2244).abs() < 0.001);
+        assert_eq!(sample(&mut state, 370).0.depth, 0.);
+        assert!(state.press.is_none());
+    }
+
+    #[test]
+    fn grouped_row_scroll_never_flashes_or_replays_a_tap() {
+        let start = Instant::now();
+        for touch in [false, true] {
+            for elapsed in [ROW_DELAY / 2, ROW_DELAY, ROW_DELAY * 2] {
+                let mut state = State {
+                    grouped: true,
+                    ..State::default()
+                };
+                state.begin(start, touch, MOTION_FAST);
+                let stop = start + elapsed;
+                let lit = f32::from(elapsed >= ROW_DELAY);
+                assert_eq!(state.sample(stop, MOTION_FAST, false).0.depth, lit);
+                assert!(state.cancel_row(stop));
+                assert!(!state.end(stop, MOTION_FAST));
+                assert_eq!(state.sample(stop, MOTION_FAST, false).0.depth, lit);
+                assert_eq!(
+                    state.sample(stop + ROW_CANCEL, MOTION_FAST, false).0.depth,
+                    0.
+                );
+                assert!(state.press.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_row_reduced_motion_retains_the_press_without_a_fade() {
+        let now = Instant::now();
+        let mut state = State {
+            grouped: true,
+            ..State::default()
+        };
+        state.begin(now, false, MOTION_FAST);
+        let (before, waiting) = state.sample(now, MOTION_FAST, true);
+        assert!(waiting);
+        assert_eq!(before.depth, 0.);
+        let now = now + ROW_DELAY;
+        assert_eq!(state.sample(now, MOTION_FAST, true).0.depth, 1.);
+        assert!(state.end(now, MOTION_FAST));
+        let (after, moving) = state.sample(now, MOTION_FAST, true);
+        assert!(!moving);
+        assert_eq!(after.depth, 0.);
+    }
+
+    #[test]
+    fn a_pressed_face_follows_the_pointer_without_jumping_or_moving_after_cancel() {
+        use gpui_kit::{point, px, size};
+
+        let start = Instant::now();
+        let bounds = Bounds::new(point(px(10.), px(20.)), size(px(100.), px(40.)));
+        let mut state = State::default();
+        state.begin(start, false, MOTION_FAST);
+        assert!(!state.track(bounds, bounds.center(), start));
+        assert!(state.track(bounds, point(px(110.), px(40.)), start));
+        let mid = start + FOLLOW / 4;
+        let offset = state.sample(mid, MOTION_FAST, false).0.follow;
+        assert!(offset[0] > 0. && offset[0] < 1.);
+        assert_eq!(offset[1], 0.);
+        assert!(state.track(bounds, point(px(10.), px(40.)), mid));
+        assert_eq!(state.sample(mid, MOTION_FAST, false).0.follow, offset);
+        let mut reduced = state;
+        assert_eq!(reduced.sample(mid, MOTION_FAST, true).0.follow, [0.; 2]);
+
+        state.pointer(false, true, mid, MOTION_FAST);
+        assert!(!state.track(bounds, bounds.center(), mid));
+        assert_eq!(
+            state.sample(mid + FOLLOW, MOTION_FAST, false).0.follow,
+            [0.; 2]
+        );
+        assert!(state.follow.is_none());
+    }
+
     #[test]
     fn desktop_icon_holds_and_rebounds_once_even_for_a_quick_click() {
         let start = Instant::now();
@@ -492,7 +987,36 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn dragging_past_another_button_keeps_only_the_original_face_down() {
+        let bounds = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(px(90.), px(40.)));
+        let mut owner = State::default();
+        let mut neighbor = State::default();
+        let start = Instant::now();
+        owner.begin(start, false, MOTION_FAST);
+        owner.track(bounds, bounds.center(), start);
+        let outside = start + PRESS_IN;
+        owner.move_mouse(false, true, outside, MOTION_FAST);
+        neighbor.move_mouse(true, true, outside, MOTION_FAST);
+        assert!(owner.track(bounds, point(px(200.), px(100.)), outside));
+        let back = outside + PRESS_IN;
+        let held = owner.sample(back, MOTION_FAST, false).0;
+        assert!(held.held && held.follow[0] > 0. && held.follow[1] > 0.);
+        assert!(neighbor.press.is_none() && neighbor.hover.is_none());
+        owner.move_mouse(true, true, back, MOTION_FAST);
+        assert!(owner.end(back, MOTION_FAST));
+        assert!(!owner.end(back, MOTION_FAST));
+        assert!(!owner.sample(back + FOLLOW, MOTION_FAST, false).0.held);
+
+        let mut row = State {
+            grouped: true,
+            ..State::default()
+        };
+        row.begin(start, false, MOTION_FAST);
+        assert!(row.move_mouse(false, true, outside, MOTION_FAST));
+        assert!(!row.end(back, MOTION_FAST));
+    }
+
     #[test]
     fn leaving_or_losing_the_button_cancels_without_rebound() {
         let start = Instant::now();
@@ -517,7 +1041,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
     #[test]
     fn reduced_motion_preserves_color_but_never_moves_the_icon() {
         let start = Instant::now();
@@ -619,5 +1142,44 @@ mod tests {
             Press::begin(next, Some(p), false).value(next),
             p.value(next)
         );
+    }
+
+    #[test]
+    fn artwork_depth_survives_a_same_frame_tap_and_repress_then_cancels_cleanly() {
+        use crate::design_system::tokens::MOTION_SETTLE;
+
+        let start = Instant::now();
+        let release = start + PRESS_IN;
+        let turn = release + MOTION_SETTLE / 6;
+        for touch in [false, true] {
+            let mut state = State::default();
+            state.begin(start, touch, MOTION_SETTLE);
+            assert!(state.end(start, MOTION_SETTLE));
+            let early = state.sample(start + PRESS_IN / 5, MOTION_SETTLE, false).0;
+            assert!(!early.held && early.depth > 0.5);
+            assert_eq!(state.sample(release, MOTION_SETTLE, false).0.depth, 1.);
+
+            let returning = state.sample(turn, MOTION_SETTLE, false).0;
+            assert!(returning.depth > 0. && returning.depth < 1.);
+            let mut repeated = state;
+            repeated.begin(turn, touch, MOTION_SETTLE);
+            assert_eq!(
+                repeated.sample(turn, MOTION_SETTLE, false).0.depth,
+                returning.depth
+            );
+            let (idle, _) = state.sample(release + MOTION_SETTLE, MOTION_SETTLE, false);
+            assert!(!idle.held && idle.depth == 0.);
+
+            let cancel = turn + MOTION_SETTLE;
+            assert!(repeated.sample(cancel, MOTION_SETTLE, false).0.held);
+            if touch {
+                assert!(repeated.finish_touch(cancel, MOTION_SETTLE, true));
+            } else {
+                assert!(repeated.pointer(false, true, cancel, MOTION_SETTLE));
+            }
+            assert!(!repeated.end(cancel, MOTION_SETTLE));
+            let (idle, moving) = repeated.sample(cancel + MOTION_SETTLE, MOTION_SETTLE, false);
+            assert!(!moving && !idle.held && idle.depth == 0.);
+        }
     }
 }

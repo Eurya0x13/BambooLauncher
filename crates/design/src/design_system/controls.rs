@@ -1,23 +1,29 @@
+mod activity;
+mod check;
+mod overscroll;
+mod switch;
+mod wave;
+pub use overscroll::{ClampedWheel, ElasticWheel, elastic_list, elastic_scroll, elastic_viewport};
+
 use std::{cell::Cell, rc::Rc, time::Duration, time::Instant};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{ElementExt as _, Switch, Tab, Tabs};
+use gpui_kit::base::{
+    Checkbox, CheckboxState, ElementExt as _, LayoutDirection, Switch, Tab, Tabs,
+};
 use gpui_kit::component::{Icon, Sizable as _, scroll::Scrollbar, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Div, ElementId, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder,
-    Pixels, Refineable as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
+    Refineable as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, UniformList,
-    UniformListScrollHandle, Window, accesskit::Toggled, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, px, relative, size, transparent_black, white,
+    UniformListScrollHandle, Window, canvas, div, point, px, relative, size,
 };
 
 use super::{
-    Continuous, Curve, Spring, control_glyph,
-    motion::{Transition, selection_amount},
-    palette, press,
-    tokens::*,
+    Continuous, Curve, NavigationMarker, TabScroll, control_glyph, luminance, motion::Transition,
+    palette, press, tokens::*,
 };
 
 /// An inset separator. Edge variants overlay a relatively positioned row.
@@ -54,243 +60,158 @@ pub fn tabs(
     on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let colors = palette(cx);
-    let hover = colors.surface_hover.opacity(surface_opacity);
-    let android = cfg!(target_os = "android");
-    let on_select = Rc::new(on_select);
-    let measured = Rc::new(Cell::new(None));
-    let tabs = Tabs::new(id)
-        .flex()
-        .flex_row()
-        .gap(if android { SPACE_S1 } else { SPACE_S6 })
-        .when(android, |tabs| tabs.flex_shrink_0())
-        .children(labels.iter().enumerate().map(|(index, &label)| {
-            let on_select = Rc::clone(&on_select);
-            let is_selected = index == selected;
-            let measured = Rc::clone(&measured);
-
-            TEXT_ACTION.apply(
-                Tab::new(index)
-                    .accessibility_label(label)
-                    .set_position(index + 1, labels.len())
-                    .selected(is_selected)
-                    .when_else(
-                        android,
-                        |tab| tab.min_h(BUTTON_LARGE),
-                        |tab| tab.min_h(ui_length(BUTTON_MEDIUM)),
-                    )
-                    // Desktop labels share the page's left edge with its title.
-                    .px(if android { SPACE_S3 } else { Pixels::ZERO })
-                    .when(cfg!(target_os = "android"), |tab| {
-                        tab.flex_shrink_0().whitespace_nowrap()
-                    })
-                    .when_else(
-                        android,
-                        |tab| tab.border_b(STROKE_FOCUS),
-                        |tab| {
-                            tab.border(STROKE_FOCUS)
-                                .g2_stroke(Curve::Control, STROKE_FOCUS)
-                        },
-                    )
-                    .border_color(transparent_black())
-                    .text_color(colors.text_muted)
-                    .cursor_pointer()
-                    .when(!is_selected, |tab| {
-                        tab.hover(move |style| {
-                            if android {
-                                style.text_color(colors.accent).bg(hover)
-                            } else {
-                                style.text_color(colors.text)
-                            }
-                        })
-                    })
-                    .focus_visible(move |style| {
-                        if !android {
-                            return style.border_color(colors.focus_ring);
-                        }
-
-                        style.shadow(vec![BoxShadow {
-                            color: colors.focus_ring,
-                            offset: point(Pixels::ZERO, Pixels::ZERO),
-                            blur_radius: Pixels::ZERO,
-                            spread_radius: STROKE_FOCUS,
-                            inset: android,
-                        }])
-                    })
-                    .styles(|styles| styles.selected(|style| style.text_color(colors.accent)))
-                    .when(is_selected, |tab| {
-                        tab.relative()
-                            .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
-                    })
-                    .on_click(move |_, window, cx| on_select(&index, window, cx))
-                    .child(label),
-            )
-        }));
-
-    UnderlinedTabs {
+    AdaptiveTabs {
         id,
-        tabs,
+        labels: labels.to_vec(),
+        colors: palette(cx),
         selected,
-        measured,
-        color: colors.accent,
+        surface_opacity,
+        on_select: Rc::new(on_select),
     }
 }
 
 #[derive(IntoElement)]
-struct UnderlinedTabs {
+struct AdaptiveTabs {
     id: &'static str,
-    tabs: Tabs,
+    labels: Vec<&'static str>,
+    colors: Palette,
     selected: usize,
-    measured: Rc<Cell<Option<Bounds<Pixels>>>>,
-    color: Hsla,
+    surface_opacity: f32,
+    on_select: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
 }
 
-#[derive(Clone, Copy)]
-struct TabUnderline {
-    selected: usize,
-    left: Spring,
-    width: Spring,
-}
-
-impl TabUnderline {
-    fn position(self, now: Instant) -> (Pixels, Pixels) {
-        (
-            gpui_kit::px(self.left.position(now)),
-            gpui_kit::px(self.width.position(now)),
-        )
-    }
-
-    fn retarget(
-        previous: Option<Self>,
-        selected: usize,
-        target: (Pixels, Pixels),
-        now: Instant,
-        reduced: bool,
-    ) -> Self {
-        let (x, w) = (f32::from(target.0), f32::from(target.1));
-        if let Some(old) = previous
-            && !reduced
-        {
-            if old.selected != selected {
-                return Self {
-                    selected,
-                    left: old.left.aim(x, now, MOTION_NORMAL),
-                    width: old.width.aim(w, now, MOTION_NORMAL),
-                };
-            }
-
-            // A resize, font or language change should follow layout immediately.
-            if old.left.target() == x && old.width.target() == w {
-                return old;
-            }
-        }
-
-        Self {
-            selected,
-            left: Spring::rest(x, now),
-            width: Spring::rest(w, now),
-        }
-    }
-}
-
-fn reveal_tab(left: Pixels, width: Pixels, viewport: Pixels) -> Pixels {
-    if left < Pixels::ZERO || width > viewport {
-        -left
-    } else {
-        (viewport - left - width).min(Pixels::ZERO)
-    }
-}
-
-#[test]
-fn tab_reveal_only_moves_as_far_as_the_clipped_edge() {
-    use gpui_kit::px;
-
-    assert_eq!(reveal_tab(px(16.), px(60.), px(120.)), px(0.));
-    assert_eq!(reveal_tab(px(-8.), px(60.), px(120.)), px(8.));
-    assert_eq!(reveal_tab(px(72.), px(60.), px(120.)), px(-12.));
-    assert_eq!(reveal_tab(px(32.), px(144.), px(120.)), px(-32.));
-}
-
-impl RenderOnce for UnderlinedTabs {
+// Copyright 2026 mochi-compose contributors
+// SPDX-License-Identifier: Apache-2.0
+// MochiTabRow.kt: keep native roving focus, measure each real slot and use
+// the same fractional index for its tint and the round-capped line.
+impl RenderOnce for AdaptiveTabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let position = window.with_element_namespace(self.id, |window| {
-            window.use_keyed_state("underline", cx, |_, _| {
-                Cell::<Option<TabUnderline>>::new(None)
-            })
-        });
-        let viewport = cfg!(target_os = "android").then(|| {
-            window.with_element_namespace(self.id, |window| {
-                window.use_keyed_state("tab-viewport", cx, |_, _| {
-                    (ScrollHandle::new(), Cell::new(None::<Pixels>))
-                })
-            })
-        });
         let Self {
-            tabs,
+            id,
+            labels,
+            colors,
             selected,
-            measured,
-            color,
-            ..
+            surface_opacity,
+            on_select,
         } = self;
+        let compact = compact_window(window);
+        let position = window.with_element_namespace(id, |window| {
+            window.use_keyed_state("underline", cx, |_, _| NavigationMarker::default())
+        });
+        let count = labels.len();
+        let frame = position.read(cx).tab_row(Some(selected), count, window, cx);
+        let measured = Rc::new(std::cell::RefCell::new(vec![[0.; 2]; count]));
+        let tabs = Tabs::new(id)
+            .flex()
+            .flex_row()
+            .when_else(compact, |tabs| tabs.flex_shrink_0(), |tabs| tabs.w_full())
+            .children(labels.into_iter().enumerate().map(|(index, label)| {
+                let on_select = Rc::clone(&on_select);
+                let measured = Rc::clone(&measured);
+                let tint = frame.tab_color(index, colors);
+                let (motion, sensor) = press::feedback(
+                    (id, index).into(),
+                    MOTION_FADE_OUT,
+                    cx.reduce_motion(),
+                    window,
+                    cx,
+                );
 
+                Tab::new(index)
+                    .accessibility_label(label)
+                    .set_position(index + 1, count)
+                    .selected(index == selected)
+                    .min_w(ui_length(BUTTON_LARGE))
+                    .min_h(ui_length(BUTTON_LARGE))
+                    .when(cfg!(target_os = "android"), |tab| {
+                        tab.min_h(CONTROL_TOUCH_MIN_TARGET)
+                    })
+                    .when_else(
+                        compact,
+                        |tab| {
+                            tab.px(ui_length(SPACE_S4))
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                        },
+                        |tab| tab.px(ui_length(SPACE_S1)).flex_1(),
+                    )
+                    .py(ui_length(SPACE_S2))
+                    .relative()
+                    .text_color(tint)
+                    .cursor_pointer()
+                    .focus_visible(move |style| {
+                        let ring = BoxShadow {
+                            color: colors.focus_ring,
+                            offset: point(Pixels::ZERO, Pixels::ZERO),
+                            blur_radius: Pixels::ZERO,
+                            spread_radius: STROKE_FOCUS,
+                            inset: true,
+                        };
+                        style
+                            .rounded(ui_length(control_radius()))
+                            .shadow(vec![ring])
+                    })
+                    .on_prepaint(move |bounds, _, _| {
+                        measured.borrow_mut()[index] =
+                            [f32::from(bounds.left()), f32::from(bounds.size.width)];
+                    })
+                    .on_click(move |_, window, cx| on_select(&index, window, cx))
+                    .child(sensor)
+                    .child(frame.tab_face(colors, motion, surface_opacity))
+                    .child(
+                        TEXT_BODY
+                            .label(div().min_w_0(), label)
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+            }));
+
+        let viewport = compact.then(|| {
+            window.with_element_namespace(id, |window| {
+                window.use_keyed_state("tab-viewport", cx, |_, _| TabScroll::default())
+            })
+        });
         div()
             .relative()
-            .id(self.id)
+            .id(id)
             .min_w_0()
             .when_some(viewport.as_ref(), |strip, state| {
+                let state = state.clone();
                 strip
                     .flex()
                     .overflow_x_scroll()
-                    .track_scroll(&state.read(cx).0)
+                    .track_scroll(state.read(cx).handle())
+                    .on_scroll(move |_, _, cx| state.read(cx).stop())
             })
             .child(tabs)
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        let tab = measured.get()?;
-                        let to = (tab.left() - bounds.left(), tab.size.width);
-                        let now = Instant::now();
-                        let state = position.read(cx);
-                        // Only reveal on navigation or resize. A swipe must be free to
-                        // move the active label off screen until the next selection.
+                        let slots = measured.borrow();
                         if let Some(viewport) = &viewport {
-                            let (handle, last_width) = viewport.read(cx);
-                            let width = bounds.size.width;
-                            let changed = last_width.replace(Some(width)) != Some(width)
-                                || state.get().is_none_or(|old| old.selected != selected);
-                            if changed {
-                                let mut offset = handle.offset();
-                                let shift = reveal_tab(to.0 + offset.x, to.1, width);
-                                if shift != Pixels::ZERO {
-                                    offset.x += shift;
-                                    handle.set_offset(offset);
-                                    window.request_animation_frame();
-                                }
-                            }
+                            let widths = slots
+                                .iter()
+                                .enumerate()
+                                .map(|(i, slot)| (slot[1], i == selected));
+                            let width = f32::from(bounds.size.width);
+                            viewport
+                                .read(cx)
+                                .reveal(width, widths, window, cx.reduce_motion());
                         }
-                        let underline = TabUnderline::retarget(
-                            state.get(),
-                            selected,
-                            to,
-                            now,
-                            cx.reduce_motion(),
-                        );
-                        state.set(Some(underline));
-
-                        if underline.left.moving(now) || underline.width.moving(now) {
-                            window.request_animation_frame();
-                        }
-
-                        let (left, width) = underline.position(now);
-
+                        let stroke =
+                            ui_length(METRIC_TAB_INDICATOR_HEIGHT).to_pixels(window.rem_size());
+                        let [left, width] = frame.tab_line(&slots, f32::from(stroke))?;
                         Some(Bounds::new(
-                            point(bounds.left() + left, bounds.bottom() - STROKE_FOCUS),
-                            size(width, STROKE_FOCUS),
+                            point(px(left), bounds.bottom() - stroke),
+                            size(px(width), stroke),
                         ))
                     },
-                    move |_, underline, window, _| {
-                        if let Some(underline) = underline {
-                            window.paint_quad(fill(underline, color));
+                    move |_, line, window, _| {
+                        if let Some(line) = line {
+                            Curve::Pill.paint(
+                                line,
+                                colors.on_selected.opacity(frame.width),
+                                window,
+                            );
                         }
                     },
                 )
@@ -317,17 +238,17 @@ pub fn checkbox(
         mixed,
         disabled,
         tile: false,
-        on_change: Rc::new(on_change),
+        on_change: Box::new(on_change),
         style: StyleRefinement::default(),
         children: Vec::new(),
     }
-    .min_h(CONTROL_DESKTOP_MIN_TARGET)
-    .min_w(CONTROL_DESKTOP_MIN_TARGET)
+    .min_h(CONTROL_MIN_TARGET)
+    .min_w(CONTROL_MIN_TARGET)
     .items_center()
     .justify_center()
 }
 
-type CheckHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct CheckBox {
@@ -337,7 +258,7 @@ pub struct CheckBox {
     mixed: bool,
     disabled: bool,
     tile: bool,
-    on_change: CheckHandler,
+    on_change: ToggleHandler,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -368,39 +289,6 @@ impl gpui_kit::ParentElement for CheckBox {
     }
 }
 
-fn check_glyph(side: Pixels, amount: f32, mixed: bool, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            if amount <= 0.01 {
-                return;
-            }
-
-            let s = f32::from(side);
-            let xy = |x: f32, y: f32| bounds.origin + point(px(s * x), px(s * y));
-            let mut path = PathBuilder::stroke(px((s * 0.125).max(1.5)));
-            if mixed {
-                let half = 0.27 * amount;
-                path.move_to(xy(0.5 - half, 0.5));
-                path.line_to(xy(0.5 + half, 0.5));
-            } else {
-                let a = (amount * 2.6).min(1.);
-                let b = (amount * 1.65 - 0.65).max(0.);
-                path.move_to(xy(0.21, 0.51));
-                path.line_to(xy(0.21 + 0.20 * a, 0.51 + 0.20 * a));
-                if b > 0. {
-                    path.line_to(xy(0.41 + 0.38 * b, 0.71 - 0.40 * b));
-                }
-            }
-
-            if let Ok(shape) = path.build() {
-                window.paint_path(shape, color.opacity(amount.clamp(0., 1.)));
-            }
-        },
-    )
-    .size(side)
-}
-
 impl RenderOnce for CheckBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
@@ -412,62 +300,29 @@ impl RenderOnce for CheckBox {
         let show_focus = !self.disabled
             && focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
-        let amount = selection_amount(
-            (self.id.clone(), "checkbox-fill").into(),
+        let disabled = self.disabled;
+        let mixed = self.mixed && !self.checked;
+        let pose = check::motion(
+            self.id.clone(),
             active,
+            mixed,
+            disabled,
+            check::Initial::Current,
             window,
             cx,
         );
-        let (surface, border, ink) = if self.disabled {
-            (
-                colors.surface_disabled,
-                colors.border_control,
-                colors.text_disabled,
-            )
-        } else {
-            (
-                colors.surface.blend(colors.accent.opacity(amount)),
-                colors.border_control.blend(colors.accent.opacity(amount)),
-                colors.on_accent,
-            )
-        };
-        let box_size = ICON_SMALL;
-        let indicator = div()
-            .relative()
-            .flex_shrink_0()
-            .size(box_size)
-            .flex()
-            .items_center()
-            .justify_center()
-            .border(STROKE_CONTROL)
-            .border_color(border)
-            .bg(surface)
-            .g2_stroke(Curve::Thumb, STROKE_CONTROL)
-            .child(check_glyph(
-                box_size,
-                amount,
-                self.mixed && !self.checked,
-                ink,
-            ))
-            .when(show_focus, |box_el| {
-                let ring = Curve::Thumb.focus_ring();
-                box_el.child(focus_outline(colors.focus_ring).g2_stroke(ring, STROKE_FOCUS))
-            });
-        let next = !self.checked;
-        let on_click = Rc::clone(&self.on_change);
-        let on_key = self.on_change;
-        let disabled = self.disabled;
-
-        let toggled = if self.mixed && !self.checked {
-            Toggled::Mixed
-        } else if self.checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        };
+        let amount = pose.amount();
+        let (f, sensor) =
+            press::feedback(self.id.clone(), MOTION_FAST, cx.reduce_motion(), window, cx);
+        let mut face = colors;
+        if !disabled && !self.tile {
+            face.accent = colors
+                .accent
+                .blend(colors.accent_hover.opacity(f.tint))
+                .blend(colors.accent_pressed.opacity(f.depth.clamp(0., 1.)));
+        }
+        let indicator = check::indicator(pose, disabled, show_focus, face);
         let tile = self.tile.then(|| {
-            let (f, sensor) =
-                press::feedback(self.id.clone(), MOTION_FAST, cx.reduce_motion(), window, cx);
             let base = colors.canvas.blend(colors.surface_selected.opacity(amount));
             let (fill, ink) = if disabled {
                 (colors.surface_disabled, colors.text_disabled)
@@ -480,38 +335,39 @@ impl RenderOnce for CheckBox {
                 (colors.state_layer(base, f.tint, f.depth), colors.text)
             };
 
-            (fill, ink, sensor)
+            (fill, ink)
         });
-        let mut root = div()
-            .id(self.id)
-            .role(Role::CheckBox)
-            .when_some(tile, |el, (fill, ink, sensor)| {
-                el.relative()
-                    .bg(fill)
-                    .g2(Curve::Control)
-                    .text_color(ink)
-                    .child(sensor)
+        let mut root = Checkbox::new(self.id)
+            .checked(self.checked)
+            .indeterminate(mixed)
+            .disabled(disabled)
+            .accessibility_label(self.label)
+            .relative()
+            .when(!self.tile && !disabled, |el| {
+                let alpha = 0.05 * f.tint + 0.08 * f.depth.clamp(0., 1.);
+                el.bg(colors.text.opacity(alpha)).g2(Curve::Pill)
             })
-            .aria_label(self.label)
-            .aria_toggled(toggled)
+            .when_some(tile, |el, (fill, ink)| {
+                el.bg(fill).g2(Curve::Control).text_color(ink)
+            })
+            .when(!disabled, |el| el.child(sensor))
             .flex()
             .flex_row()
             .track_focus(&focus)
-            .when(!disabled, |el| {
-                el.cursor_pointer()
-                    .on_click(move |_, window, cx| on_click(&next, window, cx))
-                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let key = event.keystroke.key.as_str();
-                        if key == "space" || key == "enter" {
-                            cx.stop_propagation();
-                            on_key(&next, window, cx);
-                        }
-                    })
+            .when(!disabled, |el| el.cursor_pointer())
+            .on_change(move |state, _, window, cx| {
+                (self.on_change)(&(state == CheckboxState::Checked), window, cx)
             })
             .child(indicator)
             .children(self.children);
         root.style().refine(&self.style);
-        root
+        root.when(
+            compact_window(window) || window.last_input_was_touch(),
+            |root| {
+                root.min_h(CONTROL_TOUCH_MIN_TARGET)
+                    .min_w(CONTROL_TOUCH_MIN_TARGET)
+            },
+        )
     }
 }
 
@@ -525,14 +381,11 @@ pub fn labeled_checkbox(
     let label = label.into();
 
     checkbox(id, label.clone(), checked, false, disabled, on_change)
-        .when_else(
-            cfg!(target_os = "android"),
-            |el| el.min_h(BUTTON_MEDIUM),
-            |el| el.min_h(ui_length(BUTTON_MEDIUM)),
-        )
+        .min_h(ui_length(BUTTON_MEDIUM))
+        .px(ui_length(SPACE_S2))
         .justify_start()
-        .gap(SPACE_S1)
-        .child(TEXT_LABEL.centered_label(div(), label, 1.0))
+        .gap(ui_length(SPACE_S2))
+        .child(TEXT_LABEL.label(div(), label))
 }
 
 pub fn choice_mark(selected: bool, cx: &App) -> Div {
@@ -552,12 +405,33 @@ pub fn choice_mark(selected: bool, cx: &App) -> Div {
         })
 }
 
-pub fn checkbox_mark(checked: bool, cx: &App) -> Div {
-    choice_mark(checked, cx).when(!checked, |mark| {
-        mark.border(STROKE_CONTROL)
-            .border_color(palette(cx).border_control)
-            .g2_stroke(Curve::Thumb, STROKE_CONTROL)
-    })
+/// A noninteractive checkbox for a parent that owns the entire hit area.
+pub fn checkbox_mark(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
+    CheckMark {
+        id: id.into(),
+        checked,
+    }
+}
+
+#[derive(IntoElement)]
+struct CheckMark {
+    id: ElementId,
+    checked: bool,
+}
+
+impl RenderOnce for CheckMark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pose = check::motion(
+            self.id,
+            self.checked,
+            false,
+            false,
+            check::Initial::Reveal,
+            window,
+            cx,
+        );
+        check::indicator(pose, false, false, palette(cx))
+    }
 }
 
 pub fn toggle(
@@ -566,106 +440,95 @@ pub fn toggle(
     checked: bool,
     disabled: bool,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Toggle {
     Toggle {
         id: id.into(),
         label: label.into(),
         checked,
         disabled,
+        thumb_check: false,
         on_change: Box::new(on_change),
     }
 }
 
-type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+/// Pressing changes diameter around the moving center. Leave room for the off-state outline.
+fn switch_thumb(amount: f32, held: f32, rtl: bool) -> [Pixels; 2] {
+    let amount = amount.clamp(0., 1.);
+    let normal = SWITCH_THUMB_OFF_SIZE + (SWITCH_THUMB_SIZE - SWITCH_THUMB_OFF_SIZE) * amount;
+    let pressed = SWITCH_THUMB_PRESSED_SIZE - SWITCH_OUTLINE_WIDTH * (2. * (1. - amount));
+    let diameter = normal + (pressed - normal) * held.clamp(0., 1.);
+    let position = if rtl { 1. - amount } else { amount };
+    let center = SWITCH_TRACK_HEIGHT / 2. + (SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * position;
+
+    [center - diameter / 2., diameter]
+}
+
+fn switch_off_ink(colors: Palette, track: Hsla) -> Hsla {
+    let background = luminance(track) + 0.05;
+    for candidate in [colors.outline, colors.secondary_label] {
+        let ink = track.blend(candidate);
+        let foreground = luminance(ink) + 0.05;
+        if foreground.max(background) >= 3. * foreground.min(background) {
+            return ink;
+        }
+    }
+    colors.text
+}
+
+#[test]
+fn pressing_a_switch_keeps_both_endpoints_centered_and_clear_of_the_outline() {
+    assert_eq!(switch_thumb(0., 0., false)[1], SWITCH_THUMB_OFF_SIZE);
+    assert_eq!(switch_thumb(1., 0., false)[1], SWITCH_THUMB_SIZE);
+    assert_eq!(
+        switch_thumb(0., 1., false)[1],
+        SWITCH_THUMB_PRESSED_SIZE - SWITCH_OUTLINE_WIDTH * 2.
+    );
+    assert_eq!(switch_thumb(1., 1., false)[1], SWITCH_THUMB_PRESSED_SIZE);
+    for held in [-0.1, 0., 0.5, 1., 1.1] {
+        for step in 0..=20 {
+            let amount = step as f32 / 20.;
+            let [left, size] = switch_thumb(amount, held, false);
+            let [right, mirrored] = switch_thumb(amount, held, true);
+            let [rest, diameter] = switch_thumb(amount, 0., false);
+            assert_eq!(size, mirrored);
+            assert!((left + right + size - SWITCH_TRACK_WIDTH).abs() < px(0.001));
+            assert!((left + size / 2. - rest - diameter / 2.).abs() < px(0.001));
+            assert!(size + SWITCH_OUTLINE_WIDTH * (2. * (1. - amount)) < SWITCH_TRACK_HEIGHT);
+        }
+    }
+}
+
+#[test]
+fn switch_off_thumb_survives_a_theme_with_an_invisible_outline() {
+    for mut colors in [Palette::dark(), Palette::light()] {
+        let track = colors.surface;
+        colors.outline = track;
+        colors.secondary_label = track;
+        assert_eq!(switch_off_ink(colors, track), colors.text);
+    }
+}
 
 #[derive(IntoElement)]
-struct Toggle {
+pub struct Toggle {
     id: ElementId,
     label: SharedString,
     checked: bool,
     disabled: bool,
+    thumb_check: bool,
     on_change: ToggleHandler,
+}
+
+impl Toggle {
+    /// Opt in to the checked thumb glyph. Plain switches keep a blank thumb.
+    pub fn with_thumb_check(mut self) -> Self {
+        self.thumb_check = true;
+        self
+    }
 }
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = palette(cx);
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let show_focus = focus.is_focused(window)
-            && (window.last_input_was_keyboard() || window.is_a11y_active());
-        let amount = selection_amount(self.id.clone(), self.checked, window, cx);
-        let (motion, sensor) =
-            press::feedback(self.id.clone(), MOTION_FAST, cx.reduce_motion(), window, cx);
-        let (surface, border, thumb, mark) = if self.disabled {
-            (
-                colors.surface_disabled,
-                colors.border_control,
-                colors.text_disabled,
-                colors.surface_disabled,
-            )
-        } else {
-            let off = colors.state_layer(colors.surface, motion.tint, motion.depth);
-            let on = colors
-                .accent
-                .blend(colors.accent_hover.opacity(motion.tint.clamp(0., 1.)))
-                .blend(colors.accent_pressed.opacity(motion.depth.clamp(0., 1.)));
-
-            (
-                off.blend(on.opacity(amount)),
-                colors.border_control.blend(on.opacity(amount)),
-                colors
-                    .border_control
-                    .blend(colors.on_accent.opacity(amount)),
-                colors.accent,
-            )
-        };
-        let stretch = SPACE_S1 * (4. * amount * (1. - amount));
-        let track = div()
-            .flex()
-            .items_center()
-            .w(SWITCH_TRACK_WIDTH)
-            .h(SWITCH_TRACK_HEIGHT)
-            .px((SWITCH_TRACK_HEIGHT - SWITCH_THUMB_SIZE) / 2. - STROKE_CONTROL)
-            .border(STROKE_CONTROL)
-            .border_color(border)
-            .bg(surface)
-            .g2_stroke(Curve::Control, STROKE_CONTROL)
-            .child(
-                div()
-                    .h(SWITCH_THUMB_SIZE)
-                    .w(SWITCH_THUMB_SIZE + stretch)
-                    .relative()
-                    .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount - stretch * 0.5)
-                    .bg(thumb)
-                    .g2(Curve::Thumb)
-                    .child(check_glyph(SWITCH_THUMB_SIZE, amount, false, mark)),
-            );
-        let track = div().relative().child(track).when(show_focus, |track| {
-            track.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
-        });
-
-        Switch::new(self.id)
-            .accessibility_label(self.label)
-            .checked(self.checked)
-            .disabled(self.disabled)
-            .track_focus(&focus)
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when_else(
-                cfg!(target_os = "android"),
-                |switch| switch.size(CONTROL_ANDROID_MIN_TARGET_DP),
-                |switch| switch.w(SWITCH_TRACK_WIDTH).h(ui_length(BUTTON_MEDIUM)),
-            )
-            .flex_shrink_0()
-            .when(!self.disabled, |switch| switch.cursor_pointer())
-            .child(sensor)
-            .child(track)
-            .on_change(move |next, _, window, cx| (self.on_change)(&next, window, cx))
+        switch::render(self, window, cx)
     }
 }
 
@@ -678,6 +541,41 @@ pub(super) fn focus_outline(color: Hsla) -> Div {
         .border_color(color)
 }
 
+fn progress_node(id: ElementId, label: &'static str, fraction: f32) -> (Stateful<Div>, f32) {
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0., 1.)
+    } else {
+        0.
+    };
+
+    let node = div()
+        .id(id)
+        .role(Role::ProgressIndicator)
+        .aria_label(label)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .aria_numeric_value(f64::from(fraction) * 100.)
+        .w_full();
+
+    (node, fraction)
+}
+
+/// A determinate transfer. Use the actual task state to stop motion during pause or cancellation.
+pub fn transfer_progress(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    fraction: f32,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let (node, fraction) = progress_node(id.into(), label, fraction);
+    let rtl = LayoutDirection::global(cx).is_rtl();
+
+    node.flex_none()
+        .h(ui_length(WAVE_STROKE + WAVE_AMPLITUDE * 2.))
+        .child(wave::bar(fraction, active, rtl, palette(cx)))
+}
+
 pub fn progress(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -686,33 +584,30 @@ pub fn progress(
 ) -> Stateful<Div> {
     let colors = palette(cx);
     let id = id.into();
+    let (node, fraction) = progress_node(id.clone(), label, fraction);
 
-    let fraction = if fraction.is_finite() {
-        fraction.clamp(0., 1.)
-    } else {
-        0.
-    };
-
-    div()
-        .id(id.clone())
-        .role(Role::ProgressIndicator)
-        .aria_label(label)
-        .aria_min_numeric_value(0.)
-        .aria_max_numeric_value(100.)
-        .aria_numeric_value(f64::from(fraction) * 100.)
-        .h(LINEAR_TRACK_HEIGHT)
-        .w_full()
-        .rounded_full()
+    node.h(LINEAR_TRACK_HEIGHT)
         .overflow_hidden()
-        .bg(colors.surface_pressed)
+        .bg(colors.track())
+        .g2(Curve::Pill)
         .child(progress_fill(id, fraction, colors.accent))
 }
 
 pub fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElement {
+    let fill = div()
+        .h_full()
+        .when(fraction > 0., |bar| bar.min_w(LINEAR_TRACK_HEIGHT))
+        .bg(color)
+        .g2(Curve::Pill);
+    progress_width(id, fraction, fill)
+}
+
+/// Animate only the painted width. Labels and accessibility values use the live fraction.
+pub fn progress_width(id: ElementId, fraction: f32, fill: Div) -> impl IntoElement {
     ProgressFill {
         id,
-        fraction,
-        color,
+        fraction: fraction.clamp(0., 1.),
+        fill,
     }
 }
 
@@ -720,7 +615,7 @@ pub fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElem
 struct ProgressFill {
     id: ElementId,
     fraction: f32,
-    color: Hsla,
+    fill: Div,
 }
 
 impl RenderOnce for ProgressFill {
@@ -734,44 +629,8 @@ impl RenderOnce for ProgressFill {
 
         state.set(transition);
         let (fraction, _) = transition.sample(now, window);
-        let active = fraction > 0.02 && fraction < 0.995 && !cx.reduce_motion();
-        let sheen_id = (self.id, "progress-sheen");
 
-        div()
-            .relative()
-            .overflow_hidden()
-            .h_full()
-            .w(relative(fraction))
-            .rounded_full()
-            .bg(self.color)
-            .when(active, |bar| {
-                let clear = white().opacity(0.);
-                let glow = white().opacity(0.24);
-                bar.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(relative(0.42))
-                        .flex()
-                        .flex_row()
-                        .child(div().w(relative(0.5)).h_full().bg(linear_gradient(
-                            90.,
-                            linear_color_stop(clear, 0.),
-                            linear_color_stop(glow, 1.),
-                        )))
-                        .child(div().w(relative(0.5)).h_full().bg(linear_gradient(
-                            90.,
-                            linear_color_stop(glow, 0.),
-                            linear_color_stop(clear, 1.),
-                        )))
-                        .with_animation(
-                            sheen_id,
-                            Animation::new(Duration::from_millis(1600)).repeat(),
-                            |band, t| band.left(relative(-0.45 + 1.9 * t)),
-                        ),
-                )
-            })
+        self.fill.w(relative(fraction))
     }
 }
 
@@ -794,24 +653,27 @@ pub fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
     Spinner::new()
         .icon(Icon::new(IconName::LoaderCircle))
         .with_size(size)
-        .color(palette(cx).accent)
+        .color(palette(cx).accent_ink)
 }
 
 pub fn loading_indicator(id: &'static str, message: &'static str, cx: &App) -> impl IntoElement {
+    loading_status(id, message, cx).py(SPACE_S4)
+}
+
+pub(super) fn loading_status(id: &'static str, message: &'static str, cx: &App) -> Stateful<Div> {
     let colors = palette(cx);
 
-    TEXT_LABEL.apply(
-        div()
-            .id(id)
-            .role(Role::Status)
-            .flex()
-            .items_center()
-            .gap(SPACE_S3)
-            .py(SPACE_S4)
-            .text_color(colors.text_muted)
-            .child(loading_spinner(ICON_LARGE, cx))
-            .child(TEXT_LABEL.centered_label(div(), message, 1.0)),
-    )
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(message)
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(SPACE_S3)
+        .text_color(colors.text_muted)
+        .child(activity::indicator(colors.accent_ink))
+        .child(TEXT_LABEL.label(div().min_w_0(), message))
 }
 
 #[derive(Clone, Copy)]
@@ -836,7 +698,8 @@ impl StatusTone {
     pub fn color(self, colors: Palette) -> Hsla {
         match self {
             Self::Neutral => colors.text_muted,
-            Self::Active | Self::Success => colors.accent,
+            Self::Active => colors.text,
+            Self::Success => colors.success,
             Self::Warning => colors.warning,
             Self::Danger => colors.danger,
         }
@@ -845,11 +708,7 @@ impl StatusTone {
 
 pub fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
     TEXT_LABEL
-        .apply(
-            div()
-                .text_color(tone.color(palette(cx)))
-                .child(label.into()),
-        )
+        .label(div().text_color(tone.color(palette(cx))), label)
         .when(matches!(tone, StatusTone::Active), |text| {
             text.font_weight(FontWeight::SEMIBOLD)
         })
@@ -861,20 +720,18 @@ pub fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div
         return status_text(label, tone, cx);
     };
 
-    TEXT_LABEL.apply(
-        div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(SPACE_S1)
-            .text_color(tone.color(palette(cx)))
-            .child(
-                control_glyph(marker, ICON_SMALL)
-                    .with_size(ICON_SMALL)
-                    .flex_shrink_0(),
-            )
-            .child(div().min_w_0().child(label)),
-    )
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(SPACE_S1)
+        .text_color(tone.color(palette(cx)))
+        .child(
+            control_glyph(marker, ICON_SMALL)
+                .with_size(ICON_SMALL)
+                .flex_shrink_0(),
+        )
+        .child(TEXT_LABEL.label(div().min_w_0(), label))
 }
 
 pub fn scrollable(
@@ -889,7 +746,8 @@ pub fn scrollable(
         .flex_col()
         .min_w_0()
         .min_h_0()
-        .child(
+        .child(elastic_scroll(
+            scroll,
             div()
                 .id("scroll-viewport")
                 .flex_1()
@@ -898,7 +756,7 @@ pub fn scrollable(
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .child(content),
-        )
+        ))
         // GPUI measures every viewport child, including absolute elements.
         .child(Scrollbar::vertical(scroll).id("viewport-scrollbar"))
 }
@@ -909,6 +767,9 @@ pub fn list_scrollbar(element: UniformList, scroll: &UniformListScrollHandle) ->
         .flex()
         .flex_col()
         .min_h_0()
-        .child(element.track_scroll(scroll))
+        .child(overscroll::elastic_uniform(
+            scroll,
+            element.track_scroll(scroll),
+        ))
         .child(Scrollbar::vertical(scroll).id("list-scrollbar"))
 }

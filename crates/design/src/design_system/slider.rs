@@ -1,17 +1,21 @@
+mod gesture;
+mod motion;
+
+use std::{cell::Cell, rc::Rc, time::Instant};
+
 use gpui_kit::base::{
-    is_mobile,
-    slider::{Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack},
+    LayoutDirection,
+    slider::{Slider, SliderState},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, BoxShadow, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, point, px, relative,
+    App, Bounds, Entity, FocusHandle, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    SharedString, Styled as _, Window, canvas, div, fill, point, relative, size,
 };
 
-use std::time::Duration;
+use super::{Continuous as _, Curve, controls::focus_outline, palette, tokens::*};
 
-use super::{Appearance, Continuous, Curve, controls::focus_outline, palette, press, tokens::*};
-
+/// A split track with a vertical handle. The full track remains draggable.
 pub fn square_slider(
     state: &Entity<SliderState>,
     focus: &FocusHandle,
@@ -19,9 +23,6 @@ pub fn square_slider(
 ) -> SquareSlider {
     SquareSlider {
         state: state.clone(),
-        #[cfg(target_os = "android")]
-        focus: focus.clone(),
-        #[cfg(not(target_os = "android"))]
         focus: focus.clone().tab_stop(true),
         label: label.into(),
         disabled: false,
@@ -43,128 +44,207 @@ impl SquareSlider {
     }
 }
 
+fn handle_width(depth: f32) -> Pixels {
+    SLIDER_HANDLE_WIDTH + (SLIDER_HANDLE_PRESSED_WIDTH - SLIDER_HANDLE_WIDTH) * depth.clamp(0., 1.)
+}
+
+/// A dense or continuous range only needs the end stops. Bound the work by available space
+/// before converting a caller-supplied step count to an integer.
+fn stop_intervals(steps: f32, width: Pixels, radius: Pixels, dot: Pixels) -> usize {
+    let count = steps.round();
+    if steps.is_finite()
+        && count > 1.
+        && (steps - count).abs() < 0.001
+        && width >= (radius + dot * 2.) * count
+    {
+        count as usize
+    } else {
+        1
+    }
+}
+
+fn segments(width: Pixels, center: Pixels, clearance: Pixels) -> [Pixels; 2] {
+    [
+        (center - clearance).max(Pixels::ZERO),
+        (width - center - clearance).max(Pixels::ZERO),
+    ]
+}
+
+fn rail(position: f32, steps: f32, handle: Pixels, left: Hsla, right: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let scaled = |length| ui_length(length).to_pixels(window.rem_size());
+            let inside = scaled(SLIDER_TRACK_INSIDE_RADIUS);
+            let clearance = scaled(SLIDER_HANDLE_GAP + handle - SLIDER_HANDLE_WIDTH / 2.);
+            let dot = scaled(SLIDER_STOP_SIZE);
+            let width = bounds.size.width;
+            let height = bounds.size.height;
+            let radius = height / 2.;
+            let center = width * position;
+            let [before, after] = segments(width, center, clearance);
+
+            for (length, start, end, x, color) in [
+                (before, radius, inside, bounds.left(), left),
+                (after, inside, radius, bounds.right() - after, right),
+            ] {
+                if length <= Pixels::ZERO {
+                    continue;
+                }
+                let rect = Bounds::new(point(x, bounds.top()), size(length, height));
+                Curve::Rail(start, end).paint(rect, color, window);
+            }
+
+            if width < height + dot {
+                return;
+            }
+            let intervals = stop_intervals(steps, width, radius, dot);
+            for i in 0..=intervals {
+                let x = if i == 0 {
+                    radius
+                } else if i == intervals {
+                    width - radius
+                } else {
+                    width * (i as f32 / intervals as f32)
+                };
+                // Stops approaching the moving gap shrink before either edge could be clipped.
+                let room = (center - x).abs() - clearance;
+                let diameter = (room - dot / 2.).max(Pixels::ZERO).min(dot);
+                if diameter > Pixels::ZERO {
+                    let color = if x < center { right } else { left };
+                    let origin = bounds.origin + point(x - diameter / 2., radius - diameter / 2.);
+                    let mark = Bounds::new(origin, size(diameter, diameter));
+                    window.paint_quad(fill(mark, color).corner_radii(diameter / 2.));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl RenderOnce for SquareSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
-        let position = relative(self.state.read(cx).percentage().end);
-        let focus = self.focus.clone();
+        let rtl = LayoutDirection::global(cx).is_rtl();
+        let state = self.state.read(cx);
+        let steps = (state.max_value() - state.min_value()) / state.step_value();
+        let amount = state.percentage().end.clamp(0., 1.);
         let disabled = self.disabled;
-        let (motion, sensor) = press::feedback(
-            ("slider-motion", self.state.entity_id()).into(),
-            Duration::from_millis(220),
-            cx.reduce_motion(),
-            window,
-            cx,
-        );
-        let lift = if disabled {
-            0.
+        let reduce = cx.reduce_motion();
+        let now = Instant::now();
+        let keyed =
+            window.use_keyed_state(("slider-motion", self.state.entity_id()), cx, |_, _| {
+                Rc::new(Cell::new(motion::Motion::new(amount, now)))
+            });
+        let shared = keyed.read(cx).clone();
+        let mut motion = shared.get();
+        if disabled || !window.is_window_active() {
+            motion = motion::Motion::new(amount, now);
+        } else if motion.advance(amount, now, reduce) {
+            window.request_animation_frame();
+        }
+        shared.set(motion);
+        let pose = motion.pose(rtl);
+        let position = pose.position;
+        let width = handle_width(pose.depth);
+        let (track, fill) = if disabled {
+            (
+                colors.surface.blend(colors.text.opacity(0.12)),
+                colors.surface.blend(colors.text.opacity(0.38)),
+            )
         } else {
-            (motion.hover * 0.65 + motion.depth.max(0.) * 0.6).min(1.)
-        };
-
-        let paint = |color: gpui_kit::Hsla| {
-            if disabled {
-                // Blend against the panel first so the track cannot show through the thumb.
-                colors.surface.blend(color.opacity(0.45))
-            } else {
-                color
-            }
-        };
-
-        let fill = colors.accent;
-        let track_color = match Appearance::current(cx) {
-            Appearance::Light => colors.surface_pressed,
-            Appearance::Dark => colors.surface.blend(colors.surface_selected.opacity(0.8)),
+            (colors.secondary_container, colors.accent)
         };
         let focused = !disabled
-            && focus.is_focused(window)
+            && self.focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
-        let thumb_size = px(5.) + px(1.5 * lift);
-        let height = px(14.);
-        let grip = px(28.) + px(2. * lift);
-        let thumb = SliderThumb::new(&self.state)
-            .disabled(disabled)
-            .when(!disabled, |thumb| {
-                thumb.capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == MouseButton::Left {
-                        focus.focus(window, cx);
-                    }
-                })
-            })
+
+        let stretch = 0.14 * pose.rate;
+        let handle = width * (1. + stretch) * (1. + pose.stretch);
+        let height = SLIDER_HANDLE_HEIGHT / (1. + stretch * 0.6);
+        let track_height = SLIDER_TRACK_HEIGHT / (1. + pose.stretch * 0.8);
+        let thumb = super::motion::moving_thumb(fill, pose.rate)
             .absolute()
-            .left(position)
-            .ml(-(thumb_size / 2.))
-            .top((height - grip) / 2.)
-            .w(thumb_size)
-            .h(grip)
-            .rounded(RADIUS_GRIP)
-            .bg(paint(colors.text))
-            .when(!cfg!(target_os = "android"), |thumb| {
-                thumb.g2(Curve::Uniform(RADIUS_GRIP))
-            })
-            .when(lift > 0.02, |thumb| {
-                thumb.shadow(vec![BoxShadow {
-                    color: colors.shadow.opacity(0.18 * lift),
-                    offset: point(px(0.), px(2. * lift)),
-                    blur_radius: px(4. * lift),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-            })
+            .left(relative(position))
+            .ml(ui_length(-(handle / 2.)))
+            .top(ui_length((track_height - height) / 2.))
+            .w(ui_length(handle))
+            .h(ui_length(height))
             .when(focused, |thumb| {
-                let ring = focus_outline(colors.focus_ring).when_else(
-                    cfg!(target_os = "android"),
-                    |ring| ring.rounded_full(),
-                    |ring| ring.g2_stroke(Curve::Uniform(RADIUS_GRIP).focus_ring(), STROKE_FOCUS),
-                );
-                thumb.child(ring)
+                thumb.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Pill, STROKE_FOCUS))
             });
-        let band = |color| {
-            div().bg(paint(color)).when_else(
-                cfg!(target_os = "android"),
-                |band| band.rounded(RADIUS_TRACK),
-                |band| band.g2(Curve::Uniform(RADIUS_TRACK)),
-            )
-        };
-        let track = band(track_color)
-            .absolute()
-            .inset_0()
-            .child(band(fill).h_full().w(position));
-        let indicator = SliderIndicator::new(&self.state)
+        let (left, right) = if rtl { (track, fill) } else { (fill, track) };
+        let indicator = div()
             .relative()
-            .w_full()
-            .h(height)
-            .child(track)
+            .flex_none()
+            .left(relative(pose.offset))
+            .w(relative(1. + pose.stretch))
+            .h(ui_length(track_height))
+            .child(rail(position, steps, width, left, right))
             .child(thumb);
 
+        // Keep GPUI's keyboard, focus and accessibility actions on the root. Its stock
+        // SliderTrack writes on down and treats a cancelled drag as a successful release.
         Slider::new(&self.state)
             .disabled(disabled)
             .when(!disabled, |slider| slider.track_focus(&self.focus))
-            .accessibility_label(self.label)
+            .accessibility_label(self.label.clone())
             .w_full()
             .child(
-                SliderTrack::new(&self.state)
-                    .disabled(disabled)
+                div()
                     .relative()
                     .flex()
                     .items_center()
                     .w_full()
+                    .h(ui_length(SLIDER_HANDLE_HEIGHT))
+                    .min_h(CONTROL_TOUCH_MIN_TARGET)
+                    .child(
+                        div()
+                            .w_full()
+                            .px(ui_length(SLIDER_HANDLE_WIDTH / 2.))
+                            .child(indicator),
+                    )
                     .when(!disabled, |track| {
                         track
                             .cursor_pointer()
-                            .capture_any_mouse_down(move |event, window, cx| {
-                                if event.button == MouseButton::Left {
-                                    self.focus.focus(window, cx);
-                                }
-                            })
-                    })
-                    .when_else(
-                        is_mobile(),
-                        |track| track.h(CONTROL_ANDROID_MIN_TARGET_DP),
-                        |track| track.h(ui_length(BUTTON_MEDIUM)),
-                    )
-                    .child(sensor)
-                    .child(indicator),
+                            .child(gesture::sensor(&self, shared, rtl, reduce))
+                    }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressed_handle_leaves_room_on_both_sides_without_moving_the_value() {
+        assert_eq!(handle_width(-0.1), SLIDER_HANDLE_WIDTH);
+        assert_eq!(handle_width(1.2), SLIDER_HANDLE_PRESSED_WIDTH);
+        let width = SLIDER_TRACK_HEIGHT * 8.;
+        for depth in [0., 0.5, 1.] {
+            let clearance = SLIDER_HANDLE_GAP + handle_width(depth) / 2.;
+            let [left, right] = segments(width, width / 2., clearance);
+            assert_eq!(left, right);
+            assert_eq!(left + right + clearance * 2., width);
+            assert_eq!(segments(width, Pixels::ZERO, clearance)[0], Pixels::ZERO);
+            assert_eq!(segments(width, width, clearance)[1], Pixels::ZERO);
+            assert_eq!(
+                segments(clearance, clearance / 2., clearance),
+                [Pixels::ZERO; 2]
+            );
+        }
+    }
+
+    #[test]
+    fn stop_count_follows_discrete_steps_only_when_they_fit() {
+        let width = SLIDER_TRACK_HEIGHT * 8.;
+        let intervals =
+            |steps| stop_intervals(steps, width, SLIDER_TRACK_HEIGHT / 2., SLIDER_STOP_SIZE);
+        assert_eq!(intervals(4.), 4);
+        for steps in [0., -1., 3.5, 1000., f32::NAN, f32::INFINITY] {
+            assert_eq!(intervals(steps), 1);
+        }
     }
 }
