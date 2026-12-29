@@ -139,8 +139,9 @@ javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerforma
     "$tests/java/GamePerformanceManagerTest.java"
 java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest
 
+source "$root/scripts/android/toolchain.sh"
 # Key codes are compile-time constants. Only javac needs the SDK stubs.
-platform="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}/platforms/android-34/android.jar"
+platform="$BAMBOO_ANDROID_JAR"
 if [[ -f "$platform" ]]; then
     javac --release 8 -cp "$platform" \
         -d "$scratch" "$root/android/java/dev/bamboo/game/GameInputKeys.java" \
@@ -159,9 +160,7 @@ java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.UpdatePolicyTest
 "${CC:-cc}" "${cc_flags[@]}" "$game/present/fps_pacer.c" "$game/present/frame_schedule.c" \
     "$game/present/present_timing.c" "$c_tests/fps_pacer_test.c" -o "$scratch/fps_pacer_test"
 "$scratch/fps_pacer_test"
-sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-ndk="${ANDROID_NDK_HOME:-$sdk/ndk/30.0.16138531}"
-vk_headers="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+vk_headers="$BAMBOO_ANDROID_NDK_PREBUILT/sysroot/usr/include"
 if [[ -f "$vk_headers/vulkan/vulkan_core.h" ]]; then
     mkdir "$scratch/vk"
     ln -s "$vk_headers/vulkan" "$vk_headers/vk_video" "$scratch/vk/"

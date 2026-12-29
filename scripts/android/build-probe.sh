@@ -6,6 +6,7 @@ script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 project_dir="$(cd -- "$script_dir/../.." && pwd)"
 source "$script_dir/build-timing.sh"
 source "$script_dir/build-cache.sh"
+source "$script_dir/toolchain.sh"
 android_dir="$project_dir/android"
 game_dir="$android_dir/game"
 third_party="$android_dir/third_party"
@@ -16,9 +17,9 @@ frame_context_dir="$game_dir/probe/frame-context"
 tuner_dir="$game_dir/performance-tuner"
 output="$(mkdir -p -- "${1:-$project_dir/target/android-game-qa}" \
     && cd -- "${1:-$project_dir/target/android-game-qa}" && pwd)"
-sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-ndk="${ANDROID_NDK_HOME:-$sdk/ndk/30.0.16138531}"
-tools="$sdk/build-tools/36.0.0"
+sdk="$BAMBOO_ANDROID_SDK"
+ndk="$BAMBOO_ANDROID_NDK"
+tools="$BAMBOO_ANDROID_BUILD_TOOLS"
 variant="${2:-surface}"
 launch_source="$game_dir/probe/launch.c"
 probe_flags=()
@@ -280,7 +281,7 @@ if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
 fi
 if [[ "$variant" == sdl3-vulkan && "${BAMBOO_VULKAN_PROBE_TEST_FEATURES:-0}" == 1 ]]; then
     for stage in vert frag; do
-        "$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.2 -O -mfmt=c \
+        "$ndk/shader-tools/$BAMBOO_ANDROID_HOST_TAG/glslc" --target-env=vulkan1.2 -O -mfmt=c \
             "$project_dir/test/android/native/shaders/sdl3_vulkan_probe.$stage" \
             -o "$staging/vulkan_probe_$stage.inc"
     done
@@ -401,7 +402,7 @@ if [[ "$performance_tuner" == 1 ]]; then
     render_libraries=(-I "$tuner_cache/include" "${render_libraries[@]}" -L "$native" -ltuningfork)
 fi
 
-clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+clang="$BAMBOO_ANDROID_NDK_BIN/aarch64-linux-android29-clang"
 legacy_gl=0
 host_builder=("$clang")
 if [[ "$variant" == launcher ]]; then
@@ -440,7 +441,7 @@ timed probe.host "${host_builder[@]}" \
     "${glfw_sources[@]}" -Wl,--gc-sections,--no-undefined,-soname,libbamboo_game.so \
     -landroid -llog -ldl -lm -lEGL \
     "${legacy_objects[@]}" "${render_libraries[@]}" -o "$native/libbamboo_game.so"
-"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+"$BAMBOO_ANDROID_NDK_BIN/llvm-strip" \
     --strip-unneeded "$native/libbamboo_game.so"
 if [[ "$variant" == surface ]]; then
     bash "$script_dir/fetch-maven.sh" org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar \
@@ -607,7 +608,7 @@ OSHI_OVERLAYS
     exit 0
 fi
 
-android_jar="$sdk/platforms/android-34/android.jar"
+android_jar="$BAMBOO_ANDROID_JAR"
 mkdir -p "$staging/classes"
 manifest="$game_dir/probe/AndroidManifest.xml"
 filament_notices=()
@@ -628,25 +629,10 @@ fi
 "$tools/aapt2" link -I "$android_jar" --manifest "$manifest" "${manifest_args[@]}" \
     --custom-package com.eurya0x13.bamboo.launcher --java "$staging/generated" \
     "$staging/resources.zip" -o "$staging/unsigned.apk"
+source "$script_dir/game-java.sh"
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
-    "$java_dir/dev/bamboo/game/GameActivity.java" "$java_dir/dev/bamboo/game/StartupPanel.java" \
-    "$java_dir/dev/bamboo/game/GamePerformanceManager.java" \
-    "$java_dir/dev/bamboo/game/CapturePermission.java" \
-    "$java_dir/dev/bamboo/game/OpenALOutput.java" \
-    "$java_dir/dev/bamboo/game/GameTextInput.java" \
-    "$java_dir/dev/bamboo/game/GameInputControls.java" \
-    "$java_dir/dev/bamboo/game/GameEditConnection.java" \
-    "$java_dir/dev/bamboo/game/ExternalInput.java" \
-    "$java_dir/dev/bamboo/game/GameInputKeys.java" \
-    "$java_dir/dev/bamboo/game/ControlProfile.java" \
-    "$java_dir/dev/bamboo/game/ControlOverlayView.java" \
-    "$java_dir/dev/bamboo/game/Motion.java" \
-    "$java_dir/dev/bamboo/game/ControlSurface.java" \
-    "$java_dir/dev/bamboo/game/GameSettingsPanel.java" \
-    "$java_dir/dev/bamboo/game/ControlEditorPanel.java" \
-    "$java_dir/dev/bamboo/game/LayoutEditorActivity.java" \
-    "$java_dir/dev/bamboo/game/FrameRateHud.java"
+    "${game_java_inputs[@]}"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
 python3 - "$staging" "$native/mobilegl-notices" "${filament_notices[@]}" <<'PY'

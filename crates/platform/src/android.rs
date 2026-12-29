@@ -13,29 +13,25 @@ type PublishPackExport = fn(&Path) -> Result<String>;
 type ShareProfile = fn(&str, &str) -> Result<()>;
 type OpenLayoutEditor = fn(&Path, &str) -> Result<()>;
 
+pub struct HostHooks {
+    pub start_game: StartGame,
+    pub processor_executable: ProcessorExecutable,
+    pub publish_pack_export: PublishPackExport,
+    pub room_command: RoomCommand,
+    pub open_layout_editor: OpenLayoutEditor,
+    pub share_profile: ShareProfile,
+}
+
 struct Host {
     app: AndroidApp,
-    start_game: StartGame,
-    processor_executable: ProcessorExecutable,
-    publish_pack_export: PublishPackExport,
-    room_command: RoomCommand,
-    open_layout_editor: OpenLayoutEditor,
-    share_profile: ShareProfile,
+    hooks: HostHooks,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
 pub(crate) static PRIVATE_FILES: OnceLock<PathBuf> = OnceLock::new();
 pub(crate) static EXTERNAL_FILES: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn init(
-    app: &AndroidApp,
-    start_game: StartGame,
-    processor_executable: ProcessorExecutable,
-    publish_pack_export: PublishPackExport,
-    room_command: RoomCommand,
-    open_layout_editor: OpenLayoutEditor,
-    share_profile: ShareProfile,
-) {
+pub fn init(app: &AndroidApp, hooks: HostHooks) {
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);
     }
@@ -46,12 +42,7 @@ pub fn init(
 
     HOST.get_or_init(|| Host {
         app: app.clone(),
-        start_game,
-        processor_executable,
-        publish_pack_export,
-        room_command,
-        open_layout_editor,
-        share_profile,
+        hooks,
     });
 }
 
@@ -63,10 +54,6 @@ pub fn app() -> Result<&'static AndroidApp> {
     Ok(&host()?.app)
 }
 
-pub fn touch_layout_path() -> Option<PathBuf> {
-    EXTERNAL_FILES.get().map(|dir| dir.join("touch-layout.lua"))
-}
-
 pub fn touch_controls_path() -> Option<PathBuf> {
     EXTERNAL_FILES
         .get()
@@ -75,11 +62,11 @@ pub fn touch_controls_path() -> Option<PathBuf> {
 }
 
 pub fn share_profile(json: &str, name: &str) -> Result<()> {
-    (host()?.share_profile)(json, name)
+    (host()?.hooks.share_profile)(json, name)
 }
 
 pub fn open_layout_editor(path: &Path, language: &str) -> Result<()> {
-    (host()?.open_layout_editor)(path, language)
+    (host()?.hooks.open_layout_editor)(path, language)
 }
 
 pub fn start_game(
@@ -89,17 +76,17 @@ pub fn start_game(
     directory: &str,
     options: &bamboo_instance::settings::GameOptions,
 ) -> Result<()> {
-    (host()?.start_game)(id, path, ready, directory, options)
+    (host()?.hooks.start_game)(id, path, ready, directory, options)
 }
 
 pub fn processor_executable() -> Result<PathBuf> {
-    (host()?.processor_executable)()
+    (host()?.hooks.processor_executable)()
 }
 
 pub fn publish_pack_export(path: &Path) -> Result<String> {
-    (host()?.publish_pack_export)(path)
+    (host()?.hooks.publish_pack_export)(path)
 }
 
 pub fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
-    (host()?.room_command)(operation, code, player)
+    (host()?.hooks.room_command)(operation, code, player)
 }

@@ -24,8 +24,8 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 指定工具链目录。
 
 构建脚本先[准备共享依赖补丁](../../docs/README.md#上游依赖补丁)，再解析启动器清单。
-验证目录提供 `gpui-mobile/` 的 `7548ebc4b24f00494af9976af8852c7163ded9ce`
-检出与 `apk/validation.jks`。构建脚本会应用 GPUI 0.3.14 适配和 Android 平台补丁。
+验证目录提供 `gpui-mobile/` 的[固定版本](../third_party/gpui-mobile/REVISION)
+检出与 `apk/validation.jks`。构建脚本会应用适配官方 GPUI 0.3.0 的补丁和 Android 平台补丁。
 启动器输入框通过 `gpui-mobile-inline-ime.patch` 接入系统输入法。构建会自动迁移
 与旧版补丁完全一致的缓存。若检出带有其他输入修改，脚本会停止并保留这些修改。
 验收步骤见[横屏软键盘编辑](../../ui/docs/DESIGN_SYSTEM.md#横屏软键盘编辑)。
@@ -34,6 +34,8 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 ```sh
 cargo build-platform android PATH_TO_VALIDATION
 ```
+
+迭代启动器界面时，可以[安装一次开发壳](#免打包调试启动器)，此后只同步 Rust 库或设计令牌。
 
 日常调试默认使用 `fast`。首次构建会生成独立缓存，之后可复用同一验证目录。Android 启动器 Rust 库继承 Release，使用一级优化、16 个代码生成单元和增量编译，关闭 LTO。游戏运行时与原生驱动的构建选项保持不变。
 
@@ -63,10 +65,75 @@ MobileGL 使用 BambooMGL 的 ARM64 预编译库。清单的 `BambooMGL` 行依�
 - `BAMBOO_ANDROID_JNI_SDK` 指向解包的 `borrowed/` 目录。指定 `BAMBOO_GLIBC_WORKER_SOURCE` 或向探针传入源码目录时，读取该目录下已有的 `android-jni/build/arm64-v8a/borrowed/`。缺少 SDK 会报错，构建脚本不会编译 glibc。
 
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
-界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
+界面库。构建同步 [Android 依赖锁](../launcher/Cargo.lock)，并以 `--locked` 编译。
+依赖变更时，在验证目录的 `launcher/` 下运行 `cargo metadata --format-version 1`，
+审查生成的 `Cargo.lock`，更新仓库的 `android/launcher/Cargo.lock` 后重新构建。
+成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
+
+### 免打包调试启动器
+
+在 Linux 上准备上文的工具链、Python 3.11+、`readelf`、ADB 和已授权的 ARM64 测试机。
+把验证目录放在 `target/android-validation/`。首次安装会用同一包名和验证签名覆盖验证版，
+保留应用数据。若设备已装其他签名的包，安装会失败，脚本不会卸载应用。
+先结束游戏、联机房间和前台下载。
+
+```sh
+export ANDROID_SERIAL='设备序列号或地址和端口'
+python3 -B scripts/android/dev_shell.py install
+```
+
+| 变更 | 日常命令 | 生效方式 |
+| --- | --- | --- |
+| Rust 页面、组件、业务逻辑或嵌入 Rust 的资源 | `python3 -B scripts/android/dev_shell.py update` | 增量编译并同步启动器库，重启启动器 |
+| 已接入预览的设计令牌 | `python3 -B scripts/android/dev_shell.py tokens ui/assets/design/tokens.toml --watch` | 保存后自动同步，无需编译或重启 |
+| Java、Manifest、Android 资源、引导器、其他原生库或随包资产 | `python3 -B scripts/android/dev_shell.py install` | 重建并覆盖安装开发壳，清除预览覆盖 |
+
+令牌也可使用单独的 TOML 文件，只写需要覆盖的值。去掉 `--watch` 只发送一次。
+预览支持 `theme.light` 和 `theme.dark` 的调色板角色、共用圆角 `control/panel/floating/chip/sm`、
+标准按钮用到的 `space.s1` 至 `s3`，以及经 `TextStyle` 应用的字号、行高和字重。
+布局断点和直接读取编译期常量的代码仍需运行 `update`。
+预览文件里有过期字段、非法值或需要编译的改动时，启动器保留上一次生效的样式，
+并在 `BambooLauncher` 日志中指出原因。修改 `layout.compact` 等布局项后先运行 `update`。
+
+```toml
+[theme.light]
+accent = "#5A42AC"
+
+[radius]
+control = 4
+```
+
+应用在后台读取私有的 `files/bamboo-dev/tokens.toml`，连续两次读到相同内容后生效。
+无效值会保留当前进程上次生效的样式。可用 `adb logcat -s BambooLauncher:I BambooDev:I`
+查看结果。停止监听后，`reset-tokens` 只清除令牌覆盖，`reset` 同时恢复包内库并重启。
+
+```sh
+python3 -B scripts/android/dev_shell.py reset-tokens
+python3 -B scripts/android/dev_shell.py reset
+```
+
+只需本机构建时运行下列命令。开发壳输出到
+`apk/BambooLauncher-android-arm64-dev-shell.apk`，单独的库输出到
+`dev-shell/libbamboo_launcher.so`，均相对于验证目录。随后可给 `install` 或 `update`
+加 `--no-build` 部署已有产物。保留装到手机上的开发 APK，部署时会与设备上的包对比摘要。
+
+```sh
+cargo build-platform android --dev-shell target/android-validation
+cargo build-platform android --launcher-only target/android-validation
+```
+
+开发壳只用于本地 `fast` 调试。同步通过 `run-as` 在应用私有目录原子替换只读库与摘要，
+启动时核验 SHA-256。校验或加载失败会回到包内库，若启动后 3 秒内进程中断，
+下次启动也会回到包内库，重新运行 `update` 可重试。部署命令会检查新进程实际加载的摘要。
+普通验证包、性能探针和正式包均不包含该加载器。
+
+桌面端可设置 `BAMBOO_DEV_TOKENS` 为 TOML 的绝对路径，运行
+`cargo run --profile fast -p bamboo-launcher --features dev-shell` 预览同一份文件。
 
 ### Android 自分发更新
 
+正式包仅接受固定基线及仓库补丁组成的 GPUI 检出。构建前清除本地运行时覆盖
+`BAMBOO_JDK_MULTI`、`BAMBOO_ANDROID_JNI_SDK` 和 `BAMBOO_GLIBC_WORKER_SOURCE`。
 正式包使用独立签名。设置 `BAMBOO_ANDROID_KEYSTORE`、`BAMBOO_ANDROID_KEY_ALIAS`、
 `BAMBOO_ANDROID_STORE_PASSWORD`、`BAMBOO_ANDROID_KEY_PASSWORD`，在同一构建目录运行
 `bash scripts/android/build-validation.sh --release vX.Y.Z PATH_TO_VALIDATION`。

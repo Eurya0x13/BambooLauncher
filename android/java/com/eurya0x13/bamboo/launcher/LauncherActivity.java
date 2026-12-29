@@ -120,67 +120,65 @@ public final class LauncherActivity extends GpuiInputActivity {
             backCallbackRegistered = true;
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            View decor = getWindow().getDecorView();
-            decor.setOnApplyWindowInsetsListener((view, insets) -> {
-                DisplayCutout cutout = insets.getDisplayCutout();
-                int safeLeft = cutout == null ? 0 : cutout.getSafeInsetLeft();
-                int safeTop = cutout == null ? 0 : cutout.getSafeInsetTop();
-                int safeRight = cutout == null ? 0 : cutout.getSafeInsetRight();
-                int safeBottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
-                int leftStart = 0, leftEnd = 0, rightStart = 0, rightEnd = 0;
-                int waterfallLeft = 0, waterfallRight = 0;
+        View decor = getWindow().getDecorView();
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            int safeLeft = cutout == null ? 0 : cutout.getSafeInsetLeft();
+            int safeTop = cutout == null ? 0 : cutout.getSafeInsetTop();
+            int safeRight = cutout == null ? 0 : cutout.getSafeInsetRight();
+            int safeBottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
+            int leftStart = 0, leftEnd = 0, rightStart = 0, rightEnd = 0;
+            int waterfallLeft = 0, waterfallRight = 0;
 
-                if (cutout != null) {
-                    Rect left = cutout.getBoundingRectLeft();
-                    Rect right = cutout.getBoundingRectRight();
-                    leftStart = left.top;
-                    leftEnd = left.bottom;
-                    rightStart = right.top;
-                    rightEnd = right.bottom;
+            if (cutout != null) {
+                Rect left = cutout.getBoundingRectLeft();
+                Rect right = cutout.getBoundingRectRight();
+                leftStart = left.top;
+                leftEnd = left.bottom;
+                rightStart = right.top;
+                rightEnd = right.bottom;
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Insets waterfall = cutout.getWaterfallInsets();
-                        waterfallLeft = waterfall.left;
-                        waterfallRight = waterfall.right;
-                    }
-                }
-
-                int navLeft = 0, navRight = 0, navBottom = 0;
-                int imeBottom = 0;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
-                    Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
-                    navLeft = nav.left;
-                    navRight = nav.right;
-                    navBottom = nav.bottom;
-                } else {
-                    @SuppressWarnings("deprecation")
-                    int sysLeft = insets.getSystemWindowInsetLeft();
-                    @SuppressWarnings("deprecation")
-                    int sysRight = insets.getSystemWindowInsetRight();
-                    @SuppressWarnings("deprecation")
-                    int sysBottom = insets.getSystemWindowInsetBottom();
-
-                    navLeft = sysLeft;
-                    navRight = sysRight;
-                    @SuppressWarnings("deprecation")
-                    int stableBottom = insets.getStableInsetBottom();
-                    navBottom = Math.min(sysBottom, stableBottom);
-                    if (sysBottom > stableBottom) imeBottom = sysBottom;
+                    Insets waterfall = cutout.getWaterfallInsets();
+                    waterfallLeft = waterfall.left;
+                    waterfallRight = waterfall.right;
                 }
+            }
 
-                nativeDisplayCutout(
-                        Math.max(safeLeft, navLeft), safeTop,
-                        Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
-                        leftStart, leftEnd, rightStart, rightEnd,
-                        Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight),
-                        imeBottom);
+            int navLeft = 0, navRight = 0, navBottom = 0;
+            int imeBottom = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
+                navLeft = nav.left;
+                navRight = nav.right;
+                navBottom = nav.bottom;
+            } else {
+                @SuppressWarnings("deprecation")
+                int sysLeft = insets.getSystemWindowInsetLeft();
+                @SuppressWarnings("deprecation")
+                int sysRight = insets.getSystemWindowInsetRight();
+                @SuppressWarnings("deprecation")
+                int sysBottom = insets.getSystemWindowInsetBottom();
 
-                return view.onApplyWindowInsets(insets);
-            });
-            decor.requestApplyInsets();
-        }
+                navLeft = sysLeft;
+                navRight = sysRight;
+                @SuppressWarnings("deprecation")
+                int stableBottom = insets.getStableInsetBottom();
+                navBottom = Math.min(sysBottom, stableBottom);
+                if (sysBottom > stableBottom) imeBottom = sysBottom;
+            }
+
+            nativeDisplayCutout(
+                    Math.max(safeLeft, navLeft), safeTop,
+                    Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
+                    leftStart, leftEnd, rightStart, rightEnd,
+                    Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight),
+                    imeBottom);
+
+            return view.onApplyWindowInsets(insets);
+        });
+        decor.requestApplyInsets();
 
         ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
         Network active = connectivity == null ? null : connectivity.getActiveNetwork();
@@ -503,9 +501,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     private void configureSystemBars() {
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            getWindow().setNavigationBarContrastEnforced(false);
-        }
+        getWindow().setNavigationBarContrastEnforced(false);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);

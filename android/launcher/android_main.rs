@@ -7,16 +7,41 @@ use std::{
 
 use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
-use bamboo_core::{i18n::Locale, tr};
-use bamboo_ui::android::StartupAppearance;
-use gpui_kit::Application;
+use bamboo_core::{android::HostHooks, i18n::Locale, tr};
+use bamboo_ui::android::{Host, Installer, Navigation, StartupAppearance};
 use gpui_mobile::android::{jni as activity, window};
 use jni::{
-    objects::JValue,
+    objects::{JObject, JValue},
     sys::{JNIEnv, jclass, jfloat, jint, jlong},
 };
 
+// Matches `UpdateInstaller` status codes in Java.
+const UPDATE_STARTED: i32 = 1;
+const UPDATE_NEEDS_PERMISSION: i32 = 2;
+const UPDATE_INVALID: i32 = 3;
+
 static LAUNCHER_SURFACE: AtomicI64 = AtomicI64::new(0);
+
+fn with_activity<T>(
+    call: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> Result<T, String> {
+    activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        call(env, &activity).map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })
+    })
+}
+
+fn call_activity_void(
+    label: &str,
+    call: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> jni::errors::Result<()>,
+) {
+    if let Err(error) = with_activity(call) {
+        log::warn!("{label}: {error}");
+    }
+}
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
@@ -28,13 +53,16 @@ fn android_main(app: AndroidApp) {
     activity::install_panic_hook();
     bamboo_core::android::init(
         &app,
-        start_game,
-        processor_executable,
-        publish_pack_export,
-        room_command,
-        open_layout_editor,
-        |json, name| {
-            gpui_mobile::packages::share::share_text(json, Some(name)).map_err(anyhow::Error::msg)
+        HostHooks {
+            start_game,
+            processor_executable,
+            publish_pack_export,
+            room_command,
+            open_layout_editor,
+            share_profile: |json, name| {
+                gpui_mobile::packages::share::share_text(json, Some(name))
+                    .map_err(anyhow::Error::msg)
+            },
         },
     );
 
@@ -48,18 +76,20 @@ fn android_main(app: AndroidApp) {
     activity::init_platform(&app);
     let platform = activity::shared_platform().expect("Android GPUI platform");
     bamboo_ui::android::run(
-        Application::with_platform(platform.into_rc()),
-        system_reduce_motion(),
-        publish_downloads,
-        bamboo_ui::android::Installer(can_update().then_some(install_update)),
-        pin_shortcut,
-        resolve_shortcut,
-        set_native_appearance,
-        bamboo_ui::android::Navigation {
-            publish_back: set_can_handle_back,
-            long_press: long_press_feedback,
+        platform.into_rc(),
+        Host {
+            system_reduce_motion: system_reduce_motion(),
+            publish_downloads,
+            installer: Installer(can_update().then_some(install_update)),
+            pin_shortcut,
+            resolve_shortcut,
+            native_appearance: set_native_appearance,
+            navigation: Navigation {
+                publish_back: set_can_handle_back,
+                long_press: long_press_feedback,
+            },
+            set_masked_input_provider: activity::set_masked_input_provider,
         },
-        activity::set_masked_input_provider,
     );
 }
 
@@ -72,22 +102,15 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBac
 }
 
 fn long_press_feedback() {
-    if let Err(error) = activity::with_env(|env| {
-        let activity = activity::activity(env)?;
+    call_activity_void("Android long press feedback", |env, activity| {
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooLongPressFeedback"),
             jni::jni_sig!("()V"),
             &[],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
+        )?;
         Ok(())
-    }) {
-        log::warn!("Android long press feedback: {error}");
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -104,41 +127,27 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_IslandMotion_nativePose(
 }
 
 fn set_island_visible(visible: bool) {
-    if let Err(error) = activity::with_env(|env| {
-        let activity = activity::activity(env)?;
+    call_activity_void("Android island visibility", |env, activity| {
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooSetIslandVisible"),
             jni::jni_sig!("(Z)V"),
             &[JValue::Bool(visible.into())],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
+        )?;
         Ok(())
-    }) {
-        log::warn!("Android island visibility: {error}");
-    }
+    });
 }
 
 fn set_can_handle_back(enabled: bool) {
-    if let Err(error) = activity::with_env(|env| {
-        let activity = activity::activity(env)?;
+    call_activity_void("Android back callback update", |env, activity| {
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooSetCanHandleBack"),
             jni::jni_sig!("(Z)V"),
             &[JValue::Bool(enabled.into())],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
+        )?;
         Ok(())
-    }) {
-        log::warn!("Android back callback update: {error}");
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -151,118 +160,84 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeSho
 }
 
 fn can_update() -> bool {
-    activity::with_env(|env| {
-        let object = activity::activity(env)?;
-
+    with_activity(|env, activity| {
         env.call_method(
-            &object,
+            activity,
             jni::jni_str!("bambooCanUpdate"),
             jni::jni_sig!("()Z"),
             &[],
-        )
-        .and_then(|v| v.z())
-        .map_err(|e| {
-            let _ = env.exception_clear();
-            e.to_string()
-        })
+        )?
+        .z()
     })
     .unwrap_or(false)
 }
 
 fn install_update(package: &bamboo_core::update::AndroidPackage) -> Result<(), String> {
-    activity::with_env(|env| {
-        let object = activity::activity(env)?;
-        let version = env
-            .new_string(package.version())
-            .map_err(|e| e.to_string())?;
-        let digest = env
-            .new_string(package.sha256())
-            .map_err(|e| e.to_string())?;
-        let result = env
-            .call_method(
-                &object,
-                jni::jni_str!("bambooInstallUpdate"),
-                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
-                &[JValue::Object(&version), JValue::Object(&digest)],
-            )
-            .and_then(|v| v.i())
-            .map_err(|e| {
-                let _ = env.exception_clear();
-                e.to_string()
-            })?;
+    let result = with_activity(|env, activity| {
+        let version = env.new_string(package.version())?;
+        let digest = env.new_string(package.sha256())?;
+        env.call_method(
+            activity,
+            jni::jni_str!("bambooInstallUpdate"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
+            &[JValue::Object(&version), JValue::Object(&digest)],
+        )?
+        .i()
+    })?;
 
-        match result {
-            1 => Ok(()),
-            2 => Err(tr!("请在系统设置中允许安装，返回后再次点击安装。").into()),
-            3 => Err(tr!("安装包的版本、签名或校验值不匹配。").into()),
-            _ => Err(tr!("无法启动系统安装，请检查可用空间后重试。").into()),
-        }
-    })
+    match result {
+        UPDATE_STARTED => Ok(()),
+        UPDATE_NEEDS_PERMISSION => Err(tr!("请在系统设置中允许安装，返回后再次点击安装。").into()),
+        UPDATE_INVALID => Err(tr!("安装包的版本、签名或校验值不匹配。").into()),
+        _ => Err(tr!("无法启动系统安装，请检查可用空间后重试。").into()),
+    }
 }
 
 fn pin_shortcut(key: &str, title: &str) -> Result<(), String> {
-    activity::with_env(|env| {
-        let object = activity::activity(env)?;
-        let key = env.new_string(key).map_err(|e| e.to_string())?;
-        let title = env.new_string(title).map_err(|e| e.to_string())?;
-        let ok = env
-            .call_method(
-                &object,
-                jni::jni_str!("bambooPin"),
-                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
-                &[JValue::Object(&key), JValue::Object(&title)],
-            )
-            .and_then(|v| v.z())
-            .map_err(|e| {
-                let _ = env.exception_clear();
-                e.to_string()
-            })?;
+    let ok = with_activity(|env, activity| {
+        let key = env.new_string(key)?;
+        let title = env.new_string(title)?;
+        env.call_method(
+            activity,
+            jni::jni_str!("bambooPin"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
+            &[JValue::Object(&key), JValue::Object(&title)],
+        )?
+        .z()
+    })?;
 
-        if ok {
-            Ok(())
-        } else {
-            Err(tr!("系统桌面未接受快捷方式请求。").into())
-        }
-    })
+    if ok {
+        Ok(())
+    } else {
+        Err(tr!("系统桌面未接受快捷方式请求。").into())
+    }
 }
 
 fn resolve_shortcut(token: i64) -> String {
-    activity::with_env(|env| {
-        let object = activity::activity(env)?;
+    with_activity(|env, activity| {
         let folder = env
             .call_method(
-                &object,
+                activity,
                 jni::jni_str!("bambooShortcutFolder"),
                 jni::jni_sig!("(J)Ljava/lang/String;"),
                 &[JValue::Long(token)],
-            )
-            .and_then(|v| v.l())
-            .map_err(|e| {
-                let _ = env.exception_clear();
-                e.to_string()
-            })?;
+            )?
+            .l()?;
         Ok(activity::get_string(env, &folder))
     })
     .unwrap_or_default()
 }
 
 fn publish_downloads(active: i32, paused: i32) {
-    if let Err(error) = activity::with_env(|env| {
-        let object = activity::activity(env)?;
+    call_activity_void("Download notification", |env, activity| {
         env.call_method(
-            &object,
+            activity,
             jni::jni_str!("bambooDownloads"),
             jni::jni_sig!("(II)V"),
             &[JValue::Int(active), JValue::Int(paused)],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
+        )?;
         Ok(())
-    }) {
-        log::warn!("Download notification: {error}");
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -293,91 +268,67 @@ fn system_reduce_motion() -> bool {
 }
 
 fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
-    activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let result = (|| -> jni::errors::Result<String> {
-            let operation = env.new_string(operation)?;
-            let code = env.new_string(code)?;
-            let player = env.new_string(player)?;
-            let value = env
-                .call_method(
-                    &activity,
-                    jni::jni_str!("bambooRoomCommand"),
-                    jni::jni_sig!(
-                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
-                    ),
-                    &[
-                        JValue::Object(&operation),
-                        JValue::Object(&code),
-                        JValue::Object(&player),
-                    ],
-                )?
-                .l()?;
+    with_activity(|env, activity| {
+        let operation = env.new_string(operation)?;
+        let code = env.new_string(code)?;
+        let player = env.new_string(player)?;
+        let value = env
+            .call_method(
+                activity,
+                jni::jni_str!("bambooRoomCommand"),
+                jni::jni_sig!(
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+                ),
+                &[
+                    JValue::Object(&operation),
+                    JValue::Object(&code),
+                    JValue::Object(&player),
+                ],
+            )?
+            .l()?;
 
-            Ok(activity::get_string(env, &value))
-        })();
-
-        result.map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })
+        Ok(activity::get_string(env, &value))
     })
     .map_err(anyhow::Error::msg)
 }
 
 fn publish_pack_export(path: &Path) -> Result<String> {
     let path = path.to_str().context(tr!("Android 导出路径无效"))?;
-    let saved = activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let path = env.new_string(path).map_err(|error| error.to_string())?;
-        let result = env
+    let saved = with_activity(|env, activity| {
+        let path = env.new_string(path)?;
+        let saved = env
             .call_method(
-                &activity,
+                activity,
                 jni::jni_str!("bambooPublishPackExport"),
                 jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
                 &[JValue::Object(&path)],
-            )
-            .and_then(|value| value.l());
+            )?
+            .l()?;
 
-        match result {
-            Ok(saved) if !saved.is_null() => Ok(Some(activity::get_string(env, &saved))),
-            Ok(_) => Ok(None),
-            Err(error) => {
-                let _ = env.exception_clear();
-                Err(error.to_string())
-            }
-        }
+        Ok((!saved.is_null()).then(|| activity::get_string(env, &saved)))
     })
     .map_err(anyhow::Error::msg)?;
     saved.context(tr!("无法将文件保存到系统下载目录"))
 }
 
 fn processor_executable() -> Result<PathBuf> {
-    activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let result = (|| -> jni::errors::Result<String> {
-            let info = env
-                .call_method(
-                    &activity,
-                    jni::jni_str!("getApplicationInfo"),
-                    jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
-                    &[],
-                )?
-                .l()?;
-            let directory = env
-                .get_field(
-                    &info,
-                    jni::jni_str!("nativeLibraryDir"),
-                    jni::jni_sig!("Ljava/lang/String;"),
-                )?
-                .l()?;
-            Ok(activity::get_string(env, &directory))
-        })();
-
-        result.map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })
+    with_activity(|env, activity| {
+        let info = env
+            .call_method(
+                activity,
+                jni::jni_str!("getApplicationInfo"),
+                jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
+                &[],
+            )?
+            .l()?;
+        let directory = env
+            .get_field(
+                &info,
+                jni::jni_str!("nativeLibraryDir"),
+                jni::jni_sig!("Ljava/lang/String;"),
+            )?
+            .l()?;
+        Ok(activity::get_string(env, &directory))
     })
     .map_err(anyhow::Error::msg)
     .and_then(|path| {
@@ -394,22 +345,18 @@ fn bind_launcher_first_present() -> window::FirstPresentCallback {
     let surface = LAUNCHER_SURFACE.load(Ordering::Acquire);
 
     Box::new(move || {
-        if let Err(error) = activity::with_env(|env| {
-            let activity = activity::activity(env)?;
-            env.call_method(
-                &activity,
-                jni::jni_str!("bambooLauncherFramePresented"),
-                jni::jni_sig!("(J)V"),
-                &[JValue::Long(surface)],
-            )
-            .map_err(|error| {
-                let _ = env.exception_clear();
-                error.to_string()
-            })?;
-            Ok(())
-        }) {
-            log::warn!("Android launcher first frame notification: {error}");
-        }
+        call_activity_void(
+            "Android launcher first frame notification",
+            |env, activity| {
+                env.call_method(
+                    activity,
+                    jni::jni_str!("bambooLauncherFramePresented"),
+                    jni::jni_sig!("(J)V"),
+                    &[JValue::Long(surface)],
+                )?;
+                Ok(())
+            },
+        );
     })
 }
 
@@ -423,16 +370,11 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeLau
 }
 
 fn set_native_appearance(startup: StartupAppearance) {
-    if let Err(error) = activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let colors = env
-            .new_int_array(startup.colors.len())
-            .map_err(|error| error.to_string())?;
-        colors
-            .set_region(env, 0, &startup.colors)
-            .map_err(|error| error.to_string())?;
+    call_activity_void("Android startup appearance", |env, activity| {
+        let colors = env.new_int_array(startup.colors.len())?;
+        colors.set_region(env, 0, &startup.colors)?;
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooSetStartupAppearance"),
             jni::jni_sig!("([IFFZ)V"),
             &[
@@ -441,41 +383,23 @@ fn set_native_appearance(startup: StartupAppearance) {
                 JValue::Float(startup.track_height_dp),
                 JValue::Bool(startup.reduce_motion.into()),
             ],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
-
+        )?;
         Ok(())
-    }) {
-        log::warn!("Android startup appearance: {error}");
-    }
+    });
 }
 
 fn open_layout_editor(controls_path: &Path, language: &str) -> Result<()> {
     let controls_str = controls_path.to_string_lossy();
 
-    activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let controls = env
-            .new_string(controls_str.as_ref())
-            .map_err(|error| error.to_string())?;
-        let language = env
-            .new_string(language)
-            .map_err(|error| error.to_string())?;
-
+    with_activity(|env, activity| {
+        let controls = env.new_string(controls_str.as_ref())?;
+        let language = env.new_string(language)?;
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooOpenLayoutEditor"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
             &[JValue::Object(&controls), JValue::Object(&language)],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
-
+        )?;
         Ok(())
     })
     .map_err(anyhow::Error::msg)
@@ -503,21 +427,16 @@ fn start_game(
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    activity::with_env(|env| {
-        let activity = activity::activity(env)?;
-        let path = env.new_string(path).map_err(|error| error.to_string())?;
-        let directory = env.new_string(directory).map_err(|e| e.to_string())?;
-        let ready = env.new_string(ready).map_err(|error| error.to_string())?;
-        let layout = env.new_string(&layout).map_err(|error| error.to_string())?;
-        let language = env
-            .new_string(language)
-            .map_err(|error| error.to_string())?;
-        let controls_file = env
-            .new_string(&controls_file)
-            .map_err(|error| error.to_string())?;
+    with_activity(|env, activity| {
+        let path = env.new_string(path)?;
+        let directory = env.new_string(directory)?;
+        let ready = env.new_string(ready)?;
+        let layout = env.new_string(&layout)?;
+        let language = env.new_string(language)?;
+        let controls_file = env.new_string(&controls_file)?;
 
         env.call_method(
-            &activity,
+            activity,
             jni::jni_str!("bambooStartGame"),
             jni::jni_sig!(
                 "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/\
@@ -534,12 +453,7 @@ fn start_game(
                 JValue::Int(options.render_percent.unwrap_or(100).into()),
                 JValue::Bool(options.touch_profile.is_some()),
             ],
-        )
-        .map_err(|error| {
-            let _ = env.exception_clear();
-            error.to_string()
-        })?;
-
+        )?;
         Ok(())
     })
     .map_err(anyhow::Error::msg)

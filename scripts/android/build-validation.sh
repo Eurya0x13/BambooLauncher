@@ -4,35 +4,38 @@ set -euo pipefail
 
 profile=
 release_tag=
-if [[ "${1:-}" == --profile ]]; then
-    profile="${2:-}"
-    case "$profile" in
-        fast|release) shift 2 ;;
-        *) echo 'Expected --profile fast or --profile release' >&2; exit 2 ;;
+dev_mode=
+usage_error() {
+    echo "$1" >&2
+    exit 2
+}
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --profile)
+            [[ -z "$profile" ]] || usage_error 'Duplicate --profile'
+            profile="${2:-}"
+            [[ "$profile" == fast || "$profile" == release ]] ||
+                usage_error 'Expected --profile fast or --profile release'
+            shift 2
+            ;;
+        --release)
+            [[ -z "$release_tag" && -n "${2:-}" && "$2" != --* ]] ||
+                usage_error 'Expected a single --release <tag>'
+            release_tag="$2"
+            shift 2
+            ;;
+        --dev-shell|--launcher-only)
+            [[ -z "$dev_mode" ]] || usage_error 'Select only one development mode'
+            dev_mode="${1#--}"
+            shift
+            ;;
+        --*) usage_error "Unknown option $1" ;;
+        *) break ;;
     esac
-fi
-if [[ "${1:-}" == --release ]]; then
-    release_tag="${2:?pass a release tag}"
-    shift 2
-fi
+done
+[[ $# -ge 1 && $# -le 2 && "${2:-}" != --* ]] ||
+    usage_error 'Expected a validation directory and optional glibc-worker checkout'
 
-script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
-project_dir="$(cd -- "$script_dir/../.." && pwd)"
-source "$script_dir/build-timing.sh"
-source "$script_dir/build-cache.sh"
-android_dir="$project_dir/android"
-launcher_sources="$android_dir/launcher"
-java_sources="$android_dir/java"
-probe_dir="$(cd -- "${1:?pass the prepared Android validation directory}" && pwd)"
-glibc_worker_source="${2:-}"
-sdk_dir="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-ndk_dir="${ANDROID_NDK_HOME:-$sdk_dir/ndk/30.0.16138531}"
-ndk_bin="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin"
-build_tools="$sdk_dir/build-tools/36.0.0"
-android_jar="$sdk_dir/platforms/android-34/android.jar"
-mobile="$probe_dir/gpui-mobile"
-java_host="$mobile/example/android/gradle/app/src/main/java/dev/gpui/mobile"
-apk_dir="$probe_dir/apk"
 frame_baseline="${BAMBOO_ANDROID_FRAME_BASELINE:-}"
 frame_timeline="${BAMBOO_ANDROID_FRAME_TIMELINE:-0}"
 fence_trace="${BAMBOO_ANDROID_FENCE_TRACE:-0}"
@@ -75,23 +78,62 @@ if [[ "$profile" == release ]]; then
     cargo_profile=(--release)
     export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none
 fi
+if [[ -n "$release_tag" || -n "$dev_mode" ]]; then
+    mode=${dev_mode:-release}
+    if [[ $# != 1 || -n "$frame_baseline${BAMBOO_ANDROID_SWAPPY:-}" ||
+          "$variant_flags" != 00000 ]]; then
+        usage_error "--$mode cannot be used with a probe variant or local checkout"
+    fi
+    for option in BAMBOO_VULKAN_PROBE_DRIVER_DIR BAMBOO_MGL_ARCHIVE BAMBOO_MGL_SHA256 \
+        BAMBOO_GLIBC_WORKER_SOURCE BAMBOO_ANDROID_JNI_SDK BAMBOO_JDK_MULTI
+    do
+        [[ -z "${!option:-}" ]] || usage_error "--$mode cannot be used with $option"
+    done
+fi
+if [[ -n "$dev_mode" ]]; then
+    [[ "$profile" == fast ]] || usage_error "--$dev_mode requires fast"
+    for option in BAMBOO_GLIBC_WORKER_RELEASE BAMBOO_GLIBC_WORKER_SHA256 \
+        BAMBOO_JDK_RELEASE BAMBOO_JDK_SUMS_SHA256
+    do
+        [[ -z "${!option:-}" ]] || usage_error "--$dev_mode cannot be used with $option"
+    done
+    cargo_profile+=(--features dev-shell)
+fi
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+project_dir="$(cd -- "$script_dir/../.." && pwd)"
+source "$script_dir/build-timing.sh"
+source "$script_dir/build-cache.sh"
+source "$script_dir/toolchain.sh"
+android_dir="$project_dir/android"
+launcher_sources="$android_dir/launcher"
+java_sources="$android_dir/java"
+probe_dir="$(cd -- "${1:?pass the prepared Android validation directory}" && pwd)"
+glibc_worker_source="${2:-}"
+ndk_dir="$BAMBOO_ANDROID_NDK"
+ndk_bin="$BAMBOO_ANDROID_NDK_BIN"
+build_tools="$BAMBOO_ANDROID_BUILD_TOOLS"
+android_jar="$BAMBOO_ANDROID_JAR"
+mobile="$probe_dir/gpui-mobile"
+java_host="$mobile/example/android/gradle/app/src/main/java/dev/gpui/mobile"
+apk_dir="$probe_dir/apk"
 # Cargo run exports metadata for the wrapper itself. ring tracks these
 # variables, so forwarding them invalidates an otherwise identical manual build.
 unset CARGO_MANIFEST_DIR CARGO_MANIFEST_PATH CARGO_CRATE_NAME CARGO_BIN_NAME "${!CARGO_PKG_@}"
 unset BAMBOO_FAST_CACHE
 exec {validation_lock}>"$probe_dir/build.lock"
 flock "$validation_lock"
-staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
+stage_parent="$apk_dir"
+if [[ "$dev_mode" == launcher-only ]]; then
+    stage_parent="$probe_dir/dev-shell"
+    mkdir -p "$stage_parent"
+elif [[ "$dev_mode" == dev-shell && ! -f "$apk_dir/validation.jks" ]]; then
+    echo 'Missing validation.jks in the prepared validation directory' >&2
+    exit 1
+fi
+staging="$(mktemp -d "$stage_parent/build.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 manifest="$android_dir/AndroidManifest.xml"
 if [[ -n "$release_tag" ]]; then
-    publish_flags="$glibc_worker_source$frame_baseline${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}"
-    publish_flags+="${BAMBOO_ANDROID_SWAPPY:-}"
-    publish_flags+="${BAMBOO_MGL_ARCHIVE:-}${BAMBOO_MGL_SHA256:-}"
-    if [[ -n "$publish_flags" || "$variant_flags" != 00000 ]]; then
-        echo 'Cannot publish a probe variant.' >&2
-        exit 2
-    fi
     manifest="$staging/AndroidManifest.xml"
     python3 "$script_dir/release_manifest.py" "$release_tag" "$manifest"
     signing_key="${BAMBOO_ANDROID_KEYSTORE:?missing release keystore}"
@@ -108,65 +150,82 @@ fi
 gpui_patches="$android_dir/third_party/gpui-mobile"
 apply_mobile_patches() (
     cd -- "$1"
-    local name patch upgrade="$gpui_patches/gpui-mobile-gpui-0.3.14.patch"
-    local -a flags
-    for name in gpui-0.3.12 inline-ime first-present document-tree looper-wake gpui-0.3.14 \
-            system-back touch; do
-        patch="$gpui_patches/gpui-mobile-$name.patch"
-        flags=()
-        if [[ "$name" == gpui-0.3.12 ]] &&
-            git apply --unidiff-zero --reverse --check "$upgrade" 2>/dev/null; then
-            continue
-        fi
-        if [[ "$patch" == "$upgrade" ]]; then
-            flags=(--unidiff-zero)
-        fi
-        if ! git apply "${flags[@]}" --reverse --check "$patch" 2>/dev/null; then
-            git apply "${flags[@]}" "$patch"
-        fi
-    done
-)
+    local name patch revision
+    revision=$(<"$gpui_patches/REVISION")
+    [[ $(git rev-parse HEAD) == "$revision" ]] || usage_error "Expected gpui-mobile $revision"
 
-# Only migrate files identical to the previous validation checkout. Never reset local edits.
-migrate_mobile_input() (
-    cd -- "$mobile"
-    local revision=7548ebc4b24f00494af9976af8852c7163ded9ce
-    local old=eb1c9b99ee8672210a4fd82680c349481de10a27cb957ec06113db8aebf5a2fb
-    local clean="$staging/mobile-input" path
-    local java=example/android/gradle/app/src/main/java/dev/gpui/mobile
-    local -a files=("$java/GpuiInputActivity.java" src/android/{jni,text_input,window}.rs)
-    if [[ "$(git rev-parse HEAD)" != "$revision" ||
-            "$(sha256sum "${files[@]}" | sha256sum)" != "$old  -" ]]; then
-        echo "Unrecognized GPUI input changes in $mobile. Preserving local files." >&2
-        exit 1
+    # Only the exact legacy 0.3.12 and 0.3.14 manifests can be restored from upstream.
+    case "$(git hash-object --no-filters Cargo.toml)" in
+        89c8d1dd871818b417da7753af6853da4cb985fb|7b0ac988b01939c21f989e0b0013594a2b6a8ea3)
+            git restore --worktree --source="$revision" -- Cargo.toml
+            ;;
+    esac
+
+    if [[ -n "$release_tag" ]]; then
+        export GIT_INDEX_FILE="$staging/gpui-index"
+        git read-tree HEAD
     fi
-    mkdir "$clean"
-    git archive "$revision" Cargo.toml src/android "$java" | tar -x -C "$clean"
-    GIT_CEILING_DIRECTORIES="$staging" apply_mobile_patches "$clean"
-    for path in "${files[@]}"; do
-        mv -- "$clean/$path" "$path"
+    for name in official surface-config inline-ime first-present document-tree \
+            looper-wake system-back touch; do
+        patch="$gpui_patches/gpui-mobile-$name.patch"
+        if ! git apply --reverse --check "$patch" 2>/dev/null; then
+            git apply "$patch"
+        fi
+        if [[ -n "$release_tag" ]]; then
+            git apply --cached "$patch"
+        fi
     done
+
+    if [[ -n "$release_tag" ]]; then
+        git diff --quiet "$(git write-tree)" -- ||
+            usage_error "Unexpected local gpui-mobile changes in release build"
+        [[ -z $(git ls-files --others --exclude-standard) ]] ||
+            usage_error "Untracked gpui-mobile files in release build"
+    fi
 )
 
-ime_patch="$gpui_patches/gpui-mobile-inline-ime.patch"
-if ! git -C "$mobile" apply --reverse --check "$ime_patch" 2>/dev/null &&
-    ! git -C "$mobile" apply --check "$ime_patch" 2>/dev/null; then
-    migrate_mobile_input
-fi
 python3 -B "$project_dir/scripts/build-platform/prepare.py"
 apply_mobile_patches "$mobile"
 
 launcher="$probe_dir/launcher"
 mkdir -p -- "$launcher"
+if ! cmp -s "$launcher_sources/Cargo.lock" "$launcher/Cargo.lock"; then
+    install -m 644 "$launcher_sources/Cargo.lock" "$launcher/Cargo.lock.new"
+    mv -fT "$launcher/Cargo.lock.new" "$launcher/Cargo.lock"
+fi
 python3 - "$launcher_sources/launcher.Cargo.toml" "$launcher/Cargo.toml" "$project_dir" <<'PY'
 import json
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
+import tomllib
 
-template, destination = map(Path, sys.argv[1:3])
-project = json.dumps(sys.argv[3], ensure_ascii=False)[1:-1]
-content = template.read_text(encoding="utf-8").replace("@PROJECT_ROOT@", project)
+template, destination, project_root = map(Path, sys.argv[1:4])
+project = json.dumps(str(project_root), ensure_ascii=False)[1:-1]
+
+manifests = [project_root / "core/Cargo.toml", project_root / "ui/Cargo.toml"]
+manifests.extend(sorted((project_root / "crates").glob("*/Cargo.toml")))
+packages = {"bamboo-launcher-android"}
+for manifest in manifests:
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    name = data.get("package", {}).get("name")
+    if name:
+        packages.add(name)
+
+profile_blocks = []
+for name in sorted(packages):
+    lines = [f"[profile.fast.package.{name}]"]
+    if name == "bamboo-ui-home":
+        lines.append("opt-level = 1")
+    lines.append("debug = 2")
+    lines.append('split-debuginfo = "unpacked"')
+    profile_blocks.append("\n".join(lines))
+
+content = (
+    template.read_text(encoding="utf-8")
+    .replace("@PROJECT_ROOT@", project)
+    .replace("@FAST_PACKAGE_PROFILES@", "\n\n".join(profile_blocks))
+)
 if not destination.is_file() or destination.read_text(encoding="utf-8") != content:
     with NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent, delete=False) as output:
         output.write(content)
@@ -179,11 +238,61 @@ export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang"
 export CXX_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang++"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
-game_assets="$probe_dir/game-assets"
 if [[ "$profile" == fast ]]; then
     export BAMBOO_FAST_CACHE="$probe_dir/fast-cache"
     mkdir -p "$BAMBOO_FAST_CACHE"
+fi
+read -r rust_jobs native_jobs room_jobs < <(python3 "$script_dir/build_cache.py" jobs)
+export BAMBOO_ANDROID_BUILD_JOBS=${BAMBOO_ANDROID_BUILD_JOBS:-$native_jobs}
+if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
+    printf 'parallelism: launcher=%s native/branch=%s room=%s\n' \
+        "${CARGO_BUILD_JOBS:-$rust_jobs}" "$BAMBOO_ANDROID_BUILD_JOBS" \
+        "${CARGO_BUILD_JOBS:-$room_jobs}"
+fi
+cargo_command=(cargo)
+if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
+    cargo_profile+=(--timings)
+    cargo_command=(python3 "$script_dir/build_timing.py" cargo)
+fi
+build_launcher() (
+    # Validation directories share Cargo outputs. Hold the lock through the strip
+    # so later builds cannot replace the input while other APK stages finish.
+    mkdir -p "$CARGO_TARGET_DIR/$target/$profile"
+    exec {launcher_lock}>"$launcher_lib.lock"
+    flock "$launcher_lock"
+    timed cargo "${cargo_command[@]}" build --locked --manifest-path "$launcher/Cargo.toml" \
+        --lib --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-$rust_jobs}"
+    if [[ "$dev_mode" == launcher-only ]]; then
+        products="$staging"
+        strip_launcher
+    else
+        cached_stage launcher strip_launcher "$BAMBOO_TOOLS" "$launcher_lib"
+        ln -s "$products/libbamboo_launcher.so" "$staging/launcher.so"
+    fi
+)
+launcher_lib="$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so"
+strip_launcher() {
+    timed llvm-strip "$ndk_bin/llvm-strip" --strip-unneeded \
+        -o "$products/libbamboo_launcher.so" "$launcher_lib"
+    chmod 644 "$products/libbamboo_launcher.so"
+}
+if [[ "$dev_mode" == launcher-only ]]; then
+    build_launcher
+    output="$stage_parent/libbamboo_launcher.so"
+    mv -fT -- "$staging/libbamboo_launcher.so" "$output"
+    sha256sum -- "$output"
+    printf '%s\n' "$output"
+    exit 0
+fi
+
+mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
+if [[ "$dev_mode" == dev-shell ]]; then
+    bash "$script_dir/prepare-dev-shell.sh" "$staging" "$ndk_bin"
+    manifest="$staging/AndroidManifest.xml"
+    test -s "$staging/lib/arm64-v8a/libbamboo_bootstrap.so"
+fi
+game_assets="$probe_dir/game-assets"
+if [[ "$profile" == fast ]]; then
     tool_start=$EPOCHREALTIME
     # Tool identities shared by the background producers. Hash executables
     # and SDK metadata once, even for an in-place toolchain update.
@@ -194,13 +303,6 @@ if [[ "$profile" == fast ]]; then
     stage_end toolchain "$tool_start"
 fi
 BAMBOO_TOOLS="${BAMBOO_FAST_CACHE:-$staging}/tools"
-read -r rust_jobs native_jobs room_jobs < <(python3 "$script_dir/build_cache.py" jobs)
-export BAMBOO_ANDROID_BUILD_JOBS=${BAMBOO_ANDROID_BUILD_JOBS:-$native_jobs}
-if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
-    printf 'parallelism: launcher=%s native/branch=%s room=%s\n' \
-        "${CARGO_BUILD_JOBS:-$rust_jobs}" "$BAMBOO_ANDROID_BUILD_JOBS" \
-        "${CARGO_BUILD_JOBS:-$room_jobs}"
-fi
 # Independent build steps. Join every writer before packaging or cleanup,
 # including when the foreground Java build fails.
 background=()
@@ -211,13 +313,7 @@ CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$room_jobs}" \
 CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
 timed prepare-terracotta bash "$script_dir/prepare-terracotta.sh" \
     "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
-cargo_command=(cargo)
-if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
-    cargo_profile+=(--timings)
-    cargo_command=(python3 "$script_dir/build_timing.py" cargo)
-fi
-timed cargo "${cargo_command[@]}" build --manifest-path "$launcher/Cargo.toml" --lib \
-    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-$rust_jobs}" &
+build_launcher &
 background+=("$!")
 (
     timed build-probe bash "$script_dir/build-probe.sh" \
@@ -301,6 +397,7 @@ cached_stage resources build_resources \
 cp "$products/unsigned.apk" "$staging/"
 room_package=com/eurya0x13/bamboo/launcher
 resources="$products"
+source "$script_dir/game-java.sh"
 java_inputs=(
     "$java_sources/$room_package/DownloadLifecycle.java"
     "$java_sources/$room_package/UpdatePolicy.java" \
@@ -309,27 +406,13 @@ java_inputs=(
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java"
     "$java_sources/$room_package/IslandMotion.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"
-    "$java_sources/dev/bamboo/game/GameActivity.java"
-    "$java_sources/dev/bamboo/game/GamePerformanceManager.java"
-    "$java_sources/dev/bamboo/game/CapturePermission.java"
-    "$java_sources/dev/bamboo/game/OpenALOutput.java"
-    "$java_sources/dev/bamboo/game/StartupPanel.java"
-    "$java_sources/dev/bamboo/game/GameTextInput.java"
-    "$java_sources/dev/bamboo/game/GameInputControls.java"
-    "$java_sources/dev/bamboo/game/GameEditConnection.java"
-    "$java_sources/dev/bamboo/game/ExternalInput.java"
-    "$java_sources/dev/bamboo/game/GameInputKeys.java"
-    "$java_sources/dev/bamboo/game/ControlProfile.java"
-    "$java_sources/dev/bamboo/game/ControlOverlayView.java"
-    "$java_sources/dev/bamboo/game/Motion.java"
-    "$java_sources/dev/bamboo/game/ControlSurface.java"
-    "$java_sources/dev/bamboo/game/GameSettingsPanel.java"
-    "$java_sources/dev/bamboo/game/ControlEditorPanel.java"
-    "$java_sources/dev/bamboo/game/LayoutEditorActivity.java"
-    "$java_sources/dev/bamboo/game/FrameRateHud.java"
+    "${game_java_inputs[@]}"
     "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java" \
         "$java_host/GpuiClipboard.java"
 )
+if [[ "$dev_mode" == dev-shell ]]; then
+    java_inputs+=("$android_dir/dev-shell/DevApplication.java")
+fi
 build_dex() {
     timed aidl "$build_tools/aidl" --lang=java "-I$java_sources" \
         "-o$staging/generated" "$java_sources/$room_package/ITerracottaRoom.aidl"
@@ -367,15 +450,7 @@ bash "$script_dir/lwjgl2/build-hardware-agent.sh" \
     "$game_assets" "$staging/lwjgl2/bamboo-lwjgl2-hardware.jar" \
     "$game_assets/lwjgl2/cache"
 stage_end lwjgl2 "$lwjgl_start"
-native_lib="lib/arm64-v8a/libbamboo_launcher.so"
-launcher_lib="$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so"
-strip_launcher() {
-    timed llvm-strip "$ndk_bin/llvm-strip" --strip-unneeded \
-        -o "$products/libbamboo_launcher.so" "$launcher_lib"
-    chmod 644 "$products/libbamboo_launcher.so"
-}
-cached_stage launcher strip_launcher "$BAMBOO_TOOLS" "$launcher_lib"
-ln -s "$products/libbamboo_launcher.so" "$staging/$native_lib"
+mv -T "$staging/launcher.so" "$staging/lib/arm64-v8a/libbamboo_launcher.so"
 timed llvm-strip.natives python3 - "$ndk_bin/llvm-strip" "$staging/lib/arm64-v8a" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -431,6 +506,9 @@ if targets:
         list(pool.map(strip_one, targets))
 PY
 output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
+if [[ "$dev_mode" == dev-shell ]]; then
+    output="$apk_dir/BambooLauncher-android-arm64-dev-shell.apk"
+fi
 if [[ -n "$release_tag" ]]; then
     output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"
 fi
@@ -510,6 +588,17 @@ else
         python3 "$script_dir/build_cache.py" digest "$output" >> "$staging/apk-key"
         mv -- "$staging/apk-key" "$output.sha256"
     fi
+fi
+if [[ "$dev_mode" == dev-shell ]]; then
+    python3 - "$output" <<'PYTHON'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    for name in ("libbamboo_launcher.so", "libbamboo_bootstrap.so"):
+        if not apk.getinfo("lib/arm64-v8a/" + name).file_size:
+            raise SystemExit(f"Empty dev-shell library {name}")
+PYTHON
 fi
 "$build_tools/aapt2" dump badging "$output" | rg \
     '^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:)'

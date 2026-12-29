@@ -113,10 +113,6 @@ def presentation_window(folder):
     return window, period, recorded
 
 
-def present_window(folder):
-    return presentation_window(folder)[0]
-
-
 def query(processor, trace, sql):
     result = subprocess.run(
         [processor, "query", "--quiet", "--format", "csv", str(trace), sql],

@@ -489,8 +489,7 @@ public final class ControlOverlayView extends View {
     }
 
     private void updateSystemGestureExclusion() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || profile == null || getWidth() <= 0)
-            return;
+        if (profile == null || getWidth() <= 0) return;
 
         exclusionRects.clear();
         boolean cap = effectiveCaptured();

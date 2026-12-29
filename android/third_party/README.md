@@ -7,7 +7,7 @@ Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
 
 | 目录 | 内容 |
 | --- | --- |
-| `asm/`、`oshi/`、`filament/` | Java Agent、硬件适配和渲染探针所需的许可 |
+| `oshi/`、`filament/` | 硬件适配和渲染探针所需的许可 |
 | `glfw/`、`gpui-mobile/` | Android 宿主适配补丁 |
 | `glibc-worker/` | GNU JNI 图像许可。随包 GNU 运行时的许可来自同一份 ARM64 SDK |
 | `lwjgl/` | ARM64 随包库及许可 |

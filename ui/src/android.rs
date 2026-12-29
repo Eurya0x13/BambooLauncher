@@ -60,6 +60,10 @@ pub use bamboo_ui_home::stage::island::{bind_island_motion, island_pose};
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+// Matches `DownloadService.ACTION_PAUSE` / `ACTION_RESUME` in Java.
+const DOWNLOAD_ACTION_PAUSE: i32 = 1;
+const DOWNLOAD_ACTION_RESUME: i32 = 2;
+
 // Notification callbacks run on Android's main thread. Only the GPUI thread
 // may change the persisted queue, using the same operations as the task page.
 static DOWNLOAD_ACTION: AtomicI32 = AtomicI32::new(0);
@@ -70,8 +74,8 @@ pub fn download_action(action: i32) {
 
 pub(crate) fn take_download_action() -> Option<bool> {
     match DOWNLOAD_ACTION.swap(0, Ordering::AcqRel) {
-        1 => Some(true),
-        2 => Some(false),
+        DOWNLOAD_ACTION_PAUSE => Some(true),
+        DOWNLOAD_ACTION_RESUME => Some(false),
         _ => None,
     }
 }
@@ -127,20 +131,37 @@ pub(crate) fn pending_back() -> async_channel::Receiver<()> {
 
 type MaskedInputProvider = Rc<dyn Fn(FocusId) -> bool>;
 
-pub fn run(
-    application: Application,
-    system_reduce_motion: bool,
-    publish_downloads: fn(i32, i32),
-    installer: Installer,
-    pin: fn(&str, &str) -> Result<(), String>,
-    resolve: fn(i64) -> String,
-    native_appearance: fn(StartupAppearance),
-    navigation: Navigation,
-    set_masked_input_provider: fn(MaskedInputProvider),
-) {
+pub struct Host {
+    pub system_reduce_motion: bool,
+    pub publish_downloads: fn(i32, i32),
+    pub installer: Installer,
+    pub pin_shortcut: fn(&str, &str) -> Result<(), String>,
+    pub resolve_shortcut: fn(i64) -> String,
+    pub native_appearance: fn(StartupAppearance),
+    pub navigation: Navigation,
+    pub set_masked_input_provider: fn(MaskedInputProvider),
+}
+
+pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
+    let fonts = platform.text_system();
+    let application = Application::with_platform(platform);
     application.with_assets(LauncherAssets).run(move |cx| {
+        bamboo_gpui_effects::install(cx, fonts);
+        let Host {
+            system_reduce_motion,
+            publish_downloads,
+            installer,
+            pin_shortcut,
+            resolve_shortcut,
+            native_appearance,
+            navigation,
+            set_masked_input_provider,
+        } = host;
         cx.set_global(installer);
-        cx.set_global(Shortcuts { pin, resolve });
+        cx.set_global(Shortcuts {
+            pin: pin_shortcut,
+            resolve: resolve_shortcut,
+        });
         cx.set_global(DownloadStatus {
             counts: (-1, -1),
             publish: publish_downloads,
@@ -150,7 +171,7 @@ pub fn run(
         cx.set_reduce_motion(system_reduce_motion);
         register_fonts(cx);
         Appearance::Dark.apply(cx);
-        open_window(WindowOptions::default(), cx, |window, cx| {
+        let opening = open_window(WindowOptions::default(), cx, move |window, cx| {
             let window_context = window.to_async(cx);
             set_masked_input_provider(Rc::new(move |focus| {
                 window_context
@@ -171,9 +192,13 @@ pub fn run(
                     })
                     .unwrap_or(true)
             }));
-            cx.new(|cx| AppShell::new(window, cx))
+            let shell = cx.new(|cx| AppShell::new(window, cx));
+            AppShell::mount(shell, cx)
+        });
+        cx.spawn(async move |_| {
+            opening.await.expect("open Android launcher window");
+            log::info!("Launcher window opened");
         })
-        .expect("open Android launcher window");
-        log::info!("Launcher window opened");
+        .detach();
     });
 }
