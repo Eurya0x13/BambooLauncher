@@ -9,7 +9,8 @@ use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Download, DownloadKind, DownloadOptions, minecraft};
+use super::{Download, DownloadKind};
+use bamboo_minecraft::minecraft::{self, DownloadOptions};
 use bamboo_ui_store::store;
 use minecraft::settings::GameDownloadSource;
 

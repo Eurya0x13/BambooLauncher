@@ -3,7 +3,8 @@ use super::*;
 use bamboo_design::{
     design_system::{
         Button, ButtonState, ButtonVariant, Continuous as _, ControlSize, Curve, IconName,
-        loading_spinner, palette, progress, sized_icon, state_feedback, status_text, tokens::*,
+        elastic_scroll, loading_spinner, palette, selection_amount, sized_icon, state_feedback,
+        status_text, tokens::*, transfer_progress,
     },
     page_scaffold::PageScaffold,
 };
@@ -12,7 +13,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, InteractiveElement as _, ParentElement as _, Role, ScrollHandle, Size,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 
 #[derive(Clone, Copy)]
@@ -51,7 +52,7 @@ impl DownloadPage<'_> {
         let pad = if layout.short {
             SPACE_S4
         } else {
-            DESKTOP_MAIN_PADDING
+            REGULAR_PAGE_PADDING
         };
         let back = Button::back("back-from-download", self.parent.title())
             .on_click(self.actions.click(Action::Back));
@@ -64,7 +65,7 @@ impl DownloadPage<'_> {
 
         let (title, configuration) = self.description(job);
         let mut page = PageScaffold::new(("download-page", id), title, pad)
-            .frame_width(ui_length(INSTALL_DESKTOP_MAX_WIDTH).to_pixels(window.rem_size()));
+            .frame_width(ui_length(INSTALL_MAX_WIDTH).to_pixels(window.rem_size()));
         page.place_back(back);
         if layout.short {
             page = page.header_padding(SPACE_S1, SPACE_S2);
@@ -165,7 +166,7 @@ impl DownloadPage<'_> {
             .map(|(index, stage)| {
                 let caption = job.kind.queue_label(stage);
                 if stage == current {
-                    self.live_step(job, index, caption, layout, cx)
+                    self.live_step(job, index, caption, layout, window, cx)
                 } else {
                     step(index, caption, stage < current, layout, cx)
                 }
@@ -198,7 +199,7 @@ impl DownloadPage<'_> {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(viewport)
+                .child(elastic_scroll(&scroll, viewport))
                 .child(Scrollbar::vertical(&scroll).id("install-scrollbar"));
         } else {
             list = list.children(items);
@@ -220,7 +221,8 @@ impl DownloadPage<'_> {
         index: usize,
         caption: &'static str,
         layout: Layout,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Div {
         let colors = palette(cx);
         let tone = job.tone();
@@ -260,10 +262,19 @@ impl DownloadPage<'_> {
             .child(TEXT_ACTION.apply(div().flex_1().min_w_0().child(caption)))
             .child(status_text(label, tone, cx).flex_none());
 
-        let background = if active {
-            colors.surface_selected
-        } else {
-            self.surface.blend(color.opacity(0.09))
+        let (background, pulse) = match job.state {
+            DownloadState::Running {
+                cancelling: false,
+                paused,
+                ..
+            } => {
+                let key = ("download-paused", job.id).into();
+                let amount = selection_amount(key, paused, window, cx);
+                let paused_fill = self.surface.blend(colors.warning.opacity(0.09));
+                let fill = colors.surface_selected.blend(paused_fill.opacity(amount));
+                (fill, pause_pulse(amount))
+            }
+            _ => (self.surface.blend(color.opacity(0.09)), 0.),
         };
         let file = job.progress.file.as_deref().filter(|file| !file.is_empty());
         let subtitles = transfer_labels(&job.progress, job.rate.current().filter(|_| active));
@@ -271,12 +282,26 @@ impl DownloadPage<'_> {
         let mut live = column()
             .id(("install-task", index))
             .role(Role::ListItem)
+            .relative()
             .flex_none()
             .py(ui_length(pad))
             .px(ui_length(SPACE_S3))
             .gap(ui_length(SPACE_S2))
             .bg(background)
             .g2(Curve::Control)
+            .when(pulse > 0., |row| {
+                let inset = relative(0.5 - 0.2 * pulse);
+                row.child(
+                    div()
+                        .absolute()
+                        .left(ui_length(STROKE_SELECTION))
+                        .top(inset)
+                        .bottom(inset)
+                        .w(ui_length(STROKE_SELECTION))
+                        .bg(if active { colors.accent } else { color }.opacity(pulse))
+                        .g2(Curve::Pill),
+                )
+            })
             .child(heading)
             .children(file.map(|name| TEXT_LABEL.apply(muted(name.to_owned(), cx).truncate())));
         if let Some(value) = fraction {
@@ -287,7 +312,8 @@ impl DownloadPage<'_> {
             } else {
                 tr!("文件进度")
             };
-            live = live.child(progress("download-progress", progress_label, value, cx));
+            let id = ("download-progress", job.id);
+            live = live.child(transfer_progress(id, progress_label, value, active, cx));
         }
         if !subtitles.is_empty() || fraction.is_some() {
             live = live.child(
@@ -347,6 +373,11 @@ impl DownloadPage<'_> {
     }
 }
 
+/// The task edge is visible only between running and paused, in either direction.
+fn pause_pulse(amount: f32) -> f32 {
+    4. * amount * (1. - amount)
+}
+
 fn locate_step(steps: &mut Vec<Stage>, current: Stage) -> usize {
     // The running job can discover a requirement absent from the original plan.
     steps.binary_search(&current).unwrap_or_else(|index| {
@@ -371,7 +402,7 @@ fn step(index: usize, caption: &'static str, done: bool, layout: Layout, cx: &Ap
             done,
             |el| {
                 el.bg(colors.surface_selected)
-                    .text_color(colors.accent)
+                    .text_color(colors.accent_ink)
                     .child(sized_icon(IconName::Check, ICON_SMALL))
             },
             |el| {
@@ -422,7 +453,11 @@ fn identity(job: &Download, description: String, island: Div, layout: Layout, cx
         .w_full()
         .gap(ui_length(SPACE_S1))
         .when(layout.split, |el| el.items_center().text_center())
-        .child(title.apply(div().w_full().truncate().child(job.title.clone())))
+        .child(
+            title
+                .apply(div().w_full().truncate().child(job.title.clone()))
+                .font(title_font(gpui_kit::FontWeight::NORMAL)),
+        )
         .when(!details.is_empty() && details != job.title, |el| {
             el.child(TEXT_BODY.apply(muted(details.to_owned(), cx).w_full().truncate()))
         })
@@ -481,6 +516,14 @@ fn transfer_labels(progress: &Progress, rate: Option<f64>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_feedback_is_local_to_the_transition() {
+        assert_eq!(pause_pulse(0.), 0.);
+        assert_eq!(pause_pulse(1.), 0.);
+        assert_eq!(pause_pulse(0.5), 1.);
+        assert_eq!(pause_pulse(0.25), pause_pulse(0.75));
+    }
 
     #[test]
     fn only_split_when_the_remaining_viewport_can_hold_the_actions() {
