@@ -11,6 +11,30 @@ pub fn note(url: &Url, status: StatusCode, delay: &'static str) -> anyhow::Error
     observe(url, status, &headers).unwrap_err()
 }
 
+// Remove synthetic delays before the listener releases its port for another test.
+#[cfg(test)]
+pub(crate) struct LocalCooldown(Origin);
+
+#[cfg(test)]
+impl LocalCooldown {
+    pub(crate) fn new(url: &Url, status: StatusCode, delay: &'static str) -> Self {
+        note(url, status, delay);
+        Self(url.origin())
+    }
+}
+
+#[cfg(test)]
+impl Drop for LocalCooldown {
+    fn drop(&mut self) {
+        let mut registry = COOLDOWNS.lock().unwrap();
+        registry.origins.remove(&self.0);
+        if registry.origins.is_empty() {
+            registry.next_expiry = None;
+            PENDING.store(false, Ordering::Release);
+        }
+    }
+}
+
 pub struct Request {
     pub at: Instant,
     pub range: Option<String>,

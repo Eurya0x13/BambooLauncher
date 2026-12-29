@@ -88,12 +88,18 @@ fn continuous_newcomers_do_not_starve_old_requests() {
 
         assert!(poll!(&mut old).is_pending());
 
-        for _ in 0..LIMIT {
+        for i in 0..LIMIT {
             let mut newcomer = Box::pin(pool.acquire(Job::default(), origin(2)));
             assert!(poll!(&mut newcomer).is_pending());
             slots.pop();
             assert!(poll!(&mut old).is_pending());
             slots.push(newcomer.await);
+
+            // Reset Tokio's 128-poll cooperative budget so the final synchronous
+            // poll!(&mut old) observes the granted oneshot immediately.
+            if i % 64 == 63 {
+                tokio::task::yield_now().await;
+            }
         }
 
         let mut newcomer = Box::pin(pool.acquire(Job::default(), origin(2)));

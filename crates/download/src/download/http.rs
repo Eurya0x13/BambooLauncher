@@ -1,12 +1,20 @@
 use std::{
     cell::Cell,
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, Weak},
+    net::SocketAddr,
+    sync::{
+        Arc, LazyLock, Mutex, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, ensure};
-use reqwest::{Client, StatusCode, header};
+use reqwest::{
+    Client, StatusCode,
+    dns::{Addrs, Name, Resolve, Resolving},
+    header,
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
@@ -15,16 +23,76 @@ use super::{
     network::{Job, NETWORK, Slot},
 };
 
-pub(super) const HOST_LIMIT: usize = 8;
-// Independent installations share the process budget but may each use eight
-// requests to an origin. A single installation cannot consume the whole budget.
+pub(super) const HOST_LIMIT: usize = 112;
+const DNS_TTL: Duration = Duration::from_secs(5 * 60);
+
+struct CachedDns {
+    entries: Mutex<HashMap<String, (Vec<SocketAddr>, Instant)>>,
+    next: AtomicUsize,
+}
+
+impl Default for CachedDns {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            next: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Resolve for CachedDns {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_ascii_lowercase();
+        let now = Instant::now();
+
+        if let Some(mut addrs) = {
+            let entries = self.entries.lock().unwrap();
+            entries
+                .get(&host)
+                .filter(|(_, at)| now.duration_since(*at) < DNS_TTL)
+                .map(|(addrs, _)| addrs.clone())
+        } && !addrs.is_empty()
+        {
+            let shift = self.next.fetch_add(1, Ordering::Relaxed) % addrs.len();
+            addrs.rotate_left(shift);
+            let iter: Addrs = Box::new(addrs.into_iter());
+            return Box::pin(std::future::ready(Ok(iter)));
+        }
+
+        let entries = DNS_CACHE.clone();
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
+                .collect();
+
+            if !resolved.is_empty() {
+                let mut map = entries.entries.lock().unwrap();
+                if map.len() > 512 {
+                    let now = Instant::now();
+                    map.retain(|_, (_, at)| now.duration_since(*at) < DNS_TTL);
+                }
+
+                map.insert(host, (resolved.clone(), Instant::now()));
+            }
+
+            let iter: Addrs = Box::new(resolved.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+static DNS_CACHE: LazyLock<Arc<CachedDns>> = LazyLock::new(|| Arc::new(CachedDns::default()));
+
+// Installations share the process budget. Each has its own per-origin HOST_LIMIT
+// so a single installation cannot consume the whole budget on one origin.
 #[derive(Default)]
 pub struct JobHosts {
     job: Job,
     pools: Mutex<HashMap<url::Origin, Weak<Semaphore>>>,
 }
 
-fn client_builder(local: bool) -> Result<reqwest::ClientBuilder> {
+fn client_builder(local: bool, http1_only: bool) -> Result<reqwest::ClientBuilder> {
     // Keep the bundled WebPKI roots on every platform, including Android,
     // where the platform verifier otherwise needs additional Java setup.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -37,12 +105,34 @@ fn client_builder(local: bool) -> Result<reqwest::ClientBuilder> {
     .with_root_certificates(roots)
     .with_no_client_auth();
 
-    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    // Cache TLS 1.3 session tickets across all mirror edge nodes for 1-RTT reconnects.
+    tls.resumption = rustls::client::Resumption::in_memory_sessions(1024);
+    tls.alpn_protocols = if http1_only {
+        vec![b"http/1.1".to_vec()]
+    } else {
+        vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+    };
+
     let mut builder = Client::builder()
         .tls_backend_preconfigured(tls)
+        .dns_resolver(DNS_CACHE.clone())
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(90))
         // Retry decisions belong to the caller which knows the operation.
         .retry(reqwest::retry::never());
+
+    if http1_only {
+        // Bulk downloads use independent HTTP/1.1 keep-alive connections so packet
+        // loss on high-RTT CDN links cannot head-of-line block all parallel files.
+        builder = builder.http1_only();
+    } else {
+        builder = builder
+            .http2_initial_stream_window_size(4 * 1024 * 1024)
+            .http2_initial_connection_window_size(16 * 1024 * 1024)
+            .http2_max_frame_size(64 * 1024);
+    }
 
     if local {
         builder = builder.no_proxy();
@@ -52,12 +142,11 @@ fn client_builder(local: bool) -> Result<reqwest::ClientBuilder> {
 }
 
 fn client(local: bool, fast_connect: bool) -> Result<Client> {
-    Ok(client_builder(local)?
+    Ok(client_builder(local, true)?
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(HOST_LIMIT)
-        .connect_timeout(Duration::from_secs(if fast_connect { 5 } else { 12 }))
-        .read_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(if fast_connect { 4 } else { 6 }))
+        .read_timeout(Duration::from_secs(12))
         .build()?)
 }
 
@@ -73,7 +162,7 @@ pub fn http_client(
         reqwest::redirect::Policy::limited(max_redirects)
     };
 
-    Ok(client_builder(local)?
+    Ok(client_builder(local, false)?
         .https_only(https_only)
         .redirect(redirect)
         .pool_max_idle_per_host(4)
@@ -442,9 +531,12 @@ pub fn retryable(error: &anyhow::Error) -> bool {
         );
     }
 
-    error
-        .downcast_ref::<std::io::Error>()
-        .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
+    error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::TimedOut
+        )
+    })
 }
 
 async fn limited(

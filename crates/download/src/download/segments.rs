@@ -23,15 +23,21 @@ use super::{
 };
 
 const MIB: u64 = 1024 * 1024;
-pub(super) const THRESHOLD: u64 = 64 * MIB;
-const PROBE: u64 = 512 * 1024;
-const INITIAL_BLOCK: u64 = 4 * MIB;
-const MIN_BLOCK: u64 = 2 * MIB;
-const MAX_BLOCK: u64 = 8 * MIB;
-const LANES: usize = 3;
-const CHECKPOINT_BYTES: u64 = 16 * MIB;
-const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(1);
-static WINDOWS: Semaphore = Semaphore::const_new(3);
+pub(super) const THRESHOLD: u64 = 2 * MIB;
+const PROBE: u64 = 256 * 1024;
+const INITIAL_BLOCK: u64 = 2 * MIB;
+const MIN_BLOCK: u64 = 512 * 1024;
+const MAX_BLOCK: u64 = 4 * MIB;
+const LANES: usize = 8;
+const CHECKPOINT_BYTES: u64 = 8 * MIB;
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(3);
+const MAX_PROBE_HEADERS: Duration = Duration::from_secs(5);
+const SLOW_NODE_BYTES_PER_SEC: f64 = 128.0 * 1024.0;
+const SLOW_NODE_MIN_ELAPSED: Duration = Duration::from_millis(2500);
+const TAIL_RANGE_HEDGE_DELAY: Duration = Duration::from_millis(2500);
+const MAX_NODE_ROTATIONS: usize = 2;
+const MAX_LOCAL_RANGE_RETRIES: usize = 3;
+static WINDOWS: Semaphore = Semaphore::const_new(6);
 
 pub(super) struct Sources<'a> {
     pub primary: &'a Endpoint<'a>,
@@ -52,16 +58,11 @@ enum RangeBody {
 }
 
 fn validator(headers: &header::HeaderMap) -> Option<&header::HeaderValue> {
-    if let Some(tag) = headers.get(header::ETAG) {
-        if headers.get_all(header::ETAG).iter().count() != 1 {
-            return None;
-        }
-
-        return tag
-            .to_str()
-            .ok()
-            .filter(|tag| strong_etag(tag))
-            .map(|_| tag);
+    if let Some(tag) = headers.get(header::ETAG)
+        && headers.get_all(header::ETAG).iter().count() == 1
+        && tag.to_str().is_ok_and(strong_etag)
+    {
+        return Some(tag);
     }
 
     let modified = headers.get(header::LAST_MODIFIED)?;
@@ -262,14 +263,14 @@ impl Checkpoint {
         trace_id: Option<u64>,
     ) -> Result<()> {
         let unsaved = completed - self.bytes;
-        if self.pending.as_ref().is_some_and(JoinHandle::is_finished) || unsaved >= CHECKPOINT_BYTES
-        {
+        let threshold = CHECKPOINT_BYTES;
+        if self.pending.as_ref().is_some_and(JoinHandle::is_finished) || unsaved >= threshold {
             self.finish().await?;
         }
 
         if self.pending.is_none()
             && completed < state.total
-            && (unsaved >= CHECKPOINT_BYTES || self.started.elapsed() >= CHECKPOINT_INTERVAL)
+            && (unsaved >= threshold || self.started.elapsed() >= CHECKPOINT_INTERVAL)
         {
             writing.flush().await?;
             self.start(state, path, completed, trace_id);
@@ -351,12 +352,18 @@ impl Object<'_> {
         let estimated = body_time.as_secs_f64() * remaining as f64 / data.len() as f64;
         let rounds = remaining.div_ceil(INITIAL_BLOCK * LANES as u64);
         let gain = estimated * (1.0 - 1.0 / LANES as f64);
+        let overhead = headers.as_secs_f64() + 0.18 + rounds.saturating_sub(1) as f64 * 0.05;
 
         if let Some(tag) = tag
-            && remaining >= INITIAL_BLOCK
-            && headers < Duration::from_millis(250)
-            && gain >= 0.18 + rounds.saturating_sub(1) as f64 * headers.as_secs_f64()
+            && remaining >= MIN_BLOCK * 2
+            && headers < MAX_PROBE_HEADERS
+            && gain >= overhead
         {
+            // Do not pin a redirect node that already crawled during the probe.
+            let pinned = node.filter(|_| {
+                !(body_time >= SLOW_NODE_MIN_ELAPSED
+                    && (data.len() as f64 / body_time.as_secs_f64()) < SLOW_NODE_BYTES_PER_SEC)
+            });
             let state = range_state::State::new(self.digest, endpoint.url, total, &tag, next)?;
             drop(file);
 
@@ -364,7 +371,7 @@ impl Object<'_> {
                 sources,
                 path,
                 state,
-                Start::Probe(node),
+                Start::Probe(pinned),
                 control,
                 progress,
                 verifying,
@@ -406,8 +413,12 @@ impl Object<'_> {
         let mut holes = VecDeque::from(state.holes());
         let mut writing = File::options().write(true).open(path).await?;
         let mut in_flight = FuturesUnordered::new();
-        let mut block_size = INITIAL_BLOCK;
+        let mut active_spans: Vec<Range<u64>> = Vec::new();
         let mut completed = state.received();
+        let mut block_size = ((total - completed) / LANES as u64).clamp(MIN_BLOCK, INITIAL_BLOCK);
+        let mut node_rotations = 0usize;
+        let mut local_range_retries = 0usize;
+        let mut tail_hedged = false;
         let mut checkpoint = Checkpoint {
             bytes: completed,
             started: Instant::now(),
@@ -451,10 +462,10 @@ impl Object<'_> {
                     let alternate = peer.filter(|_| {
                         !confirm_validator
                             && peer_span.is_none()
-                            && in_flight.len() == LANES - 1
+                            && !in_flight.is_empty()
                             && holes
                                 .front()
-                                .is_some_and(|span| span.end - span.start >= MIN_BLOCK)
+                                .is_some_and(|span| span.end - span.start >= PROBE)
                     });
 
                     let size = if alternate.is_some() {
@@ -471,19 +482,40 @@ impl Object<'_> {
                         peer_span = Some(span.clone());
                     }
 
+                    active_spans.push(span.clone());
                     in_flight.push(fetch(span, alternate, peer_confirmed));
                 }
 
                 // A stalled peer must not hold the entire file until its HTTP
                 // timeout. Once only that lane remains, reclaim its range.
+                // Likewise, if a single final primary range stalls on a redirect
+                // edge node, clear the pinned node and fire a hedged duplicate.
                 let next = if let (Some(span), 1) = (&peer_span, in_flight.len()) {
                     match tokio::time::timeout(Duration::from_millis(500), in_flight.next()).await {
                         Ok(next) => next,
                         Err(_) => {
                             in_flight.clear();
+                            active_spans.clear();
                             holes.push_front(span.clone());
                             peer_span = None;
                             peer = None;
+                            continue;
+                        }
+                    }
+                } else if holes.is_empty()
+                    && in_flight.len() == 1
+                    && peer_span.is_none()
+                    && !tail_hedged
+                    && node.get().is_some()
+                    && let Some(tail_span) = active_spans.first().cloned()
+                {
+                    match tokio::time::timeout(TAIL_RANGE_HEDGE_DELAY, in_flight.next()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            tail_hedged = true;
+                            node.set(None);
+                            active_spans.push(tail_span.clone());
+                            in_flight.push(fetch(tail_span, None, false));
                             continue;
                         }
                     }
@@ -494,6 +526,10 @@ impl Object<'_> {
                 let Some((span, from_peer, result)) = next else {
                     break Ok(None);
                 };
+
+                if let Some(pos) = active_spans.iter().position(|s| *s == span) {
+                    active_spans.swap_remove(pos);
+                }
 
                 if from_peer {
                     peer_span = None;
@@ -514,7 +550,31 @@ impl Object<'_> {
                     peer_confirmed = true;
                 }
 
-                let (body, _, elapsed, _) = result?;
+                // If a hedged duplicate finishes after the winner already filled this
+                // span, discard it without double-counting or failing the file.
+                if state.contains(&span) {
+                    continue;
+                }
+
+                let (body, _, elapsed, _) = match result {
+                    Ok(ok) => ok,
+                    Err(error)
+                        if !error.is::<super::Paused>()
+                            && !from_peer
+                            && local_range_retries < MAX_LOCAL_RANGE_RETRIES
+                            && super::http::retryable(&error)
+                            && (node.get().is_some() || tail_hedged) =>
+                    {
+                        control.check_cancelled()?;
+                        local_range_retries += 1;
+                        node.set(None);
+                        if !active_spans.contains(&span) {
+                            holes.push_front(span);
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let data = match body {
                     RangeBody::Data(data) => data,
                     RangeBody::Full(body) => break Ok(Some(Outcome::Single(Some(body)))),
@@ -547,11 +607,24 @@ impl Object<'_> {
                 state.add(span);
                 progress(completed, Some(total));
                 confirm_validator = false;
+
+                if completed == total {
+                    break Ok(None);
+                }
                 let target = next_block(data.len() as u64, elapsed);
                 if from_peer {
                     peer_block = (peer_block + target) / 2;
                 } else {
                     block_size = (block_size + target) / 2;
+                    if node.get().is_some()
+                        && node_rotations < MAX_NODE_ROTATIONS
+                        && elapsed >= SLOW_NODE_MIN_ELAPSED
+                        && (data.len() as f64 / elapsed.as_secs_f64()) < SLOW_NODE_BYTES_PER_SEC
+                    {
+                        // Shed an overloaded mirror edge node without spamming the dispatcher.
+                        node.set(None);
+                        node_rotations += 1;
+                    }
                 }
 
                 checkpoint

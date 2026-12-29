@@ -6,19 +6,20 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     thread,
     time::Duration,
 };
 
-const LENGTH: usize = THRESHOLD as usize + 257;
+const LENGTH: usize = THRESHOLD as usize * 12 + 257;
 type Bounds = (u64, u64);
 #[derive(Clone, Copy)]
 enum Behavior {
     Ranges,
     Redirect,
+    BmclapiClient,
     ExpiredRedirect,
     Ignore,
     Malformed,
@@ -42,6 +43,8 @@ struct Requests {
     active: AtomicUsize,
     bandwidth: Mutex<()>,
     conditions: Mutex<Vec<bool>>,
+    request_seen: Condvar,
+    wait_for_peer: OnceLock<Arc<Requests>>,
     peak: AtomicUsize,
     stop: AtomicBool,
     interrupted: AtomicBool,
@@ -65,6 +68,8 @@ impl Fixture {
             active: 0.into(),
             bandwidth: Mutex::default(),
             conditions: Mutex::default(),
+            request_seen: Condvar::new(),
+            wait_for_peer: OnceLock::new(),
             peak: 0.into(),
             stop: false.into(),
             interrupted: false.into(),
@@ -106,6 +111,16 @@ impl Fixture {
         }
     }
 
+    // Keep real holes available until the peer gets a chance to send If-Range.
+    fn primary_waiting_for_peer(peer: &Self) -> Self {
+        let primary = Self::new(Behavior::Ranges);
+        primary
+            .records
+            .wait_for_peer
+            .get_or_init(|| peer.records.clone());
+        primary
+    }
+
     fn fetch(&self, path: &Path) -> Result<u64> {
         let digest = hex::encode(Sha1::digest(self.data.as_slice()));
         let object = Object {
@@ -133,7 +148,16 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.records.stop.store(true, SeqCst);
+        if let Some(peer) = self.records.wait_for_peer.get() {
+            let _guard = peer
+                .conditions
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            self.records.stop.store(true, SeqCst);
+            peer.request_seen.notify_all();
+        } else {
+            self.records.stop.store(true, SeqCst);
+        }
         self.server.take().unwrap().join().unwrap();
     }
 }
@@ -185,7 +209,7 @@ impl Requests {
 
         if matches!(
             self.behavior,
-            Behavior::Redirect | Behavior::ExpiredRedirect
+            Behavior::Redirect | Behavior::BmclapiClient | Behavior::ExpiredRedirect
         ) && request.starts_with("GET /archive ")
         {
             let id = self.redirects.fetch_add(1, SeqCst);
@@ -207,12 +231,35 @@ impl Requests {
 
         self.ranges.lock().unwrap().push(range);
         self.conditions.lock().unwrap().push(validator);
+        self.request_seen.notify_all();
         let current = self.active.fetch_add(1, SeqCst) + 1;
         self.peak.fetch_max(current, SeqCst);
         let result = (|| {
+            if range.is_some_and(|(start, _)| start > 0)
+                && let Some(peer) = self.wait_for_peer.get()
+            {
+                let (_guard, timeout) = peer
+                    .request_seen
+                    .wait_timeout_while(
+                        peer.conditions.lock().unwrap(),
+                        Duration::from_secs(10),
+                        |seen| seen.len() < 2 && !self.stop.load(SeqCst),
+                    )
+                    .unwrap();
+                if timeout.timed_out() || self.stop.load(SeqCst) {
+                    return Ok(());
+                }
+            }
+
             if matches!(self.behavior, Behavior::SlowHeaders) && range.is_some_and(|(s, _)| s == 0)
             {
-                thread::sleep(Duration::from_millis(300));
+                thread::sleep(Duration::from_millis(2500));
+            }
+
+            if matches!(self.behavior, Behavior::BmclapiClient)
+                && range.is_some_and(|(s, _)| s == 0)
+            {
+                thread::sleep(Duration::from_millis(350));
             }
 
             if let Some((start, end)) = range
@@ -228,6 +275,11 @@ impl Requests {
                 let tag = match self.behavior {
                     Behavior::OtherTag => "ETag: \"different\"\r\n",
                     Behavior::WeakTag => "ETag: W/\"archive\"\r\n",
+                    Behavior::BmclapiClient => {
+                        "ETag: W/\"28a7979-1a2852ad8b0\"\r\n\
+                         Last-Modified: Thu, 17 Dec 2026 18:01:47 GMT\r\n\
+                         Date: Sat, 26 Dec 2026 18:15:20 GMT\r\n"
+                    }
                     Behavior::MissingTag => "",
                     _ => "ETag: \"archive\"\r\n",
                 };
@@ -249,6 +301,9 @@ impl Requests {
                         (end - start + 1) as f64 / (96 * MIB) as f64,
                     ));
                     Some(guard)
+                } else if matches!(self.behavior, Behavior::BmclapiClient) {
+                    thread::sleep(Duration::from_millis(80));
+                    None
                 } else {
                     thread::sleep(Duration::from_millis(20));
                     None
@@ -293,6 +348,21 @@ impl Requests {
         self.active.fetch_sub(1, SeqCst);
         result
     }
+}
+
+#[test]
+fn bmclapi_weak_etag_redirect_uses_parallel_ranges_on_client_sized_jar() -> Result<()> {
+    let fixture = Fixture::new(Behavior::BmclapiClient);
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("client.jar.part");
+    let (_, bytes, _) = fixture.with_peer(&path, None)?;
+
+    assert_eq!(bytes, LENGTH as u64);
+    assert_eq!(fs::read(&path)?, *fixture.data);
+    assert_eq!(fixture.records.redirects.load(SeqCst), 1);
+    assert!((2..=LANES).contains(&fixture.records.peak.load(SeqCst)));
+
+    Ok(())
 }
 
 #[test]
@@ -444,7 +514,7 @@ fn independent_install_can_request_the_same_host_when_first_install_is_full() ->
 
     run(async {
         let mut held = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..crate::download::http::HOST_LIMIT {
             held.push(endpoint.get(Some((0, Some(0))), None, &first).await?);
         }
 
@@ -482,7 +552,7 @@ fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
 }
 
 #[test]
-fn timestamp_validator_requires_a_clear_margin_and_no_entity_tag() {
+fn timestamp_validator_requires_a_clear_margin_and_recovers_from_weak_or_azure_etags() {
     let mut headers = header::HeaderMap::new();
     headers.insert(
         header::LAST_MODIFIED,
@@ -498,8 +568,16 @@ fn timestamp_validator_requires_a_clear_margin_and_no_entity_tag() {
         header::HeaderValue::from_static("Tue, 01 Dec 2026 00:02:00 GMT"),
     );
     assert_eq!(validator(&headers), headers.get(header::LAST_MODIFIED));
+    // BMCLAPI sends weak ETags (W/"...") alongside Last-Modified.
     headers.insert(header::ETAG, header::HeaderValue::from_static("W/\"weak\""));
-    assert!(validator(&headers).is_none());
+    assert_eq!(validator(&headers), headers.get(header::LAST_MODIFIED));
+    // Mojang's Azure CDN sends unquoted hex ETags alongside Last-Modified.
+    headers.insert(
+        header::ETAG,
+        header::HeaderValue::from_static("0x8DF5C4BEE2F0286"),
+    );
+    assert_eq!(validator(&headers), headers.get(header::LAST_MODIFIED));
+    // A valid strong ETag takes priority over Last-Modified.
     headers.insert(header::ETAG, header::HeaderValue::from_static("\"strong\""));
     assert_eq!(validator(&headers), headers.get(header::ETAG));
 }
@@ -645,8 +723,8 @@ impl Fixture {
 
 #[test]
 fn peer_uses_a_real_hole_then_pins_the_tag_and_keeps_the_lane_limit() -> Result<()> {
-    let primary = Fixture::new(Behavior::Ranges);
     let peer = Fixture::new(Behavior::Ranges);
+    let primary = Fixture::primary_waiting_for_peer(&peer);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
 
@@ -707,8 +785,8 @@ fn peer_requires_matching_strong_etag_total_and_bounds() -> Result<()> {
 
 #[test]
 fn peer_ignoring_if_range_returns_its_hole_to_the_primary() -> Result<()> {
-    let primary = Fixture::new(Behavior::Ranges);
     let peer = Fixture::new(Behavior::Changed);
+    let primary = Fixture::primary_waiting_for_peer(&peer);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
 
@@ -821,7 +899,7 @@ fn peer_cooldown_is_respected_without_delaying_the_primary() -> Result<()> {
     let peer = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
 
-    crate::download::note(
+    let _cooldown = crate::download::backoff::support::LocalCooldown::new(
         &url::Url::parse(&peer.url)?,
         StatusCode::TOO_MANY_REQUESTS,
         "60",

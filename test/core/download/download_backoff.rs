@@ -198,13 +198,31 @@ fn missing_fallback_returns_to_the_cooling_first_source() {
 }
 
 #[test]
+fn local_cooldown_releases_only_its_origin_for_reuse() {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    let slow = Url::parse(&format!("http://{addr}/slow")).unwrap();
+    let next = Url::parse(&format!("http://{addr}/archive")).unwrap();
+    let other = Url::parse("https://other-cooldown.test/file").unwrap();
+    let _other = support::LocalCooldown::new(&other, StatusCode::TOO_MANY_REQUESTS, "60");
+
+    {
+        let _slow = support::LocalCooldown::new(&slow, StatusCode::SERVICE_UNAVAILABLE, "20");
+        assert!(check(&next).is_err());
+    }
+
+    check(&next).unwrap();
+    assert!(check(&other).is_err());
+}
+
+#[test]
 fn chooses_the_first_recovering_source_when_both_are_cooling() {
     let slow_socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let slow = format!("http://{}/slow", slow_socket.local_addr().unwrap());
     let (fast, fast_server) = serve(vec![OK]);
     let sources = [endpoint(&slow), endpoint(&fast)];
 
-    note(
+    let _slow_cooldown = support::LocalCooldown::new(
         &Url::parse(&slow).unwrap(),
         StatusCode::SERVICE_UNAVAILABLE,
         "20",
@@ -322,6 +340,36 @@ fn successful_mirror_never_waits_for_the_official_endpoint() {
         })
         .await?;
         assert_eq!(result, 42);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn transient_error_retries_primary_before_falling_back() {
+    let calls = Cell::new(0);
+    run(async {
+        let control = Control::default();
+        let result = retry(&control, [3, 2].into_iter(), None, async |index| {
+            let attempt = calls.get();
+            calls.set(attempt + 1);
+            assert_eq!(
+                index, 0,
+                "transient error must retry preferred source before fallback"
+            );
+
+            if attempt == 0 {
+                Err(
+                    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "edge node dropped")
+                        .into(),
+                )
+            } else {
+                Ok(7)
+            }
+        })
+        .await?;
+        assert_eq!(result, 7);
+        assert_eq!(calls.get(), 2);
         Ok(())
     })
     .unwrap();

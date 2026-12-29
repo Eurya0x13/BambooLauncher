@@ -80,6 +80,13 @@ impl State {
         self.completed.iter().map(|r| r.end - r.start).sum()
     }
 
+    pub fn contains(&self, range: &Range<u64>) -> bool {
+        let index = self.completed.partition_point(|done| done.end < range.end);
+        self.completed
+            .get(index)
+            .is_some_and(|done| done.start <= range.start && done.end >= range.end)
+    }
+
     pub fn holes(&self) -> Vec<Range<u64>> {
         let mut holes = Vec::with_capacity(self.completed.len() + 1);
         let mut next = 0;
