@@ -19,3 +19,31 @@ fn pending_runtime_requires_a_nonempty_archive() {
         }
     }
 }
+
+#[test]
+fn android_selection_checks_bundled_major_before_opening_assets() {
+    use super::android_java_major;
+    use bamboo_instance::settings::JavaChoice;
+
+    assert_eq!(android_java_major(&JavaChoice::Auto, 9).unwrap(), 17);
+    assert_eq!(android_java_major(&JavaChoice::Major(21), 17).unwrap(), 21);
+    assert!(android_java_major(&JavaChoice::Major(19), 17).is_err());
+    assert!(android_java_major(&JavaChoice::Major(8), 17).is_err());
+    assert!(android_java_major(&JavaChoice::Auto, 26).is_err());
+    assert!(android_java_major(&JavaChoice::Runtime("java".into()), 8).is_err());
+}
+
+#[test]
+#[cfg(not(target_os = "android"))]
+fn standalone_loader_pins_only_java_eight_profiles() {
+    use super::check_loader_java;
+    use bamboo_instance::Loader;
+
+    for loader in [Loader::LiteLoader, Loader::OptiFine] {
+        assert!(check_loader_java(loader, 8, 8).is_ok());
+        assert!(check_loader_java(loader, 8, 17).is_err());
+        assert!(check_loader_java(loader, 17, 21).is_ok());
+    }
+
+    assert!(check_loader_java(Loader::Forge, 8, 17).is_ok());
+}

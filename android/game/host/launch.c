@@ -548,9 +548,12 @@ int bamboo_launch(ANativeActivity *activity) {
         window_library, opengl, openal, natives, jna, cpu_option, manufacturer_option,
         renderer_option, vendor_option, version_option, logical_cpus_option,
         legacy ? "-Dbamboo.android.legacyMobileGL=true" : "-Dbamboo.android.legacyMobileGL=false",
-        freetype, vulkan_library,
     };
-    size_t host_count = legacy ? ARRAY_LENGTH(host) - 2 : ARRAY_LENGTH(host);
+    const char *modern[] = { freetype, vulkan_library };
+    // Keep the launcher's preflight reservations in launch/jvm.rs in sync.
+    _Static_assert(ARRAY_LENGTH(host) == 15 && ARRAY_LENGTH(modern) == 2,
+                   "Update the Android JVM argument budget");
+    const size_t host_count = ARRAY_LENGTH(host) + (legacy ? 0 : ARRAY_LENGTH(modern));
     const char *options[BAMBOO_MAX_JAVA_ARGS];
 
     if (java_count > ARRAY_LENGTH(options) - host_count - (size_t)vulkan_game) {
@@ -559,14 +562,17 @@ int bamboo_launch(ANativeActivity *activity) {
     }
 
     memcpy(options, fields + FIRST_ARG, java_count * sizeof(options[0]));
-    memcpy(options + java_count, host, host_count * sizeof(host[0]));
-
-    if (vulkan_game) {
-        options[java_count + host_count++] = "-Dbamboo.android.vulkanGame=true";
-        __android_log_print(ANDROID_LOG_INFO, TAG, "SDL3 Vulkan loader=%s", fields[VULKAN_DRIVER]);
+    memcpy(options + java_count, host, sizeof(host));
+    if (!legacy) {
+        memcpy(options + java_count + ARRAY_LENGTH(host), modern, sizeof(modern));
     }
 
     size_t options_count = java_count + host_count;
+    if (vulkan_game) {
+        options[options_count++] = "-Dbamboo.android.vulkanGame=true";
+        __android_log_print(ANDROID_LOG_INFO, TAG, "SDL3 Vulkan loader=%s", fields[VULKAN_DRIVER]);
+    }
+
     BambooJvmTuning tuning;
 
     if (!legacy) {

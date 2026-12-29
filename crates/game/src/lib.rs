@@ -132,21 +132,16 @@ pub fn install(
                 #[cfg(not(target_os = "android"))]
                 let java = scope.spawn(|| {
                     download::prepare_step(control, || {
+                        let required = required_java.unwrap_or(8);
                         let runtime = java::resolve_runtime(
                             &root.with_file_name("runtimes"),
                             selected_java,
-                            required_java.unwrap_or(8),
+                            required,
                             control,
                         )
                         .context(tr!("准备游戏所需 Java"))?;
-
-                        if required_java.unwrap_or(8) == 8
-                            && loader.is_some_and(|s| {
-                                matches!(s.loader, Loader::LiteLoader | Loader::OptiFine)
-                            })
-                        {
-                            ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
-                        }
+                        let kind = loader.map_or(Loader::Vanilla, |selection| selection.loader);
+                        java::check_loader_java(kind, required, runtime.major)?;
 
                         download::runtime_ready(control);
                         Ok::<_, anyhow::Error>(runtime)

@@ -104,18 +104,6 @@ fn desktop_graphics(req: &Request, runtime: &java::Runtime, control: &Control) -
     })
 }
 
-#[cfg(target_os = "android")]
-fn android_java(req: &Request, required: u8) -> Result<String> {
-    use crate::minecraft::settings::JavaChoice;
-    let selected = match &req.game.java {
-        JavaChoice::Auto => java::android_auto_java(required),
-        JavaChoice::Major(major) if *major >= required => Some(*major),
-        _ => None,
-    }
-    .context(tr_format!("未找到可用的 Java {}", required))?;
-    java::android_runtime_health(selected)
-}
-
 pub enum Check<'a> {
     Java(&'a Result<String>),
     Files(&'a Result<usize>),
@@ -123,20 +111,48 @@ pub enum Check<'a> {
     Graphics(&'a Result<Graphics>),
 }
 
-pub fn inspect(req: &Request) -> Result<Report> {
-    inspect_with_progress(req, |_| {})
-}
-
-/// Publish each completed check while retaining one consistent set of directory locks.
-pub fn inspect_with_progress(
-    req: &Request,
-    mut completed: impl FnMut(Check<'_>),
-) -> Result<Report> {
+/// Reserve the directories for the verification pass after an explicit repair.
+fn with_locks<T>(req: &Request, inspect: impl FnOnce() -> Result<T>) -> Result<T> {
     let _instance = game_directory::lock(&req.instance)?;
     let _shared = (req.instance != req.content)
         .then(|| game_directory::lock(&req.content))
         .transpose()?;
     let _game = game_directory::lock_if_present(&req.content)?;
+    inspect()
+}
+
+/// Start the caller's independent checks alongside the engine once repair has finished.
+pub fn inspect_batch<T>(
+    req: &mut Request,
+    repair: bool,
+    completed: impl FnMut(Check<'_>) + Send,
+    additional: impl FnOnce(&Request) -> T,
+) -> Result<(Report, T)> {
+    if repair {
+        repair_files(req)?;
+    }
+    let req = &*req;
+    let inspect = || {
+        std::thread::scope(|scope| {
+            let engine = scope.spawn(move || inspect_with_progress(req, completed));
+            let extra = additional(req);
+            let report = engine.join().expect("health inspection panicked")?;
+            Ok((report, extra))
+        })
+    };
+    if repair {
+        with_locks(req, inspect)
+    } else {
+        inspect()
+    }
+}
+
+/// A read-only snapshot may overlap a launch. Missing or replaced files become findings.
+/// Only the explicit repair path can write files or take the game's exclusive locks.
+fn inspect_with_progress(
+    req: &Request,
+    mut completed: impl FnMut(Check<'_>) + Send,
+) -> Result<Report> {
     let control = Control::default();
     let cache = req.root.join("minecraft");
     let id = safe_name(&req.version)?;
@@ -165,92 +181,120 @@ pub fn inspect_with_progress(
         }
     };
     let required = java_requirement(&profile).unwrap_or(8);
-    #[cfg(not(target_os = "android"))]
-    let runtime = java::select_runtime(
-        &req.root.join("runtimes"),
-        &req.game.java,
-        required,
-        &control,
-        false,
-    )
-    .and_then(|r| {
-        if required == 8 && matches!(req.loader, Loader::LiteLoader | Loader::OptiFine) {
-            ensure!(r.major == 8, tr!("此独立加载器需要使用 Java 8"));
-        }
+    // Serialize only delivery to the progress sink. File and asset validation use
+    // separate checkers; graphics depends on the runtime or the Android classpath.
+    let sink = Mutex::new(completed);
+    let publish = |check: Check<'_>| sink.lock().expect("health progress poisoned")(check);
 
-        Ok(r)
-    });
-    #[cfg(not(target_os = "android"))]
-    let (java, runtime) = match runtime {
-        Ok(r) => (Ok(format!("Java {} - {}", r.version, r.arch)), Some(r)),
-        Err(error) => (Err(error), None),
-    };
-    #[cfg(target_os = "android")]
-    let java = android_java(req, required);
+    std::thread::scope(|scope| {
+        let java = scope.spawn(|| {
+            #[cfg(not(target_os = "android"))]
+            let runtime = java::select_runtime(
+                &req.root.join("runtimes"),
+                &req.game.java,
+                required,
+                &control,
+                false,
+            )
+            .and_then(|r| {
+                java::check_loader_java(req.loader, required, r.major)?;
+                Ok(r)
+            });
+            #[cfg(not(target_os = "android"))]
+            let (java, runtime) = match runtime {
+                Ok(r) => (Ok(format!("Java {} - {}", r.version, r.arch)), Some(r)),
+                Err(error) => (Err(error), None),
+            };
+            #[cfg(target_os = "android")]
+            let java = java::android_java_major(&req.game.java, required)
+                .and_then(java::android_runtime_health);
 
-    completed(Check::Java(&java));
-    let mut checker = inspector(&cache, &control);
-    let classpath = check_files(req, &profile, &layer, &mut checker);
-    #[cfg(target_os = "android")]
-    let supported = classpath.as_ref().ok().map(|cp| {
-        cp.lwjgl == lwjgl::Lwjgl::V343
-            && req.loader == Loader::Vanilla
-            && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main")
-    });
-    let files = classpath.map(|_| checker.checked + 1);
-
-    completed(Check::Files(&files));
-    let mut checker = inspector(&cache, &control);
-    let assets = game_assets(&cache, &req.content.join("game"), &profile, &mut checker)
-        .map(|_| checker.checked);
-    completed(Check::Assets(&assets));
-    #[cfg(not(target_os = "android"))]
-    let graphics = runtime
-        .as_ref()
-        .context(tr!("请先配置可用的 Java"))
-        .and_then(|r| desktop_graphics(req, r, &control));
-    #[cfg(target_os = "android")]
-    let graphics = supported
-        .context(tr!("请先修复游戏启动资料"))
-        .map(|supported| {
-            let (route, mut details) =
-                android_vulkan::configure(id, &req.game, &mut Vec::new(), supported);
-            let native = crate::minecraft::diagnostics::android_pack::installed(
-                &req.content.join("game/mods"),
-            );
-            let warning = !native.is_empty()
-                || route.native == android_vulkan::Route::OpenGl
-                    && graphics::prefers_vulkan(req.game.api, graphics::native_requirements(id));
-
-            details.extend(native);
-
-            Graphics {
-                route: route.primary().wire().into(),
-                details,
-                warning,
+            publish(Check::Java(&java));
+            #[cfg(not(target_os = "android"))]
+            let graphics = runtime
+                .as_ref()
+                .context(tr!("请先配置可用的 Java"))
+                .and_then(|r| desktop_graphics(req, r, &control));
+            #[cfg(not(target_os = "android"))]
+            {
+                publish(Check::Graphics(&graphics));
+                (java, graphics)
             }
+            #[cfg(target_os = "android")]
+            java
         });
-    completed(Check::Graphics(&graphics));
+        let files = scope.spawn(|| {
+            let mut checker = inspector(&cache, &control);
+            let classpath = check_files(req, &profile, &layer, &mut checker);
+            #[cfg(target_os = "android")]
+            let supported = classpath.as_ref().ok().map(|cp| {
+                cp.lwjgl == lwjgl::Lwjgl::V343
+                    && req.loader == Loader::Vanilla
+                    && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main")
+            });
+            let files = classpath.map(|_| checker.checked + 1);
 
-    Ok(Report {
-        java,
-        files,
-        assets,
-        graphics,
+            publish(Check::Files(&files));
+            #[cfg(target_os = "android")]
+            let graphics = supported
+                .context(tr!("请先修复游戏启动资料"))
+                .map(|supported| {
+                    let (route, mut details) =
+                        android_vulkan::configure(id, &req.game, &mut Vec::new(), supported);
+                    let native = crate::minecraft::diagnostics::android_pack::installed(
+                        &req.content.join("game/mods"),
+                    );
+                    let warning = !native.is_empty()
+                        || route.native == android_vulkan::Route::OpenGl
+                            && graphics::prefers_vulkan(
+                                req.game.api,
+                                graphics::native_requirements(id),
+                            );
+
+                    details.extend(native);
+
+                    Graphics {
+                        route: route.primary().wire().into(),
+                        details,
+                        warning,
+                    }
+                });
+            #[cfg(target_os = "android")]
+            {
+                publish(Check::Graphics(&graphics));
+                (files, graphics)
+            }
+            #[cfg(not(target_os = "android"))]
+            files
+        });
+
+        let mut checker = inspector(&cache, &control);
+        let assets = game_assets(&cache, &req.content.join("game"), &profile, &mut checker)
+            .map(|_| checker.checked);
+        publish(Check::Assets(&assets));
+
+        let java = java.join().expect("Java inspection panicked");
+        let files = files.join().expect("file inspection panicked");
+        #[cfg(not(target_os = "android"))]
+        let (java, graphics) = java;
+        #[cfg(target_os = "android")]
+        let (files, graphics) = files;
+
+        Ok(Report {
+            java,
+            files,
+            assets,
+            graphics,
+        })
     })
 }
 
-/// Always verify after repair independently of the user's fast startup preference.
-pub fn repair(req: &mut Request) -> Result<Report> {
-    repair_with_progress(req, |_| {})
-}
-
-pub fn repair_with_progress(req: &mut Request, completed: impl FnMut(Check<'_>)) -> Result<Report> {
+fn repair_files(req: &mut Request) -> Result<()> {
     req.check_integrity = true;
     let job = LaunchControl(Arc::new(StartupControl {
         control: Control::with_source(req.download_source),
         ..Default::default()
     }));
     run(req, &job, &|_| {}, Purpose::Repair)?;
-    inspect_with_progress(req, completed)
+    Ok(())
 }
