@@ -30,14 +30,24 @@ jobs:
         run: |
           bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
-            libxcb-shape0-dev libxcb-xfixes0-dev
+            libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
       - name: Check standalone build tool and offline patch preparation
         run: |
           python3 -B -m unittest discover -s test/build-platform
           cargo test --locked --profile fast --target-dir target \
             --manifest-path scripts/build-platform/Cargo.toml
           cargo build-platform prepare --offline
-      - run: cargo test --workspace --locked
+      - run: cargo test --profile fast --workspace --locked --features bamboo-launcher/gallery
+      - name: Test GPUI blur on Mesa software Vulkan
+        shell: bash
+        run: |
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${drivers[0]}"
+          export VK_DRIVER_FILES="${drivers[0]}"
+          name=gpu::gaussian_reaches_gpui_and_updates_the_same_tile
+          cargo test --profile fast --locked -p bamboo-gpui-effects --lib -- \
+            --ignored --exact "$name" --format pretty --color never | tee target/blur.log
+          grep -F "test $name ... ok" target/blur.log
 
   host:
     name: Host / ${{ matrix.suite }}

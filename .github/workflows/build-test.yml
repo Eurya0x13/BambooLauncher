@@ -31,6 +31,23 @@ jobs:
       - name: Build desktop launcher
         run: cargo build-platform desktop --release --locked -j 2
 
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/prepare-vendor
+      - name: Build Windows launcher
+        run: cargo build-platform desktop --profile fast --locked -j 2
+      - name: Test D3D11 atlas on WARP
+        shell: bash
+        run: |
+          cargo test --profile fast --locked -p gpui_renderer_d3d11 --lib \
+            directx_atlas::tests -- --format pretty --color never | tee target/warp.log
+          grep -F 'blurred_mask_reuses_its_view_and_retires_old_tiles ... ok' target/warp.log
+
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -86,7 +103,8 @@ jobs:
           mkdir "$validation_dir"
           mkdir "$validation_dir/apk"
           git clone https://github.com/longbridge/gpui-mobile.git "$validation_dir/gpui-mobile"
-          git -C "$validation_dir/gpui-mobile" checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
+          revision=$(<android/third_party/gpui-mobile/REVISION)
+          git -C "$validation_dir/gpui-mobile" checkout "$revision"
           keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android \
             -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 \
             -dname "CN=BambooLauncher CI"

@@ -1,5 +1,6 @@
 """Verify the shared Bamboo design contract and reject inline GPUI styling literals."""
 
+from collections import Counter
 import re
 import sys
 from pathlib import Path
@@ -80,9 +81,28 @@ def check_geometry(spec):
 
     ordered("radius", ["none", "chip", "control", "panel", "floating"])
     ordered("breakpoints", ["filter_one_column", "filter_two_columns", "resource_inner"])
-    ordered("breakpoints", ["library_pair", "library_scene", "scene_width"])
-    ordered("layout_measure", ["detail_panel_min", "detail_panel_preferred", "detail_panel_max"])
-    ordered("layout_measure", ["card_min_height", "card_height"])
+    ordered("breakpoints", ["short_height", "compact_height"])
+    ordered("breakpoints", ["detail_width", "compact_width"])
+    ordered("breakpoints", ["compact_width", "settings_columns"])
+    ordered("breakpoints", ["library_scene", "scene_width"])
+    ordered("layout_measure", ["detail_side_min", "detail_side_max", "detail_panel_preferred"])
+    ordered("layout_measure", ["detail_side_max", "detail_column_min", "detail_column_max"])
+    ordered("layout_measure", ["island_compact_min", "island_min"])
+    ordered("component_size", ["sidebar_rail", "sidebar"])
+
+    if "android" in spec or "main_padding" in spec["desktop"]:
+        raise ValueError("define layout metrics in layout.compact or layout.regular")
+    for name in ("compact", "regular"):
+        size = spec["layout"][name]["main_padding"]
+        if size not in spec["space"]:
+            raise ValueError(f"unknown layout.{name}.main_padding")
+    phone = spec["layout"]["compact"]["phone_viewport"]
+    initial = spec["desktop"]["initial_client_area"]
+    for viewport in (phone, initial):
+        if not isinstance(viewport, list) or len(viewport) != 2 or not all(map(positive, viewport)):
+            raise ValueError("expected a positive window width and height")
+    if any(minimum > size for minimum, size in zip(phone, initial)):
+        raise ValueError("phone viewport exceeds initial window size")
 
     typography = spec["typography"]
     for name, style in typography.items():
@@ -102,30 +122,82 @@ def check_geometry(spec):
     heights = controls["height"]
     if any(not positive(heights[key]) for key in ("small", "medium", "large", "list_row")):
         raise ValueError("invalid controls.height")
-    if not controls["desktop_min_target"] <= heights["small"] < heights["medium"] < heights["large"]:
+    if not controls["min_target"] <= heights["small"] < heights["medium"] < heights["large"]:
         raise ValueError("inconsistent controls.height")
-    if controls["android_min_target_dp"] < 48:
-        raise ValueError("Android minimum target must be at least 48 dp")
+    if not positive(controls["touch_min_target"]) or controls["touch_min_target"] < 48:
+        raise ValueError("touch targets must be at least 48 logical pixels")
+    if "touch_hit" in spec["component_size"]:
+        raise ValueError("use controls.touch_min_target for touch hit areas")
     home = spec["layout"]["home"]
-    slots = home["recent_min_slots"]
-    limit = home["recent_tile_limit"]
-    if not positive(slots) or not positive(limit) or slots > limit:
-        raise ValueError("recent slots must fit within the history limit")
-    ordered("component_size", ["recent_art_compact_min", "recent_art_min"])
+    if not positive(home["recent_tile_limit"]):
+        raise ValueError("recent history limit must be positive")
+    if "recent_compact_columns" in home or "recent_touch_columns" in home:
+        raise ValueError("the recent row computes its columns from the available width")
+    ordered("component_size", ["recent_compact_art_height", "recent_compact_height"])
+    tile_min = home["recent_tile_min_height"]
+    if not positive(tile_min) or not (
+        controls["touch_min_target"] <= tile_min <= spec["component_size"]["recent_compact_height"]
+    ):
+        raise ValueError("recent tile minimum must fit the touch target and compact card")
+    ordered("component_size", [
+        "recent_art_height", "recent_trio_height", "recent_wide_height", "recent_height",
+    ])
 
     install = spec["layout"]["install"]
     breaks = spec["breakpoints"]
     if not breaks["install_min_body"] < breaks["install_short"]:
         raise ValueError("installation controls must fit inside the short layout")
-    if install["desktop_max_width"] < breaks["install_split"]:
+    if install["max_width"] < breaks["install_split"]:
         raise ValueError("installation split view cannot fit")
     if install["task_row_height"] < heights["medium"]:
         raise ValueError("installation step shorter than compact row")
     if "desktop_height" in controls or "android_height" in controls:
         raise ValueError("use controls.height across platforms")
     components = spec["components"]
+    if 2 * spec["radius"]["group_outer"] > spec["component_size"]["settings_row"]:
+        raise ValueError("group corners must fit a single row")
+    ordered("component_size", ["settings_row", "settings_row_supporting"])
+    if spec["component_size"]["settings_row"] < controls["touch_min_target"]:
+        raise ValueError("a grouped row must contain its touch target")
+
+    switch = components["switch"]
     if not (
-        components["field"]["desktop_single_line_height"]
+        0 < switch["thumb_off_size"] <= switch["thumb_size"] < switch["thumb_pressed_size"]
+        <= switch["track_height"] - 2 * switch["outline_width"]
+        < switch["track_height"] < switch["track_width"]
+    ):
+        raise ValueError("all switch thumb states must fit inside the outline")
+    checkbox = components["checkbox"]
+    if not (0 < 2 * max(checkbox["radius"], checkbox["stroke"]) < checkbox["size"]
+            and min(checkbox["radius"], checkbox["stroke"]) > 0):
+        raise ValueError("checkbox corners and stroke must fit the box")
+
+    wave = components["wave"]
+    if not (
+        all(positive(wave[k]) for k in ("stroke", "amplitude", "wavelength", "gap"))
+        and wave["wavelength"] > 2 * wave["stroke"]
+    ):
+        raise ValueError("the wave needs positive lengths and a full stroke at each end")
+    motion = spec["motion"]
+    if any(not positive(motion[key]) for key in (
+        "settle_ms", "fade_in_ms", "fade_out_ms", "wave_ms", "morph_ms", "morph_rotation_ms",
+    )):
+        raise ValueError("animation durations must be positive")
+
+    slider = components["slider"]
+    if not (
+        0 < components["linear_track"]["height"] < slider["track_height"]
+        < slider["handle_height"] <= heights.get(slider["hit_height"], 0)
+        and 0 < slider["handle_pressed_width"] <= slider["handle_width"] < slider["handle_height"]
+        and 0 < slider["stop_size"] <= slider["track_height"]
+        and 0 < 2 * slider["track_inside_radius"] <= slider["track_height"]
+        and slider["handle_gap"] > 0
+    ):
+        raise ValueError("the slider handle must fit the hit area and clear both tracks")
+    if not 0 < spec["layout"]["alert_width"] <= spec["layout"]["dialog_width"]:
+        raise ValueError("a short confirmation must fit inside a regular dialog")
+    if not (
+        components["field"]["single_line_height"]
         == components["button"]["default_size"]
         == spec["layout"]["resource_toolbar"]["control_height"]
         == "medium"
@@ -134,9 +206,6 @@ def check_geometry(spec):
     for item in ("field", "icon_button", "linear_track", "switch"):
         if components[item]["radius"] not in spec["radius"]:
             raise ValueError(f"unknown components.{item}.radius")
-    for name, size in spec["android"]["padding"].items():
-        if size not in spec["space"]:
-            raise ValueError(f"unknown android.padding.{name}")
 
 
 def rust_issues(source, *, layout_constants=True):
@@ -158,8 +227,122 @@ def rust_issues(source, *, layout_constants=True):
         yield line, excerpt
 
 
+# Page code may compose controls. Keep existing special artwork and platform adapters
+# scoped to their current files and functions, so they cannot exempt unrelated pages.
+BOUNDARIES = Path(__file__).with_name("component_exceptions.txt")
+FUNCTION = re.compile(r"\bfn\s+(\w+)\s*(?:<|\()")
+DRAW = re.compile(r"\bButton\s*::\s*animated\s*\(")
+COLOR = re.compile(r"\b(?:rgb|rgba|hsla|hsl)\s*\(\s*(?:0x[0-9a-fA-F_]+|[\d.]+\s*[,)]|if\b)")
+BINDING = re.compile(
+    r"\blet\s+(\w+)\s*(?::\s*(?:Pixels|f32))?\s*=\s*"
+    rf"(?:(?:px|units|rems)\s*\(\s*{NUMBER}\s*\)|{NUMBER})\s*;"
+)
+USE_KIT = re.compile(r"\bgpui_kit\s*::\s*\{([^;]*)\}\s*;")
+
+
+def kit_path(code, start, prefix):
+    """Include the imported members so an existing slider cannot exempt a new button."""
+    path = re.compile(r"(?:\s*::\s*(?:\w+|\*))*").match(code, start)
+    suffix = re.sub(r"\s+", "", path[0])
+    group = re.compile(r"\s*::\s*\{").match(code, path.end())
+    if group:
+        depth = 1
+        for end in range(group.end(), len(code)):
+            if code[end] == "{":
+                depth += 1
+            elif code[end] == "}":
+                depth -= 1
+                if not depth:
+                    members = re.sub(r"\s+as\s+\w+", "", code[group.end():end])
+                    members = re.sub(r"\s+", "", members).rstrip(",")
+                    suffix += "::{" + members + "}"
+                    break
+    return prefix + suffix
+
+
+def component_uses(source, forbidden):
+    """Yield line and exception key. Ignore examples in comments and string literals."""
+    code = TRIVIA.sub(lambda m: " " * len(m[0]), source)
+    scopes = list(FUNCTION.finditer(code))
+
+    def record(pos, kind):
+        scope = next((m[1] for m in reversed(scopes) if m.start() < pos), "module")
+        return source.count("\n", 0, pos) + 1, f"{kind} {scope}"
+
+    aliases = re.findall(r"\bButton\s+as\s+(\w+)", code)
+    draw = DRAW
+    if aliases:
+        names = "|".join(["Button", *aliases])
+        draw = re.compile(rf"\b(?:{names})\s*::\s*animated\s*\(")
+    for kind, pattern in (("animated", draw), ("color", COLOR)):
+        for match in pattern.finditer(code):
+            yield record(match.start(), kind)
+
+    for path in forbidden:
+        module, name = path.split("::")
+        token = rf"\b{re.escape(name)}\b"
+        direct = rf"\b{re.escape(module)}\s*::\s*{token}"
+        for match in re.finditer(direct, code):
+            line = source.count("\n", 0, match.start()) + 1
+            yield line, kit_path(code, match.end(), path)
+        for group in USE_KIT.finditer(code):
+            for match in re.finditer(rf"(?:^|,)\s*({token})", group[1]):
+                pos = group.start(1) + match.start(1)
+                line = source.count("\n", 0, pos) + 1
+                yield line, kit_path(code, group.start(1) + match.end(1), path)
+
+    # Only follow a direct literal binding within the same function. Geometry derived
+    # from measurements, proportions or text width stays dynamic.
+    for match in BINDING.finditer(code):
+        end = next((m.start() for m in scopes if m.start() > match.end()), len(code))
+        name = re.escape(match[1])
+        use = rf"\.(?:{PROPERTY})\s*\(\s*(?:(?:px|units|rems)\s*\(\s*)?{name}\s*\)"
+        for call in re.compile(use).finditer(code, match.end(), end):
+            yield record(call.start(), "local-size")
+
+
+def component_issues(path, source, forbidden, exceptions):
+    existing = Counter(exceptions)
+    for line, key in component_uses(source, forbidden):
+        entry = f"{path} {key}"
+        if existing[entry]:
+            existing[entry] -= 1
+        else:
+            yield line, key
+    for key in existing:
+        if existing[key]:
+            yield 1, f"remove obsolete exception {key}"
+
+
+def page_source(path):
+    return path.parts[:2] not in {("crates", "design"), ("crates", "ui-widgets")}
+
+
+def recent_shelf_issues(path, source):
+    """Recent games use one card rail at every breakpoint, including tablet widths."""
+    shelf = Path("ui/src/desktop/home/shelf")
+    if path == Path("ui/src/desktop/home.rs"):
+        pattern = r"\bsync_tablet\b"
+    elif path == shelf.with_suffix(".rs") or path.is_relative_to(shelf):
+        pattern = r"\b(?:uniform_list|TableRow|view_switch|sync_tablet)\b"
+    elif path.is_relative_to("crates/ui-widgets/src/list"):
+        pattern = r"\b(?:struct\s+TableRow|fn\s+view_switch)\b"
+    else:
+        return
+
+    code = TRIVIA.sub(lambda match: " " * len(match[0]), source)
+    for match in re.finditer(pattern, code):
+        line = source.count("\n", 0, match.start()) + 1
+        yield line, f"use the recent card rail instead of the old table ({match[0]})"
+
+
 def rust_files(root):
-    for directory in (root / "ui/src", root / "crates/design/src", *root.glob("crates/ui-*/src")):
+    for directory in (
+        root / "ui/src",
+        root / "ui/examples",
+        root / "crates/design/src",
+        *root.glob("crates/ui-*/src"),
+    ):
         yield from sorted(directory.rglob("*.rs"))
 
 
@@ -175,6 +358,11 @@ def main():
 
     errors = 0
     files = sorted(rust_files(ROOT))
+    forbidden = spec["rules"]["launcher_ui_forbidden_style_imports"]
+    exceptions = {}
+    for entry in BOUNDARIES.read_text(encoding="utf-8").splitlines():
+        if entry and not entry.startswith("#"):
+            exceptions.setdefault(entry.split()[0], []).append(entry)
     for path in files:
         # World-space measurements describe scenery; GPUI expressions are still checked there.
         terrain = path.is_relative_to(ROOT / "crates/ui-home/src/terrain")
@@ -182,6 +370,18 @@ def main():
         for line, text in rust_issues(source, layout_constants=not terrain):
             print(f"{path.relative_to(ROOT)}:{line}: use a design token for {text}", file=sys.stderr)
             errors += 1
+        relative = path.relative_to(ROOT)
+        for line, message in recent_shelf_issues(relative, source):
+            print(f"{relative}:{line}: {message}", file=sys.stderr)
+            errors += 1
+        if page_source(relative):
+            allowed = exceptions.pop(relative.as_posix(), [])
+            for line, key in component_issues(relative.as_posix(), source, forbidden, allowed):
+                print(f"{relative}:{line}: shared component boundary: {key}", file=sys.stderr)
+                errors += 1
+    for path in exceptions:
+        print(f"remove obsolete component exceptions for {path}", file=sys.stderr)
+        errors += 1
     print(f"Design tokens: {len(files)} Rust files, {errors} inline style violations")
     return int(errors != 0)
 
