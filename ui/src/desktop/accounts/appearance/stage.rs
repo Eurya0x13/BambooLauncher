@@ -1,9 +1,9 @@
-//! The character on a scene and the wardrobe beside it.
+//! Interactive character portrait and wardrobe.
 use super::*;
 use crate::desktop::staging::units;
 use bamboo_ui_accounts::head;
 use bamboo_ui_accounts::layout::Layout;
-use gpui_kit::{Div, FontWeight};
+use gpui_kit::Div;
 
 impl Form {
     fn changed(&self) -> bool {
@@ -30,7 +30,7 @@ impl AppShell {
         self.library.selected_account()
     }
 
-    /// Keep the figure in step with the account that the scene presents.
+    /// Keep the portrait in sync while previewing another account.
     pub(in crate::desktop) fn sync_character(
         &mut self,
         window: &mut Window,
@@ -62,7 +62,7 @@ impl AppShell {
         let Some(form) = &self.accounts.appearance else {
             return Vec::new();
         };
-        if form.current.is_none() {
+        if form.current.is_none() && form.pending.is_none() {
             return Vec::new();
         }
 
@@ -126,25 +126,16 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let compact = metrics.compact;
-        let pad = if compact { SPACE_COMPACT } else { SPACE_S5 };
+        let pad = if compact { SPACE_S3 } else { SPACE_S5 };
         let gap = if compact { SPACE_S1 } else { SPACE_S3 };
-        let footer = if compact {
-            BUTTON_MEDIUM
-        } else {
-            METRIC_MENU_ROW
-        };
+        let footer = BUTTON_MEDIUM;
         let heading = |hint: &'static str| {
             row()
                 .justify_between()
                 .flex_none()
                 .gap(ui_length(SPACE_S2))
                 .h(ui_length(BUTTON_SMALL))
-                .child(
-                    div()
-                        .text_size(ui_length(TEXT_H2.size))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("衣柜")),
-                )
+                .child(TEXT_H2.apply_title(div().flex_none().child(tr!("衣柜"))))
                 .child(TEXT_CAPTION.apply(muted(hint, cx).min_w_0().truncate()))
         };
         let panel = panel
@@ -153,17 +144,13 @@ impl AppShell {
             .p(ui_length(pad))
             .gap(ui_length(gap));
         let Some(form) = &self.accounts.appearance else {
-            let message = if self.stage_account().is_some() {
-                tr!("外置账户的皮肤和披风由对应的皮肤站管理。")
-            } else {
-                tr!("暂无账户，点击「添加账户」选择登录方式。")
-            };
+            let message = tr!("外置账户的皮肤和披风由对应的皮肤站管理。");
             return panel.child(heading("")).child(muted(message, cx));
         };
         let failed = form.stale && !form.refreshing;
         let error = form.error.clone().map(|error| {
             row()
-                .gap(SPACE_S2)
+                .gap(ui_length(SPACE_S2))
                 .child(
                     status(error, StatusTone::Danger, cx)
                         .flex_1()
@@ -191,7 +178,8 @@ impl AppShell {
         let width = metrics.panel - f32::from(pad * 2.);
         let room = metrics.panel_height - f32::from(used);
         let with_title = room - f32::from(BUTTON_SMALL + gap);
-        let inline = with_title < grid::minimum_pair_height();
+        // A phone gives the title's row to larger previews.
+        let inline = compact || with_title < grid::minimum_pair_height();
         let height = if inline { room } else { with_title };
         let libraries = self.libraries(form, width, height, inline.then_some(hint), cx);
 
@@ -203,13 +191,13 @@ impl AppShell {
                     .id("wardrobe-libraries")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(libraries),
+                    .child(libraries)
+                    .map(crate::design_system::elastic_viewport),
             )
-            .child(self.wardrobe_actions(form, footer, cx))
+            .child(self.wardrobe_actions(form, cx))
     }
 
-    fn wardrobe_actions(&self, form: &Form, height: Pixels, cx: &Context<Self>) -> Div {
+    fn wardrobe_actions(&self, form: &Form, cx: &Context<Self>) -> Div {
         let locked = form.write_locked() || form.loading_gallery;
         let changed = form.changed();
         let undo = if changed {
@@ -225,36 +213,43 @@ impl AppShell {
 
         row()
             .flex_shrink_0()
-            .gap(ui_length(SPACE_COMPACT))
+            .gap(ui_length(SPACE_S2))
             .children(undo.map(|(label, reset)| {
-                Button::new("undo-look", label)
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .fill_height(height)
-                    .state(ButtonState::disabled_if(reset && locked || form.busy))
+                let button = Button::new("undo-look", label)
+                    .full_width()
+                    .state(ButtonState::disabled_if(
+                        reset && locked || form.busy && !form.refreshing,
+                    ))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if reset {
                             view.load_appearance(Some(Change::Reset), cx);
                         } else {
                             view.undo_look(cx);
                         }
-                    }))
+                    }));
+
+                div().flex_1().min_w_0().child(button)
             }))
             .child(
-                div().flex_1().child(
+                div().flex_1().min_w_0().child(
                     Button::labeled_icon("save-look", save, IconName::Check)
-                        .tile()
                         .variant(ButtonVariant::Primary)
                         .full_width()
-                        .fill_height(height)
-                        .state(ButtonState::disabled_if(!changed || locked))
+                        .state(if changed && form.busy && !form.refreshing {
+                            ButtonState::Loading
+                        } else {
+                            ButtonState::disabled_if(!changed || locked)
+                        })
                         .on_click(cx.listener(|view, _, _, cx| view.save_look(cx))),
                 ),
             )
     }
 
     fn undo_look(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.skin_form().filter(|form| !form.busy) else {
+        let Some(form) = self
+            .skin_form()
+            .filter(|form| !form.busy || form.refreshing)
+        else {
             return;
         };
 

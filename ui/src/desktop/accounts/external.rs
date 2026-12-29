@@ -33,7 +33,7 @@ impl AppShell {
         };
 
         editor.step = AccountStep::External;
-        focus_text_on_desktop(
+        focus_text_or_container(
             if server.is_some() { &user } else { &endpoint },
             &editor.focus,
             window,
@@ -60,8 +60,7 @@ impl AppShell {
         );
 
         if form.busy {
-            return body
-                .child(status(tr!("正在验证外置账户…"), StatusTone::Active, cx))
+            return FormDialog::waiting("external-login-progress", tr!("正在验证外置账户…"), cx)
                 .into_any_element();
         }
 

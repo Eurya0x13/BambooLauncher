@@ -1,16 +1,10 @@
 use super::menu::Item;
 use super::*;
 use crate::design_system::{icon, list_scrollbar};
-use gpui_kit::{Animation, AnimationExt as _, Div, WeakEntity, uniform_list};
+pub(super) use bamboo_ui_accounts::layout::minimum_pair_height;
+use bamboo_ui_player::gallery::ThumbnailState;
+use gpui_kit::{Div, WeakEntity, uniform_list};
 use gpui_kit::{MouseButton, TouchPhase};
-
-/// Enough room for both library headings and one complete row of each.
-pub(super) fn minimum_pair_height() -> f32 {
-    let heading = f32::from(BUTTON_SMALL + SPACE_S1);
-    let row = MEASURE_WARDROBE_CELL_SHORT + logical::SPACE_S2;
-
-    2. * (heading + row) + logical::SPACE_S2
-}
 
 #[derive(Clone, Copy)]
 struct Grid {
@@ -51,7 +45,15 @@ impl Grid {
             }))
     }
 
+    fn horizontal(self) -> bool {
+        self.short && self.height < MEASURE_WARDROBE_CELL_HEIGHT
+    }
+
     fn image_height(self) -> f32 {
+        if self.horizontal() {
+            return (self.height - logical::SPACE_S2).min(self.width * 0.75);
+        }
+
         self.height
             - if self.short {
                 f32::from(TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_S2)
@@ -128,7 +130,7 @@ impl Library {
             Self::Skins { .. } => grid.skin_rows,
             Self::Capes => grid.cape_rows,
         });
-        let list = uniform_list(self.id(), rows, move |range, _, cx| {
+        let list = uniform_list(self.id(), rows, move |range, window, cx| {
             let Some(shell) = owner.upgrade() else {
                 return Vec::new();
             };
@@ -148,36 +150,31 @@ impl Library {
                         .gap(ui_length(SPACE_S2))
                         .h(ui_length(px(grid.height + logical::SPACE_S2)))
                         .children((start..count.min(start + grid.columns)).map(|i| {
-                            let tile =
-                                match self {
-                                    Self::Skins { .. } if i + 1 == count => {
-                                        add_skin(grid, !form.can_import(true), owner.clone(), cx)
-                                    }
-                                    Self::Skins { equipped } => {
-                                        let index = skin_index(i, equipped);
-                                        view.skin_tile(grid, form, index, owner.clone(), cx)
-                                    }
-                                    Self::Capes if !form.online && i + 1 == count => {
-                                        let owner = owner.clone();
+                            let tile = match self {
+                                Self::Skins { .. } if i + 1 == count => {
+                                    add_skin(grid, !form.can_import(true), owner.clone())
+                                }
+                                Self::Skins { equipped } => {
+                                    let index = skin_index(i, equipped);
+                                    view.skin_tile(grid, form, index, owner.clone(), window, cx)
+                                }
+                                Self::Capes if !form.online && i + 1 == count => {
+                                    let owner = owner.clone();
 
-                                        add_frame(grid, cx)
-                                            .child(
-                                                add_button(
-                                                    grid,
-                                                    tr!("导入披风"),
-                                                    "64×32 PNG",
-                                                    !form.can_import(false),
-                                                )
-                                                .on_click(move |_, window, cx| {
-                                                    let _ = owner.update(cx, |v, cx| {
-                                                        v.choose_texture(None, window, cx)
-                                                    });
-                                                }),
-                                            )
-                                            .into_any_element()
-                                    }
-                                    Self::Capes => view.cape_tile(grid, form, i, owner.clone(), cx),
-                                };
+                                    add_button(
+                                        grid,
+                                        tr!("导入披风"),
+                                        "64×32 PNG",
+                                        !form.can_import(false),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        let _ = owner
+                                            .update(cx, |v, cx| v.choose_texture(None, window, cx));
+                                    })
+                                    .into_any_element()
+                                }
+                                Self::Capes => view.cape_tile(grid, form, i, owner.clone(), cx),
+                            };
 
                             div()
                                 .flex_none()
@@ -194,7 +191,7 @@ impl Library {
             .id(self.id())
             .w_full()
             .flex_shrink_0()
-            .when(cfg!(target_os = "android") && rows > visible, |pane| {
+            .when(rows > visible, |pane| {
                 // UniformList processes the delta before this wrapper. Choose the
                 // owner from the last painted offset, then keep it through inertia.
                 let handle = scroll.0.borrow().base_handle.clone();
@@ -246,7 +243,7 @@ fn more(item: Item, form: &Form, cx: &Context<AppShell>) -> AnyElement {
         .size(ControlSize::Small)
         .padding(SPACE_S2, SPACE_S1)
         .min_width(BUTTON_SMALL)
-        .variant(ButtonVariant::Ghost);
+        .variant(ButtonVariant::Secondary);
     item.menu(form, trigger, MouseButton::Left, cx.weak_entity(), cx)
 }
 
@@ -262,7 +259,7 @@ fn jump(id: &'static str, count: usize, scroll: &UniformListScrollHandle) -> But
             tr!("跳到末尾")
         },
         row()
-            .gap(SPACE_S1)
+            .gap(ui_length(SPACE_S1))
             .child(TEXT_CAPTION.apply(div().child(count.to_string())))
             .child(icon(if at_end {
                 IconName::ChevronsUp
@@ -271,9 +268,7 @@ fn jump(id: &'static str, count: usize, scroll: &UniformListScrollHandle) -> But
             })),
     )
     .size(ControlSize::Small)
-    .tile()
-    .padding(SPACE_S1, SPACE_S1)
-    .variant(ButtonVariant::Ghost)
+    .padding(SPACE_S2, SPACE_S1)
     .on_click(move |_, window, _| {
         if at_end {
             scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
@@ -286,16 +281,6 @@ fn jump(id: &'static str, count: usize, scroll: &UniformListScrollHandle) -> But
     })
 }
 
-fn add_frame(grid: Grid, cx: &App) -> Div {
-    div()
-        .w_full()
-        .h(ui_length(px(grid.height)))
-        .rounded(RADIUS_CONTROL)
-        .border_1()
-        .border_dashed()
-        .border_color(palette(cx).border_control)
-}
-
 fn add_button(grid: Grid, label: &'static str, format: &'static str, locked: bool) -> Button {
     Button::with_content(
         "add-texture",
@@ -303,24 +288,36 @@ fn add_button(grid: Grid, label: &'static str, format: &'static str, locked: boo
         column()
             .w_full()
             .items_center()
-            .gap(if grid.short { Pixels::ZERO } else { SPACE_S2 })
+            .gap(ui_length(if grid.short { Pixels::ZERO } else { SPACE_S2 }))
             .child(icon(IconName::Plus))
             .child(TEXT_LABEL.apply(div().child(label)))
             .child(TEXT_CAPTION.apply(div().child(format))),
     )
     .tile()
     .full_width()
-    .fill_height(px(grid.height - 2.))
+    .fill_height(px(grid.height))
     .padding(SPACE_S1, SPACE_S1)
     .state(ButtonState::disabled_if(locked))
-    .variant(ButtonVariant::Ghost)
+    .variant(ButtonVariant::Tonal)
 }
 
-fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>, cx: &App) -> AnyElement {
+fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>) -> AnyElement {
     let button = add_button(grid, tr!("导入皮肤"), "PNG", locked).on_click(move |_, window, cx| {
         let _ = owner.update(cx, |view, cx| view.open_skin_import(window, cx));
     });
-    add_frame(grid, cx).child(button).into_any_element()
+    button.into_any_element()
+}
+
+// Only a user selection starts the pulse. Rebuilding a virtualized row
+// picks up the same clock rather than replaying the animation.
+fn trial_lift(elapsed: Duration) -> f32 {
+    let t = elapsed.as_secs_f32() / 0.24;
+    if t >= 1. {
+        return 0.;
+    }
+
+    let phase = 1. - (2. * t - 1.).abs();
+    0.75 * logical::SPACE_S1 * crate::design_system::spring_phase(phase)
 }
 
 impl AppShell {
@@ -330,16 +327,47 @@ impl AppShell {
         form: &Form,
         index: usize,
         owner: WeakEntity<Self>,
+        window: &mut Window,
         cx: &App,
     ) -> AnyElement {
         let tile = &form.tiles[index];
         let selected = form.pending == Some(index);
-        let side = ui_length(px(grid.image_height()));
-        let image = div().size(side).children(
-            tile.preview
-                .thumbnail(owner.clone(), cx)
-                .map(|t| img(t).size_full()),
-        );
+        let height = grid.image_height();
+        let side = ui_length(px(height));
+        let cache = form.thumbnails.read(cx);
+        let thumbnail = cache.image(&tile.preview, owner.clone(), cx);
+        let ready = cache.pixels(&tile.preview).is_some();
+        let image = match thumbnail {
+            ThumbnailState::Ready(frame) => div().size(side).child(img(frame).size_full()),
+            ThumbnailState::Unavailable => div().size(side).child(icon(IconName::TriangleAlert)),
+            ThumbnailState::Loading => div().size(side),
+        };
+
+        let image = if grid.horizontal() {
+            // Crop the empty margins of the square thumbnail. The model
+            // itself fits inside the center half at its default pose.
+            div()
+                .relative()
+                .flex_none()
+                .overflow_hidden()
+                .h(side)
+                .w(ui_length(px(height * 0.5)))
+                .child(image.absolute().left(ui_length(px(-height * 0.25))))
+        } else {
+            image
+        };
+        let image = if selected
+            && !cx.reduce_motion()
+            && let Some(start) = form.tried_at
+            && start.elapsed() < Duration::from_millis(240)
+        {
+            window.request_animation_frame();
+            image
+                .relative()
+                .top(ui_length(px(-trial_lift(start.elapsed()))))
+        } else {
+            image
+        };
 
         let caption = if selected {
             tr!("试穿中")
@@ -352,7 +380,7 @@ impl AppShell {
         let trigger = self
             .texture_button(grid, index, &tile.name, image, caption, selected, cx)
             .state(ButtonState::disabled_if(
-                form.busy && !form.refreshing && form.saving_cape.is_none(),
+                !ready || form.busy && !form.refreshing && form.saving_cape.is_none(),
             ))
             .on_click(move |_, _, cx| {
                 let _ = click.update(cx, |view, cx| item.preview(view, cx));
@@ -374,6 +402,7 @@ impl AppShell {
             Some(Data::Offline(_)) => (form.local_capes[index].0, &form.local_capes[index].1),
             None => return div().into_any_element(),
         };
+        form.request_local_cape(id, owner.clone(), cx);
         let h = grid.image_height();
         let image = div()
             .w_full()
@@ -381,6 +410,11 @@ impl AppShell {
             .flex()
             .items_center()
             .justify_center();
+        let image = if grid.horizontal() {
+            image.flex_none().w(ui_length(px(h * 0.5)))
+        } else {
+            image
+        };
         let image = match form.cape_previews.get(&id) {
             Some(Some(p)) => image.child(
                 img(p.image.clone())
@@ -400,7 +434,7 @@ impl AppShell {
         } else if form.trying_cape == Some(id) {
             tr!("试穿中")
         } else {
-            " "
+            ""
         };
 
         let item = Item::Cape(id);
@@ -433,32 +467,33 @@ impl AppShell {
         selected: bool,
         cx: &App,
     ) -> Button {
-        let image = if selected && !cx.reduce_motion() {
-            image
-                .with_animation(
-                    ("texture-lift", index),
-                    Animation::new(MOTION_NORMAL).with_easing(crate::design_system::spring_phase),
-                    |image, t| {
-                        image
-                            .relative()
-                            .bottom(SPACE_S1 * 0.75 * (std::f32::consts::PI * t).sin().powi(2))
-                    },
-                )
-                .into_any_element()
-        } else {
-            image.into_any_element()
-        };
-
-        let content = column()
+        let labels = column()
             .gap_0()
-            .items_center()
-            .w_full()
-            .child(image)
+            .min_w_0()
             .child(TEXT_LABEL.apply(div().max_w_full().truncate().child(name.to_owned())))
-            .child(
-                TEXT_CAPTION
-                    .apply(muted(caption, cx).when(selected, |d| d.text_color(palette(cx).accent))),
-            );
+            .children((!caption.is_empty()).then(|| {
+                TEXT_CAPTION.apply(
+                    muted(caption, cx)
+                        .max_w_full()
+                        .truncate()
+                        .when(selected, |d| d.text_color(palette(cx).text)),
+                )
+            }));
+        let content = if grid.horizontal() {
+            row()
+                .gap(ui_length(SPACE_S1))
+                .items_center()
+                .w_full()
+                .child(image)
+                .child(labels.flex_1())
+        } else {
+            column()
+                .gap_0()
+                .items_center()
+                .w_full()
+                .child(image)
+                .child(labels.items_center().max_w_full())
+        };
 
         Button::with_content(("texture", index), name.to_owned(), content)
             .tile()
@@ -493,13 +528,9 @@ impl AppShell {
                 } else {
                     BUTTON_MEDIUM
                 }))
-                .child(
-                    TEXT_LABEL
-                        .apply(div().child(title))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD),
-                )
+                .child(TEXT_SETTINGS_TITLE.apply_title(div().min_w_0().truncate().child(title)))
         };
-        let waiting = form.gallery_pending();
+        let waiting = form.loading_gallery;
         let equipped = form.equipped_skin();
         let count = form.tiles.len() - usize::from(equipped.is_some());
         let locked = form.write_locked();
@@ -515,7 +546,7 @@ impl AppShell {
                     .child(
                         row()
                             .flex_none()
-                            .gap(SPACE_S1)
+                            .gap(ui_length(SPACE_S1))
                             .children(
                                 (!waiting && count + 1 > grid.columns * grid.skin_rows)
                                     .then(|| jump("skin-end", count, &form.skin_scroll)),
@@ -552,14 +583,14 @@ impl AppShell {
                 ));
             }
         };
-        // The scene panel saves a tried cape together with the skin.
+        // A tried cape is saved together with the skin.
         let choice = form
             .saving_cape
             .or(form.selected_cape())
             .filter(|id| form.cape == Some(*id));
         let heading = heading(tr!("披风库")).child(
             row()
-                .gap(SPACE_S1)
+                .gap(ui_length(SPACE_S1))
                 .children(
                     (count + usize::from(!form.online) > grid.columns * grid.cape_rows)
                         .then(|| jump("cape-end", count, &form.cape_scroll)),
@@ -571,8 +602,7 @@ impl AppShell {
                 )
                 .children(choice.map(|id| {
                     Button::new("toggle-cape", tr!("隐藏披风"))
-                        .variant(ButtonVariant::Outline)
-                        .tile()
+                        .padding(SPACE_S2, SPACE_S1)
                         .size(ControlSize::Small)
                         .state(if form.saving_cape.is_some() {
                             ButtonState::Loading
@@ -601,6 +631,23 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_tiles_reserve_both_a_readable_figure_and_a_caption() {
+        let grid = Grid::new(260., 182.);
+        assert!(grid.horizontal());
+        assert!(grid.image_height() >= logical::SPACE_S12);
+        let text = grid.width - grid.image_height() * 0.5 - 3. * logical::SPACE_S1;
+        assert!(text >= 3. * f32::from(TEXT_CAPTION.size));
+    }
+
+    #[test]
+    fn only_the_thumbnail_lifts_for_a_quarter_second() {
+        assert_eq!(trial_lift(Duration::ZERO), 0.);
+        assert_eq!(trial_lift(Duration::from_millis(120)), 3.);
+        assert_eq!(trial_lift(Duration::from_millis(240)), 0.);
+        assert_eq!(trial_lift(Duration::from_secs(1)), 0.);
+    }
 
     #[test]
     fn applying_a_skin_returns_the_previous_skin_to_the_same_visible_slot() {

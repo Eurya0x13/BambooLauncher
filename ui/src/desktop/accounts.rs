@@ -1,28 +1,30 @@
 mod appearance;
 pub(super) use bamboo_ui_accounts::head as account_head;
 mod external;
+mod microsoft_login;
 mod stage;
 
+#[cfg(test)]
+use std::sync::mpsc;
 use std::{
     collections::HashMap,
-    sync::{Arc, mpsc},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use bamboo_ui_accounts::{Action, SessionState};
 use bamboo_ui_widgets::Dispatch;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
-    div,
+    div, prelude::FluentBuilder as _,
 };
 use uuid::Uuid;
 
 use crate::{
     design_system::{
         Button, ButtonVariant, ControlSize, FormDialog, IconName, InputState, StatusTone,
-        loading_spinner, palette, status, status_text, text_field, tokens::*,
+        loading_spinner, palette, status, text_field, tokens::*,
     },
     minecraft::account::{
         microsoft, offline_name_error,
@@ -30,10 +32,12 @@ use crate::{
     },
 };
 
+use microsoft_login::MicrosoftLogin;
+
 use super::{
     app_shell::AppShell,
     model::{Account, AccountKind, ItemId},
-    widgets::{column, dialog_item, focus_text_on_desktop, input, muted, row},
+    widgets::{column, dialog_item, focus_text_or_container, input, muted, row},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -79,6 +83,14 @@ struct AccountEditor {
     reauth: Option<Uuid>,
 }
 
+// Only the method picker can leave in two stages. Never retain form or login state.
+struct ClosingMethods {
+    started: Instant,
+    focus: FocusHandle,
+    return_focus: FocusHandle,
+    method_focus: [FocusHandle; METHODS.len()],
+}
+
 impl AccountEditor {
     fn can_return_to_methods(&self) -> bool {
         self.step != AccountStep::Methods
@@ -108,49 +120,6 @@ impl AccountEditor {
     }
 }
 
-enum MicrosoftLogin {
-    Idle,
-    Running {
-        id: Arc<()>,
-        _cancel: mpsc::Sender<()>,
-        progress: Option<microsoft::SignInProgress>,
-        open_at: Option<Instant>,
-    },
-    Failed(String),
-    Complete {
-        uuid: Uuid,
-        name: String,
-    },
-}
-
-impl MicrosoftLogin {
-    // A manual open also consumes the pending automatic launch.
-    fn browser_uri(&mut self, timer: Option<Instant>) -> Option<&str> {
-        let Self::Running {
-            progress: Some(microsoft::SignInProgress::AwaitingAuthorization(verification)),
-            open_at,
-            ..
-        } = self
-        else {
-            return None;
-        };
-
-        if let Some(now) = timer
-            && now < (*open_at)?
-        {
-            return None;
-        }
-
-        *open_at = None;
-        Some(&verification.uri)
-    }
-}
-
-enum SignInEvent {
-    Progress(microsoft::SignInProgress),
-    Finished(anyhow::Result<microsoft::Account>),
-}
-
 /// The switcher and the wardrobe are panels on the same page. Previewing
 /// another account does not change the account used to launch the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +142,7 @@ impl AccountView {
 pub(super) struct AccountPage {
     appearance: Option<appearance::Form>,
     editor: Option<AccountEditor>,
+    closing: Option<ClosingMethods>,
     add_focus: FocusHandle,
     row_focus: HashMap<ItemId, FocusHandle>,
     sessions: HashMap<ItemId, SessionState>,
@@ -199,6 +169,7 @@ impl AccountPage {
             view: AccountView::Current,
             workspace: ScrollHandle::new(),
             editor: None,
+            closing: None,
             appearance: None,
             add_focus: cx.focus_handle(),
             sessions: HashMap::new(),
@@ -246,6 +217,7 @@ impl AppShell {
     }
 
     fn open_account_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.accounts.closing = None;
         self.accounts.editor = Some(AccountEditor::new(
             self.accounts.add_focus.clone(),
             window,
@@ -255,6 +227,10 @@ impl AppShell {
     }
 
     fn go_account_step(&mut self, step: AccountStep, window: &mut Window, cx: &mut Context<Self>) {
+        if self.accounts.closing.is_some() {
+            return;
+        }
+
         if step == AccountStep::External {
             self.open_external(None, window, cx);
             return;
@@ -282,7 +258,9 @@ impl AppShell {
                     .unwrap_or(0);
                 editor.method_focus[index].focus(window, cx);
             }
-            AccountStep::Offline => focus_text_on_desktop(&editor.name, &editor.focus, window, cx),
+            AccountStep::Offline => {
+                focus_text_or_container(&editor.name, &editor.focus, window, cx)
+            }
             AccountStep::Microsoft | AccountStep::External => editor.focus.focus(window, cx),
         }
 
@@ -293,307 +271,10 @@ impl AppShell {
         cx.notify();
     }
 
-    fn start_microsoft_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.accounts.editor.as_mut() else {
-            return;
-        };
-
-        let id = Arc::new(());
-        let (cancel, cancelled) = mpsc::channel();
-        let (send, events) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("bamboo-microsoft-sign-in".into())
-            .spawn(move || {
-                let account = microsoft::sign_in(&cancelled, |progress| {
-                    send.send(SignInEvent::Progress(progress))
-                        .map_err(|_| anyhow::anyhow!(tr!("已取消微软登录。")))
-                });
-                let _ = send.send(SignInEvent::Finished(account));
-            });
-
-        if worker.is_err() {
-            editor.microsoft = MicrosoftLogin::Failed(tr!("无法启动微软登录任务。").into());
-            editor.microsoft_action.focus(window, cx);
-            cx.notify();
-            return;
-        }
-
-        editor.microsoft = MicrosoftLogin::Running {
-            id: id.clone(),
-            _cancel: cancel,
-            progress: None,
-            open_at: None,
-        };
-        editor.focus.focus(window, cx);
-        cx.notify();
-        cx.spawn_in(window, async move |view, cx| {
-            loop {
-                let event = match events.try_recv() {
-                    Ok(event) => Some(event),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some(SignInEvent::Finished(Err(
-                        anyhow::anyhow!(tr!("无法启动微软登录任务。")),
-                    ))),
-                };
-                let active = view
-                    .update_in(cx, |view, window, cx| {
-                        let Some(editor) = view.accounts.editor.as_mut() else {
-                            return false;
-                        };
-
-                        let MicrosoftLogin::Running {
-                            id: current,
-                            progress,
-                            open_at,
-                            ..
-                        } = &mut editor.microsoft
-                        else {
-                            return false;
-                        };
-
-                        if !Arc::ptr_eq(current, &id) {
-                            return false;
-                        }
-
-                        match event {
-                            None => {
-                                if let Some(uri) =
-                                    editor.microsoft.browser_uri(Some(Instant::now()))
-                                {
-                                    cx.open_url(uri);
-                                    cx.notify();
-                                }
-
-                                return true;
-                            }
-                            Some(SignInEvent::Progress(stage)) => {
-                                match &stage {
-                                    microsoft::SignInProgress::AwaitingAuthorization(
-                                        verification,
-                                    ) => {
-                                        editor.microsoft_action.focus(window, cx);
-
-                                        if progress.is_none() {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                verification.code.clone(),
-                                            ));
-                                            *open_at =
-                                                Some(Instant::now() + Duration::from_secs(2));
-                                        }
-                                    }
-                                    _ => {
-                                        *open_at = None;
-                                        editor.focus.focus(window, cx);
-                                    }
-                                }
-
-                                *progress = Some(stage);
-                            }
-                            Some(SignInEvent::Finished(result)) => {
-                                let result = result.and_then(|profile| {
-                                    let uuid = profile.uuid;
-                                    let name = profile.name.clone();
-                                    anyhow::ensure!(
-                                        editor.reauth.is_none_or(|expected| expected == uuid),
-                                        tr!("请选择要重新登录的 Microsoft 账户。")
-                                    );
-                                    let (saved, ()) = store::update_accounts(|accounts| {
-                                        accounts.set_microsoft(profile)
-                                    })?;
-
-                                    Ok((saved, uuid, name))
-                                });
-
-                                match result {
-                                    Ok((saved, uuid, name)) => {
-                                        appearance::invalidate(uuid, cx);
-                                        editor.microsoft = MicrosoftLogin::Complete { uuid, name };
-                                        editor.microsoft_action.focus(window, cx);
-                                        view.restore_accounts(saved, cx);
-
-                                        if let Some(account) = view
-                                            .library
-                                            .accounts
-                                            .iter()
-                                            .find(|account| account.uuid == uuid)
-                                        {
-                                            view.accounts
-                                                .sessions
-                                                .insert(account.id, SessionState::Ready);
-                                        }
-                                    }
-                                    Err(error) => {
-                                        editor.microsoft =
-                                            MicrosoftLogin::Failed(format!("{error:#}"));
-                                        editor.microsoft_action.focus(window, cx);
-                                        cx.notify();
-                                    }
-                                }
-
-                                return false;
-                            }
-                        }
-
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-
-                if !active {
-                    break;
-                }
-
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
-            }
-        })
-        .detach();
-    }
-
-    fn microsoft_form(&self, editor: &AccountEditor, cx: &Context<Self>) -> AnyElement {
-        use microsoft::SignInProgress;
-
-        let body = column().gap(SPACE_S4);
-        let primary = |id, label| {
-            Button::new(id, label)
-                .tile()
-                .variant(ButtonVariant::Primary)
-                .track_focus(&editor.microsoft_action)
-        };
-        let activity = |label| {
-            row()
-                .id("microsoft-login-progress")
-                .role(Role::Status)
-                .gap(SPACE_S2)
-                .child(loading_spinner(ICON_MEDIUM, cx))
-                .child(status_text(label, StatusTone::Active, cx))
-        };
-
-        match &editor.microsoft {
-            MicrosoftLogin::Idle | MicrosoftLogin::Running { progress: None, .. } => body
-                .child(activity(tr!("正在请求微软登录码…")))
-                .into_any_element(),
-            MicrosoftLogin::Running {
-                progress: Some(SignInProgress::CheckingXbox),
-                ..
-            } => body
-                .child(activity(tr!("微软授权已完成，正在连接 Xbox 服务…")))
-                .into_any_element(),
-            MicrosoftLogin::Running {
-                progress: Some(SignInProgress::CheckingMinecraft),
-                ..
-            } => body
-                .child(activity(tr!("正在核验 Minecraft Java 版账户…")))
-                .into_any_element(),
-            MicrosoftLogin::Running {
-                progress: Some(SignInProgress::AwaitingAuthorization(verification)),
-                open_at,
-                ..
-            } => {
-                let colors = palette(cx);
-                let code = verification.code.clone();
-                let copy_uri = verification.uri.clone();
-
-                body.child(
-                    column()
-                        .gap(SPACE_S1)
-                        .child(activity(tr!("正在等待微软授权…")))
-                        .child(muted(
-                            if open_at.is_some() {
-                                tr!("登录码已复制到剪贴板，2 秒后打开浏览器。")
-                            } else {
-                                tr!("在微软页面输入下方登录码，完成授权后返回 Bamboo Launcher。")
-                            },
-                            cx,
-                        )),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .justify_between()
-                        .p(SPACE_S2)
-                        .rounded(RADIUS_CONTROL)
-                        .bg(colors.surface_selected)
-                        .child(
-                            column()
-                                .gap(SPACE_S1)
-                                .ml(SPACE_S1)
-                                .child(TEXT_CAPTION.apply(muted(tr!("登录码"), cx)))
-                                .child(TEXT_MONO.apply(div().child(code.clone()))),
-                        )
-                        .child(
-                            Button::new("copy-microsoft-code", tr!("复制登录码"))
-                                .tile()
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
-                                }),
-                        ),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .justify_end()
-                        .child(
-                            Button::new("copy-microsoft-link", tr!("复制登录链接"))
-                                .tile()
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copy_uri.clone(),
-                                    ))
-                                }),
-                        )
-                        .child(
-                            primary("open-microsoft-login", tr!("打开微软登录页面")).on_click(
-                                cx.listener(|view, _, _, cx| {
-                                    if let Some(editor) = &mut view.accounts.editor
-                                        && let Some(uri) = editor.microsoft.browser_uri(None)
-                                    {
-                                        cx.open_url(uri);
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                        ),
-                )
-                .into_any_element()
-            }
-            MicrosoftLogin::Complete { name, .. } => body
-                .child(
-                    column()
-                        .id("microsoft-login-result")
-                        .role(Role::Status)
-                        .gap(SPACE_S1)
-                        .child(status(tr!("微软登录成功"), StatusTone::Success, cx))
-                        .child(TEXT_H3.apply(div().child(name.clone()))),
-                )
-                .child(row().justify_end().child(
-                    primary("finish-microsoft-login", tr!("完成")).on_click(
-                        cx.listener(|view, _, window, cx| view.close_account_editor(window, cx)),
-                    ),
-                ))
-                .into_any_element(),
-            MicrosoftLogin::Failed(error) => body
-                .child(
-                    div()
-                        .id("microsoft-login-error")
-                        .role(Role::Alert)
-                        .child(status(error.clone(), StatusTone::Danger, cx)),
-                )
-                .child(row().justify_end().child(
-                    primary("retry-microsoft-login", tr!("重试")).on_click(
-                        cx.listener(|view, _, window, cx| view.start_microsoft_login(window, cx)),
-                    ),
-                ))
-                .into_any_element(),
-        }
-    }
-
     #[cfg(target_os = "android")]
     pub(super) fn has_account_dialog(&self) -> bool {
         self.accounts.editor.is_some()
+            || self.accounts.closing.is_some()
             || self
                 .accounts
                 .appearance
@@ -606,6 +287,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.accounts.closing.is_some() {
+            return true;
+        }
+
         let Some(editor) = &self.accounts.editor else {
             return self.dismiss_skin_import(window, cx);
         };
@@ -622,6 +307,25 @@ impl AppShell {
         if let Some(editor) = self.accounts.editor.take() {
             if let MicrosoftLogin::Complete { uuid, .. } = editor.microsoft {
                 self.focus_account(uuid, window, cx);
+            } else if editor.step == AccountStep::Methods && !cx.reduce_motion() {
+                let started = Instant::now();
+                self.accounts.closing = Some(ClosingMethods {
+                    started,
+                    focus: editor.focus,
+                    return_focus: editor.return_focus,
+                    method_focus: editor.method_focus,
+                });
+                cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor().timer(MOTION_FAST).await;
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        let closing = &mut view.accounts.closing;
+                        if let Some(exit) = closing.take_if(|d| d.started == started) {
+                            exit.return_focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             } else {
                 editor.return_focus.focus(window, cx);
             }
@@ -642,7 +346,7 @@ impl AppShell {
         let name = editor.name.read(cx).value().trim().to_owned();
         if let Some(error) = account_name_error(&self.library.accounts, &name, None) {
             editor.error = Some(error);
-            focus_text_on_desktop(&editor.name, &editor.focus, window, cx);
+            focus_text_or_container(&editor.name, &editor.focus, window, cx);
             cx.notify();
             return;
         }
@@ -664,7 +368,8 @@ impl AppShell {
             }
             Err(error) => {
                 editor.error = Some(tr!("无法保存离线账户。"));
-                focus_text_on_desktop(&editor.name, &editor.focus, window, cx);
+                focus_text_or_container(&editor.name, &editor.focus, window, cx);
+                cx.notify();
                 self.notify_error(
                     tr_format!("无法保存离线账户 - {error:#}", error = error),
                     cx,
@@ -879,82 +584,114 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let Some(editor) = self.accounts.editor.as_ref() else {
+        let editor = self.accounts.editor.as_ref();
+        let (step, focus, methods, exit) = if let Some(editor) = editor {
+            (editor.step, &editor.focus, &editor.method_focus, 0.)
+        } else if let Some(dialog) = &self.accounts.closing {
+            let exit =
+                crate::design_system::motion_progress(dialog.started, Instant::now(), MOTION_FAST);
+            if exit < 1. {
+                window.request_animation_frame();
+            }
+            (
+                AccountStep::Methods,
+                &dialog.focus,
+                &dialog.method_focus,
+                exit,
+            )
+        } else {
             return self.skin_import_dialog(window, cx);
         };
 
-        let title = match editor.step {
+        let title = match step {
             AccountStep::Methods => tr!("添加账户"),
             AccountStep::Microsoft => tr!("微软登录"),
             AccountStep::Offline => tr!("离线账户"),
             AccountStep::External => tr!("外置登录"),
         };
 
-        let body = match editor.step {
-            AccountStep::Methods => column()
-                .gap(SPACE_S2)
-                .children(METHODS.into_iter().enumerate().map(
-                    |(index, (step, kind, detail, glyph))| {
-                        dialog_item(
-                            ("sign-in-method", kind as u32),
-                            glyph,
-                            kind.label(),
-                            tr!(detail),
+        let body =
+            match step {
+                AccountStep::Methods => {
+                    let rows = METHODS.into_iter().enumerate().map(
+                        |(index, (step, kind, detail, glyph))| {
+                            dialog_item(
+                                ("sign-in-method", kind as u32),
+                                glyph,
+                                kind.label(),
+                                tr!(detail),
+                                cx,
+                            )
+                            .track_focus(&methods[index])
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| view.go_account_step(step, window, cx),
+                            ))
+                        },
+                    );
+                    bamboo_ui_widgets::list::ListRow::group(rows, cx)
+                        .with_symbols()
+                        .build()
+                        .into_any_element()
+                }
+                AccountStep::Microsoft => self.microsoft_form(editor?, cx),
+                AccountStep::Offline => {
+                    let editor = editor?;
+                    column()
+                        .child(text_field(
+                            "offline-player",
+                            tr!("玩家名称"),
+                            &editor.name,
+                            editor.error,
                             cx,
-                        )
-                        .track_focus(&editor.method_focus[index])
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| view.go_account_step(step, window, cx),
                         ))
-                    },
-                ))
-                .into_any_element(),
-            AccountStep::Microsoft => self.microsoft_form(editor, cx),
-            AccountStep::Offline => column()
-                .child(text_field(
-                    "offline-player",
-                    tr!("玩家名称"),
-                    &editor.name,
-                    editor.error,
-                    cx,
-                ))
-                .child(Self::account_submit(
-                    Button::new("submit-account", tr!("添加账户")).on_click(
-                        cx.listener(|view, _, window, cx| view.submit_account(window, cx)),
-                    ),
-                ))
-                .into_any_element(),
-            AccountStep::External => self.external_form(editor.external.as_ref()?, cx),
-        };
-        let back = editor.can_return_to_methods().then(|| {
-            Button::icon_only(
-                "account-method-back",
-                tr!("返回登录方式"),
-                IconName::ArrowLeft,
-            )
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.go_account_step(AccountStep::Methods, window, cx)
-            }))
-        });
+                        .child(Self::account_submit(
+                            Button::new("submit-account", tr!("添加账户")).on_click(
+                                cx.listener(|view, _, window, cx| view.submit_account(window, cx)),
+                            ),
+                        ))
+                        .into_any_element()
+                }
+                AccountStep::External => self.external_form(editor?.external.as_ref()?, cx),
+            };
+        let back = editor
+            .is_some_and(AccountEditor::can_return_to_methods)
+            .then(|| {
+                Button::icon_only(
+                    "account-method-back",
+                    tr!("返回登录方式"),
+                    IconName::ArrowLeft,
+                )
+                .variant(ButtonVariant::Ghost)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.go_account_step(AccountStep::Methods, window, cx)
+                }))
+            });
         let close = Button::icon_only("close-account-editor", tr!("关闭账户弹窗"), IconName::Close)
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(|view, _, window, cx| view.close_account_editor(window, cx)));
         let owner = cx.weak_entity();
 
+        let form = FormDialog::new(title, focus)
+            .exit_progress(exit)
+            .leading(back)
+            .trailing(close);
+        let form = match step {
+            AccountStep::Microsoft | AccountStep::External => form.reserve_size(gpui_kit::size(
+                LAYOUT_DIALOG_WIDTH,
+                METRIC_ACCOUNT_AUTH_HEIGHT,
+            )),
+            AccountStep::Methods | AccountStep::Offline => form,
+        };
         Some(
-            FormDialog::new(title, &editor.focus)
-                .leading(back)
-                .trailing(close)
-                .render(
-                    body,
-                    move |window, cx| {
-                        let _ = owner.update(cx, |view, cx| view.close_account_editor(window, cx));
-                    },
-                    window,
-                    cx,
-                )
-                .into_any_element(),
+            form.render(
+                body,
+                move |window, cx| {
+                    let _ = owner.update(cx, |view, cx| view.close_account_editor(window, cx));
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 
