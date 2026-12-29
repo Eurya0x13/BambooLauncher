@@ -25,7 +25,7 @@ cargo run --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lu
 | --- | --- |
 | `ui.window(options, child)` | 构造入口脚本返回的窗口。可选 `title`、`width`、`height` 和 `theme`。默认 640 × 480 和 `dark`，另可选 `light`。 |
 | `ui.close()` | 在事件回调中请求关闭脚本窗口。 |
-| `ui.setTheme(colors)` | 设置脚本窗口的主题颜色。参数为颜色角色表。`nil` 恢复窗口当前深浅模式的竹色配色。 |
+| `ui.setTheme(colors)` | 设置脚本窗口的主题颜色。参数为颜色角色表。`nil` 恢复窗口当前深浅模式的默认配色。 |
 | `ui.row(children, style)` | 横向排列控件，`children` 为从 1 开始且连续的 Lua 数组。 |
 | `ui.column(children, style)` | 纵向排列控件。 |
 | `ui.box(child, style)` | 给单个控件加外框或留白。`child` 可为 `nil`，用于占位或分隔线。 |
@@ -46,7 +46,7 @@ cargo run --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lu
 
 在入口脚本中调用 `ui.setTheme` 可设置首帧颜色。在按钮等事件的回调中调用时，已挂载的
 控件用新配色重绘。`ui.setTheme({ ... })` 每次替换整组覆盖，省略的角色从窗口当前深浅
-模式的竹色配色取值。控件显式指定的颜色优先。运行时配色随脚本窗口关闭释放。
+模式的默认配色取值。控件显式指定的颜色优先。运行时配色随脚本窗口关闭释放。
 
 ```lua
 local ui = require("bamboo.ui")
@@ -61,7 +61,7 @@ ui.setTheme({
 return ui.window({title = "配色预览"}, ui.column({
     ui.text("自定义主题"),
     ui.progress(0.6),
-    ui.button("恢复竹色", function() ui.setTheme(nil) end),
+    ui.button("恢复默认配色", function() ui.setTheme(nil) end),
 }, {padding = 20, gap = 10}))
 ```
 
@@ -83,7 +83,7 @@ return ui.window({title = "配色预览"}, ui.column({
 
 当前 `--run-lua-ui` 是用户显式运行脚本的独立窗口入口。第三方启动器布局接入时，
 由受限的布局宿主拥有窗口、内置对话框和活动布局的保存权限。Lua 提供的界面挂载在宿主
-内容区内。「布局管理」图标固定在宿主顶栏的亮暗切换左侧。用户在对话框中选择布局并
+内容区内。「布局管理」图标固定在宿主侧栏的亮暗切换旁。用户在对话框中选择布局并
 应用，第一项始终是可恢复的「Bamboo 默认布局」。
 [接入与恢复验收条件](DESIGN_SYSTEM.md#自定义布局接入契约)
 

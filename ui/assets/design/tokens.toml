@@ -1,96 +1,125 @@
 schema_version = 2
-spec_version = "1.9"
+spec_version = "1.11"
 defaults_status = "active"
 upstream_reference = "longbridge/gpui-kit@v0.11.0"
 principles = ["design_system_first", "component_driven", "agent_friendly", "consistency_over_creativity"]
-visual_style = "chinese_flat_bamboo"
+visual_style = "mochi_nothing"
 layout_influence = "material_3_adaptive"
 
 [theme]
 default = "dark"
+seed = "#2B6A5A"
 preferences = ["dark", "light", "system"]
 opaque_format = "sRGB #RRGGBB"
 translucent_format = "sRGB #RRGGBBAA"
-wallpaper_control_opacity = 0.88
+wallpaper_control_opacity = 0.92
 
-# Material 3 Tonal Spot accents from bamboo seed #29624D on a neutral gray dark scale.
+# Mochi Nothing 中性表面与竹绿强调色。Material 控件、整张列表。
+# 自定义颜色只影响强调角色，见 design_system/theme/accent.rs。
+# Copyright 2026 mochi-compose contributors, Apache-2.0
 [theme.dark]
-canvas = "#111111"
-surface = "#1C1C1C"
-surface_raised = "#282828"
-surface_hover = "#2C2C2C"
-surface_pressed = "#343434"
-surface_selected = "#354B41"
-on_selected = "#CFE9DA"
-surface_disabled = "#303030"
-border = "#484848"
-border_control = "#9B9B9B"
-text = "#E3E3E3"
-text_muted = "#C6C6C6"
+shell = "#131313"
+canvas = "#131313"
+surface = "#212121"
+secondary_label = "#A8A8A8FF"
+tertiary_fill = "#F2F2F23D"
+surface_highest = "#363636"
+outline = "#888888"
+surface_bright = "#3B3B3B"
+on_primary_container = "#F2F2F2"
+secondary_container = "#303030"
+surface_raised = "#2B2B2B"
+surface_hover = "#323232"
+surface_pressed = "#3A3A3A"
+surface_selected = "#353535"
+on_selected = "#9ED1C0"
+surface_disabled = "#2E2E2E"
+border = "#424242"
+border_control = "#919191"
+text = "#F2F2F2"
+text_muted = "#B0B0B0"
 text_disabled = "#707070"
-accent = "#8BD6B6"
-accent_hover = "#80C9AB"
-accent_pressed = "#7AC3A5"
-on_accent = "#003828"
-memory_used = "#6AB496"
-memory_allocated = "#96E1C1"
-focus_ring = "#9EE9C9"
+accent = "#30816B"
+accent_hover = "#2B7E69"
+accent_pressed = "#287C66"
+accent_ink = "#9ED1C0"
+on_accent = "#FFFFFF"
+memory_used = "#8E8E93"
+memory_allocated = "#30816B"
+focus_ring = "#9ED1C0"
 success = "#96CF90"
 warning = "#FABC35"
 warning_fill = "#FABC35"
 warning_fill_hover = "#EAB031"
 warning_fill_pressed = "#E2AA2F"
 on_warning = "#332300"
-danger = "#FFB4AB"
-danger_hover = "#F3A69E"
-danger_pressed = "#ED9E97"
-on_danger = "#690005"
+danger = "#F58781"
+danger_hover = "#F48E88"
+danger_pressed = "#F2928D"
+on_danger = "#490006"
 info = "#91CDFF"
-scrim = "#00000099"
+scrim = "#00000080"
 shadow = "#00000055"
 
 [theme.light]
-canvas = "#F6F7F4"
-surface = "#FCFCF9"
-surface_raised = "#F0F1EE"
-surface_hover = "#EAEAE7"
-surface_pressed = "#E1E1DE"
-surface_selected = "#CFE9DA"
-on_selected = "#354B41"
-surface_disabled = "#DCDDDA"
-border = "#CDD7D0"
-border_control = "#707974"
-text = "#1A1C1B"
-text_muted = "#404944"
-text_disabled = "#A2A4A2"
-accent = "#1B6B51"
-accent_hover = "#2D775F"
-accent_pressed = "#367D66"
+shell = "#F2F2F2"
+canvas = "#F2F2F2"
+surface = "#FFFFFF"
+secondary_label = "#666666FF"
+tertiary_fill = "#1515151F"
+surface_highest = "#E0E0E0"
+outline = "#777777"
+surface_bright = "#FFFFFF"
+on_primary_container = "#1C1C1C"
+secondary_container = "#E9E9E9"
+surface_raised = "#E9E9E9"
+surface_hover = "#ECECEC"
+surface_pressed = "#E3E3E3"
+surface_selected = "#E4E4E4"
+on_selected = "#205C4C"
+surface_disabled = "#F1F1F1"
+border = "#D7D7D7"
+border_control = "#777777"
+text = "#151515"
+text_muted = "#606060"
+text_disabled = "#A6A6A6"
+accent = "#256A59"
+accent_hover = "#256656"
+accent_pressed = "#266454"
+accent_ink = "#256A59"
 on_accent = "#FFFFFF"
-memory_used = "#1B6B51"
-memory_allocated = "#4A9477"
-focus_ring = "#0A6148"
+memory_used = "#8E8E93"
+memory_allocated = "#256A59"
+focus_ring = "#256A59"
 success = "#306531"
 warning = "#6C4D00"
 warning_fill = "#FFCD6C"
 warning_fill_hover = "#EEBF63"
 warning_fill_pressed = "#E6B85F"
 on_warning = "#2C1D00"
-danger = "#BA1A1A"
-danger_hover = "#C02C2C"
-danger_pressed = "#C23535"
-on_danger = "#FFFFFF"
+danger = "#A83836"
+danger_hover = "#9E3836"
+danger_pressed = "#993835"
+on_danger = "#FFF7F6"
 info = "#005F8F"
-scrim = "#00000070"
+scrim = "#00000052"
 shadow = "#00000026"
 
 [contrast]
 text_min = 4.5
 large_text_min = 3.0
 non_text_min = 3.0
-active_surfaces = ["canvas", "surface", "surface_raised", "surface_hover", "surface_pressed", "surface_selected"]
-text_on_active_surfaces = ["text", "text_muted", "accent", "success", "warning", "danger", "info"]
-non_text_on_active_surfaces = ["border_control", "focus_ring", "accent", "accent_hover", "accent_pressed", "danger", "danger_hover", "danger_pressed"]
+active_surfaces = [
+  "shell", "canvas", "surface", "surface_raised", "surface_hover", "surface_pressed",
+  "surface_selected"
+]
+text_on_active_surfaces = [
+  "text", "text_muted", "accent_ink", "success", "warning", "danger", "info"
+]
+non_text_on_active_surfaces = [
+  "border_control", "focus_ring", "danger", "danger_hover", "danger_pressed"
+]
+non_text_pairs = [{ fg = "accent", bg = ["canvas", "surface"] }]
 text_pairs = [
   { fg = "on_accent", bg = ["accent", "accent_hover", "accent_pressed"] },
   { fg = "on_selected", bg = ["surface_selected"] },
@@ -98,7 +127,7 @@ text_pairs = [
   { fg = "on_danger", bg = ["danger", "danger_hover", "danger_pressed"] },
 ]
 
-# 几何单位为桌面逻辑像素及 Android dp。文字另见 typography。
+# 几何尺寸统一使用逻辑像素，文字另见 typography。
 [space]
 s0 = 0
 micro = 2
@@ -115,15 +144,16 @@ s8 = 32
 s9 = 36
 s10 = 40
 s12 = 48
-s16 = 64
 
 [radius]
-grip = 3
 track = 4
 chip = 7
-control = 14
-panel = 18
-floating = 21
+control = 19
+panel = 24
+group_outer = 26
+floating = 25
+picker_menu = 20
+dialog = 28
 none = 0
 sm = 6
 md = 8
@@ -139,9 +169,11 @@ selection = 3
 
 [icon]
 tiny = 12
+picker = 13
 compact = 14
 small = 16
 medium = 20
+menu_leading = 18
 large = 24
 inline = 18
 launch = 18
@@ -151,16 +183,24 @@ loader = 34
 
 # metrics 为跨平台共用的逻辑字号和行高，weight 为字重。
 [typography]
-hero = { metrics = [36, 44], weight = 600, family = "ui" }
+hero = { metrics = [34, 41], weight = 700, family = "ui" }
 micro = { metrics = [11, 14], weight = 400, family = "ui" }
 compact = { metrics = [13, 18], weight = 500, family = "ui" }
 card_title = { metrics = [17, 24], weight = 600, family = "ui" }
+# Copyright 2026 mochi-compose contributors, Apache-2.0
+# 沿用 Mochi 设置列表行高，正文与说明各缩小一级。选择器与行标题共用正文。
+settings_title = { metrics = [17, 22], weight = 600, family = "ui" }
+settings_body = { metrics = [16, 22], weight = 400, family = "ui" }
+settings_supporting = { metrics = [14, 20], weight = 400, family = "ui" }
+settings_footnote = { metrics = [13, 18], weight = 400, family = "ui" }
 display = { metrics = [28, 36], weight = 600, family = "ui" }
 h1 = { metrics = [24, 32], weight = 600, family = "ui" }
 h2 = { metrics = [20, 28], weight = 600, family = "ui" }
 h3 = { metrics = [16, 24], weight = 600, family = "ui" }
 detail = { metrics = [14, 20], weight = 400, family = "ui" }
 body = { metrics = [14, 20], weight = 400, family = "ui" }
+# Mochi MenuList Material uses bodyLarge for both selected and unselected rows.
+menu_item = { metrics = [14, 20], weight = 400, family = "ui" }
 action = { metrics = [15, 20], weight = 500, family = "ui" }
 label = { metrics = [13, 20], weight = 500, family = "ui" }
 caption = { metrics = [12, 16], weight = 400, family = "ui" }
@@ -174,25 +214,41 @@ cjk_em = 0.13
 # 阴影数组依次为 x 偏移、y 偏移、模糊半径、扩张量。颜色取主题的 shadow。
 [elevation]
 flat = [0, 0, 0, 0]
+# 触屏卡片与场景面板的环境投影，弱于菜单和弹窗。
 popover = [0, 4, 12, 0]
-modal = [0, 12, 32, 0]
+modal = [0, 16, 40, 0]
 
+# 弹簧在约一半时长内走完 95% 的位移，其余时间用于平稳收尾。
 [motion]
-fast_ms = 150
-normal_ms = 240
+fast_ms = 200
+normal_ms = 340
 page_ms = 280
-page_fade_ms = 380
-page_slide_ms = 360
-reduced_ms = 0
+page_slide_ms = 420
+relay_response_ms = 320
+relay_wait_ms = 120
+settle_ms = 280
+content_enter_ms = 480
+depth_delay_ms = 60
+depth_enter_ms = 380
+depth_exit_ms = 220
+fade_in_ms = 150
+fade_out_ms = 120
+wave_ms = 1100
+morph_ms = 650
+morph_rotation_ms = 4666
 
 [controls]
-desktop_min_target = 32
+min_target = 32
 height = { small = 32, medium = 38, large = 44, list_row = 44 }
 action_padding = 10
-android_min_target_dp = 48
+touch_min_target = 48
 
 # 窗口逻辑宽高。窗口、内容区与面板尺寸分开判断。
 [breakpoints]
+theme_preview_icon = 354
+compact_width = 840
+compact_height = 560
+short_height = 420
 account_split = 552
 account_compact = 960
 account_short = 440
@@ -202,32 +258,62 @@ install_min_body = 244
 scene_width = 1180
 scene_height = 640
 library_scene = 1060
-library_pair = 740
+library_toolbar = 704
+# 设置分组并排成两列的最小页宽。
+settings_columns = 860
+# 侧栏默认展开时，页面至少保留的宽度。
+sidebar_page = 1000
 landscape_width = 600
 landscape_height = 300
 detail_width = 584
 detail_height = 258
 resource_width = 820
 resource_height = 560
+# 资源列表与岛屿同时收紧上下间距。
+resource_short = 760
 resource_inner = 640
-filter_height = 360
 stack_action = 300
 picker_room = 300
+picker_stack = 240
+settings_choice_compact = 286
+settings_choice = 370
 filter_one_column = 300
 filter_two_columns = 510
+resource_search_full = 264
+mod_search_short = 240
+mod_search_full = 340
+mod_filter_inline = 588
+wallpaper_tabs = 548
 
 # 复合组件的固定部分。使用场景语义，页面不按数值挑选无关角色。
 [component_size]
+chip_height = 34
+chip_padding = 14
+split_divider = 21
+split_divider_phone = 20
 list_dense = 42
 panel_row = 46
-settings_row = 60
+settings_row = 52
+settings_row_supporting = 76
+# MochiListDefaults.LeadingSize and MochiListExtras.PickerChipHeight.
+settings_leading = 28
+settings_picker = 34
+picker_menu_width = 232
+icon_menu_width = 220
+menu_item_height = 34
+menu_item_follow = 3
+picker_fuse = 28
+picker_seed = 36
+settings_choice_compact_min = 150
+settings_choice_compact_max = 256
+settings_choice_min = 210
+settings_choice_max = 340
 section_label = 28
 section_header = 40
 menu_row = 50
 menu_width = 218
 resource_row = 64
 resource_footer = 54
-resource_header = 48
 scroll_track = 16
 scroll_thumb = 6
 scroll_thumb_active = 8
@@ -235,7 +321,6 @@ tab_min = 52
 page_step = 34
 status_dot = 8
 meter_thumb = 5
-meter_compact = 3
 meter_progress = 10
 meter_thin = 8
 meter_thick = 16
@@ -248,20 +333,28 @@ avatar_small = 30
 avatar_server = 42
 server_row_compact = 70
 server_row = 86
+account_auth_height = 400
 account_badge = 26
 account_tile = 62
 account_row = 56
 account_name = 104
 tooltip_max = 360
-option_max = 284
 option_narrow = 176
 tool_label = 168
 lan_code = 168
-backup_action = 120
-backup_action_wide = 144
 mod_art = 56
-touch_launch = 42
-touch_hit = 48
+compact_launch = 42
+filter_sheet = 420
+# 实例工具栏按最长选项预留宽度，这里是下限。计数与当前值变化时不移动相邻控件。
+toolbar_search = 240
+toolbar_full_hint = 195
+toolbar_search_min = 140
+filter_popover = 348
+# MochiTabRowDefaults.IndicatorHeight 与 MochiTabBarDefaults 的融合半径。
+tab_indicator_height = 3
+tab_fuse_radius = 22
+# 筛选面板的入口行和菜单滑块。
+shortcut_row = 64
 menu_thumb = 3
 menu_thumb_hover = 4
 resource_target = 184
@@ -271,10 +364,8 @@ wizard_action = 124
 wizard_label = 100
 wizard_progress = 48
 wizard_progress_short = 30
-wizard_action_tall = 64
 launch_action = 92
 name_hint = 360
-history_limit = 360
 settings_action = 120
 toolbar_action = 134
 viewer_action = 60
@@ -289,9 +380,7 @@ slider_readout = 48
 slider_readout_wide = 56
 slider_track = 114
 slider_track_wide = 130
-scale_picker = 112
 preset_preview = 96
-preset_tile = 144
 placeholder_short = 16
 placeholder_value = 48
 placeholder_action = 80
@@ -299,17 +388,54 @@ placeholder_line = 8
 placeholder_empty = 120
 shortcut_width = 36
 quick_shadow = 16
-brand = 32
-recent_title = 40
-recent_art_min = 40
-recent_art_compact_min = 30
-recent_label_area = 70
-recent_bar = 36
-recent_switcher = 192
+# 侧栏和包裹页面的面板。窄窗口和手机只留图标栏。
+sidebar = 232
+sidebar_rail = 68
+sidebar_head = 48
+sidebar_row = 40
+sidebar_touch_row = 48
+sidebar_caption = 44
+sidebar_instance = 48
+sidebar_art = 36
+sheet_gap = 10
+sheet_gap_compact = 6
+sheet_top = 12
+sheet_top_compact = 6
+window_strip = 40
+# 实例页底部的当前实例栏，岛屿下方的名称区，分页行。
+library_strip = 76
+library_strip_compact = 64
+library_caption = 72
+library_pager = 40
+# 设置页顶部的搜索框，以及标题占用的宽度。
+settings_search = 200
+settings_search_compact = 132
+# 侧栏字标、账户和窗口操作。
+brand_word_compact = 192
+brand_mark = 36
+topbar_window_compact = 30
+topbar_face_compact = 24
+# 最近游玩的画面和岛屿画布。宽屏上沿留出小岛探出卡片的空间。
+recent_height = 209
+recent_footer = 90
+recent_header = 68
+recent_header_short = 56
+recent_wide_min = 440
+recent_single_offset = 60
+recent_compact_height = 84
+recent_reveal = 26
+recent_art_width = 168
+recent_art_height = 146
+recent_trio_width = 220
+recent_trio_height = 180
+recent_wide_width = 252
+recent_wide_height = 206
+recent_compact_art_width = 80
+recent_compact_art_height = 76
+recent_compact_title_gap = 3
+recent_compact_radius = 16
+recent_badge_glyph = 15
 recent_icon = 22
-task_name = 48
-task_row = 68
-task_action = 32
 fade_launch_side = 560
 fade_launch_top = 110
 fade_launch_bottom = 445
@@ -318,41 +444,30 @@ fade_scene_edge = 170
 
 # 供布局算式使用的无缩放尺寸，与设备的物理像素无关。
 [layout_measure]
+# 屏幕底边到小白条上沿的距离，已有系统安全区时取较大值。
+home_indicator = 8
+# 屏幕底边到浮层下沿的最小距离。
+compact_content_floor = 20
+resource_scene_min = 192
 install_island_max = 380
 gutter_max = 40
+# 岛屿网格每格的最小宽度，以及手机页面显示当前实例栏所需的净高。
+island_min = 168
+island_compact_min = 118
+island_compact_art_min = 72
+compact_strip_page = 260
+# 实例详情左列的宽度、岛屿最小高度，以及名称与操作占用的高度。
+detail_column_min = 248
+detail_column_max = 340
+detail_art_min = 120
+detail_actions = 252
+detail_art_compact = 80
+detail_actions_compact = 226
 content_max = 1760
 card_width = 440
-card_min = 338
-card_height = 114
-card_min_height = 94
-touch_card_min = 216
-touch_card_height = 96
-touch_art_min = 48
-touch_art_max = 60
-touch_title_budget = 180
-touch_search_min = 104
-detail_scene_min = 158
-detail_panel_min = 280
 detail_panel_preferred = 324
-detail_panel_max = 460
 detail_side_min = 168
 detail_side_max = 228
-detail_tile_primary = 56
-detail_tile_secondary = 48
-detail_title = 32
-detail_metadata = 22
-touch_filter_min = 104
-touch_extra_heading = 44
-touch_side_max = 320
-touch_island_max = 315
-touch_inline_heading = 108
-touch_scope_min = 120
-touch_side_min = 200
-touch_side_height = 140
-config_min = 128
-config_max = 220
-back_row = 28
-tags_row = 26
 account_strip = 90
 account_slot = 166
 account_identity = 340
@@ -367,14 +482,10 @@ wardrobe_cell_height = 100
 wardrobe_cell_short = 68
 wardrobe_cell_max = 176
 wardrobe_row = 148
-navigation = 182
-grid_reserved_short = 278
-grid_reserved_scene = 270
-grid_reserved_plain = 316
 
 [components.button]
-desktop_min_width = { small = 56, medium = 64 }
-desktop_padding = 15
+min_width = { small = 56, medium = 64 }
+padding = 15
 variants = ["primary", "secondary", "outline", "danger_outline", "ghost", "danger"]
 sizes = ["small", "medium", "large"]
 data_states = ["ready", "loading", "disabled"]
@@ -387,59 +498,74 @@ emphasized_variants = ["primary", "danger"]
 
 [components.footer_action]
 min_width = 104
-desktop_height = "medium"
+height = "medium"
 
 [components.icon_button]
 radius = "control"
 default_size = "medium"
 icon_size = "medium"
 accessible_name_required = true
-desktop_tooltip_on = ["hover", "keyboard_focus"]
+tooltip_on = ["hover", "keyboard_focus"]
 
 [components.field]
 radius = "control"
 surface = "surface"
-border = "border_control"
 focus = "focus_ring"
 label_style = "label"
 single_line_style = "body"
-desktop_single_line_height = "medium"
+single_line_height = "medium"
 technical_style = "mono"
-desktop_technical_min_height = "large"
+technical_min_height = "large"
 
 [components.status_badge]
 tones = ["neutral", "info", "success", "warning", "danger"]
 
 [components.switch]
-track_width = 40
-track_height = 22
-thumb_size = 14
-radius = "control"
+track_width = 52
+track_height = 32
+thumb_size = 24
+thumb_off_size = 16
+thumb_pressed_size = 28
+outline_width = 2
+radius = "full"
+
+[components.checkbox]
+size = 18
+radius = 2
+stroke = 2
 
 [components.radio_group]
 two_choice_presentation = "outlined_buttons"
-desktop_height = "small"
+height = "small"
 gap = "s2"
 selected_surface = "surface_selected"
-selected_border = "accent"
 
 [components.linear_track]
 height = 6
 radius = "full"
 
+[components.wave]
+stroke = 4
+amplitude = 3
+wavelength = 24
+gap = 6
+
 [components.slider]
-track = "components.linear_track"
-thumb_size = 16
-desktop_hit_height = "medium"
-android_min_hit_height = "controls.android_min_target_dp"
-thumb_above_track = true
-thumb_focus_ring = "focus_ring"
+track_height = 16
+track_inside_radius = 2
+handle_width = 4
+handle_pressed_width = 2
+handle_height = 44
+handle_gap = 6
+stop_size = 4
+hit_height = "large"
+touch_min_hit_height = "controls.touch_min_target"
+handle_focus_ring = "focus_ring"
 show_focus_on_pointer_press = true
 
 [layout]
-desktop_flows_status = "approved"
 main_routes = ["home", "instances", "resources", "multiplayer"]
-resource_categories = ["modpack", "mod", "resource_pack", "shader", "data_pack", "world"]
+resource_categories = ["mod", "modpack", "resource_pack", "shader", "data_pack", "world"]
 show_download_tile_with = ["running", "failed"]
 retain_completed_downloads = false
 secondary_route = "settings"
@@ -447,37 +573,38 @@ account_route = "accounts"
 media_aspect = [16, 9]
 media_card_preferred_min = 248
 dialog_width = 520
+project_width = 720
+project_height = 480
+# 只有一段说明或一个输入框的确认弹窗。
+alert_width = 420
 
 [layout.home]
-recent_min_slots = 4
 recent_tile_limit = 5
 recent_tile_min_height = 60
 selected_marker = "stroke.selection"
 
-[layout.filter_reset]
-routes = ["instances", "resources"]
-position = "before_theme_toggle"
-visibility = "active_filters_only"
-icon = "funnel-x"
-
 [layout.settings]
 record_min_height = 56
 directory_size_width = 88
-menu_width = 160
-tabs = ["game", "directories", "java", "appearance", "about"]
-controls_tab = { after = "directories", when = ["android", "BAMBOO_SHOW_TOUCH_SETTINGS"] }
-default_tab = "game"
+tabs = ["general", "performance", "directories", "java", "appearance", "about"]
+controls_tab = { after = "directories", when = [
+  "touch_controls_host", "BAMBOO_SHOW_TOUCH_SETTINGS",
+] }
+default_tab = "general"
 fixed_header = true
 scroll_body = true
-section_order = ["basic", "global_game"]
+section_order = ["general", "performance"]
 basic_rows = ["language", "sync_game_language", "version_isolation", "check_game_integrity", "game_window_size"]
 global_rows = ["java_selection", "memory_allocation", "process_priority", "graphics_settings", "advanced_launch"]
 default_collapsed = ["java_selection", "graphics_settings", "advanced_launch"]
 language = { control = "menu_item", options = ["auto", "zh-CN", "en-US"], default = "auto", fallback = "en-US", when = "on_change" }
-sync_game_language = { control = "switch", default = false, platforms = ["desktop", "android"], when = "before_launch" }
+sync_game_language = { control = "switch", default = false, when = "before_launch" }
 version_isolation = { control = "menu_item", options = ["all", "modded", "none"], default = "modded", scope = "new_instances" }
 check_game_integrity = { control = "switch", default = true, when = "before_launch" }
-game_window_size = { desktop_control = "menu_item", desktop_options = ["game", "borderless", "exclusive"], desktop_default = "game", android_control = "read_only", android_value = "fullscreen" }
+game_window_size.configurable = { control = "menu_item", default = "game", options = [
+  "game", "borderless", "exclusive",
+] }
+game_window_size.fullscreen_only = { control = "read_only", value = "fullscreen" }
 java_selection = { default = "auto", choices = ["auto", "available_runtimes"], management_tab = "java" }
 
 [layout.settings.memory]
@@ -501,7 +628,7 @@ slider_step_mib = 512
 [layout.resource_toolbar]
 filter_fields = ["source", "game_version", "category", "sort"]
 control_height = "medium"
-reset_preserves = ["source", "resource_type", "target_instance", "filters_expanded"]
+reset_preserves = ["query", "source", "resource_type", "target_instance", "filters_expanded"]
 
 [layout.resource_results]
 thumbnail_size = 42
@@ -516,7 +643,7 @@ settings_apply_on = "save_settings"
 settings_sync_targets = ["home", "instances", "instance_detail"]
 
 [layout.instance_config_rows]
-surfaces = ["instance_overview", "create_summary"]
+surfaces = ["instance_detail", "create_summary"]
 card_title = "运行配置"
 card_radius = "none"
 card_padding = "s4"
@@ -525,7 +652,7 @@ card_border = "border"
 title_style = "h3"
 title_gap = 6
 text_style = "detail"
-desktop_min_height = "medium"
+min_height = "medium"
 block_padding = "s1"
 
 [layout.instance_list]
@@ -533,7 +660,8 @@ width = "available"
 primary_action = "create_instance"
 secondary_action_before_primary = "import"
 filters = ["name", "group", "game_version", "mod_loader"]
-group_options = ["all", "favorites", "recent", "ungrouped", "custom"]
+scopes = ["all", "favorites", "updates"]
+group_options = ["all", "ungrouped", "custom"]
 fixed_header = true
 row_layout = "responsive_cards"
 multi_select_view = "long_press_card"
@@ -562,7 +690,7 @@ reset_position = "before_custom_status"
 reset_updates = "draft"
 
 [layout.install]
-desktop_max_width = 1180
+max_width = 1180
 task_row_height = 46
 meter_track = "components.linear_track"
 new_instance_result = "instance_detail"
@@ -571,13 +699,13 @@ auto_open_result_only_while_viewing_task = true
 [layout.instance_detail]
 tabs = ["settings", "tools", "logs"]
 content = ["mods", "resource_packs", "shaders", "data_packs", "worlds"]
-desktop_back_alignment = "left"
+back_alignment = "left"
 tools_panel_count = 1
 tabs_single_row = true
 tabs_alignment = "center"
-touch_panel_sections = ["settings", "tools", "logs"]
-touch_section_width = "equal"
-touch_section_divider = "stroke.divider"
+compact_panel_sections = ["settings", "tools", "logs"]
+compact_section_width = "equal"
+compact_section_divider = "stroke.divider"
 width = "available"
 settings_form_width = "available"
 launch_action = "beside_instance"
@@ -599,7 +727,7 @@ categories = ["texture_pack", "shader", "data_pack", "world"]
 category_control = "outlined_buttons"
 category_button_height = "small"
 category_button_gap = "s2"
-show_overview_counts = true
+show_category_counts = true
 data_pack_scopes = ["instance", "world"]
 data_pack_default_scope = "instance"
 browse_preserves_target_instance = true
@@ -617,8 +745,10 @@ login_methods = ["microsoft", "offline", "external"]
 
 [desktop]
 target_os = ["windows", "macos", "linux"]
-minimum_client_area = [1280, 480]
-navigation = "topbar"
+initial_client_area = [1280, 680]
+
+[layout.regular]
+navigation = "sidebar"
 topbar_min_height = 56
 main_padding = "s8"
 page_padding_top = "s6"
@@ -627,36 +757,15 @@ section_padding = "s4"
 detail_header_gap = "s3"
 instance_details = "page"
 inspector_width = 304
-inspector_main_min_width = 640
 
-[android]
-status = "evaluation"
-release_status = "release_ready"
-preferred_orientation = "landscape"
-validation_viewport_dp = [800, 360]
-portrait_fallback = "compact_single_pane"
-portrait_fallback_status = "pending_validation"
-fallback_below_width_dp = 600
+[layout.compact]
+# 横屏手机的逻辑视口，同时作为启动器主窗口的最小客户区。安全区在布局时扣除。
+phone_viewport = [800, 360]
 layout_uses_safe_viewport = true
-overview_split_workspace_dp = 600
-field_stroke_dp = 1.5
-topbar_min_height_dp = 38
-topbar_button_dp = 28
-topbar_icon_target_width_dp = 40
-compact_header_below_width_dp = 840
-compact_header_below_height_dp = 420
-padding = { compact = "s3", regular = "s4", wide = "s6" }
-clear_filters_position = "before_theme_toggle"
-clear_filters_visibility = "active_filters_only"
-clear_filters_icon = "funnel-x"
-release_checks = [
-  "locked_host_and_gpu_surface_recovery",
-  "landscape_resize_split_screen_and_narrow_fallback",
-  "insets_touch_scroll_and_system_back",
-  "ime_cjk_selection_and_large_text",
-  "talkback_semantics_activation_and_focus",
-  "on_device_instance_edit_and_download_status",
-]
+topbar_min_height = 38
+# 可用高度不超过 breakpoints.short_height 的横屏按此比例收紧，再乘以用户的界面缩放。
+short_landscape_density = 0.88
+main_padding = "s3"
 
 [rules]
 max_emphasized_actions_per_task_group = 1

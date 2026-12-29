@@ -2,10 +2,10 @@ use std::borrow::Cow;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global, Hsla, hsla, rgb, transparent_black};
+use gpui_kit::{App, Global, Hsla, transparent_black};
 
 #[cfg(target_os = "android")]
-use super::tokens::{DESKTOP_MAIN_PADDING, LINEAR_TRACK_HEIGHT};
+use super::tokens::{COMPACT_PAGE_PADDING, LINEAR_TRACK_HEIGHT};
 use super::tokens::{Palette, RADIUS_NONE, TEXT_BODY};
 
 const UI_FONT: &str = "Google Sans";
@@ -26,8 +26,14 @@ pub fn register_fonts(cx: &App) {
             Cow::Borrowed(include_bytes!(
                 "../../../../ui/assets/fonts/google-sans-code/GoogleSansCode[wght].ttf"
             )),
+            Cow::Borrowed(include_bytes!(
+                "../../../../ui/assets/fonts/noto-serif-sc/BambooTitleSerif-Regular.ttf"
+            )),
+            Cow::Borrowed(include_bytes!(
+                "../../../../ui/assets/fonts/noto-serif-sc/BambooTitleSerif-Bold.ttf"
+            )),
         ])
-        .expect("register bundled Google Sans fonts");
+        .expect("register bundled interface fonts");
 }
 
 #[derive(Clone, Copy)]
@@ -70,7 +76,7 @@ impl Appearance {
                     colors.surface_raised,
                 ]
                 .map(android_argb),
-                page_padding_dp: DESKTOP_MAIN_PADDING.into(),
+                page_padding_dp: COMPACT_PAGE_PADDING.into(),
                 track_height_dp: LINEAR_TRACK_HEIGHT.into(),
                 reduce_motion: cx.reduce_motion(),
             },
@@ -89,16 +95,12 @@ impl Appearance {
         Theme::update(cx, |theme| {
             theme.font_family = UI_FONT.into();
             theme.mono_font_family = MONO_FONT.into();
-            theme.font_size = TEXT_BODY.size;
+            theme.font_size = TEXT_BODY.metrics().0;
             // Kit uses a single radius for both the popup and its highlighted row.
-            theme.radius = if cfg!(target_os = "android") {
-                RADIUS_NONE
-            } else {
-                super::tokens::RADIUS_CONTROL
-            };
+            theme.radius = super::tokens::control_radius();
             theme.radius_lg = RADIUS_NONE;
             theme.shadow = false;
-            theme.scrollbar_mode = scrollbar_mode(gpui_kit::base::is_mobile());
+            theme.scrollbar_mode = ScrollbarMode::Hover;
 
             let kit = &mut theme.colors;
             kit.background = colors.canvas;
@@ -117,38 +119,29 @@ impl Appearance {
             kit.list = colors.floating_surface();
             kit.list_hover = colors.surface_hover;
             kit.list_active = colors.surface_selected;
-            kit.list_active_border = colors.accent;
-            kit.list_highlight_foreground = colors.accent;
+            kit.list_active_border = colors.accent_ink;
+            kit.list_highlight_foreground = colors.accent_ink;
             kit.primary = colors.accent;
             kit.primary_hover = colors.accent_hover;
             kit.primary_active = colors.accent_pressed;
             kit.primary_foreground = colors.on_accent;
-            kit.secondary = if cfg!(target_os = "android") {
-                colors.surface_hover
-            } else {
-                colors.control_surface()
-            };
+            kit.secondary = colors.control_surface();
             kit.secondary_foreground = colors.text;
             kit.scrollbar = transparent_black();
             kit.scrollbar_thumb = colors.border_control;
-            kit.scrollbar_thumb_hover = colors.accent;
-            kit.tab_active = colors.surface_selected;
+            kit.scrollbar_thumb_hover = colors.text_muted;
+            kit.tab_active = gpui_kit::transparent_black();
             kit.tab_active_foreground = colors.on_selected;
             kit.tab_bar = colors.canvas;
-            kit.tab_foreground = colors.text_muted;
+            kit.tab_foreground = colors.secondary_label;
             kit.switch = colors.border_control;
-            kit.switch_thumb = colors.canvas;
+            kit.switch_thumb = gpui_kit::white();
         });
     }
 
     pub fn default_palette(self) -> Palette {
         match self {
             Self::Dark => Palette::dark(),
-            Self::Light if !cfg!(target_os = "android") => Palette {
-                canvas: rgb(0xeeeeee).into(),
-                surface_hover: rgb(0xeaece9).into(),
-                ..Palette::light()
-            },
             Self::Light => Palette::light(),
         }
     }
@@ -156,52 +149,44 @@ impl Appearance {
 
 impl Global for Palette {}
 
-// Both lists and viewports inherit Kit's overlay, drag handling and fade.
-// Only a pointer can reveal a resting thumb by hovering over its track.
-fn scrollbar_mode(touch: bool) -> ScrollbarMode {
-    if touch {
-        ScrollbarMode::Scrolling
-    } else {
-        ScrollbarMode::Hover
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn scrollbars_hide_at_rest_and_only_pointer_input_reveals_them_on_hover() {
-    assert_eq!(scrollbar_mode(false), ScrollbarMode::Hover);
-    assert_eq!(scrollbar_mode(true), ScrollbarMode::Scrolling);
-}
-
 #[cfg(target_os = "android")]
 fn android_argb(color: gpui_kit::Hsla) -> i32 {
     u32::from(gpui_kit::Rgba::from(color)).rotate_right(8) as i32
 }
 
-pub fn accent_palette(appearance: Appearance, mut colors: Palette, accent: u32) -> Palette {
-    let seed: Hsla = rgb(accent).into();
-    let dark = matches!(appearance, Appearance::Dark);
-    let tone = |lightness, saturation: f32| hsla(seed.h, seed.s.min(saturation), lightness, 1.);
+mod accent;
 
-    colors.accent = tone(if dark { 0.75 } else { 0.29 }, 0.63);
-    colors.on_accent = if dark {
-        tone(0.12, 0.30)
-    } else {
-        rgb(0xffffff).into()
+/// A dark accent on a dark card, or a pale one on white, cannot carry a small icon.
+#[cfg(any(test, not(target_os = "android")))]
+pub(super) fn icon_accent(colors: Palette) -> Hsla {
+    let surfaces = [colors.canvas, colors.surface, colors.surface_selected];
+    let visible = surfaces
+        .into_iter()
+        .all(|surface| contrast(colors.accent, surface) >= 3.);
+    if visible { colors.accent } else { colors.text }
+}
+
+pub fn luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
     };
-    colors.accent_hover = tone(if dark { 0.80 } else { 0.24 }, 0.63);
-    colors.accent_pressed = tone(if dark { 0.83 } else { 0.21 }, 0.63);
-    colors.surface_selected = tone(if dark { 0.25 } else { 0.91 }, 0.24);
-    colors.on_selected = tone(if dark { 0.87 } else { 0.25 }, 0.52);
-    colors.focus_ring = tone(if dark { 0.78 } else { 0.31 }, 0.67);
-    colors.memory_used = colors.accent;
-    colors.memory_allocated = tone(if dark { 0.87 } else { 0.62 }, 0.37);
-    colors
+
+    linear(rgb.r) * 0.2126 + linear(rgb.g) * 0.7152 + linear(rgb.b) * 0.0722
+}
+
+pub(super) fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
 }
 
 pub fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
     if surface.a < 1. {
-        colors.accent.opacity(0.16)
+        colors.text.opacity(0.12)
     } else {
         colors.surface_selected
     }
@@ -209,4 +194,63 @@ pub fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
 
 pub fn palette(cx: &App) -> Palette {
     *cx.global::<Palette>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_content_uses_accent_ink_on_a_neutral_surface() {
+        for c in [Palette::light(), Palette::dark()] {
+            assert_eq!(c.surface_selected.s, 0.);
+            assert_ne!(c.surface_selected, c.surface);
+            assert_ne!(c.surface_selected, c.canvas);
+            assert!(contrast(c.on_selected, c.surface_selected) >= 4.5);
+            assert!(contrast(c.accent_ink, c.surface_selected) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn custom_colors_keep_text_readable_on_controls_and_section_headers() {
+        for mode in [Appearance::Light, Appearance::Dark] {
+            for r in (0..=255).step_by(51) {
+                for g in (0..=255).step_by(51) {
+                    for b in (0..=255).step_by(51) {
+                        let c = mode.palette_for(Some(r << 16 | g << 8 | b));
+                        assert!(contrast(c.accent, c.surface) >= 3.);
+                        for fill in [c.accent, c.accent_hover, c.accent_pressed] {
+                            assert!(contrast(c.on_accent, fill) >= 4.5);
+                        }
+                        for bg in [
+                            c.shell,
+                            c.canvas,
+                            c.surface,
+                            c.surface_raised,
+                            c.surface_hover,
+                            c.surface_pressed,
+                            c.surface_selected,
+                        ] {
+                            assert!(contrast(c.accent_ink, bg) >= 4.5);
+                            assert!(contrast(c.focus_ring, bg) >= 3.);
+                            assert!(contrast(c.text_muted, bg) >= 4.5);
+                        }
+                        assert!(contrast(c.on_selected, c.surface_selected) >= 4.5);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_tokens_follow_the_same_rule_as_a_chosen_accent() {
+        for mode in [Appearance::Light, Appearance::Dark] {
+            let base = mode.palette_for(None);
+            let same = mode.palette_for(Some(super::super::tokens::DEFAULT_THEME_SEED));
+            assert_eq!(same.accent, base.accent);
+            assert_eq!(same.accent_ink, base.accent_ink);
+            assert_eq!(same.on_accent, base.on_accent);
+            assert_eq!(same.focus_ring, base.focus_ring);
+        }
+    }
 }

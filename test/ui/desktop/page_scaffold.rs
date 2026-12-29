@@ -33,7 +33,7 @@ fn unknown_total_has_no_meter_and_zero_completed_is_real_progress() {
 #[test]
 fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
     let motion = PageMotion::slide_from(SPACE_S3);
-    let now = Instant::now() + PAGE_FADE;
+    let now = Instant::now() + PAGE_SLIDE;
     let entry = PageEntry::update(None, motion, now, false);
 
     assert_eq!(entry.sample(now), Some((SPACE_S3, 1.)));
@@ -48,19 +48,19 @@ fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
         None
     );
 
-    let motion = PageMotion::MainPage { from_right: true };
+    let motion = PageMotion::Forward;
     let main = PageEntry::update(None, motion, now, false);
     assert!(main.sample(now).unwrap().0 > Pixels::ZERO);
-    assert!(main.sample(now + PAGE_FADE / 2).unwrap().1 < 0.1);
-    assert_eq!(main.sample(now + PAGE_FADE), None);
+    assert!(main.sample(now + PAGE_SLIDE / 2).unwrap().1 < 0.1);
+    assert_eq!(main.sample(now + PAGE_SLIDE), None);
 }
 
 #[test]
-fn reversing_a_main_page_into_back_keeps_horizontal_position_and_fade() {
+fn reversing_forward_into_back_keeps_horizontal_position_and_fade() {
     let start = Instant::now();
-    let main = PageMotion::MainPage { from_right: true };
+    let main = PageMotion::Forward;
     let first = PageEntry::update(None, main, start, false);
-    let at = start + PAGE_FADE / 4;
+    let at = start + PAGE_SLIDE / 4;
     let back = PageEntry::update(Some(first), PageMotion::Back, at, false);
     assert_eq!(first.sample(at), back.sample(at));
     assert!(back.sample(at + PAGE_SLIDE / 2).unwrap().0 < Pixels::ZERO);
@@ -84,29 +84,39 @@ fn rapid_tab_switches_keep_position_until_settled() {
 #[test]
 fn landscape_reserves_the_cutout_once_on_either_edge() {
     use gpui_kit::px;
-    let left = WorkspaceLayout::new(px(800.), px(360.), px(28.), px(0.), true);
-    let right = WorkspaceLayout::new(px(800.), px(360.), px(0.), px(28.), true);
+    let left = WorkspaceLayout::new(px(800.), px(360.), px(28.), px(0.), 1.);
+    let right = WorkspaceLayout::new(px(800.), px(360.), px(0.), px(28.), 1.);
     assert!(left.compact && left.short);
     assert_eq!(left.width, px(772.));
     assert_eq!(right.width, left.width);
-    assert!(!left.stack_overview(1.));
-    assert!(left.stack_overview(1.3));
 }
 
 #[test]
-fn small_landscape_can_stack_independently_of_header_height() {
+fn compact_width_and_short_height_are_independent() {
     use gpui_kit::px;
-    let phone = WorkspaceLayout::new(px(540.), px(360.), px(0.), px(0.), true);
-    assert!(phone.stack_overview(1.));
-    let split = WorkspaceLayout::new(px(590.), px(440.), px(0.), px(0.), true);
+    let phone = WorkspaceLayout::new(px(540.), px(360.), px(0.), px(0.), 1.);
+    assert!(phone.compact && phone.short);
+    let split = WorkspaceLayout::new(px(590.), px(440.), px(0.), px(0.), 1.);
     assert!(split.compact && !split.short);
-    assert!(split.stack_overview(1.));
-    let tablet = WorkspaceLayout::new(px(840.), px(420.), px(0.), px(0.), true);
-    assert!(!tablet.compact && !tablet.short);
+    let tablet = WorkspaceLayout::new(px(840.), px(420.), px(0.), px(0.), 1.);
+    assert!(tablet.compact && !tablet.short);
     assert_eq!(tablet.width, px(840.));
-    let desktop = WorkspaceLayout::new(px(1280.), px(360.), px(0.), px(0.), false);
-    assert!(!desktop.short && !desktop.compact);
+    let desktop = WorkspaceLayout::new(px(1280.), px(360.), px(0.), px(0.), 1.);
+    assert!(desktop.short && desktop.compact);
     assert_eq!(desktop.width, px(1280.));
+}
+
+#[test]
+fn workspace_reflows_when_insets_or_scale_change_without_a_resize() {
+    use gpui_kit::px;
+
+    let layout = |inset: f32, scale: f32| {
+        WorkspaceLayout::new(px(880.), px(640.), px(inset), px(inset), scale)
+    };
+    assert!(!layout(20., 1.).compact);
+    assert!(layout(21., 1.).compact);
+    assert!(layout(0., 1.25).compact);
+    assert!(!layout(0., 1.).compact);
 }
 
 #[test]
@@ -250,4 +260,72 @@ fn consecutive_forward_pages_keep_moving_but_redrawing_is_idle() {
     assert_eq!(redraw.sample(end), None);
     let third = PageEntry::arrive(Some(second), PageMotion::Forward, end);
     assert_eq!(third.sample(end), first.sample(start));
+}
+
+#[test]
+fn keyed_navigation_only_starts_on_a_change_and_never_replays_a_reduced_turn() {
+    let now = Instant::now();
+    let stationary = |_| panic!("the selected page did not change");
+    let first = PageTransition::select((1, None), 1, false, now, stationary);
+    assert!(first.is_none());
+    let main = PageMotion::Forward;
+    let next = PageTransition::select((1, first), 2, false, now, |_| Some(main));
+    assert_eq!(next.unwrap().sample(now), Some((gpui_kit::px(22.), 1.)));
+
+    let at = now + PAGE_SLIDE / 3;
+    let redraw = PageTransition::select((2, next), 2, false, at, stationary);
+    let reverse = PageTransition::select((2, redraw), 1, false, at, |_| Some(PageMotion::Back));
+    assert_eq!(reverse.unwrap().sample(at), next.unwrap().sample(at));
+
+    let snapped = PageTransition::select((1, reverse), 1, true, at, stationary);
+    assert!(PageTransition::select((1, snapped), 1, false, at, stationary).is_none());
+    assert!(PageTransition::select((1, next), 3, false, at, |_| None).is_none());
+}
+
+#[test]
+fn page_gutters_reflow_without_imposing_a_workspace_width() {
+    use gpui_kit::px;
+
+    for (width, height, compact) in [
+        (800., 360., true),
+        (360., 800., true),
+        (600., 300., true),
+        (848., 620., false),
+    ] {
+        let layout = WorkspaceLayout::new(px(width), px(height), px(0.), px(0.), 1.);
+        assert_eq!(layout.width, px(width));
+        assert_eq!(layout.compact, compact);
+        let page = PageScaffold::new("responsive", "Page", REGULAR_PAGE_PADDING).in_workspace(
+            layout,
+            None,
+            false,
+            px(8.),
+        );
+        let gutter = if compact {
+            COMPACT_PAGE_PADDING
+        } else {
+            REGULAR_PAGE_PADDING
+        };
+        assert_eq!(page.padding, gutter);
+        assert_eq!(page.frame_width, None);
+        assert_eq!(page.bottom_inset, px(8.));
+        assert!(!page.fixed_body);
+    }
+}
+
+#[test]
+fn measured_gutter_survives_compact_layout_even_at_the_regular_default() {
+    use gpui_kit::px;
+
+    let layout = WorkspaceLayout::new(px(800.), px(360.), px(0.), px(0.), 1.);
+    assert!(layout.compact);
+    for initial in [Pixels::ZERO, REGULAR_PAGE_PADDING] {
+        let page = PageScaffold::new("measured", "Page", initial)
+            .gutter(REGULAR_PAGE_PADDING)
+            .in_workspace(layout, None, false, px(8.));
+
+        assert_eq!(page.padding, REGULAR_PAGE_PADDING);
+        assert_eq!(page.body_bottom, initial);
+        assert_eq!(page.bottom_inset, px(8.));
+    }
 }

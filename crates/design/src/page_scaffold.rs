@@ -1,5 +1,7 @@
+mod exposure;
 mod turn;
-pub use turn::PageTurn;
+pub use exposure::PageExposure;
+pub use turn::{PageTransition, PageTurn};
 
 use std::{
     cell::Cell,
@@ -16,12 +18,36 @@ use gpui_kit::{
 use crate::design_system::{
     Button, IconName, inline_icon, palette, scrollable, spring_phase,
     tokens::{
-        BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH, DESKTOP_PAGE_TOP_PADDING,
-        MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE, OVERVIEW_SPLIT_WIDTH, SPACE_S1,
-        SPACE_S2, SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, TEXT_H2, TEXT_H3,
-        ui_length,
+        BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_PAGE_PADDING, MOTION_NORMAL,
+        MOTION_PAGE_SLIDE, REGULAR_PAGE_PADDING, REGULAR_PAGE_TOP_PADDING, SPACE_S1, SPACE_S2,
+        SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_DETAIL, TEXT_H1, TEXT_NAV_TITLE, compact_layout,
+        title_text_style, ui_length,
     },
 };
+
+/// Blend the leading edge of scrolled content into the fixed header. The
+/// overlay belongs to the viewport and never contributes to its scroll range.
+pub fn scroll_edge(distance: Pixels, background: gpui_kit::Hsla) -> Option<Div> {
+    if distance <= Pixels::ZERO || background.a <= 0. {
+        return None;
+    }
+
+    let strength = (distance / SPACE_S3).min(1.);
+    let fill = background.opacity(background.a * strength);
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(ui_length(SPACE_S3))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(fill, 0.),
+                linear_color_stop(fill.opacity(0.), 1.),
+            )),
+    )
+}
 
 // Side insets are outside the workspace, so subtract each only once.
 #[derive(Clone, Copy)]
@@ -37,20 +63,17 @@ impl WorkspaceLayout {
         safe_height: Pixels,
         left: Pixels,
         right: Pixels,
-        android: bool,
+        scale: f32,
     ) -> Self {
-        let short = android && safe_height < COMPACT_HEADER_HEIGHT;
-        let compact = short || (android && width - left - right < COMPACT_HEADER_WIDTH);
+        let width = (width - left - right).max(gpui_kit::px(1.));
+        let short = safe_height < COMPACT_HEADER_HEIGHT * scale;
+        let compact = compact_layout(f32::from(width) / scale, f32::from(safe_height) / scale);
 
         Self {
             compact,
             short,
-            width: (width - left - right).max(gpui_kit::px(1.)),
+            width,
         }
-    }
-
-    pub fn stack_overview(self, scale: f32) -> bool {
-        self.compact && self.width < OVERVIEW_SPLIT_WIDTH * scale
     }
 }
 
@@ -58,30 +81,28 @@ impl WorkspaceLayout {
 pub struct PageScaffold {
     id: ElementId,
     title: SharedString,
-    large_title: bool,
     panel_title: bool,
     headerless: bool,
     padding: Pixels,
+    adaptive_gutter: bool,
     frame_width: Option<Pixels>,
     header_top: Pixels,
     header_bottom: Pixels,
     body_bottom: Pixels,
     bottom_inset: Pixels,
     title_companion: Option<AnyElement>,
+    title_count: Option<SharedString>,
     back: Option<Button>,
     activities: Vec<PageActivity>,
-    image: Option<AnyElement>,
-    subtitle: Option<AnyElement>,
     actions: Option<AnyElement>,
     toolbar: Option<AnyElement>,
-    footer: Option<PageFooter>,
+    footer: Option<AnyElement>,
     body_header: Option<AnyElement>,
     body: Vec<AnyElement>,
     motion: Option<PageMotion>,
     has_backdrop: bool,
     scroll: Option<ScrollHandle>,
     fixed_body: bool,
-    separated: bool,
     short: bool,
 }
 
@@ -106,17 +127,8 @@ impl PageActivity {
     }
 }
 
-struct PageFooter {
-    content: AnyElement,
-    min_content_height: Pixels,
-    padding: Pixels,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum PageMotion {
-    MainPage {
-        from_right: bool,
-    },
     Forward,
     Back,
     Body {
@@ -149,21 +161,8 @@ impl PageMotion {
     }
 }
 
-const PAGE_FADE: Duration = if cfg!(target_os = "android") {
-    MOTION_PAGE_FADE
-} else {
-    MOTION_NORMAL
-};
-const PAGE_SLIDE: Duration = if cfg!(target_os = "android") {
-    MOTION_PAGE_SLIDE
-} else {
-    MOTION_NORMAL
-};
-const TAB_SLIDE: Duration = if cfg!(target_os = "android") {
-    MOTION_NORMAL
-} else {
-    Duration::from_millis(MOTION_NORMAL.as_millis() as u64 * 3 / 4)
-};
+const PAGE_SLIDE: Duration = MOTION_PAGE_SLIDE;
+const TAB_SLIDE: Duration = MOTION_NORMAL;
 
 // Start on first render so opening a heavy page cannot consume its transition.
 #[derive(Clone, Copy)]
@@ -186,7 +185,6 @@ impl PageEntry {
 
     fn arrive(previous: Option<Self>, motion: PageMotion, now: Instant) -> Self {
         let (distance, duration) = match motion {
-            PageMotion::MainPage { from_right } => (if from_right { 16. } else { -16. }, PAGE_FADE),
             PageMotion::Forward => (22., PAGE_SLIDE),
             PageMotion::Back => (-22., PAGE_SLIDE),
             PageMotion::Tab { start_offset, .. } | PageMotion::Body { start_offset, .. } => {
@@ -213,20 +211,19 @@ impl PageScaffold {
         Self {
             id: id.into(),
             title: title.into(),
-            large_title: false,
             panel_title: false,
             headerless: false,
             padding,
+            adaptive_gutter: padding == REGULAR_PAGE_PADDING,
             frame_width: None,
-            header_top: DESKTOP_PAGE_TOP_PADDING,
+            header_top: REGULAR_PAGE_TOP_PADDING,
             header_bottom: SPACE_S4,
             body_bottom: padding,
             bottom_inset: Pixels::ZERO,
             title_companion: None,
+            title_count: None,
             back: None,
             activities: Vec::new(),
-            image: None,
-            subtitle: None,
             actions: None,
             toolbar: None,
             footer: None,
@@ -236,7 +233,6 @@ impl PageScaffold {
             has_backdrop: false,
             scroll: None,
             fixed_body: false,
-            separated: false,
             short: false,
         }
     }
@@ -246,9 +242,10 @@ impl PageScaffold {
         self
     }
 
-    /// Align the page with the shell's navigation bar.
+    /// The caller has already measured the gutter for the current layout.
     pub fn gutter(mut self, width: Pixels) -> Self {
         self.padding = width;
+        self.adaptive_gutter = false;
         self
     }
 
@@ -274,8 +271,8 @@ impl PageScaffold {
         self
     }
 
-    pub fn large_title(mut self, enabled: bool) -> Self {
-        self.large_title = enabled;
+    pub fn title_count(mut self, count: usize) -> Self {
+        self.title_count = Some(tr_format!("{} 个", count).into());
         self
     }
 
@@ -304,12 +301,6 @@ impl PageScaffold {
         std::mem::take(&mut self.activities)
     }
 
-    pub fn identity(mut self, image: impl IntoElement, subtitle: impl IntoElement) -> Self {
-        self.image = Some(image.into_any_element());
-        self.subtitle = Some(subtitle.into_any_element());
-        self
-    }
-
     pub fn actions(mut self, actions: impl IntoElement) -> Self {
         self.actions = Some(actions.into_any_element());
         self
@@ -320,32 +311,8 @@ impl PageScaffold {
         self
     }
 
-    pub fn separated(mut self) -> Self {
-        self.separated = true;
-        self
-    }
-
-    pub fn footer(self, content: impl IntoElement) -> Self {
-        self.with_footer(content, Pixels::ZERO, SPACE_S3)
-    }
-
-    pub fn instance_footer(self, content: impl IntoElement) -> Self {
-        let summary_height =
-            TEXT_H1.line_height + SPACE_S1 + TEXT_CAPTION.line_height + STROKE_DIVIDER * 2.;
-        self.with_footer(content, summary_height.max(BUTTON_MEDIUM), SPACE_S2)
-    }
-
-    fn with_footer(
-        mut self,
-        content: impl IntoElement,
-        min_content_height: Pixels,
-        padding: Pixels,
-    ) -> Self {
-        self.footer = Some(PageFooter {
-            content: content.into_any_element(),
-            min_content_height,
-            padding,
-        });
+    pub fn footer(mut self, content: impl IntoElement) -> Self {
+        self.footer = Some(content.into_any_element());
         self
     }
 
@@ -368,7 +335,17 @@ impl PageScaffold {
     ) -> Self {
         self.short = layout.short;
 
-        if layout.short {
+        if self.adaptive_gutter {
+            self.padding = if layout.compact {
+                COMPACT_PAGE_PADDING
+            } else {
+                REGULAR_PAGE_PADDING
+            };
+        }
+        if layout.compact {
+            self.header_top = self.header_top.min(COMPACT_PAGE_PADDING);
+        }
+        if layout.short && !self.panel_title {
             self.header_top = self.header_top.min(SPACE_S2);
             self.header_bottom = self.header_bottom.min(SPACE_S2);
         }
@@ -394,6 +371,7 @@ impl PageScaffold {
 fn frame(element: Div, padding: Pixels, width: Option<Pixels>) -> Div {
     element
         .w_full()
+        .min_w_0()
         .px(ui_length(padding))
         .when_some(width, |frame, width| frame.max_w(width).mx_auto())
 }
@@ -401,49 +379,67 @@ fn frame(element: Div, padding: Pixels, width: Option<Pixels>) -> Div {
 impl RenderOnce for PageScaffold {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
-        let divider = if !cfg!(target_os = "android") || self.has_backdrop {
+        let divider = if !super::design_system::tokens::compact_window(window) || self.has_backdrop
+        {
             gpui_kit::transparent_black()
         } else {
             colors.border
         };
-
-        let section_gap = if self.short { SPACE_S2 } else { SPACE_S4 };
 
         let child_page = self.back.is_some();
         let title = div()
             .id("page-title")
             .role(Role::Heading)
             .aria_level(1)
-            .when(self.short || self.large_title || child_page, |heading| {
-                heading.truncate()
-            })
-            .child(self.title);
+            .when(self.short || child_page, |heading| heading.truncate())
+            .child(self.title.clone());
 
-        let heading = if self.panel_title {
-            div().child(TEXT_H2.apply(title))
-        } else if child_page && self.short {
-            div().child(TEXT_H3.apply(title))
+        let title_style = if self.panel_title || self.short || child_page {
+            TEXT_NAV_TITLE
         } else {
-            div().child(TEXT_H1.apply(title).when(self.large_title, |title| {
-                let (size, line) = if self.short { (26., 34.) } else { (38., 44.) };
-                title
-                    .text_size(ui_length(gpui_kit::px(size)))
-                    .line_height(ui_length(gpui_kit::px(line)))
-            }))
+            TEXT_H1
         };
+        // GPUI centers the line boxes, but the serif and fallback UI fonts have
+        // different descents. Align the actual shaped baselines inside those boxes.
+        let count = self.title_count.map(|count| {
+            let baseline = |text: &SharedString, size, style: gpui_kit::TextStyle| {
+                let run = style.to_run(text.len());
+                let size = ui_length(size).to_pixels(window.rem_size());
+                let line = window
+                    .text_system()
+                    .layout_line(text.to_string(), size, &[run], None);
+                (line.ascent - line.descent) * 0.5
+            };
+            let title_font = title_text_style(window, gpui_kit::FontWeight::BOLD);
+            let mut detail_font = window.text_style();
+            detail_font.font_weight = TEXT_DETAIL.metrics().2;
+            let offset = baseline(&self.title, title_style.metrics().0, title_font)
+                - baseline(&count, TEXT_DETAIL.metrics().0, detail_font);
+            TEXT_DETAIL.apply(
+                div()
+                    .flex_none()
+                    .relative()
+                    .top(offset)
+                    .text_color(colors.text_muted)
+                    .child(count),
+            )
+        });
+        let heading = div().child(title_style.apply_title(title));
 
         let title_group = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(SPACE_S3)
-            .child(div().min_w_0().child(heading).children(self.subtitle))
+            .gap(ui_length(SPACE_S3))
+            .child(heading.min_w_0())
+            .children(count)
             .children(self.title_companion);
         let heading = div()
             .flex()
+            .min_w_0()
             .items_center()
-            .gap(SPACE_S3)
+            .gap(ui_length(SPACE_S3))
             .min_h(ui_length(BUTTON_MEDIUM))
             .when_some(self.back, |row, back| {
                 row.child(div().flex_shrink_0().child(back)).child(
@@ -454,40 +450,40 @@ impl RenderOnce for PageScaffold {
                         .child(inline_icon(IconName::ChevronRight)),
                 )
             })
-            .children(self.image)
-            .child(title_group)
+            .child(title_style.label_group(title_group, &self.title))
             .children(self.actions);
         let header = frame(
             div()
                 .flex()
                 .flex_col()
-                .gap(if self.short { SPACE_S1 } else { SPACE_S3 }),
+                .gap(ui_length(if self.short { SPACE_S1 } else { SPACE_S3 })),
             self.padding,
             self.frame_width,
         )
-        .pt(self.header_top)
-        .when(!self.separated, |header| header.pb(self.header_bottom))
+        .pt(ui_length(self.header_top))
+        .pb(ui_length(self.header_bottom))
         .child(heading)
         .children(self.toolbar);
 
         let body_header = self.body_header.map(|content| {
             frame(div().flex_shrink_0(), self.padding, self.frame_width)
-                .when(self.separated, |header| header.pt(section_gap))
-                .pb(SPACE_S2)
+                .pb(ui_length(SPACE_S2))
                 .child(content)
         });
         let bottom_inset = self.bottom_inset;
 
         // A footer already reserves the bottom inset outside the scroll viewport.
         let reserve = bottom_inset > Pixels::ZERO && self.footer.is_none();
+        let body_bottom = if self.fixed_body {
+            self.body_bottom.min(SPACE_S3)
+        } else {
+            self.body_bottom
+        };
         let frame_body = frame(div(), self.padding, self.frame_width)
-            .when(self.separated && body_header.is_none(), |body| {
-                body.pt(section_gap)
-            })
+            .pb(ui_length(body_bottom))
             .when(self.fixed_body, |body| {
-                body.flex().flex_col().h_full().min_h_0().pb(SPACE_S3)
+                body.flex().flex_col().h_full().min_h_0()
             })
-            .when(!self.fixed_body, |body| body.pb(self.body_bottom))
             .children(self.body);
         let body = if self.fixed_body {
             div()
@@ -507,9 +503,13 @@ impl RenderOnce for PageScaffold {
             });
             let remaining = scroll.max_offset().y + scroll.offset().y;
 
-            scrollable("page-scroll", &scroll, frame_body).when(
-                reserve && remaining > Pixels::ZERO,
-                |body| {
+            let edge = (!self.has_backdrop && !self.headerless)
+                .then(|| scroll_edge(-scroll.offset().y, colors.canvas))
+                .flatten();
+
+            scrollable("page-scroll", &scroll, frame_body)
+                .children(edge)
+                .when(reserve && remaining > Pixels::ZERO, |body| {
                     let alpha = if self.has_backdrop { 0.45 } else { 1. };
 
                     let end = colors
@@ -529,8 +529,7 @@ impl RenderOnce for PageScaffold {
                                 linear_color_stop(end, 1.),
                             )),
                     )
-                },
-            )
+                })
         }
         .flex_1();
 
@@ -555,73 +554,15 @@ impl RenderOnce for PageScaffold {
             .min_w_0()
             .when(reserve, |area| area.pb(bottom_inset))
             .child(body);
-        let entry = self.motion.and_then(|motion| {
-            // Parent and child use distinct page IDs but share one route viewport.
-            let shared = matches!(
-                motion,
-                PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back
-            );
-            let key = if shared {
-                ElementId::from("workspace-page-route")
-            } else {
-                self.id.clone()
-            };
-            let state = window.with_element_namespace(key, |window| {
-                window.use_keyed_state("page-entry", cx, |_, _| {
-                    Cell::<Option<(ElementId, PageEntry)>>::new(None)
-                })
-            });
-            let state = state.read(cx);
-            let now = Instant::now();
-            let previous = state.take();
-            // A second push in the same direction is a new destination, not a redraw.
-            let changed = previous.as_ref().is_some_and(|(id, _)| *id != self.id);
-            let previous = previous.map(|(_, entry)| entry);
-            let entry = if changed && !cx.reduce_motion() {
-                PageEntry::arrive(previous, motion, now)
-            } else {
-                PageEntry::update(previous, motion, now, cx.reduce_motion())
-            };
-            let sample = entry.sample(now);
-
-            state.set(Some((self.id.clone(), entry)));
-
-            if sample.is_some() {
-                window.request_animation_frame();
-            }
-            sample
+        let transition = window.with_element_namespace(self.id.clone(), |window| {
+            PageTransition::body(self.motion, window, cx)
         });
-        let route = matches!(
-            self.motion,
-            Some(PageMotion::MainPage { .. } | PageMotion::Forward | PageMotion::Back)
-        );
-        let body = body.when_some(entry.filter(|_| !route), |body, (offset, remaining)| {
-            body.relative()
-                .left(ui_length(offset))
-                .opacity(1. - 0.29 * remaining)
-        });
+        let body = transition.apply(body);
         let body = match self.motion {
             Some(PageMotion::Tab { selected, .. }) => {
                 body.id(("tab-body", selected)).into_any_element()
             }
             _ => body.into_any_element(),
-        };
-
-        // Clip translated content only while moving. Keep settled pages free
-        // of extra layout containers and leave focus outlines unobstructed.
-        let viewport = |child: AnyElement, moving: bool| {
-            if moving {
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(child)
-                    .into_any_element()
-            } else {
-                child
-            }
         };
 
         let content = div()
@@ -630,31 +571,8 @@ impl RenderOnce for PageScaffold {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children((!self.headerless).then(|| {
-                div()
-                    .flex_shrink_0()
-                    .child(header)
-                    .when(self.separated, |container| {
-                        container.child(
-                            frame(div(), self.padding, self.frame_width)
-                                .child(div().h(STROKE_DIVIDER).bg(divider)),
-                        )
-                    })
-            }))
-            .child(viewport(body, entry.is_some() && !route))
-            .when_some(entry.filter(|_| route), |content, (offset, remaining)| {
-                let main = matches!(self.motion, Some(PageMotion::MainPage { .. }));
-                let rise = if main {
-                    offset.abs() * 0.38
-                } else {
-                    Pixels::ZERO
-                };
-                content
-                    .relative()
-                    .left(ui_length(offset))
-                    .top(ui_length(rise))
-                    .opacity(1. - 0.35 * remaining)
-            });
+            .children((!self.headerless).then(|| div().flex_shrink_0().child(header)))
+            .child(body);
 
         let page = div()
             .id(self.id)
@@ -663,10 +581,7 @@ impl RenderOnce for PageScaffold {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(viewport(
-                content.into_any_element(),
-                entry.is_some() && route,
-            ));
+            .child(content);
 
         page.when_some(self.footer, |page, footer| {
             page.child(
@@ -674,14 +589,12 @@ impl RenderOnce for PageScaffold {
                     .flex_shrink_0()
                     .border_t(STROKE_DIVIDER)
                     .border_color(divider)
-                    .when(!self.has_backdrop, |bar| bar.bg(colors.surface))
                     .child(
                         frame(div().flex().flex_col(), self.padding, self.frame_width)
                             .justify_center()
-                            .min_h(footer.min_content_height + 2. * footer.padding + bottom_inset)
-                            .pt(footer.padding)
-                            .pb(footer.padding + bottom_inset)
-                            .child(footer.content),
+                            .pt(ui_length(SPACE_S3))
+                            .pb(ui_length(SPACE_S3).to_pixels(window.rem_size()) + bottom_inset)
+                            .child(footer),
                     ),
             )
         })

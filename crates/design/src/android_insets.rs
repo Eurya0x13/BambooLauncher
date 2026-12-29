@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use gpui_kit::{Context, Edges, Pixels, Window, px};
 
-use crate::design_system::tokens::SHELL_TOPBAR_HEIGHT;
+use crate::design_system::tokens::{COMPACT_TOPBAR_HEIGHT, REGULAR_TOPBAR_HEIGHT, compact_area};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cutout {
@@ -47,7 +47,18 @@ pub fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
     let [left, top, right, bottom] = cutout.insets.map(to_dp);
     let [left_bounds, right_bounds] = cutout.side_bounds;
     let [left_waterfall, right_waterfall] = cutout.waterfall.map(to_dp);
-    let topbar_bottom = top + SHELL_TOPBAR_HEIGHT;
+    // Use the physical insets first. The resulting bar insets depend on this height.
+    let viewport = window.viewport_size();
+    let safe = gpui_kit::size(
+        viewport.width - left - right,
+        viewport.height - top - bottom,
+    );
+    let topbar_height = if compact_area(safe, window.rem_size()) {
+        COMPACT_TOPBAR_HEIGHT
+    } else {
+        REGULAR_TOPBAR_HEIGHT
+    };
+    let topbar_bottom = top + topbar_height;
 
     let topbar_inset = |[start, end]: [i32; 2], safe, waterfall| {
         // Keep the platform inset if the device reports no corresponding bounds.

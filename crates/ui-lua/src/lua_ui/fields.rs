@@ -1,16 +1,16 @@
 use std::collections::HashSet;
 
+use bamboo_ui_widgets::settings::Select;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{IndexPath, Sizable as _, Size, select::Select};
+use gpui_kit::component::IndexPath;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table};
 use serde::Deserialize;
 
-use crate::design_system::tokens::{BUTTON_MEDIUM, RADIUS_CONTROL, STROKE_DIVIDER, TEXT_BODY};
-use crate::design_system::{Choice, SelectEvent, SelectFieldState, palette, square_slider};
+use crate::design_system::{Choice, SelectEvent, SelectFieldState, square_slider};
 
 use super::LuaView;
 use super::binding::{Binding, Scalar, State};
@@ -74,14 +74,13 @@ impl Selector {
     }
 
     pub(super) fn mount(&mut self, window: &mut Window, cx: &mut Context<LuaView>) -> Result<()> {
-        let selected = self.selection()?.map(IndexPath::new);
+        let selected = self.selection()?;
         let choices = self
             .items
             .iter()
             .map(|item| Choice::new(item.value.clone(), item.label.clone()))
             .collect();
-        let entity =
-            cx.new(|cx| SelectFieldState::new(choices, selected, window, cx).searchable(false));
+        let entity = cx.new(|cx| SelectFieldState::new(choices, selected, cx));
         let value = self.value.clone();
         let on_change = self.on_change.clone();
 
@@ -131,29 +130,20 @@ impl Selector {
     }
 
     pub(super) fn render(&self, id: usize, style: &Style, cx: &Context<LuaView>) -> AnyElement {
-        let colors = palette(cx);
         let entity = self.mounted.as_ref().expect("select is mounted");
+        let picker = Select::control(
+            "lua-select",
+            self.label.clone(),
+            self.placeholder.clone(),
+            entity,
+            cx,
+        )
+        .disabled(self.disabled.value);
 
         style
-            .apply(
-                TEXT_BODY.apply(
-                    Select::new(entity)
-                        .id(id)
-                        .placeholder(self.placeholder.clone())
-                        .accessibility_label(self.label.clone())
-                        .appearance(false)
-                        .disabled(self.disabled.value || self.items.is_empty())
-                        .with_size(Size::Large)
-                        .h(BUTTON_MEDIUM)
-                        .w_full()
-                        .px(Size::Medium.input_px())
-                        .bg(colors.surface_raised)
-                        .text_color(colors.text)
-                        .border(STROKE_DIVIDER)
-                        .border_color(colors.border)
-                        .rounded(RADIUS_CONTROL),
-                ),
-            )
+            .apply(div().w_full().min_w_0())
+            .id(id)
+            .child(picker)
             .into_any_element()
     }
 }

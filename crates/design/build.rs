@@ -50,13 +50,36 @@ fn write_geometry(spec: &Table, output: &mut String) -> Result<(), Box<dyn std::
         }
     }
 
+    // The detail rail and camera controls measure in design units before applying scale.
+    let target = spec["controls"]["touch_min_target"]
+        .as_integer()
+        .filter(|value| *value >= 48)
+        .ok_or("invalid controls.touch_min_target")?;
+    writeln!(
+        logical,
+        "pub const CONTROL_TOUCH_MIN_TARGET: f32 = {target}f32;"
+    )?;
     writeln!(output, "pub mod logical {{\n{logical}}}")?;
+    writeln!(
+        output,
+        "pub const CONTROL_TOUCH_MIN_TARGET: Pixels = px(logical::CONTROL_TOUCH_MIN_TARGET);"
+    )?;
     Ok(())
 }
 
+const ALPHA_ROLES: &[&str] = &["scrim", "shadow", "secondary_label", "tertiary_fill"];
+
 const COLORS: &[&str] = &[
+    "shell",
     "canvas",
     "surface",
+    "secondary_label",
+    "tertiary_fill",
+    "surface_highest",
+    "surface_bright",
+    "outline",
+    "on_primary_container",
+    "secondary_container",
     "surface_raised",
     "surface_hover",
     "surface_pressed",
@@ -69,6 +92,7 @@ const COLORS: &[&str] = &[
     "text_muted",
     "text_disabled",
     "accent",
+    "accent_ink",
     "memory_used",
     "memory_allocated",
     "accent_hover",
@@ -94,10 +118,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed={DESIGN_SPEC}");
     let spec: Table = toml::from_str(&fs::read_to_string(DESIGN_SPEC)?)?;
     let desktop = &spec["desktop"];
-    let android = &spec["android"];
-    let is_android = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+    let regular = &spec["layout"]["regular"];
+    let compact = &spec["layout"]["compact"];
 
     let mut generated = String::new();
+    let seed = spec["theme"]["seed"]
+        .as_str()
+        .and_then(|hex| hex.strip_prefix('#'))
+        .filter(|hex| hex.len() == 6)
+        .ok_or("invalid theme seed")?;
+    let seed = u32::from_str_radix(seed, 16)?;
+    writeln!(generated, "pub const DEFAULT_THEME_SEED: u32 = {seed};")?;
+
     let wallpaper_control_opacity = spec["theme"]["wallpaper_control_opacity"]
         .as_float()
         .filter(|value| (0.0..=1.0).contains(value))
@@ -124,9 +156,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(generated, "pub(super) fn {mode}() -> Self {{ Self {{")?;
 
         for color in COLORS {
-            let (constructor, digits) = match *color {
-                "scrim" | "shadow" => ("rgba", 8),
-                _ => ("rgb", 6),
+            let (constructor, digits) = if ALPHA_ROLES.contains(color) {
+                ("rgba", 8)
+            } else {
+                ("rgb", 6)
             };
             let value = spec["theme"][mode][color]
                 .as_str()
@@ -143,7 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     writeln!(
         generated,
-        "#[cfg(any(test, not(target_os = \"android\")))]\npub(super) fn \
+        "#[cfg(any(test, feature = \"dev-shell\", not(target_os = \"android\")))]\npub(super) fn \
             set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
     )?;
 
@@ -152,6 +185,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     writeln!(generated, "_ => return false, }} true }}")?;
+    writeln!(
+        generated,
+        r#"#[cfg(any(test, not(target_os = "android"), feature = "dev-shell"))]"#
+    )?;
+    writeln!(
+        generated,
+        "pub(super) fn uses_alpha(role: &str) -> bool {{ {ALPHA_ROLES:?}.contains(&role) }}"
+    )?;
     writeln!(generated, "}}")?;
 
     write_geometry(&spec, &mut generated)?;
@@ -163,33 +204,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         (
             "BUTTON_MIN_WIDTH",
-            &spec["components"]["button"]["desktop_min_width"],
+            &spec["components"]["button"]["min_width"],
             &["small", "medium"],
         ),
-        (
-            "CONTROL",
-            &spec["controls"],
-            &["desktop_min_target", "android_min_target_dp"],
-        ),
+        ("CONTROL", &spec["controls"], &["min_target"]),
         (
             "LINEAR_TRACK",
             &spec["components"]["linear_track"],
             &["height"],
         ),
-        ("SLIDER", &spec["components"]["slider"], &["thumb_size"]),
-        ("SETTINGS", &spec["layout"]["settings"], &["menu_width"]),
+        (
+            "WAVE",
+            &spec["components"]["wave"],
+            &["stroke", "amplitude", "wavelength", "gap"],
+        ),
+        (
+            "SLIDER",
+            &spec["components"]["slider"],
+            &[
+                "track_height",
+                "track_inside_radius",
+                "handle_width",
+                "handle_pressed_width",
+                "handle_height",
+                "handle_gap",
+                "stop_size",
+            ],
+        ),
+        (
+            "CHECKBOX",
+            &spec["components"]["checkbox"],
+            &["size", "radius", "stroke"],
+        ),
         ("LIST", &spec["controls"], &["action_padding"]),
         (
             "SWITCH",
             &spec["components"]["switch"],
-            &["track_width", "track_height", "thumb_size"],
+            &[
+                "track_width",
+                "track_height",
+                "thumb_size",
+                "thumb_off_size",
+                "thumb_pressed_size",
+                "outline_width",
+            ],
         ),
         (
             "SETTINGS",
             &spec["layout"]["settings"],
             &["record_min_height", "directory_size_width"],
         ),
-        ("LAYOUT", &spec["layout"], &["dialog_width"]),
+        (
+            "LAYOUT",
+            &spec["layout"],
+            &[
+                "dialog_width",
+                "alert_width",
+                "project_width",
+                "project_height",
+            ],
+        ),
         ("HOME", &spec["layout"]["home"], &["recent_tile_min_height"]),
         (
             "FOOTER_ACTION",
@@ -209,14 +283,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (
             "INSTALL",
             &spec["layout"]["install"],
-            &["desktop_max_width", "task_row_height"],
+            &["max_width", "task_row_height"],
         ),
-        ("DESKTOP", desktop, &["inspector_width"]),
-        (
-            "BUTTON",
-            &spec["components"]["button"],
-            &["desktop_padding"],
-        ),
+        ("REGULAR", regular, &["inspector_width"]),
+        ("BUTTON", &spec["components"]["button"], &["padding"]),
     ] {
         for name in names {
             let length = table[*name]
@@ -231,31 +301,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let android_field_stroke = android["field_stroke_dp"]
-        .as_float()
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .ok_or("invalid Android field stroke width")?;
-
-    let field_stroke = if is_android {
-        format!("px({android_field_stroke}f32)")
-    } else {
-        "STROKE_CONTROL".into()
-    };
-
+    let recent_limit = spec["layout"]["home"]["recent_tile_limit"]
+        .as_integer()
+        .and_then(|limit| usize::try_from(limit).ok())
+        .filter(|limit| *limit > 0)
+        .ok_or("invalid layout.home.recent_tile_limit")?;
     writeln!(
         generated,
-        "pub const STROKE_FIELD: Pixels = {field_stroke};"
+        "pub const HOME_RECENT_TILE_LIMIT: usize = {recent_limit};"
     )?;
-
-    for key in ["recent_min_slots", "recent_tile_limit"] {
-        let value = spec["layout"]["home"][key]
-            .as_integer()
-            .and_then(|limit| usize::try_from(limit).ok())
-            .filter(|limit| *limit > 0)
-            .ok_or_else(|| format!("invalid layout.home.{key}"))?;
-        let name = role_name(key)?;
-        writeln!(generated, "pub const HOME_{name}: usize = {value};")?;
-    }
 
     for layer in ["modal", "popover"] {
         let elevation = spec["elevation"][layer]
@@ -279,8 +333,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("FAST", "fast_ms"),
         ("NORMAL", "normal_ms"),
         ("PAGE", "page_ms"),
-        ("PAGE_FADE", "page_fade_ms"),
         ("PAGE_SLIDE", "page_slide_ms"),
+        ("RELAY_RESPONSE", "relay_response_ms"),
+        ("RELAY_WAIT", "relay_wait_ms"),
+        ("SETTLE", "settle_ms"),
+        ("CONTENT_ENTER", "content_enter_ms"),
+        ("DEPTH_DELAY", "depth_delay_ms"),
+        ("DEPTH_ENTER", "depth_enter_ms"),
+        ("DEPTH_EXIT", "depth_exit_ms"),
+        ("FADE_IN", "fade_in_ms"),
+        ("FADE_OUT", "fade_out_ms"),
+        ("WAVE", "wave_ms"),
+        ("MORPH", "morph_ms"),
+        ("MORPH_ROTATION", "morph_rotation_ms"),
     ] {
         let duration = spec["motion"][key]
             .as_integer()
@@ -293,109 +358,84 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
 
-    let minimum = desktop["minimum_client_area"]
-        .as_array()
-        .ok_or("invalid desktop client size")?;
-
-    let [width, height] = minimum.as_slice() else {
-        return Err("desktop client size needs two values".into());
+    let client_size = |value: &toml::Value, key: &str| -> Result<(i64, i64), String> {
+        let error = || format!("{key} needs two positive integers");
+        let values = value.as_array().ok_or_else(error)?;
+        let [width, height] = values.as_slice() else {
+            return Err(error());
+        };
+        let width = width.as_integer().filter(|n| *n > 0).ok_or_else(error)?;
+        let height = height.as_integer().filter(|n| *n > 0).ok_or_else(error)?;
+        Ok((width, height))
     };
+    let (width, height) = client_size(
+        &desktop["initial_client_area"],
+        "desktop.initial_client_area",
+    )?;
+    let (min_width, min_height) =
+        client_size(&compact["phone_viewport"], "layout.compact.phone_viewport")?;
+    if min_width > width || min_height > height {
+        return Err("phone viewport exceeds initial window size".into());
+    }
 
-    let width = width.as_integer().ok_or("invalid desktop client width")?;
-    let height = height.as_integer().ok_or("invalid desktop client height")?;
-    let desktop_padding = |key: &str| {
-        let token = desktop[key]
+    let spacing = |layout: &str, key: &str| {
+        let token = spec["layout"][layout][key]
             .as_str()
-            .ok_or_else(|| format!("invalid spacing reference desktop.{key}"))?;
+            .ok_or_else(|| format!("invalid spacing reference layout.{layout}.{key}"))?;
 
-        spec["space"][token]
-            .as_integer()
+        spec["space"]
+            .get(token)
+            .and_then(toml::Value::as_integer)
             .ok_or_else(|| format!("invalid length token space.{token}"))
     };
-    let desktop_length = |key: &str| {
-        desktop[key]
-            .as_integer()
-            .ok_or_else(|| format!("invalid length token desktop.{key}"))
-    };
-    let main_padding = desktop_padding("main_padding")?;
-    let top_padding = desktop_padding("page_padding_top")?;
+    let main_padding = spacing("regular", "main_padding")?;
+    let top_padding = spacing("regular", "page_padding_top")?;
+    let compact_padding = spacing("compact", "main_padding")?;
 
-    for (name, desktop_value, android_key) in [(
-        "TOPBAR_HEIGHT",
-        desktop_length("topbar_min_height")?,
-        "topbar_min_height_dp",
-    )] {
-        let value = if is_android {
-            android[android_key]
-                .as_integer()
-                .ok_or("invalid Android shell length")?
-        } else {
-            desktop_value
-        };
-
-        writeln!(
-            generated,
-            "pub const SHELL_{name}: Pixels = px({value}f32);"
-        )?;
-    }
-
-    let compact_padding = android["padding"]["compact"]
-        .as_str()
-        .and_then(|token| spec["space"][token].as_integer())
-        .ok_or("invalid Android compact padding")?;
-    let topbar_button = android["topbar_button_dp"]
+    let topbar = regular["topbar_min_height"]
         .as_integer()
-        .ok_or("invalid Android topbar button size")?;
-    let topbar_icon_target_width = android["topbar_icon_target_width_dp"]
+        .ok_or("invalid regular topbar height")?;
+    let compact_topbar = compact["topbar_min_height"]
         .as_integer()
-        .ok_or("invalid Android topbar icon target width")?;
+        .ok_or("invalid compact topbar height")?;
+    writeln!(
+        generated,
+        "pub const REGULAR_TOPBAR_HEIGHT: Pixels = px({topbar}f32);"
+    )?;
+    writeln!(
+        generated,
+        "pub const COMPACT_TOPBAR_HEIGHT: Pixels = px({compact_topbar}f32);"
+    )?;
 
-    let compact_header_width = android["compact_header_below_width_dp"]
-        .as_integer()
-        .ok_or("invalid Android compact header width")?;
-    let compact_header_height = android["compact_header_below_height_dp"]
-        .as_integer()
-        .ok_or("invalid Android compact header height")?;
-
-    for (name, key) in [("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp")] {
-        let value = android[key]
-            .as_integer()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| format!("invalid Android width {key}"))?;
-        writeln!(generated, "pub const {name}: Pixels = px({value}f32);")?;
-    }
+    let short_density = compact["short_landscape_density"]
+        .as_float()
+        .filter(|value| *value > 0.0 && *value <= 1.0)
+        .ok_or("invalid compact short landscape density")?;
+    writeln!(
+        generated,
+        "pub const SHORT_LANDSCAPE_DENSITY: f32 = {short_density}f32;"
+    )?;
 
     writeln!(
         generated,
-        "pub const SHELL_TOPBAR_BUTTON: Pixels = px({topbar_button}f32);\n\
-        pub const SHELL_TOPBAR_ICON_TARGET_WIDTH: Pixels = \
-               px({topbar_icon_target_width}f32);\n\
-        pub const COMPACT_HEADER_WIDTH: Pixels = px({compact_header_width}f32);\n\
-        pub const COMPACT_HEADER_HEIGHT: Pixels = px({compact_header_height}f32);"
+        "pub const COMPACT_HEADER_HEIGHT: Pixels = px(BREAKPOINT_SHORT_HEIGHT);"
     )?;
-    let required_width = desktop_length("inspector_width")?
-        + desktop_length("inspector_main_min_width")?
-        + 2 * main_padding;
-
-    if width < required_width {
-        return Err(format!(
-            "desktop.minimum_client_area width {width} is below the \
-                {required_width} px needed for the main content and inspector"
-        )
-        .into());
-    }
 
     writeln!(
         generated,
-        "pub const DESKTOP_MIN_CLIENT: Size<Pixels> = size(px({width}f32), px({height}f32));"
+        "pub const DESKTOP_INITIAL_CLIENT: Size<Pixels> = size(px({width}f32), px({height}f32));\n\
+         pub const PHONE_VIEWPORT: Size<Pixels> = \
+         size(px({min_width}f32), px({min_height}f32));"
     )?;
 
-    for (name, padding) in [("MAIN", main_padding), ("PAGE_TOP", top_padding)] {
-        let padding = if is_android { compact_padding } else { padding };
-
+    for (name, padding) in [
+        ("REGULAR_PAGE", main_padding),
+        ("REGULAR_PAGE_TOP", top_padding),
+        ("COMPACT_PAGE", compact_padding),
+    ] {
         writeln!(
             generated,
-            "pub const DESKTOP_{name}_PADDING: Pixels = px({padding}f32);"
+            "pub const {name}_PADDING: Pixels = px({padding}f32);"
         )?;
     }
 
@@ -436,7 +476,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             generated,
             "pub const TEXT_{constant}: TextStyle = TextStyle {{ size: \
                 px({size}f32), line_height: px({line_height}f32), weight: \
-                FontWeight({weight}f32) }};"
+                FontWeight({weight}f32), #[cfg(feature = \"dev-shell\")] role: {role:?} }};"
         )?;
     }
 

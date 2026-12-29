@@ -7,7 +7,7 @@ Lua 布局通过 `require("bamboo.ui").setTheme({ ... })` 设置自身配色。
 
 布局可以用 `require` 读取独立的主题模块，再按布局当前外观调用 `setTheme`。
 [Moonlight 示例](../examples/lua/moonlight-theme.lua) 返回包含 `name`、`dark` 和 `light` 的表。
-深浅两套配色按角色覆盖，省略的角色从对应的竹色主题继承。
+深浅两套配色按角色覆盖，省略的角色从对应的默认主题继承。
 
 Moonlight 的暗色从低饱和蓝灰画布开始，控件表面和浮层逐级提亮。弱化普通分隔线，
 用较清楚的边框标出输入和可操作控件，浅蓝留给选中、进度和键盘焦点。

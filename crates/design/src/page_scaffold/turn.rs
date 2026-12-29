@@ -71,35 +71,114 @@ impl PageTurn {
         self.sample(now).map(|(x, _, fade)| (x, fade))
     }
 
-    /// A staged section keeps its navigation, chrome and scroll state in place.
+    /// Panels ride an existing camera or lighting phase without starting a second timer.
+    pub fn landing(progress: f32) -> f32 {
+        (1. - progress) * (1. - 1.5 * progress)
+    }
+}
+
+/// Only the destination is interactive. Never change its layout, rem size or scroll range.
+#[derive(Clone, Copy, Default)]
+pub struct PageTransition {
+    offset: Pixels,
+    fade: f32,
+}
+
+impl PageTransition {
+    /// Route identity, not the kind of navigation, distinguishes consecutive pushes.
+    pub fn route<K: Copy + Eq + 'static>(
+        route: K,
+        motion: Option<PageMotion>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::keyed("workspace-page-route", route, window, cx, |_| motion)
+    }
+
+    /// Tabs keep the header and toolbar fixed. A reversal continues from the visible pose.
     pub fn section<K: Copy + Ord + 'static>(
         id: &'static str,
         selected: K,
         window: &mut Window,
         cx: &mut App,
-    ) -> (f32, f32) {
-        let state = window.use_keyed_state(id, cx, |_, _| Cell::new((selected, None::<Self>)));
-        let state = state.read(cx);
-        let (last, mut turn) = state.get();
-        let now = Instant::now();
-        if cx.reduce_motion() {
-            turn = None;
-        } else if selected != last {
-            let direction = if selected > last { 1. } else { -1. };
-            turn = Some(Self::start(turn, direction, now, TAB_SLIDE));
-        }
-
-        state.set((selected, turn));
-        if let Some(pose) = turn.and_then(|entry| entry.pose(now)) {
-            window.request_animation_frame();
-            return pose;
-        }
-
-        (0., 0.)
+    ) -> Self {
+        Self::keyed(id, selected, window, cx, |last| {
+            let offset = if selected > last { SPACE_S3 } else { -SPACE_S3 };
+            Some(PageMotion::slide_from(offset))
+        })
     }
 
-    /// Panels ride an existing camera or lighting phase without starting a second timer.
-    pub fn landing(progress: f32) -> f32 {
-        (1. - progress) * (1. - 1.5 * progress)
+    fn keyed<K: Copy + Eq + 'static>(
+        id: &'static str,
+        selected: K,
+        window: &mut Window,
+        cx: &mut App,
+        motion: impl FnOnce(K) -> Option<PageMotion>,
+    ) -> Self {
+        let state = window.use_keyed_state(id, cx, |_, _| Cell::new((selected, None::<PageEntry>)));
+        let state = state.read(cx);
+        let now = Instant::now();
+        let reduced = cx.reduce_motion() || window.is_a11y_active();
+        let entry = Self::select(state.get(), selected, reduced, now, motion);
+        state.set((selected, entry));
+        Self::sample(entry, now, window, cx)
+    }
+
+    pub(super) fn select<K: Eq>(
+        (last, entry): (K, Option<PageEntry>),
+        selected: K,
+        reduced: bool,
+        now: Instant,
+        motion: impl FnOnce(K) -> Option<PageMotion>,
+    ) -> Option<PageEntry> {
+        if reduced {
+            None
+        } else if selected == last {
+            entry
+        } else {
+            motion(last).map(|motion| PageEntry::arrive(entry, motion, now))
+        }
+    }
+
+    pub(super) fn body(motion: Option<PageMotion>, window: &mut Window, cx: &mut App) -> Self {
+        let state = window.use_keyed_state("page-body", cx, |_, _| Cell::new(None));
+        let state = state.read(cx);
+        let now = Instant::now();
+        let reduced = cx.reduce_motion() || window.is_a11y_active();
+        let entry = motion.map(|motion| PageEntry::update(state.get(), motion, now, reduced));
+        state.set(entry);
+        Self::sample(entry, now, window, cx)
+    }
+
+    fn sample(entry: Option<PageEntry>, now: Instant, window: &mut Window, cx: &App) -> Self {
+        let Some((offset, fade)) = entry.and_then(|entry| entry.sample(now)) else {
+            return Self::default();
+        };
+        window.request_animation_frame();
+        let rtl = gpui_kit::base::LayoutDirection::global(cx).is_rtl();
+        Self {
+            offset: if rtl { -offset } else { offset },
+            fade,
+        }
+    }
+
+    pub fn apply(self, body: Div) -> Div {
+        if self.offset == Pixels::ZERO && self.fade == 0. {
+            return body;
+        }
+        body.relative()
+            .left(ui_length(self.offset))
+            .opacity(1. - 0.29 * self.fade)
+    }
+
+    pub fn content(self, current: impl IntoElement) -> Div {
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .w_full();
+        self.apply(body.child(current))
     }
 }

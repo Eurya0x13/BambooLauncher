@@ -211,27 +211,6 @@ impl Drawing<'_> {
         }
     }
 
-    fn favorite(&mut self, t: f32) {
-        let mut outline = self.stroke();
-        let mut fill = PathBuilder::fill();
-        for i in 0..10 {
-            let a = PI * (0.2 * i as f32 - 0.5 + 0.4 * t);
-            let r = if i % 2 == 0 { 10. + t } else { 5. + t };
-            let v = self.at((12. + r * a.cos(), 12. + r * a.sin()));
-            if i == 0 {
-                outline.move_to(v);
-                fill.move_to(v);
-            } else {
-                outline.line_to(v);
-                fill.line_to(v);
-            }
-        }
-        outline.close();
-        fill.close();
-        self.paint(fill, t);
-        self.paint(outline, 1.);
-    }
-
     fn refresh(&mut self, t: f32) {
         for angle in [PI * t, PI * (1. + t)] {
             let (s, c) = angle.sin_cos();
@@ -312,7 +291,7 @@ impl Drawing<'_> {
     }
 
     fn puzzle(&mut self, t: f32) {
-        // Extend the two tabs in sequence, then light the centre.
+        // Extend the two tabs in sequence.
         let mut p = self.stroke();
         let top = (t / 0.65).min(1.);
         let right = ((t - 0.25) / 0.65).clamp(0., 1.);
@@ -334,8 +313,6 @@ impl Drawing<'_> {
         p.cubic_bezier_to(self.at((4., 11.)), self.at((10., 18.)), self.at((10., 8.)));
         p.close();
         self.paint(p, 1.);
-        let glow = ((t - 0.55) / 0.45).clamp(0., 1.);
-        self.pill((11., 13.), (11., 13.), 2. * glow, glow);
     }
 
     fn image(&mut self, t: f32) {
@@ -454,7 +431,9 @@ pub fn action_glyph(
         IconName::Search => |p, t| p.search(t),
         IconName::Download => |p, t| p.download(t),
         IconName::Plus => |p, t| p.plus(t),
-        IconName::Star => |p, t| p.favorite(t),
+        IconName::Star | IconName::StarFill => {
+            return super::content::icons::morph_action(name, side.into()).into_any_element();
+        }
         IconName::RefreshCw => |p, t| p.refresh(t),
         IconName::Settings2 => |p, t| p.settings(t),
         IconName::Wrench => |p, t| p.wrench(t),
