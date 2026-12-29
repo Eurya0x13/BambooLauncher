@@ -109,23 +109,13 @@ fn directory() -> Result<std::path::PathBuf> {
     Ok(bamboo_platform::private_data_dir()?.join("skins"))
 }
 
-pub fn entries() -> Result<Vec<Entry>> {
-    read(&directory()?)
+/// Inspect the content-addressed entries without inflating every PNG.
+/// Callers must validate pixels before using a selected or visible entry.
+pub fn catalog() -> Result<Vec<Entry>> {
+    catalog_in(&directory()?)
 }
 
-/// Return the atlas decoded during validation so the gallery need not decode it again.
-pub fn previews() -> Result<Vec<(Entry, image::RgbaImage)>> {
-    read_decoded(&directory()?)
-}
-
-fn read(dir: &Path) -> Result<Vec<Entry>> {
-    Ok(read_decoded(dir)?
-        .into_iter()
-        .map(|(entry, _)| entry)
-        .collect())
-}
-
-fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
+fn catalog_in(dir: &Path) -> Result<Vec<Entry>> {
     if !dir.try_exists()? {
         return Ok(Vec::new());
     }
@@ -140,13 +130,12 @@ fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
         let reader = BufReader::new(fs::File::open(file.path())?.take(2 * MAX));
         if let Ok(entry) = serde_json::from_reader::<_, Entry>(reader)
             && file.file_name() == std::ffi::OsStr::new(&entry.filename())
-            && let Ok(atlas) = entry.skin.rgba()
         {
-            entries.push((entry, atlas));
+            entries.push(entry);
         }
     }
 
-    entries.sort_by(|(a, _), (b, _)| {
+    entries.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
             .then_with(|| a.skin.model.value().cmp(b.skin.model.value()))
@@ -158,6 +147,20 @@ fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(dir: &Path) -> Result<Vec<Entry>> {
+        Ok(read_decoded(dir)?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect())
+    }
+
+    fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
+        Ok(catalog_in(dir)?
+            .into_iter()
+            .filter_map(|entry| entry.skin.rgba().ok().map(|atlas| (entry, atlas)))
+            .collect())
+    }
 
     #[test]
     fn repeated_import_keeps_original_skin_name_and_repairs_corrupt_entries() -> Result<()> {
@@ -231,6 +234,26 @@ mod tests {
         assert_eq!(read(dir.path())?.len(), 2);
         assert!(old.preserve_in(&dir.path().join(other.filename())).is_err());
 
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_only_accepts_entries_with_matching_content_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = Entry {
+            name: "Visible".into(),
+            skin: Skin::builtin(Model::Slim)?,
+        };
+        entry.save(dir.path())?;
+        fs::copy(
+            dir.path().join(entry.filename()),
+            dir.path().join("wrong.json"),
+        )?;
+
+        let entries = catalog_in(dir.path())?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].skin, entry.skin);
+        assert_eq!(entries[0].skin.rgba()?, entry.skin.rgba()?);
         Ok(())
     }
 

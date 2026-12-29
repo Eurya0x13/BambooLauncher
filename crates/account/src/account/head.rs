@@ -1,7 +1,7 @@
 //! Orthographic head portrait. Generated once per account skin without a GPU context.
 use super::{
     external, microsoft,
-    skin::{Model, Skin},
+    skin::{Model, Skin, has_hat},
     store,
 };
 use anyhow::Result;
@@ -65,12 +65,10 @@ fn render(src: &RgbaImage) -> Result<Vec<u8>> {
     let (sy, cy) = 30f32.to_radians().sin_cos();
     let (sp, cp) = 19f32.to_radians().sin_cos();
 
-    // The unused hat area on old fully opaque skins is often solid black.
-    let legacy =
-        src.height() == 32 && (0..32).all(|y| (32..64).all(|x| src.get_pixel(x, y)[3] >= 128));
+    let hat = has_hat(src);
 
     for (offset, width) in [(0, 8.), (32, 9.)] {
-        if legacy && offset != 0 {
+        if !hat && offset != 0 {
             break;
         }
 

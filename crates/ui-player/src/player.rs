@@ -58,20 +58,18 @@ fn shortest(angle: f32) -> f32 {
     }
 }
 
-// A settled preview takes a full revolution. When interrupted, continue
-// forward to the intended angle without stacking another full turn.
+// Keep turning forward. A short retarget which misses both side views
+// needs one more lap to conceal the texture change.
 fn skin_arc(from: f32, target: f32) -> (f32, f32) {
     let remaining = (target - from).rem_euclid(TAU);
-    let yaw = if remaining < 0.01 {
+    let side = (FRAC_PI_2 - from).rem_euclid(PI);
+    let yaw = if remaining < 0.01 || remaining < side {
         remaining + TAU
     } else {
         remaining
     };
 
-    // Switch at the next narrow silhouette, or earlier for a short retarget.
-    let side = (FRAC_PI_2 - from).rem_euclid(PI);
-
-    (yaw, (side / yaw).min(1. / 3.))
+    (yaw, side / yaw)
 }
 
 fn blink_at(seconds: f32) -> f32 {
@@ -83,11 +81,11 @@ fn blink_at(seconds: f32) -> f32 {
 
 const GAZE_DEADZONE: f32 = 0.006;
 
-fn portrait_resolution(side: f32, scale: f32) -> u32 {
-    let physical = side * scale;
+fn portrait_resolution(side: f32, rem: f32, scale: f32, moving: bool) -> u32 {
+    let physical = side * (rem / 16.) * scale;
     if physical <= 420. {
         384
-    } else if physical <= 580. {
+    } else if moving || physical <= 580. {
         512
     } else {
         768
@@ -158,7 +156,8 @@ impl Player {
             return;
         }
 
-        self.dirty |= (self.portrait - side).abs() > 24.;
+        // The paint pass checks the physical tier. Resizing inside it
+        // only changes layout, not the pixels of the portrait.
         self.portrait = side;
         cx.notify();
     }
@@ -173,15 +172,29 @@ impl Player {
         cape: Option<Arc<skin::CapeTexture>>,
         cx: &mut Context<Self>,
     ) {
-        let atlas = preview.map(|(atlas, _)| atlas.clone()).unwrap_or_default();
-        if !Arc::ptr_eq(&self.atlas, &atlas) {
-            self.eyes = model::has_eyes(&atlas);
-            self.blink = None;
-            self.wake = None;
-            self.atlas = atlas;
+        let model = preview.map(|(_, model)| model).unwrap_or(Model::Classic);
+        let same_skin = preview.map_or(self.atlas.is_empty(), |(atlas, _)| {
+            Arc::ptr_eq(&self.atlas, atlas)
+        });
+        let same_cape = match (&self.cape, &cape) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same_skin && self.model == model && same_cape {
+            return;
         }
 
-        self.model = preview.map(|(_, model)| model).unwrap_or(Model::Classic);
+        // A completion carrying the old skin or cape must not replace this choice.
+        self.render_task = None;
+        if !same_skin {
+            self.atlas = preview.map(|(atlas, _)| atlas.clone()).unwrap_or_default();
+            self.eyes = model::has_eyes(&self.atlas);
+            self.blink = None;
+            self.wake = None;
+        }
+
+        self.model = model;
         self.cape = cape;
         self.dirty = true;
         cx.notify();
@@ -299,6 +312,13 @@ impl Player {
         cx.notify();
     }
 
+    fn end_rotation(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            // A large portrait can now settle at its full resolution.
+            cx.notify();
+        }
+    }
+
     fn look(&mut self, gaze: (f32, f32), cx: &mut Context<Self>) {
         let reset = gaze == (0., 0.);
         let delta = (self.gaze.0 - gaze.0)
@@ -348,14 +368,25 @@ impl Player {
             self.finish_motion();
         }
 
-        let target_size = portrait_resolution(self.portrait, window.scale_factor());
+        let target_size = portrait_resolution(
+            self.portrait,
+            f32::from(window.rem_size()),
+            window.scale_factor(),
+            self.turn.is_some() || self.drag.is_some(),
+        );
         let needs_upgrade = self.frame.is_some() && self.rendered_size != target_size;
+
+        // Cancel even if the initial 384px frame already matches the new size.
+        // Otherwise a late upgrade would replace it after the early return.
+        if target_size == 384 && self.render_task.take().is_some() {
+            self.dirty = true;
+        }
 
         if !self.dirty && !needs_upgrade && self.turn.is_none() && self.blink.is_none() {
             return;
         }
 
-        if target_size > 384 && self.render_task.is_some() {
+        if self.render_task.is_some() {
             self.dirty = true;
             return;
         }
@@ -542,7 +573,7 @@ impl Render for Player {
 
                                     if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
                                     {
-                                        this.drag = None;
+                                        this.end_rotation(cx);
                                     }
                                 });
                             }
@@ -554,14 +585,19 @@ impl Render for Player {
                             }
                         });
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                            if !phase.capture()
-                                || !window.is_window_active()
-                                || e.pressed_button.is_some()
-                            {
+                            if !phase.capture() || !window.is_window_active() {
                                 return;
                             }
 
                             let _ = player.update(cx, |this, cx| {
+                                if let Some(button) = e.pressed_button {
+                                    if button == MouseButton::Left && this.drag.is_some() {
+                                        this.rotate_to(e.position, window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                    return;
+                                }
+
                                 if this.turn.is_some()
                                     || this.drag.is_some()
                                     || this.view.0.cos() <= 0.
@@ -587,22 +623,20 @@ impl Render for Player {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
+                    // The backdrop has a second hitbox under the player.
+                    // Claim the gesture before its mouse-down handler runs.
+                    cx.stop_propagation();
                     this.begin_rotation(e.position, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
+                cx.listener(|this, _, _, cx| this.end_rotation(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
-            )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    this.rotate_to(e.position, window, cx);
-                }
-            }));
+                cx.listener(|this, _, _, cx| this.end_rotation(cx)),
+            );
 
         column().w_full().child(stage)
     }
@@ -618,10 +652,14 @@ mod tests {
         assert_eq!(skin_arc(-1.1, -1.1).0, TAU);
         assert_eq!(skin_arc(PI, 0.).0, PI);
 
-        for from in [0.2, 1.5, 3.2, 5.9] {
-            let (yaw, swap) = skin_arc(from, 0.);
-            assert!((from + yaw - TAU).abs() < 0.00001);
-            assert!((0.0..=1. / 3.).contains(&swap));
+        for from in [0.2, -1.5, 1.59, 3.2, 5.9, PI] {
+            for target in [0., from] {
+                let (yaw, swap) = skin_arc(from, target);
+                assert!(yaw > 0.);
+                assert!(shortest(from + yaw - target).abs() < 0.00001);
+                assert!((0.0..=1.).contains(&swap));
+                assert!((from + yaw * swap).cos().abs() < 0.00001);
+            }
         }
     }
 
@@ -649,9 +687,12 @@ mod tests {
 
     #[test]
     fn portrait_resolution_scales_with_physical_side() {
-        assert_eq!(portrait_resolution(320., 1.), 384);
-        assert_eq!(portrait_resolution(520., 1.), 512);
-        assert_eq!(portrait_resolution(520., 1.5), 768);
-        assert_eq!(portrait_resolution(680., 1.), 768);
+        assert_eq!(portrait_resolution(320., 16., 1., false), 384);
+        assert_eq!(portrait_resolution(520., 16., 1., false), 512);
+        assert_eq!(portrait_resolution(520., 16., 1.5, false), 768);
+        assert_eq!(portrait_resolution(400., 24., 1., false), 768);
+        assert_eq!(portrait_resolution(600., 14.08, 1., false), 512);
+        assert_eq!(portrait_resolution(680., 16., 1., true), 512);
+        assert_eq!(portrait_resolution(680., 16., 1., false), 768);
     }
 }
