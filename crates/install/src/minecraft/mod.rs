@@ -458,5 +458,57 @@ pub fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
         ));
     }
 
-    Ok(files)
+    // Co-schedule large and small assets so bandwidth-bound music files saturate
+    // the link in parallel with RPS-bound tiny sounds, leaving a short small-only
+    // tail so large files never stall completion at 99%.
+    const LARGE_ASSET_BYTES: u64 = 256 * 1024;
+    let (mut large, mut small): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|spec| spec.size.is_some_and(|size| size >= LARGE_ASSET_BYTES));
+    large.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    small.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+
+    let total = large.len() + small.len();
+    let mut ordered = Vec::with_capacity(total);
+    let mut large_iter = large.into_iter();
+    let mut small_iter = small.into_iter();
+
+    // Launch a small burst of the largest files immediately so bandwidth saturates at T=0.
+    for _ in 0..4 {
+        if let Some(spec) = large_iter.next() {
+            ordered.push(spec);
+        }
+    }
+
+    let small_remaining = small_iter.len();
+    let tail_small = (small_remaining / 4).min(1000);
+    let small_body = small_remaining.saturating_sub(tail_small);
+    let large_remaining = large_iter.len();
+
+    if large_remaining == 0 || small_body == 0 {
+        ordered.extend(large_iter);
+        ordered.extend(small_iter);
+        return Ok(ordered);
+    }
+
+    let mut emitted_large = 0usize;
+    for index in 0..small_body {
+        if let Some(spec) = small_iter.next() {
+            ordered.push(spec);
+        }
+
+        let target_large = (index + 1) * large_remaining / small_body;
+        while emitted_large < target_large {
+            if let Some(spec) = large_iter.next() {
+                ordered.push(spec);
+            }
+
+            emitted_large += 1;
+        }
+    }
+
+    ordered.extend(large_iter);
+    ordered.extend(small_iter);
+
+    Ok(ordered)
 }
