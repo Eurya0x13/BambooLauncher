@@ -1,12 +1,37 @@
-#[cfg(target_os = "android")]
-mod table;
-#[cfg(target_os = "android")]
-pub(super) use table::Tablet;
-
 use super::*;
-use crate::design_system::{Continuous, Curve};
-use bamboo_ui_home::thumbnail::Thumbnail;
-use gpui_kit::{ScrollEvent, linear_color_stop, linear_gradient};
+use crate::design_system::{ButtonMotion, Continuous, Curve};
+use crate::desktop::{model::InstanceIcon, widgets::instance_icon_mark};
+use bamboo_ui_home::recent::{Accent, Card, Pose, Rail};
+use bamboo_ui_home::thumbnail::{Shelf, Thumbnail};
+use bamboo_ui_widgets::action::primary::{Link, LinkIcon};
+use gpui_kit::{RenderOnce, ScrollEvent};
+
+pub(super) fn create_width(scale: f32, window: &Window) -> f32 {
+    let link = Link::standard(true, scale);
+    let mut style = window.text_style();
+    style.font_weight = FontWeight::MEDIUM;
+    link.width(crate::desktop::staging::line_width(
+        tr!("新建"),
+        link.size,
+        &style,
+        window,
+    ))
+}
+
+/// Everything a tile shows besides the instance itself.
+pub(in crate::desktop) struct IslandTile {
+    pub id: gpui_kit::ElementId,
+    pub label: SharedString,
+    pub world: World,
+    pub card: Card,
+    pub selected: bool,
+    /// A check box replaces the badge while several instances are being picked.
+    pub checked: Option<(bool, f32)>,
+    pub starred: bool,
+    /// Work in progress takes the line of the version.
+    pub state: Option<(&'static str, StatusTone)>,
+    pub more: Option<AnyElement>,
+}
 
 impl AppShell {
     pub(super) fn import_home(&self, cx: &Context<Self>) -> AnyElement {
@@ -29,149 +54,48 @@ impl AppShell {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
     fn recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
-        let narrow = m.inner() < 690. * m.scale;
+        let c = self.home.lighting.frame.colors;
+        let s = m.scale;
+        let link = Link::standard(m.phone, s);
+        let create = link
+            .button(
+                "home-new-instance",
+                tr!("新建"),
+                LinkIcon::Leading(IconName::Plus),
+                c,
+            )
+            .track_focus(&self.home_create_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.open_create(window, cx)));
+        let all = link
+            .button(
+                "home-all-instances",
+                tr!("查看全部"),
+                LinkIcon::Trailing(IconName::ChevronRight),
+                c,
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.clear_instance_filters(window, cx);
+                view.navigate(Route::Instances, window, cx);
+            }));
+
         row()
             .h(px(m.desktop_tools))
             .flex_none()
             .w_full()
-            .justify_between()
+            .gap(SPACE_S1 * s)
             .child(
                 div()
-                    .text_size(
-                        (if narrow {
-                            TEXT_CARD_TITLE.size
-                        } else {
-                            TEXT_H2.size
-                        }) * m.scale,
-                    )
-                    .line_height(TEXT_H2.line_height * m.scale)
+                    .min_w_0()
+                    .truncate()
+                    .text_size(link.size)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("最近游玩")),
             )
-            .child(
-                Button::new("home-all-instances", tr!("查看全部"))
-                    .variant(ButtonVariant::Ghost)
-                    // Focus returning from creation needs a target on a populated page.
-                    .track_focus(&self.home_create_focus)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.clear_instance_filters(window, cx);
-                        view.navigate(Route::Instances, window, cx);
-                    })),
-            )
-    }
-
-    fn phone_recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
-        let c = self.home.lighting.frame.colors;
-        let link = |id: &'static str, label: &'static str, add: bool| {
-            Button::animated(id, label, crate::design_system::ICON_HOVER_MS, move |f| {
-                let content = row()
-                    .relative()
-                    .top(px(f.icon_depth))
-                    .gap(SPACE_S1 * m.scale)
-                    .text_size(TEXT_LABEL.size * m.scale)
-                    .line_height(TEXT_LABEL.line_height * m.scale)
-                    .when(add, |row| {
-                        row.child(crate::design_system::action_glyph(
-                            IconName::Plus,
-                            ICON_COMPACT * m.scale,
-                            f,
-                        ))
-                    })
-                    .child(label);
-
-                tool_surface(c, f, false)
-                    .h(px(m.desktop_tools))
-                    .min_w(CONTROL_ANDROID_MIN_TARGET_DP * m.scale)
-                    .px(SPACE_S2 * m.scale)
-                    .child(content)
-            })
-            .layout_scale((m.desktop_tools / f32::from(BUTTON_MEDIUM)).min(1.))
-        };
-        let create = link("home-new-instance", tr!("新建"), true)
-            .track_focus(&self.home_create_focus)
-            .on_click(cx.listener(|view, _, window, cx| view.open_create(window, cx)));
-        let all = link("home-all-instances", tr!("查看全部"), false).on_click(cx.listener(
-            |view, _, window, cx| {
-                view.clear_instance_filters(window, cx);
-                view.navigate(Route::Instances, window, cx);
-            },
-        ));
-
-        row()
-            .h(px(m.desktop_tools))
-            .flex_none()
-            .w_full()
-            .gap(SPACE_S1 * m.scale)
-            .text_size(TEXT_BODY.size * m.scale)
-            .font_weight(FontWeight::MEDIUM)
-            .child(div().flex_1().min_w_0().truncate().child(tr!("最近游玩")))
-            .child(create)
+            .child(divider(f32::from(link.size), c.border).ml(SPACE_S2 * s))
             .child(all)
-    }
-
-    fn shelf_end(&self, add: bool, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let c = self.home.lighting.frame.colors;
-        let (id, label, glyph) = if add {
-            ("home-new-instance", tr!("添加"), IconName::Plus)
-        } else {
-            ("home-all-instances", tr!("全部实例"), IconName::LayoutGrid)
-        };
-        let button = Button::animated(id, label, 400, move |f| {
-            let rotation = if add { 90. * f.icon_hover } else { 0. };
-            let scale = if cfg!(target_os = "android") {
-                1. + 0.08 * f.hover - 0.2 * f.depth
-            } else {
-                f.icon_scale() + 0.08 * f.icon_hover
-            };
-
-            column()
-                .relative()
-                .top(px(f.icon_depth))
-                .gap(SPACE_S1)
-                .justify_center()
-                .items_center()
-                .h(px(height - 2.))
-                .w(px(width - 2.))
-                .text_size(TEXT_CAPTION.size)
-                .line_height(TEXT_CAPTION.line_height)
-                .bg(if cfg!(target_os = "android") {
-                    c.surface_selected.opacity(f.hover)
-                } else {
-                    c.surface_hover.opacity(f.hover)
-                })
-                .g2(Curve::Control)
-                .text_color(if add { c.accent } else { c.text_muted })
-                .child(effects::glyph(glyph, 21., rotation, scale))
-                .child(label)
-        })
-        .on_click(cx.listener(move |view, _, window, cx| {
-            if add {
-                view.open_create(window, cx);
-            } else {
-                view.navigate(Route::Instances, window, cx);
-            }
-        }));
-        let button = if add {
-            button.track_focus(&self.home_create_focus)
-        } else {
-            button
-        };
-        row()
-            .gap_0()
-            .flex_none()
-            .relative()
-            .w(px(width))
-            .h(px(height))
-            .child(button)
-            .when(cfg!(target_os = "android"), |el| {
-                el.child(divider(height * 0.66, c.border).absolute().when_else(
-                    add,
-                    |d| d.left_0(),
-                    |d| d.right_0(),
-                ))
-            })
+            .child(div().flex_1())
+            .child(div().relative().top_0().flex_none().occlude().child(create))
     }
 
     pub(super) fn home_shelf(
@@ -180,176 +104,93 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let c = self.home.lighting.frame.colors;
-        let ids: Vec<ItemId> = self.matched(cx).into_iter().map(|i| i.id).collect();
-        let chosen = self.home_current().map(|i| i.id);
+        let ids: Vec<ItemId> = self
+            .recent_instances()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        let chosen = self.home_current().map(|item| item.id);
         let count = ids.len();
+        let mut rail = column().gap_0().w_full();
         let has_instances = !self.library.instances.is_empty();
-        let selected = ids.iter().position(|id| Some(*id) == chosen);
-        let mini = m.pocket;
-        let android = cfg!(target_os = "android");
-        let mut rail = column().gap_0().w_full().when(android && !m.phone, |el| {
-            el.border_t(px(1.)).border_color(c.border)
-        });
-        if m.phone && has_instances {
-            rail = rail.child(self.phone_recent_header(m, cx));
-        }
-        #[cfg(not(target_os = "android"))]
-        if !mini {
+        if has_instances {
             rail = rail.child(self.recent_header(m, cx));
-        }
-        #[cfg(target_os = "android")]
-        if !mini && let Some(tablet) = self.home.tablet.as_deref() {
-            rail = rail.child(tablet.header(self, m, count, window, cx));
-            if tablet.show_list(m) && count > 0 {
-                let table = row()
-                    .h(px(m.shelf - 1.))
-                    .gap_0()
-                    .w_full()
-                    .flex_none()
-                    .child(tablet.rows(self, ids, selected, m, window, cx));
-                return self.finish_shelf(rail.child(table), m, cx);
-            }
+        } else if m.phone {
+            // Keep the empty message below the same scene as the first recent card.
+            rail = rail.pt(px(m.desktop_tools));
         }
 
-        let ends = mini && !m.phone && has_instances;
-        let start = if ends { 70. } else { 0. };
-        let end = if ends { 59. } else { 0. };
-        let width = (m.inner() - start - end).max(1.);
-        let (columns, slots) = m.recent_grid(count);
-        // A turn of the device changes both cell size and the visible columns.
-        // Reposition in the new coordinates without replaying selection motion.
-        let grid_size = Some((width, columns));
-        if self.home.grid_size != grid_size {
-            self.home.grid_size = grid_size;
+        if count == 0 {
+            self.home.selection = Default::default();
+            self.home.grid_size = None;
             self.home.pan = None;
-            self.home.mark = None;
-        }
-
-        let gap = if m.phone {
-            logical::SPACE_S2 * m.scale
-        } else {
-            0.
-        };
-        let cell = (width + gap) / columns as f32;
-        let tile_width = cell - gap;
-        let track_width = if slots > columns {
-            slots as f32 * cell - gap
-        } else {
-            width
-        };
-        let h = if m.phone { m.shelf } else { m.shelf - 1. };
-        let scroll = self.home.scroll.clone();
-        let content = if count == 0 {
             let message = if has_instances {
                 tr!("尚无游玩记录")
             } else {
                 tr!("还没有实例。可以新建实例或下载整合包。")
             };
             let empty = row()
-                .flex_1()
-                .h(px(h))
+                .w_full()
+                .h(px(m.shelf))
                 .justify_center()
-                .text_color(c.text_muted);
-            #[cfg(target_os = "android")]
-            let empty = self.empty_recent(empty, message, cx);
-            #[cfg(not(target_os = "android"))]
-            let empty = empty.child(message);
-            empty.into_any_element()
-        } else {
-            let mut items = row()
-                .h(px(h))
-                .w(px(track_width))
-                .gap_0()
-                .relative()
-                .flex_none()
-                .items_start();
-            if let Some(index) = selected {
-                let now = Instant::now();
-                let goal = index as f32;
-                let animate = self.home.mark.is_some() && !cx.reduce_motion();
-                let duration = if animate {
-                    Duration::from_millis(if android { 430 } else { 260 })
-                } else {
-                    Duration::ZERO
-                };
-                if self.home.mark.is_none_or(|mark| mark.target() != goal) {
-                    let last = self.home.mark.unwrap_or(Spring::rest(goal, now));
-                    self.home.mark = Some(last.aim(goal, now, duration));
+                .text_color(self.home.lighting.frame.colors.text_muted);
+            return self.finish_shelf(rail.child(empty.child(message)), m, cx);
+        }
 
-                    let x = -f32::from(scroll.offset().x);
-                    let left = goal * cell;
-                    let mut target = x;
-                    if left < x - 1. || left + tile_width > x + width + 1. {
-                        target = left - (width - tile_width) * 0.5;
-                    }
-                    let target = target.clamp(0., (track_width - width).max(0.));
-                    let track = self.home.pan.unwrap_or(Spring::rest(x, now));
-                    self.home.pan = Some(track.aim(target, now, duration));
-                }
+        let layout = Rail::new(m, count);
+        let width = m.inner().max(1.);
+        let now = Instant::now();
+        let changed = self
+            .home
+            .selection
+            .sync(&ids, chosen, now, cx.reduce_motion());
+        if self.home.selection.moving() {
+            window.request_animation_frame();
+        }
 
-                if let Some(pan) = self.home.pan {
-                    if pan.moving(now) && !cx.reduce_motion() {
-                        window.request_animation_frame();
-                        scroll.set_offset(point(px(-pan.position(now)), px(0.)));
-                    } else {
-                        scroll.set_offset(point(px(-pan.target()), px(0.)));
-                        self.home.pan = None;
-                    }
-                }
-
-                if !android && cx.reduce_motion() {
-                    self.home.mark = Some(Spring::rest(goal, now));
-                }
-                let mark = self.home.mark.unwrap();
-                let x = if !cx.reduce_motion() && mark.moving(now) {
-                    window.request_animation_frame();
-                    mark.position(now) * cell
-                } else {
-                    mark.target() * cell
-                };
-                items = items.child(
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top_0()
-                        .w(px(tile_width))
-                        .h(px(h))
-                        .when_else(
-                            android && !m.phone,
-                            |el| {
-                                el.bg(linear_gradient(
-                                    180.,
-                                    linear_color_stop(c.accent.opacity(0.), 0.),
-                                    linear_color_stop(c.accent.opacity(0.105), 1.),
-                                ))
-                                .g2(Curve::Top)
-                                .border_b(px(3.))
-                                .border_color(c.accent)
-                            },
-                            |el| {
-                                el.bg(c.surface_selected).g2(if m.phone {
-                                    Curve::Panel
-                                } else {
-                                    Curve::Control
-                                })
-                            },
-                        ),
-                );
-            } else {
-                self.home.mark = None;
+        let scroll = self.home.scroll.clone();
+        let stride = layout.card.width + layout.gap;
+        let grid = (width, stride, count);
+        let resized = self.home.grid_size != Some(grid);
+        if resized || changed {
+            let x = f32::from(scroll.offset().x);
+            // Preserve the first visible column across resizes, not its old pixel offset.
+            let anchor = match self.home.grid_size.replace(grid) {
+                Some((_, previous_stride, _)) if resized => (x / previous_stride).round() * stride,
+                Some(_) => x,
+                None => 0.,
+            };
+            let target = ids
+                .iter()
+                .position(|id| Some(*id) == chosen)
+                .map_or(0., |index| layout.reveal(index, width, anchor));
+            if resized || cx.reduce_motion() || x == target {
                 self.home.pan = None;
+                scroll.set_offset(point(px(target), px(0.)));
+            } else {
+                self.home.pan = Some(Spring::rest(x, now).aim(target, now, MOTION_NORMAL));
             }
+        }
 
-            // The recent history is bounded. Empty slots are decoration, not model entries.
-            for index in 0..slots {
-                let item = ids.get(index).and_then(|id| self.library.instance(*id));
-                let tile = if let Some(item) = item {
-                    self.landscape_tile(item, Some(item.id) == chosen, tile_width, h, m, window, cx)
-                        .into_any_element()
-                } else {
-                    vacant_tile(m, tile_width, h, c.text_muted).into_any_element()
-                };
+        if let Some(pan) = self.home.pan {
+            let x = if pan.moving(now) && !cx.reduce_motion() {
+                window.request_animation_frame();
+                pan.position(now)
+            } else {
+                self.home.pan = None;
+                pan.target()
+            };
+            scroll.set_offset(point(px(x), px(0.)));
+        }
+
+        let mut items = row()
+            .h(px(m.shelf))
+            .w(px(layout.width))
+            .gap_0()
+            .flex_none()
+            .items_start();
+        for (index, id) in ids.iter().enumerate() {
+            if let Some(item) = self.library.instance(*id) {
                 let start = progress(
                     Some(self.home.shelf),
                     (index as f32 * 44.).min(170.),
@@ -357,51 +198,38 @@ impl AppShell {
                     window,
                     cx,
                 );
-                items = items.child(
-                    lift(start)
-                        .flex_none()
-                        .w(px(if index + 1 == slots { tile_width } else { cell }))
-                        .h(px(h))
-                        .when(android && index > 0 && !mini, |el| {
-                            el.border_l(px(1.)).border_color(c.border)
-                        })
-                        .child(tile),
-                );
+                let (card, step) = layout.slot(index);
+                let width = if index + 1 == count { card.width } else { step };
+                let tile = self.landscape_tile(item, Some(*id) == chosen, card, window, cx);
+                items = items.child(lift(start).flex_none().w(px(width)).child(tile));
             }
-            div()
-                .id("home-shelf")
-                .w(px(width))
-                .flex_none()
-                .h(px(h))
-                .track_scroll(&scroll)
-                .overflow_x_scroll()
-                .on_scroll(cx.listener(move |view, e: &ScrollEvent, _, cx| {
-                    view.home.pan = None;
-                    if e.source == gpui_kit::ScrollSource::Pointer && count > columns {
-                        let delta = e.delta.pixel_delta(px(cell / 3.));
-                        if delta.x.abs() < delta.y.abs() {
-                            let x = (scroll.offset().x + delta.y)
-                                .clamp(px(width - track_width), px(0.));
-                            scroll.set_offset(point(x, px(0.)));
-                            cx.notify();
-                            cx.stop_propagation();
+        }
+
+        let content = div()
+            .id("home-shelf")
+            .w(px(width))
+            .flex_none()
+            .h(px(m.shelf))
+            .when(layout.width > width + 0.5, |el| {
+                el.track_scroll(&scroll)
+                    .overflow_x_scroll()
+                    .on_scroll(cx.listener(move |view, e: &ScrollEvent, _, cx| {
+                        view.home.pan = None;
+                        if e.source == gpui_kit::ScrollSource::Pointer {
+                            let delta = e.delta.pixel_delta(px(layout.card.width / 3.));
+                            if delta.x.abs() < delta.y.abs() {
+                                let x = (scroll.offset().x + delta.y)
+                                    .clamp(px(width - layout.width), px(0.));
+                                scroll.set_offset(point(x, px(0.)));
+                                cx.notify();
+                                cx.stop_propagation();
+                            }
                         }
-                    }
-                }))
-                .child(items)
-                .into_any_element()
-        };
-        let rail = rail.child(
-            row()
-                .h(px(h))
-                .gap_0()
-                .w_full()
-                .flex_none()
-                .when(ends, |el| el.child(self.shelf_end(false, start, h, cx)))
-                .child(content)
-                .when(ends, |el| el.child(self.shelf_end(true, end, h, cx))),
-        );
-        self.finish_shelf(rail, m, cx)
+                    }))
+            })
+            .child(items);
+
+        self.finish_shelf(rail.child(content), m, cx)
     }
 
     fn finish_shelf(&self, rail: Div, m: Layout, cx: &Context<Self>) -> Div {
@@ -412,8 +240,8 @@ impl AppShell {
 
     fn shelf_legend(&self, cx: &Context<Self>) -> Div {
         let colors = self.home.lighting.frame.colors;
-        let android = cfg!(target_os = "android");
-        let scale = if android {
+        let compact = self.appearance.compact;
+        let scale = if compact {
             1.
         } else {
             self.appearance.ui_scale()
@@ -425,7 +253,7 @@ impl AppShell {
                 .justify_center()
                 .items_center()
                 .when_else(
-                    android,
+                    compact,
                     |el| el.border_1().border_color(colors.border),
                     |el| el.bg(colors.surface_hover),
                 )
@@ -436,7 +264,7 @@ impl AppShell {
             .w_full()
             // Desktop separates the legend with spacing alone.
             .when_else(
-                android,
+                compact,
                 |row| {
                     row.mt(SPACE_S3)
                         .pt(SPACE_S4)
@@ -468,267 +296,361 @@ impl AppShell {
         &self,
         item: &Instance,
         selected: bool,
-        w: f32,
-        h: f32,
-        m: Layout,
+        card: Card,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let c = self.home.lighting.frame.colors;
-        let mini = m.pocket;
         let id = item.id;
-        let scene = landscape(item);
-        let stamp = self
-            .home
-            .pressed
-            .filter(|(key, _)| *key == id)
-            .map(|(_, t)| t);
-        let (mark, tick) = effects::sign(stamp, window, cx);
-        let more = (!mini).then(|| self.home_more(item, cx));
-        let dark = night(cx);
-        let amount = self.home.lighting.frame.thumbnail;
-        let thumb = recent_art_height(m, h);
-        let android = cfg!(target_os = "android");
-        let title = div()
-            .w_full()
-            .when_else(
-                android || mini,
-                |el| el.truncate(),
-                |el| el.max_h(METRIC_RECENT_TITLE * m.scale).overflow_hidden(),
-            )
-            .text_center()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(
-                if mini {
-                    TEXT_LABEL.size
-                } else if m.stacked {
-                    TEXT_BODY.size
-                } else {
-                    TEXT_CARD_TITLE.size
-                } * m.scale,
-            )
-            .line_height(
-                if mini && !android {
-                    TEXT_COMPACT.line_height
-                } else {
-                    TEXT_LABEL.line_height
-                } * m.scale,
-            )
-            .text_color(if selected { c.accent } else { c.text })
-            .child(item.name.clone());
-        let version = format!("{} · {}", item.version, item.loader.label());
-        let badge_side = px(if mini { 20. } else { 30. } * m.scale);
-        let badge = crate::desktop::instance_icons::landscape_badge(item, badge_side, cx);
-        let button = Button::animated(("home-instance", id), item.name.clone(), 540, move |f| {
-            let over = f.hover;
-            let depth = f.depth.clamp(0., 1.);
-            let y = -4. * over * (1. - depth) + depth;
-            let scale = 1. + 0.05 * over * (1. - depth) - 0.013 * depth;
-            let width = if m.phone {
-                (w - 6.).min(100. * m.scale)
-            } else {
-                w - 1. - if mini { 6. } else { 20. }
-            };
-            let shade = thumb.min(width) * 0.69 * (1. - 0.14 * over);
-            let art = div()
-                .relative()
-                .w(px(width))
-                .h(px(thumb))
-                .when(m.phone, |el| el.mt(SPACE_MICRO * m.scale))
-                .flex_none()
-                .child(
-                    div()
-                        .absolute()
-                        .left(px((width - shade) * 0.5))
-                        .bottom(px(thumb * 0.07))
-                        .w(px(shade))
-                        .h(METRIC_METER_COMPACT)
-                        .shadow(vec![shadow(
-                            c.shadow.opacity(0.27 - 0.10 * over),
-                            0.,
-                            thumb * 0.16,
-                            thumb * 0.028,
-                        )]),
-                )
-                .child(miniature(id, scene, dark, amount, scale, y))
-                .children(badge.map(|badge| badge.right(px(((width - thumb) * 0.5).max(0.)))));
+        let tile = IslandTile {
+            id: ("home-instance", id).into(),
+            label: item.name.clone().into(),
+            world: landscape(item),
+            card: card.shelf_icon(),
+            selected,
+            checked: None,
+            starred: false,
+            state: None,
+            more: (!card.pocket).then(|| self.home_more(item.id, cx)),
+        };
+        let button = self
+            .island_tile(item, tile, window, cx)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.choose_home_tile(id, window, cx);
+            }));
 
-            column()
-                .relative()
-                .h(px(h))
-                .w_full()
-                .items_center()
-                .overflow_hidden()
-                .gap_0()
-                .px(if mini { SPACE_S1 } else { SPACE_COMPACT })
-                .when(!selected, |el| {
-                    el.bg(c.surface_hover.opacity(f.tint)).g2(if m.phone {
-                        Curve::Panel
-                    } else if android {
-                        Curve::Top
-                    } else {
-                        Curve::Control
-                    })
-                })
-                .child(art)
-                .child(
-                    div()
-                        .w_full()
-                        .mt(if mini { SPACE_S0 } else { SPACE_S1 })
-                        .child(title),
-                )
-                .when(!mini || m.phone, |el| {
-                    el.child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .truncate()
-                            .mt(if m.phone { SPACE_S0 } else { SPACE_S1 })
-                            .text_size(TEXT_LABEL.size * m.scale)
-                            .line_height(
-                                if mini {
-                                    TEXT_CAPTION.line_height
-                                } else {
-                                    TEXT_COMPACT.line_height
-                                } * m.scale,
-                            )
-                            .text_color(c.text_muted)
-                            .child(version),
-                    )
-                })
-                .when(selected, |el| {
-                    let size = if m.phone { 13. * m.scale } else { 20. };
-                    let side = size * (0.68 + mark * 0.32);
-                    let inset = (size - side) * 0.5;
-                    let (x, y) = if m.phone {
-                        (7. * m.scale, 7. * m.scale)
-                    } else if mini {
-                        (4., 6.)
-                    } else {
-                        (12., 11.)
-                    };
-
-                    el.child(
-                        row()
-                            .absolute()
-                            .left(px(x + inset))
-                            .top(px(y + inset + 5. * (1. - mark)))
-                            .opacity(mark.clamp(0., 1.))
-                            .justify_center()
-                            .size(px(side))
-                            .when_else(
-                                mini && !m.phone,
-                                |d| d.text_color(c.accent),
-                                |d| {
-                                    d.bg(c.accent)
-                                        .g2(if m.phone { Curve::Thumb } else { Curve::Chip })
-                                        .text_color(c.on_accent)
-                                },
-                            )
-                            .child(effects::check(side * 0.7, tick)),
-                    )
-                })
-                .when_some(more, |el, more| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(5.))
-                            .right(px(5.))
-                            .opacity((over * 1.4).min(1.))
-                            .child(more),
-                    )
-                })
-        })
-        .full_width()
-        .when(android, |button| {
-            button.focus_inside(if m.phone { Curve::Panel } else { Curve::Top })
-        })
-        .selected_in_content(selected)
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.choose_home_tile(id, window, cx);
-        }));
         div()
-            .w(px(if m.phone { w } else { w - 1. }))
-            .h(px(h))
+            .w(px(card.width))
+            .h(px(card.height))
             .id(("home-tile", id))
-            .child(self.home_context(item.id, button, cx))
+            .child(self.home_context(id, button, cx))
     }
 
-    fn home_more(&self, item: &Instance, cx: &Context<Self>) -> AnyElement {
-        let c = self.home.lighting.frame.colors;
-        let trigger =
-            Button::animated(("home-more", item.id), tr!("更多操作"), 200, move |f| {
-                row()
-                    .size(METRIC_AVATAR_SMALL)
-                    .justify_center()
-                    .bg(if cfg!(target_os = "android") {
-                        c.surface_raised.opacity(f.hover)
-                    } else {
-                        c.surface_hover.opacity(f.hover)
+    /// An island above its name. The home shelf and the instance library share it.
+    pub(in crate::desktop) fn island_tile(
+        &self,
+        item: &Instance,
+        tile: IslandTile,
+        window: &Window,
+        cx: &App,
+    ) -> Button {
+        let IslandTile {
+            id,
+            label,
+            world,
+            card,
+            selected,
+            checked,
+            starred,
+            state,
+            more,
+        } = tile;
+        let mut motion = self.home.selection.pose(item.id);
+        if let Some((_, amount)) = checked {
+            motion.badge *= 1. - amount;
+        }
+        let scene = self.island_thumbnail(item, world, card, cx);
+        let caption = icon_caption(item, card, starred, state, window, cx);
+        let slots = card.corners();
+        let slot = move |x| {
+            row()
+                .absolute()
+                .left(px(x))
+                .top(px(slots.top))
+                .size(px(slots.side))
+                .justify_center()
+        };
+        let check = (motion.badge > 0.).then(|| {
+            let colors = crate::design_system::palette(cx);
+            let badge = Accent::custom(colors.on_accent, colors.accent);
+            slot(slots.right).child(selection_check(card, motion, badge, colors.canvas))
+        });
+        let mark = checked.map(|(checked, amount)| {
+            slot(slots.right)
+                .opacity(amount)
+                .child(crate::design_system::checkbox_mark(
+                    ("island-check", item.id),
+                    checked,
+                ))
+        });
+        let reduced = cx.reduce_motion();
+        let show_actions = cfg!(target_os = "android")
+            || window.last_input_was_touch()
+            || window.last_input_was_keyboard()
+            || window.is_a11y_active();
+        let face =
+            bamboo_ui_widgets::card::Card::new(px(card.width), px(card.height), px(card.radius));
+
+        face.artwork(
+            id,
+            label,
+            checked.map_or(selected, |(on, _)| on),
+            move |body, f| {
+                body.child(scene(island_feedback(card, f, reduced)))
+                    .child(caption)
+                    .children(check)
+                    .children(mark)
+                    .when_some(more, |el, more| {
+                        // The menu blocks the island's hitbox, so it also owns its hover.
+                        el.group("island-tile").child(
+                            slot(slots.left)
+                                .block_mouse_except_scroll()
+                                .when(!show_actions, |menu| {
+                                    menu.opacity(0.)
+                                        .group_hover("island-tile", |style| style.opacity(1.))
+                                        .hover(|style| style.opacity(1.))
+                                })
+                                .child(more),
+                        )
                     })
-                    .g2(Curve::Control)
-                    .text_color(c.text_muted.blend(c.accent.opacity(f.hover)))
-                    .child(effects::glyph(IconName::Ellipsis, 17., 0., f.icon_scale()))
-            })
-            .layout_scale(0.8);
+            },
+        )
+    }
 
-        self.dropdown(
-            ("instance-more", item.id),
-            popup::Menu::Instance(item.id),
-            move |_| trigger,
+    fn island_thumbnail(
+        &self,
+        item: &Instance,
+        world: World,
+        card: Card,
+        cx: &App,
+    ) -> impl FnOnce(f32) -> Div + use<> {
+        let id = item.id;
+        let dark = night(cx);
+        let style = if card.pocket {
+            Shelf::Landscape
+        } else {
+            Shelf::Regular
+        };
+        let amount = self.home.lighting.frame.thumbnail;
+        move |shift| {
+            div()
+                .absolute()
+                .left(px(card.art_x))
+                .top(px(card.art_y))
+                .w(px(card.art_width))
+                .h(px(card.art_height))
+                .child(miniature(id, world, dark, amount, style, shift))
+        }
+    }
+}
+
+impl Home {
+    /// Follow the library page with the same check animation as the shelf.
+    pub(in crate::desktop) fn sync_island_selection(
+        &mut self,
+        ids: &[ItemId],
+        chosen: Option<ItemId>,
+        window: &Window,
+        cx: &App,
+    ) {
+        let selection = &mut self.selection;
+        selection.sync(
+            ids,
+            chosen,
+            Instant::now(),
+            chosen.is_none() || cx.reduce_motion(),
+        );
+        if selection.moving() {
+            window.request_animation_frame();
+        }
+    }
+}
+
+/// Keep the badge mounted while its fill reverses. The label uses only the visible width.
+#[derive(IntoElement)]
+struct FavoriteBadge {
+    id: ItemId,
+    active: bool,
+    scale: f32,
+}
+
+impl RenderOnce for FavoriteBadge {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let amount = crate::design_system::selection_amount(
+            ("island-favorite", self.id).into(),
+            self.active,
+            window,
             cx,
-        )
+        );
+        let side = ICON_COMPACT * self.scale;
+        if !self.active && amount <= 0. {
+            return div().flex_none();
+        }
+        let mark = bamboo_ui_widgets::action::favorite_icon(self.active);
+        row()
+            .flex_none()
+            .justify_end()
+            .w((side + SPACE_S1 * self.scale) * amount)
+            .h(side)
+            .opacity(amount)
+            .child(crate::design_system::action_glyph(
+                mark,
+                side,
+                ButtonMotion::default(),
+            ))
+            .text_color(crate::design_system::palette(cx).accent_ink)
     }
 }
 
-/// A fixed canvas keeps both theme variants and the pointer target aligned.
-fn recent_art_height(m: Layout, h: f32) -> f32 {
-    if m.phone {
-        let labels = TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_MICRO;
-        (h - f32::from(labels) * m.scale).max(logical::METRIC_RECENT_ART_COMPACT_MIN * m.scale)
-    } else if m.pocket {
-        h * 0.71
+fn icon_caption(
+    item: &Instance,
+    icon: Card,
+    starred: bool,
+    state: Option<(&'static str, StatusTone)>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let colors = crate::design_system::palette(cx);
+    let scale = icon.scale;
+    let (title, line, gap) = if icon.pocket {
+        (TEXT_LABEL, TEXT_CAPTION.line_height, SPACE_MICRO)
     } else {
-        (h - logical::METRIC_RECENT_LABEL_AREA * m.scale).max(logical::METRIC_RECENT_ART_MIN)
-    }
-}
-
-/// An unoccupied island base, drawn without a thumbnail, hitbox or loading animation.
-fn vacant_tile(m: Layout, width: f32, height: f32, ink: Hsla) -> Div {
-    let art = recent_art_height(m, height);
-    let side = art.min(width);
-    column()
-        .w(px(width))
-        .h(px(height))
-        .items_center()
+        (TEXT_CARD_TITLE, TEXT_LABEL.line_height, SPACE_S2)
+    };
+    let mut style = window.text_style();
+    style.font_weight = FontWeight::SEMIBOLD;
+    let right = if icon.inline { icon.art_x } else { 0. };
+    let badge = if starred {
+        ICON_COMPACT + SPACE_S1
+    } else {
+        SPACE_S0
+    };
+    let width = icon.width - icon.caption_left() - right - f32::from(badge) * scale;
+    let double_line = line * 2. + TEXT_CAPTION.line_height;
+    let wrap = (!icon.pocket || icon.inline && icon.height >= f32::from(double_line) * scale)
+        && crate::desktop::staging::line_width(&item.name, title.size * scale, &style, window)
+            .ceil()
+            > width;
+    let name = div()
+        .min_w_0()
+        .when(!icon.inline, |el| el.text_center())
+        .when_else(
+            wrap,
+            |el| el.whitespace_normal().line_clamp(2).text_ellipsis(),
+            |el| el.truncate(),
+        );
+    let heading = title
+        .label(name, item.name.clone())
+        .text_size(title.size * scale)
+        .line_height(line * scale)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.text);
+    let heading = row()
+        .max_w_full()
         .gap_0()
+        .when(!icon.inline, |el| el.justify_center())
+        .child(heading)
+        .child(FavoriteBadge {
+            id: item.id,
+            active: starred,
+            scale,
+        });
+    let (note, ink) = match state {
+        Some((label, tone)) => (label.to_owned(), tone.color(colors)),
+        None => (
+            format!("{} · {}", item.version, item.loader.label()),
+            colors.text_muted,
+        ),
+    };
+    let show_icon = !icon.pocket && !matches!(item.icon, InstanceIcon::Auto);
+    let detail = row()
+        .max_w_full()
+        .gap(SPACE_S1 * scale)
+        .when(show_icon, |line| {
+            line.child(instance_icon_mark(
+                item,
+                &item.icon,
+                ICON_COMPACT * scale,
+                cx,
+            ))
+        })
         .child(
-            div()
-                .flex_none()
-                .h(px(art))
-                .w(px(side))
-                .when(m.phone, |el| el.mt(SPACE_MICRO * m.scale))
-                .child(effects::empty_island(ink)),
+            TEXT_CAPTION
+                .label(div().min_w_0().truncate(), note)
+                .text_size(TEXT_CAPTION.size * scale)
+                .line_height(TEXT_CAPTION.line_height * scale)
+                .text_color(ink),
+        );
+    column()
+        .absolute()
+        .left(px(icon.caption_left()))
+        .right(px(right))
+        .when_else(
+            icon.inline,
+            |el| el.top_0().bottom_0().justify_center().items_start(),
+            |el| {
+                el.top(px(icon.art_y + icon.art_height) + gap * scale)
+                    .items_center()
+            },
         )
+        .gap_0()
+        .when(!wrap && (!icon.pocket || icon.inline), |el| {
+            el.gap(SPACE_MICRO * scale)
+        })
+        .child(heading)
+        .child(detail)
+}
+
+/// The check alone marks the current island. Its rim matches the page behind it.
+fn selection_check(card: Card, pose: Pose, accent: Accent, rim_color: Hsla) -> Div {
+    let factor = pose.badge * card.scale;
+    let side = card.badge_size * pose.badge;
+    let rim = logical::STROKE_FOCUS * factor;
+    let glyph = if card.pocket {
+        logical::ICON_TINY
+    } else {
+        logical::METRIC_RECENT_BADGE_GLYPH
+    };
+
+    row()
+        .flex_none()
+        .size(px(side + rim * 2.))
+        .rounded_full()
+        .bg(rim_color)
+        .justify_center()
         .child(
-            div()
+            row()
                 .flex_none()
-                .mt(SPACE_S2 * m.scale)
-                .w(METRIC_RECENT_BAR * m.scale)
-                .h(SPACE_S1 * m.scale)
-                .bg(ink.opacity(0.14))
-                .g2(Curve::Control),
+                .size(px(side))
+                .rounded_full()
+                .bg(accent.ink())
+                .text_color(accent.fill())
+                .justify_center()
+                .child(effects::check(glyph * factor, pose.stroke)),
         )
 }
 
-fn miniature(id: ItemId, world: World, dark: bool, night_mix: f32, scale: f32, shift: f32) -> Div {
-    let image = |night| Thumbnail {
-        card_shadow: false,
-        id: (if night { "night-tile" } else { "day-tile" }, id).into(),
-        world,
-        night,
-        scale,
-        shift,
+/// The button's depth spring preserves quick taps and carries velocity through a re-press.
+/// Hover reveals the menu and selection animates the check. Neither moves the island.
+fn island_feedback(card: Card, f: ButtonMotion, reduced: bool) -> f32 {
+    if reduced {
+        return 0.;
+    }
+
+    let travel = (card.art_height * 0.04).clamp(
+        f32::from(SPACE_MICRO) * card.scale,
+        f32::from(SPACE_S1) * card.scale,
+    );
+    travel * f.depth.clamp(0., 1.)
+}
+
+fn miniature(
+    id: ItemId,
+    world: World,
+    dark: bool,
+    night_mix: f32,
+    shelf: Shelf,
+    shift: f32,
+) -> Div {
+    let image = |night| {
+        Thumbnail {
+            card_shadow: false,
+            id: (if night { "night-tile" } else { "day-tile" }, id).into(),
+            world,
+            night,
+            scale: 1.,
+            shift: 0.,
+        }
+        .on_shelf(shelf, shift)
     };
     let previous = if dark { 1. - night_mix } else { night_mix };
 
@@ -745,4 +667,48 @@ fn miniature(id: ItemId, world: World, dark: bool, night_mix: f32, scale: f32, s
                     .child(image(!dark)),
             )
         })
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn island_travel_stays_visible_in_compact_cells_and_bounded_in_large_cells() {
+        for (side, scale) in [(86., 0.875), (184., 1.), (250., 1.25)] {
+            let card = Card::gallery(side, side + 48., scale, side < 100.);
+            let mut input = ButtonMotion::default();
+            input.depth = 1.;
+            let down = island_feedback(card, input, false);
+            assert!(down >= f32::from(SPACE_MICRO) * scale);
+            assert!(down <= f32::from(SPACE_S1) * scale);
+            assert_eq!(island_feedback(card, input, true), 0.);
+
+            input.depth = 0.5;
+            for density in [1., 1.25, 2., 3.] {
+                let moved = (island_feedback(card, input, false) * density).round();
+                assert!(moved >= 1. && moved <= (down * density).round());
+            }
+        }
+    }
+
+    #[test]
+    fn island_uses_one_depth_even_after_mouse_up_or_during_icon_rebound() {
+        let card = Card::gallery(86., 108., 1., true);
+        let mut input = ButtonMotion::default();
+        input.depth = 0.5;
+        input.held = true;
+        let pressed = island_feedback(card, input, false);
+        assert!(pressed > 0.);
+
+        input.held = false;
+        input.hover = 1.;
+        input.icon_hover = 1.;
+        input.icon_depth = -0.3;
+        assert_eq!(island_feedback(card, input, false), pressed);
+        input.touch = true;
+        assert_eq!(island_feedback(card, input, false), pressed);
+        input.depth = 0.;
+        assert_eq!(island_feedback(card, input, false), 0.);
+    }
 }

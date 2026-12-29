@@ -11,7 +11,7 @@ use crate::design_system::{
 
 use super::{
     app_shell::AppShell,
-    widgets::{column, focus_text_on_desktop, muted, row},
+    widgets::{column, focus_text_or_container, muted, row},
 };
 
 type ConfirmAction = Box<dyn FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>)>;
@@ -136,17 +136,16 @@ impl AppShell {
         action: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let input = cx.new(|cx| {
-            let state = InputState::new(window, cx).default_value(value);
-            #[cfg(target_os = "android")]
-            let state = state.placeholder(label);
-            state
+            InputState::new(window, cx)
+                .default_value(value)
+                .placeholder(label)
         });
         let return_focus = window.focused(cx);
         let focus = cx.focus_handle().tab_stop(false);
 
-        focus_text_on_desktop(&input, &focus, window, cx);
+        focus_text_or_container(&input, &focus, window, cx);
 
-        if fields.is_none() && !cfg!(target_os = "android") {
+        if fields.is_none() && !window.last_input_was_touch() {
             input.update(cx, |input, cx| input.select_all(window, cx));
         }
 
@@ -273,7 +272,7 @@ impl AppShell {
                 };
 
                 if error.is_some() {
-                    focus_text_on_desktop(input, &dialog.focus, window, cx);
+                    focus_text_or_container(input, &dialog.focus, window, cx);
                     self.overlay = Some(dialog);
                     cx.notify();
                     return;
@@ -384,8 +383,15 @@ impl AppShell {
             progress
         });
 
+        // Lists and extra options need the regular width.
+        let alert = match &dialog.body {
+            DialogBody::Confirm { lines, fields, .. } => lines.is_empty() && fields.is_none(),
+            DialogBody::Prompt { fields, .. } => fields.is_none(),
+        };
+
         Some(
             FormDialog::new(dialog.title, &dialog.focus)
+                .alert(alert)
                 .exit_progress(exit)
                 .render(
                     body,

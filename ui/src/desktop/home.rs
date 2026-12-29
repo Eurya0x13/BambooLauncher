@@ -2,38 +2,39 @@ mod backdrop;
 mod bar;
 pub(super) mod effects;
 mod material;
-mod navigation;
 mod popup;
 mod shelf;
+mod sidebar;
 mod tasks;
 pub(super) use backdrop::Wings;
-pub(super) use material::{palette, stage_palette};
+pub(super) use bar::LaunchSize;
+pub(super) use material::palette;
+pub(super) use shelf::IslandTile;
+pub(super) use sidebar::Sidebar;
 mod viewer;
 
 use super::{
     app_shell::{AppShell, Route},
     create::Composer,
-    model::{Instance, ItemId},
+    model::{Instance, ItemId, Library},
     widgets::{column, menu, row},
 };
 use crate::design_system::Spring;
 use crate::design_system::tokens::*;
-use crate::design_system::{
-    Appearance, Button, ButtonState, ButtonVariant, Continuous as _, IconName, StatusTone,
-    scaled_icon,
-};
+use crate::design_system::{Button, ButtonState, ButtonVariant, IconName, StatusTone};
 use bamboo_ui_home::{
     active_tile_press,
     layout::Layout,
-    motion::{Slot, rise},
+    motion::Slot,
     stage::{Command, Placement, Signal, Stage},
     terrain::{Shot, World},
 };
+pub(super) use bamboo_ui_widgets::motion::{lift, night, progress, shadow};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, Div, Edges, Entity, Focusable as _,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    base::GlobalState, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, base::GlobalState, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use std::time::{Duration, Instant};
 
@@ -41,14 +42,14 @@ pub(super) struct Home {
     pub(super) scene: Entity<Stage>,
     zoom: Entity<gpui_kit::base::slider::SliderState>,
     zoom_focus: gpui_kit::FocusHandle,
-    #[cfg(target_os = "android")]
-    tablet: Option<Box<shelf::Tablet>>,
     pub(super) composer: Option<Composer>,
     full: bool,
     nav: crate::design_system::NavigationMarker,
+    /// The animated width of the sidebar in layout units.
+    sidebar: Option<Spring>,
     lens: Option<viewer::Highlight>,
     scroll: gpui_kit::ScrollHandle,
-    grid_size: Option<(f32, usize)>,
+    grid_size: Option<(f32, f32, usize)>,
     save: Option<gpui_kit::Task<()>>,
     saved: Option<ItemId>,
 
@@ -56,7 +57,7 @@ pub(super) struct Home {
     identity: Instant,
     shelf: Instant,
     switched: Option<Instant>,
-    mark: Option<Spring>,
+    selection: bamboo_ui_home::recent::Selection,
     pan: Option<Spring>,
     lighting: material::Lighting,
     /// The landscape and subject already framed behind a page.
@@ -103,11 +104,10 @@ impl Home {
             zoom,
             zoom_focus: cx.focus_handle(),
             scene,
-            #[cfg(target_os = "android")]
-            tablet: None,
             composer: None,
             full: false,
             nav: Default::default(),
+            sidebar: None,
             lens: None,
             scroll: gpui_kit::ScrollHandle::new(),
             grid_size: None,
@@ -117,7 +117,7 @@ impl Home {
             identity: Instant::now(),
             shelf: Instant::now(),
             switched: None,
-            mark: None,
+            selection: Default::default(),
             pan: None,
             lighting: material::Lighting::new(cx),
             framed: None,
@@ -125,27 +125,24 @@ impl Home {
         }
     }
 
+    /// The plain area around the sheet, blended with the rest of a theme change.
+    pub(super) fn shell_color(&self) -> Hsla {
+        self.lighting.frame.colors.shell
+    }
+
     pub fn enter(&mut self) {
         self.identity = Instant::now();
         self.shelf = self.identity;
         self.switched = None;
         self.pressed = None;
-        self.mark = None;
+        self.selection = Default::default();
         self.pan = None;
         self.scroll.set_offset(Default::default());
-        #[cfg(target_os = "android")]
-        if let Some(tablet) = &mut self.tablet {
-            tablet.reset_rows();
-        }
     }
 
     #[cfg(target_os = "android")]
-    pub fn can_go_back(&self, cx: &App) -> bool {
-        self.composer.is_some()
-            || self.full
-            || self
-                .recent_search()
-                .is_some_and(|query| !query.read(cx).value().is_empty())
+    pub fn can_go_back(&self) -> bool {
+        self.composer.is_some() || self.full
     }
 
     pub(super) fn update_lighting(&mut self, night: bool, window: &Window, cx: &App) {
@@ -155,6 +152,10 @@ impl Home {
 
 pub(super) fn landscape(item: &Instance) -> World {
     World::for_instance(item.home_scene.as_deref(), item.directory.as_deref())
+}
+
+pub(super) fn is_playable(library: &Library, item: &Instance) -> bool {
+    item.directory.is_some() && library.local_game_versions.contains(&item.version)
 }
 
 fn form(seed: u32) -> u32 {
@@ -194,93 +195,46 @@ pub(super) fn scene_name(world: World) -> String {
     .to_owned()
 }
 
-fn recent<'a>(
+/// Prefer favorites in library order, falling back to the most recent games in a single pass.
+fn shelf_items<'a>(
     items: impl Iterator<Item = &'a Instance>,
-    played: impl Fn(ItemId) -> Option<i64>,
-) -> Vec<&'a Instance> {
-    // Keep the shelf bounded even when a library has thousands of entries.
-    let mut latest = Vec::with_capacity(HOME_RECENT_TILE_LIMIT);
+    limit: usize,
+    metadata: impl Fn(ItemId) -> (bool, Option<i64>),
+) -> (bool, Vec<&'a Instance>) {
+    if limit == 0 {
+        return (false, Vec::new());
+    }
+
+    let mut favorites = Vec::new();
+    let mut latest = Vec::with_capacity(limit);
     for item in items {
-        let Some(time) = played(item.id) else {
+        let (favorite, played) = metadata(item.id);
+        if favorite {
+            favorites.push(item);
+            if favorites.len() == limit {
+                break;
+            }
+        }
+        if !favorites.is_empty() {
+            continue;
+        }
+
+        let Some(time) = played else {
             continue;
         };
         let index = latest.partition_point(|(other, _)| *other >= time);
-        if index < HOME_RECENT_TILE_LIMIT {
-            if latest.len() == HOME_RECENT_TILE_LIMIT {
+        if index < limit {
+            if latest.len() == limit {
                 latest.pop();
             }
             latest.insert(index, (time, item));
         }
     }
-    latest.into_iter().map(|(_, item)| item).collect()
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn filter_recent(items: &mut Vec<&Instance>, search: &str) {
-    let query = search.trim().to_lowercase();
-    if !query.is_empty() {
-        items.retain(|item| {
-            item.name.to_lowercase().contains(&query)
-                || item.version.to_lowercase().contains(&query)
-                || item.loader.label().to_lowercase().contains(&query)
-        });
-    }
-}
-
-pub(super) fn night(cx: &App) -> bool {
-    matches!(Appearance::current(cx), Appearance::Dark)
-}
-
-/// Only request frames for the lifetime of a transition. Delays share one clock.
-pub(super) fn progress(
-    start: Option<Instant>,
-    delay: f32,
-    duration: f32,
-    window: &Window,
-    cx: &App,
-) -> f32 {
-    let Some(start) = start else { return 1. };
-    let t = (start.elapsed().as_secs_f32() * 1000. - delay) / duration;
-    if t >= 1. || cx.reduce_motion() {
-        return 1.;
-    }
-
-    window.request_animation_frame();
-    rise(t)
-}
-
-pub(super) fn lift(t: f32) -> Div {
-    div().relative().top(px((1. - t) * 11.)).opacity(t)
-}
-
-pub(super) fn shadow(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
-    BoxShadow {
-        color,
-        offset: point(px(0.), px(y)),
-        // CSS specifies the blur diameter. GPUI's shadow shader takes sigma.
-        blur_radius: px(blur * 0.5),
-        spread_radius: px(spread),
-        inset: false,
-    }
-}
-
-/// Header tools and recent-instance links share the same press and release feedback.
-fn tool_surface(c: Palette, f: crate::design_system::ButtonMotion, active: bool) -> Div {
-    let color = if active { c.accent } else { c.text };
-    let base = if active {
-        c.surface_selected
+    if favorites.is_empty() {
+        (false, latest.into_iter().map(|(_, item)| item).collect())
     } else {
-        c.surface_hover.opacity(f.hover)
-    };
-
-    div()
-        .flex()
-        .relative()
-        .justify_center()
-        .items_center()
-        .text_color(color.blend(c.accent.opacity(f.hover)))
-        .bg(base.blend(c.surface_pressed.opacity(f.depth.max(0.))))
-        .g2(crate::design_system::Curve::Control)
+        (true, favorites)
+    }
 }
 
 fn tool(
@@ -291,39 +245,16 @@ fn tool(
     side: f32,
     active: bool,
 ) -> Button {
-    use crate::design_system::{ICON_HOVER_DEGREES, ICON_HOVER_MS};
+    use bamboo_ui_widgets::action::Tool;
 
-    let c = light.colors;
-    let (rotation, ms) = match id {
-        "home-settings" => (50., 400),
-        "home-reset" => (-45., 400),
-        "home-mode" => (ICON_HOVER_DEGREES, ICON_HOVER_MS),
-        _ if cfg!(target_os = "android") => (0., 400),
-        _ => (ICON_HOVER_DEGREES, ICON_HOVER_MS),
-    };
-    let glyph_size = if id.starts_with("scene-") {
-        16.
-    } else if id == "home-orbit" || id == "home-reset" {
-        17.
-    } else {
-        19.
+    let tool = match id {
+        "home-settings" => Tool::Settings,
+        "home-mode" => Tool::Theme { turn: light.turn },
+        _ if id.starts_with("scene-") => Tool::Scene,
+        _ => Tool::Standard,
     };
 
-    Button::animated(id, label, ms, move |f| {
-        let turn = if id == "home-mode" { light.turn } else { 1. };
-        let depth = f.icon_depth;
-
-        tool_surface(c, f, active)
-            .size(px(side))
-            .child(div().relative().top(px(depth)).child(effects::glyph(
-                glyph,
-                glyph_size,
-                rotation * f.icon_hover * turn - 68. * (1. - turn),
-                (0.5 + 0.5 * turn) * f.icon_scale(),
-            )))
-    })
-    .selected_in_content(active)
-    .layout_scale((side / 38.).min(1.))
+    tool.button(id, label, glyph, side, active, light.colors)
 }
 
 fn divider(height: f32, color: Hsla) -> Div {
@@ -349,13 +280,14 @@ impl AppShell {
         }
     }
 
-    fn playable(&self) -> impl Iterator<Item = &Instance> {
-        self.library.instances.iter().filter(|entry| {
-            entry.directory.is_some() && self.library.local_game_versions.contains(&entry.version)
-        })
+    pub(super) fn playable(&self) -> impl Iterator<Item = &Instance> {
+        self.library
+            .instances
+            .iter()
+            .filter(|entry| is_playable(&self.library, entry))
     }
 
-    fn home_current(&self) -> Option<&Instance> {
+    pub(super) fn home_current(&self) -> Option<&Instance> {
         self.playable()
             .find(|i| Some(i.id) == self.library.home)
             .or_else(|| self.playable().next())
@@ -367,22 +299,14 @@ impl AppShell {
 
     fn recent_instances(&self) -> Vec<&Instance> {
         let entries = &self.instance_list.organizer.entries;
-        recent(self.playable(), |id| entries.get(&id)?.played)
-    }
-
-    fn matched(&self, _cx: &App) -> Vec<&Instance> {
-        let items = self.recent_instances();
-        #[cfg(target_os = "android")]
-        if let Some(query) = self.home.recent_search() {
-            let mut items = items;
-            filter_recent(&mut items, &query.read(_cx).value());
-            return items;
-        }
-        items
+        shelf_items(self.playable(), HOME_RECENT_TILE_LIMIT, |id| {
+            (false, entries.get(&id).and_then(|entry| entry.played))
+        })
+        .1
     }
 
     fn open_home_detail(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.route != Route::Home || self.home.composer.is_some() {
+        if !matches!(self.route, Route::Home | Route::Instances) || self.home.composer.is_some() {
             return;
         }
 
@@ -402,15 +326,6 @@ impl AppShell {
         }
         if self.home.full {
             self.expand_home(false, window, cx);
-            return true;
-        }
-        #[cfg(target_os = "android")]
-        if let Some(query) = self.home.recent_search()
-            && (!query.read(cx).value().is_empty() || query.focus_handle(cx).is_focused(window))
-        {
-            query.update(cx, |q, cx| q.set_value("", window, cx));
-            self.page_focus.focus(window, cx);
-            cx.notify();
             return true;
         }
         false
@@ -438,25 +353,15 @@ impl AppShell {
         if mods.control || mods.alt || mods.platform {
             return;
         }
-        #[cfg(target_os = "android")]
-        if let Some(query) = self.home.recent_search() {
-            let focus = query.focus_handle(cx);
-            if focus.is_focused(window) {
-                return;
-            }
-            if key == "/" && !self.home.full {
-                focus.focus(window, cx);
-                cx.stop_propagation();
-                return;
-            }
-        }
 
         match key {
             "left" => self.home_next(-1, cx),
             "right" => self.home_next(1, cx),
             "/" if !self.home.full && !self.library.instances.is_empty() => {
                 self.navigate(Route::Instances, window, cx);
-                self.instance_list.query.focus_handle(cx).focus(window, cx);
+                if !self.instance_list.multi_select {
+                    self.open_instance_search(window, cx);
+                }
             }
             "enter" if self.page_focus.is_focused(window) && !self.home.full => {
                 if let Some(item) = self.home_current() {
@@ -475,7 +380,7 @@ impl AppShell {
     }
 
     fn home_next(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let items = self.matched(cx);
+        let items = self.recent_instances();
         if items.is_empty() {
             return;
         }
@@ -509,7 +414,8 @@ impl AppShell {
         }
 
         self.library.home = Some(id);
-        let on_page = self.route == Route::Home;
+        // Both pages show the chosen island at once, so neither needs a notice.
+        let on_page = matches!(self.route, Route::Home | Route::Instances);
         if on_page {
             self.home.identity = Instant::now();
             self.home.pressed = Some((id, self.home.identity));
@@ -543,6 +449,7 @@ impl AppShell {
                         .home
                         .saved
                         .filter(|last| view.library.instance(*last).is_some());
+                    cx.notify();
                     view.notify_error(tr_format!("保存首页实例失败：{error:#}", error = error), cx);
                 } else if !on_page {
                     view.notify_success(tr!("已设为首页实例"), cx);
@@ -581,41 +488,37 @@ impl AppShell {
 
     pub(super) fn home_page(
         &mut self,
+        transition: super::page_scaffold::PageTransition,
         window: &mut Window,
-        safe: Edges<Pixels>,
-        bar: Edges<Pixels>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let size = window.viewport_size();
-        let left = safe.left.max(bar.left);
-        let right = safe.right.max(bar.right);
-        let top = safe.top.max(bar.top);
-        let m = Layout::new(
-            f32::from(size.width - left - right).max(1.),
-            f32::from(size.height - top - safe.bottom).max(1.),
+        let size = page_viewport(window);
+        let m = Layout::with_shelf_scale(
+            size.width.into(),
+            size.height.into(),
             self.appearance.ui_scale(),
-            cfg!(target_os = "android"),
+            self.appearance.preferred_scale(),
         );
-        let m = if !cfg!(target_os = "android") && self.library.instances.is_empty() {
+        let m = if !self.appearance.compact && self.library.instances.is_empty() {
             m.without_shelf()
+        } else if m.phone && !self.library.instances.is_empty() {
+            m.with_recent_actions(shelf::create_width(m.scale, window))
         } else {
             m
         };
         let world = self.home_current().map(landscape).unwrap_or_default();
         let full = self.home.full;
-        let desktop = !cfg!(target_os = "android");
-        // Use the same window coordinates as the library, including the safe insets.
-        let origin_x = if desktop { 0. } else { f32::from(left) };
-        let origin_y = m.header + if desktop { 0. } else { f32::from(top) };
-        let mut hero = m.stage;
-        hero.x += origin_x;
-        hero.y += origin_y;
-        if desktop && !self.library.instances.is_empty() && !self.appearance.has_backdrop() {
-            hero = backdrop::island_slots(m).0;
-        }
+        let desktop = !self.appearance.compact;
+        let hero =
+            if desktop && !self.library.instances.is_empty() && !self.appearance.has_backdrop() {
+                backdrop::home_slot(m)
+            } else {
+                let mut slot = m.stage;
+                slot.y += m.header;
+                slot
+            };
         let mut wide = m.wide;
-        wide.x += origin_x;
-        wide.y += origin_y;
+        wide.y += m.header;
         let mut placement = self.island_preview(hero, world, m.phone);
         placement.wide = wide;
         placement.full = full;
@@ -649,7 +552,7 @@ impl AppShell {
             };
             ui * clear * self.island_content()
         } else {
-            self.island_content()
+            self.home.scene.read(cx).home_visibility() * self.island_content()
         };
         if visibility < 1. {
             window.request_animation_frame();
@@ -671,16 +574,14 @@ impl AppShell {
                         .child(self.home.scene.clone()),
                 )
             });
-        #[cfg(target_os = "android")]
-        self.sync_tablet(m, !full && visibility > 0., window, cx);
 
         if !full && visibility > 0. {
             let (summary_in, library_in) = if desktop || self.home.switched.is_none() {
                 (visibility, visibility)
             } else {
                 (
-                    progress(self.home.switched, 240., 420., window, cx),
-                    progress(self.home.switched, 300., 420., window, cx),
+                    progress(self.home.switched, 240., 420., window, cx).min(visibility),
+                    progress(self.home.switched, 300., 420., window, cx).min(visibility),
                 )
             };
             let lift = |t: f32, distance: f32| {
@@ -692,7 +593,8 @@ impl AppShell {
             };
             let summary = self.home_summary(m, window, cx);
             let shelf = (m.shelf > 0.).then(|| self.home_shelf(m, window, cx));
-            body = body
+            let overlay = transition
+                .apply(div().size_full())
                 .child(
                     div()
                         .absolute()
@@ -721,6 +623,7 @@ impl AppShell {
                         .opacity(library_in)
                         .child(shelf)
                 }));
+            body = body.child(overlay.absolute().top_0());
         }
         if visibility > 0. && self.home.scene.read(cx).available() {
             body = body.child(self.scene_controls(m, world, visibility, window, cx));
@@ -738,13 +641,13 @@ impl AppShell {
                 column()
                     .gap_0()
                     .absolute()
-                    .top(top)
-                    .left(left)
+                    .top_0()
+                    .left_0()
                     .w(px(m.width))
                     .h(px(m.height))
                     .id("landscape-home")
                     .role(Role::Main)
-                    .child(self.home_bar(m, window, cx))
+                    .child(div().flex_none().h(px(m.header)))
                     .child(body),
             )
     }
@@ -756,7 +659,7 @@ mod tests {
     use crate::desktop::catalog::Loader;
 
     #[test]
-    fn recent_play_limits_before_search_and_ignores_unplayed() {
+    fn recent_play_keeps_five_latest_in_stable_order_and_ignores_unplayed() {
         let items: Vec<_> = (0..8)
             .map(|id| {
                 Instance::new(
@@ -778,15 +681,34 @@ mod tests {
             Some(6),
             Some(6),
         ];
-        let find = |query| {
-            let mut recent = recent(items.iter(), |id| times[id as usize]);
-            filter_recent(&mut recent, query);
-            recent.into_iter().map(|item| item.id).collect::<Vec<_>>()
-        };
+        let (_, latest) = shelf_items(items.iter(), HOME_RECENT_TILE_LIMIT, |id| {
+            (false, times[id as usize])
+        });
+        let ids = latest.into_iter().map(|item| item.id).collect::<Vec<_>>();
+        assert_eq!(ids, [3, 6, 7, 1, 5]);
 
-        assert_eq!(find(""), [3, 6, 7, 1, 5]);
-        assert_eq!(find("test 6"), [6]);
-        assert!(find("test 2").is_empty());
-        assert!(find("test 0").is_empty());
+        let (_, unplayed) = shelf_items(items.iter(), HOME_RECENT_TILE_LIMIT, |_| (false, None));
+        assert!(unplayed.is_empty());
+    }
+
+    #[test]
+    fn sidebar_skips_hidden_games_and_stops_at_the_favorite_limit() {
+        let items: Vec<_> = (0..5)
+            .map(|id| Instance::new(id, id.to_string(), "1.21".into(), Loader::Vanilla, None))
+            .collect();
+        let hidden = items
+            .iter()
+            .inspect(|_| panic!("hidden sidebar scanned a game"));
+        assert!(shelf_items(hidden, 0, |_| unreachable!()).1.is_empty());
+
+        let (favorites, visible) = shelf_items(items.iter(), 2, |id| {
+            assert!(id <= 3);
+            (id == 1 || id == 3, Some(id as i64))
+        });
+        assert!(favorites);
+        assert_eq!(
+            visible.iter().map(|item| item.id).collect::<Vec<_>>(),
+            [1, 3]
+        );
     }
 }
