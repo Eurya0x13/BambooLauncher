@@ -267,17 +267,25 @@ impl RenderOnce for Glyph {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
             RefCell::new(State::rest(&self, &paths))
         });
-        {
+        let moving = {
             let mut s = state.read(cx).borrow_mut();
-            if cx.reduce_motion() || window.is_a11y_active() {
+            if cx.reduce_motion()
+                || window.is_a11y_active()
+                || !window.is_window_active()
+                || !window.is_visible()
+            {
                 *s = State::rest(&self, &paths);
-            } else if s.step(&self, &paths, now) {
-                window.request_animation_frame();
+                false
+            } else {
+                s.step(&self, &paths, now)
             }
-        }
+        };
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
+                if moving {
+                    crate::design_system::motion::repaint_visible(bounds, window);
+                }
                 let ink = self.color.unwrap_or_else(|| window.text_style().color);
                 state.read(cx).borrow().paint(bounds, ink, window);
             },

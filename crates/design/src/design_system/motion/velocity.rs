@@ -6,15 +6,15 @@ const CAPACITY: usize = 20;
 const WINDOW_MS: u32 = 100;
 const GAP_MS: u32 = 40;
 
-#[derive(Clone, Copy)]
-pub(super) struct VelocityTracker {
+#[derive(Clone, Copy, Debug)]
+pub struct VelocityTracker {
     start: Instant,
     samples: [(u32, f32); CAPACITY],
     len: usize,
 }
 
 impl VelocityTracker {
-    pub(super) fn new(now: Instant) -> Self {
+    pub fn new(now: Instant) -> Self {
         Self {
             start: now,
             // The first sample is the down event, at time and displacement zero.
@@ -23,7 +23,7 @@ impl VelocityTracker {
         }
     }
 
-    pub(super) fn push(&mut self, now: Instant, x: f32) {
+    pub fn push(&mut self, now: Instant, x: f32) {
         // GPUI delivers coordinates without platform timestamps. Coalesce moves
         // delivered within one millisecond so they cannot produce a singular fit.
         let elapsed = now.saturating_duration_since(self.start).as_millis();
@@ -44,7 +44,7 @@ impl VelocityTracker {
         self.len += 1;
     }
 
-    pub(super) fn velocity(&self) -> f32 {
+    pub fn velocity(&self) -> f32 {
         let history = &self.samples[..self.len];
         let newest = history[self.len - 1].0;
         let first = history.partition_point(|&(t, _)| newest - t > WINDOW_MS);

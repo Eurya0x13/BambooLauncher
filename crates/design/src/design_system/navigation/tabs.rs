@@ -64,19 +64,23 @@ impl TabScroll {
         let mut x = strip.offset();
         if let Some(previous) = previous
             && previous.viewport == viewport
-            && previous.extent == extent
             && let Some(last) = last
         {
             if manual || last == position {
-                return false;
+                // Count labels can change width without resizing the viewport.
+                // Keep the reader's offset, clamping only to the new scroll range.
+                x = f32::from(offset.x);
+            } else {
+                // RevealSelection: let a manually scrolled row catch up gradually.
+                let keep = (1. - 4. * (position - last).abs()).max(0.);
+                x += (f32::from(offset.x) - previous.offset()) * keep;
             }
-
-            // RevealSelection: let a manually scrolled row catch up gradually.
-            let keep = (1. - 4. * (position - last).abs()).max(0.);
-            x += (f32::from(offset.x) - previous.offset()) * keep;
         }
-        offset.x = px(x.clamp((viewport - extent).min(0.), 0.));
-        self.scroll.set_offset(offset);
+        let x = px(x.clamp((viewport - extent).min(0.), 0.));
+        if x != offset.x {
+            offset.x = x;
+            self.scroll.set_offset(offset);
+        }
         false
     }
 
@@ -189,6 +193,26 @@ mod tests {
         scroll.release_strip();
         scroll.follow_pager(200., 800., 250., 2., false, true);
         assert_eq!(scroll.handle().offset().x, px(-150.));
+    }
+
+    #[test]
+    fn refreshed_counts_preserve_browsing_but_a_viewport_resize_recenters() {
+        for reduced in [false, true] {
+            let scroll = TabScroll::default();
+            let follow = |width, extent, center, manual| {
+                assert!(!scroll.follow_pager(width, extent, center, 3., manual, reduced));
+                f32::from(scroll.handle().offset().x)
+            };
+            assert_eq!(follow(200., 800., 350., false), -250.);
+            let mut offset = scroll.handle().offset();
+            offset.x = px(-400.);
+            scroll.handle().set_offset(offset);
+            assert_eq!(follow(200., 850., 370., true), -400.);
+            assert_eq!(follow(200., 820., 360., false), -400.);
+            assert_eq!(follow(200., 580., 350., true), -380.);
+            assert_eq!(follow(160., 580., 350., false), -270.);
+            assert_eq!(follow(160., 140., 110., false), 0.);
+        }
     }
 
     #[test]

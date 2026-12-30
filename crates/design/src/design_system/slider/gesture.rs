@@ -14,7 +14,11 @@ use std::{cell::Cell, rc::Rc};
 
 // The launcher's sliders are linear and their step grid starts at min, including negative minima.
 fn quantize(p: f32, min: f32, max: f32, step: f32) -> f32 {
-    let distance = p.clamp(0., 1.) * (max - min);
+    // Match GPUI's End key even when the last step is shorter than half a step.
+    if p >= 1. {
+        return max;
+    }
+    let distance = p.max(0.) * (max - min);
     if step.is_finite() && step > 0. {
         (min + (distance / step).round() * step).min(max)
     } else {
@@ -98,6 +102,7 @@ pub(super) fn sensor(
     motion: Rc<Cell<Motion>>,
     rtl: bool,
     reduce: bool,
+    steps: f32,
 ) -> impl IntoElement + use<> {
     let state = slider.state.clone();
     let focus = slider.focus.clone();
@@ -106,8 +111,11 @@ pub(super) fn sensor(
         move |bounds, hit, window, _| {
             let scale = f32::from(window.rem_size()) / 16.;
             let mut frame = motion.get();
-            frame.width =
+            let width =
                 (f32::from(bounds.size.width) / scale - f32::from(SLIDER_HANDLE_WIDTH)).max(1.);
+            if frame.layout(width, scale, rtl, steps) {
+                window.request_animation_frame();
+            }
             motion.set(frame);
             let view = window.current_view();
             let gesture = Rc::new(Gesture {
@@ -207,6 +215,8 @@ mod tests {
         assert_eq!(quantize(0.37, -10., 90., 5.), 25.);
         assert_eq!(quantize(0.37, -10., 90., 0.), 27.);
         assert_eq!(quantize(1.1, 20., 99., 10.), 99.);
+        assert_eq!(quantize(1., 20., 94., 10.), 94.);
+        assert_eq!(quantize(1., 20., 21., 10.), 21.);
         assert_eq!(quantize(-0.2, 20., 99., 10.), 20.);
     }
 }

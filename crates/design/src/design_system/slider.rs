@@ -5,12 +5,12 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui_kit::base::{
     LayoutDirection,
-    slider::{Slider, SliderState},
+    slider::{Slider, SliderState, SliderValue},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, Entity, FocusHandle, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, Styled as _, Window, canvas, div, fill, point, relative, size,
+    SharedString, Styled as _, Subscription, Window, canvas, div, fill, point, relative, size,
 };
 
 use super::{Continuous as _, Curve, controls::focus_outline, palette, tokens::*};
@@ -26,6 +26,7 @@ pub fn square_slider(
         focus: focus.clone().tab_stop(true),
         label: label.into(),
         disabled: false,
+        committed: None,
     }
 }
 
@@ -35,9 +36,27 @@ pub struct SquareSlider {
     focus: FocusHandle,
     label: SharedString,
     disabled: bool,
+    committed: Option<f32>,
 }
 
 impl SquareSlider {
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub fn height(window: &Window) -> Pixels {
+        ui_length(SLIDER_HANDLE_HEIGHT)
+            .to_pixels(window.rem_size())
+            .max(CONTROL_TOUCH_MIN_TARGET)
+    }
+
+    /// Single-value sliders that only commit on Release supply the saved
+    /// setting here. Interrupted previews are discarded without emitting Release.
+    pub fn commit_on_release(mut self, value: f32) -> Self {
+        self.committed = Some(value);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -123,23 +142,67 @@ fn rail(position: f32, steps: f32, handle: Pixels, left: Hsla, right: Hsla) -> i
     .inset_0()
 }
 
+struct Mounted {
+    motion: Rc<Cell<motion::Motion>>,
+    _watch: Option<[Subscription; 2]>,
+}
+
+impl Mounted {
+    fn interrupt(&self) -> bool {
+        let mut motion = self.motion.get();
+        let interrupted = motion.interrupt();
+        self.motion.set(motion);
+        interrupted
+    }
+}
+
 impl RenderOnce for SquareSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
         let rtl = LayoutDirection::global(cx).is_rtl();
-        let state = self.state.read(cx);
-        let steps = (state.max_value() - state.min_value()) / state.step_value();
-        let amount = state.percentage().end.clamp(0., 1.);
+        let amount = self.state.read(cx).percentage().end.clamp(0., 1.);
         let disabled = self.disabled;
         let reduce = cx.reduce_motion();
         let now = Instant::now();
-        let keyed =
-            window.use_keyed_state(("slider-motion", self.state.entity_id()), cx, |_, _| {
-                Rc::new(Cell::new(motion::Motion::new(amount, now)))
+        let key = ("slider-motion", self.state.entity_id());
+        let keyed = window.use_keyed_state(key, cx, |window, cx| {
+            let watch = self.committed.map(|_| {
+                let blur = cx.on_blur(&self.focus, window, |state: &mut Mounted, _, cx| {
+                    if state.interrupt() {
+                        cx.notify();
+                    }
+                });
+                let active =
+                    cx.observe_window_activation(window, |state: &mut Mounted, window, cx| {
+                        if !window.is_window_active() && state.interrupt() {
+                            cx.notify();
+                        }
+                    });
+                [blur, active]
             });
-        let shared = keyed.read(cx).clone();
+            Mounted {
+                motion: Rc::new(Cell::new(motion::Motion::new(amount, now))),
+                _watch: watch,
+            }
+        });
+        let shared = keyed.read(cx).motion.clone();
         let mut motion = shared.get();
-        if disabled || !window.is_window_active() {
+        let inactive = disabled || !window.is_window_active();
+        if inactive {
+            motion.interrupt();
+        }
+        if let SliderValue::Single(value) = self.state.read(cx).value()
+            && let Some(saved) = motion.restore(self.committed, value)
+        {
+            self.state
+                .update(cx, |state, cx| state.set_value(saved, window, cx));
+            // A readout above the slider may already have rendered this frame.
+            window.request_animation_frame();
+        }
+        let state = self.state.read(cx);
+        let steps = (state.max_value() - state.min_value()) / state.step_value();
+        let amount = state.percentage().end.clamp(0., 1.);
+        if inactive {
             motion = motion::Motion::new(amount, now);
         } else if motion.advance(amount, now, reduce) {
             window.request_animation_frame();
@@ -197,8 +260,7 @@ impl RenderOnce for SquareSlider {
                     .flex()
                     .items_center()
                     .w_full()
-                    .h(ui_length(SLIDER_HANDLE_HEIGHT))
-                    .min_h(CONTROL_TOUCH_MIN_TARGET)
+                    .h(Self::height(window))
                     .child(
                         div()
                             .w_full()
@@ -208,7 +270,7 @@ impl RenderOnce for SquareSlider {
                     .when(!disabled, |track| {
                         track
                             .cursor_pointer()
-                            .child(gesture::sensor(&self, shared, rtl, reduce))
+                            .child(gesture::sensor(&self, shared, rtl, reduce, steps))
                     }),
             )
     }

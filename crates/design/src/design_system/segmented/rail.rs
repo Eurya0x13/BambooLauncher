@@ -23,7 +23,7 @@ impl Pose {
     fn elapsed(self, now: Instant) -> f32 {
         let dt = now.saturating_duration_since(self.last).as_secs_f32();
         // MochiElastic starts with a short step when an idle spring wakes up.
-        if dt > 1. / 20. && !self.moving(false) {
+        if dt > 0. && !self.moving(false) {
             1. / 120.
         } else {
             dt
@@ -58,10 +58,21 @@ impl Pose {
             for (i, mut spring) in old.shift.into_iter().enumerate() {
                 let target = next.target[i];
                 spring.step(target, dt, 0.3, 0.62);
-                if dt > 1. || spring.settled(target, 1.) {
-                    spring = FollowSpring::rest(target);
-                }
                 next.shift[i] = spring;
+            }
+            // TabBarState.atRest treats rail movement as a vector in pixels,
+            // not a fraction of a slot. Don't repaint for a subpixel tail.
+            let [x, y] = next.shift;
+            let settled =
+                !held && x.position.hypot(y.position) < 0.1 && x.velocity.hypot(y.velocity) < 1.;
+            if dt > 1. || settled {
+                next.shift = next.target.map(FollowSpring::rest);
+            } else if held {
+                for (spring, target) in next.shift.iter_mut().zip(next.target) {
+                    if spring.settled(target, 1.) {
+                        *spring = FollowSpring::rest(target);
+                    }
+                }
             }
         }
         next
@@ -176,16 +187,22 @@ pub(super) fn render(
     observer: scrub::Scrub,
     window: &mut Window,
     cx: &mut App,
-) -> (Pose, impl IntoElement + use<>) {
+) -> (Pose, Rc<scrub::Pointer>, impl IntoElement + use<>) {
+    let layout = (observer.count, observer.rtl);
     let state = window.with_element_namespace(id, |window| {
         window.use_keyed_state("segments", cx, |_, _| {
             (
+                Cell::new(layout),
                 Cell::<Option<Pose>>::default(),
                 Rc::new(scrub::Pointer::default()),
             )
         })
     });
-    let (old, pointer) = state.read(cx);
+    let (slots, old, pointer) = state.read(cx);
+    if slots.replace(layout) != layout {
+        old.set(None);
+        pointer.interrupt();
+    }
     let pointer = pointer.clone();
     let target = pointer.sync(
         selected,
@@ -200,13 +217,17 @@ pub(super) fn render(
     let now = Instant::now();
     let (feedback, pressing) = pointer.feedback(now, reduce);
     let mut pose = Pose::advance(old.get(), target, drag, now, reduce);
-    pose.pressed = contact.and_then(scrub::Contact::pressed);
+    let waiting = !reduce && contact.is_some_and(|c| c.waiting(now));
+    if !waiting {
+        pose.pressed = contact.and_then(scrub::Contact::pressed);
+    }
     old.set(Some(pose));
-    if pose.moving(reduce) || pressing {
+    if pose.moving(reduce) || pressing || waiting {
         window.request_animation_frame();
     }
 
     let colors = palette(cx);
+    let input = pointer.clone();
     let element = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hit, window, _| {
@@ -225,7 +246,7 @@ pub(super) fn render(
     )
     .absolute()
     .inset_0();
-    (pose, element)
+    (pose, input, element)
 }
 
 #[cfg(test)]
@@ -247,6 +268,44 @@ mod tests {
             assert_eq!(a + d, px(196.));
             assert_eq!(b + c, px(196.));
         }
+    }
+
+    #[test]
+    fn unrelated_paints_never_change_the_first_step_out_of_rest() {
+        let start = Instant::now();
+        let rest = Pose::advance(None, 0, None, start, false);
+        let first = |wait| Pose::advance(Some(rest), 1, None, start + wait, false);
+        let recent = first(Duration::from_millis(2));
+        let idle = first(Duration::from_secs(3));
+        assert_eq!(recent.head(), idle.head());
+        assert_eq!(recent.ink.lag(), idle.ink.lag());
+        assert!(recent.head() > 0.);
+    }
+
+    #[test]
+    fn tiny_shift_settles_as_a_vector_and_reduced_drag_never_requests_a_frame() {
+        let start = Instant::now();
+        let mut pose = Pose::advance(None, 0, None, start, false);
+        pose.shift = [FollowSpring::rest(0.08); 2];
+        let moving = Pose::advance(Some(pose), 0, None, start, false);
+        assert!(moving.moving(false));
+        pose.shift = [FollowSpring::rest(0.06); 2];
+        let rest = Pose::advance(Some(pose), 0, None, start, false);
+        assert_eq!(rest.shift(), [0.; 2]);
+        assert!(!rest.moving(false));
+
+        let drag = scrub::Drag {
+            offset: 0.75,
+            shift: [2., -1.],
+        };
+        let held = Pose::advance(Some(moving), 0, Some(drag), start, true);
+        assert_eq!(held.head(), 0.75);
+        assert_eq!(held.shift(), [0.; 2]);
+        assert_eq!(held.ink.lag(), 0.);
+        assert!(!held.moving(false));
+        let cancelled = Pose::advance(Some(held), 0, None, start, true);
+        assert_eq!(cancelled.head(), 0.);
+        assert!(!cancelled.moving(false));
     }
 
     #[test]

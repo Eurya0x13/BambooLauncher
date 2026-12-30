@@ -1,11 +1,10 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 // M3Switch.kt's m3ThumbDrag, adapted to GPUI's mouse and claimed touch streams.
-mod velocity;
 
 use super::*;
+use crate::design_system::VelocityTracker;
 use crate::design_system::motion::{forward_pan, lost_mouse_press};
-use velocity::VelocityTracker;
 
 // ComposeSceneMediator.DesktopViewConfiguration uses 18 dp for mouse input.
 const DESKTOP_SLOP: f32 = 18.;
@@ -222,7 +221,8 @@ impl Gesture {
     }
 
     fn release(&self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        let cancel = !self.bounds.contains(&at) && !self.motion.get().suppress_click;
+        let cancel = !window.is_window_active()
+            || (!self.bounds.contains(&at) && !self.motion.get().suppress_click);
         self.end(cancel, window, cx);
     }
 }
@@ -278,7 +278,11 @@ pub(super) fn gesture_sensor(
             let up = gesture.clone();
             window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                 if phase.capture() && e.button == MouseButton::Left && up.active(false) {
-                    up.release(e.position, window, cx);
+                    if window.default_prevented() || cx.has_active_drag() {
+                        up.end(true, window, cx);
+                    } else {
+                        up.release(e.position, window, cx);
+                    }
                     cx.notify(view);
                 }
             });

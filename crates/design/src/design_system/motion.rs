@@ -1,4 +1,8 @@
+mod preset;
 pub(super) mod response;
+mod velocity;
+pub use preset::{MotionPreset, MotionSpring};
+pub use velocity::VelocityTracker;
 mod thumb;
 pub(crate) use thumb::moving_thumb;
 
@@ -9,22 +13,88 @@ use std::{
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
-    Styled, TouchPhase, Window, div,
+    AnyElement, App, Bounds, Div, ElementId, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, Styled, TouchPhase, Window, div,
 };
 
 use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S2, ui_length};
 use super::{Spring, spring::damped, spring_progress};
 
+fn needs_frame(
+    bounds: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+    visible: bool,
+    active: bool,
+    reduced: bool,
+) -> bool {
+    let area = bounds.intersect(&mask).size;
+    visible && active && !reduced && area.width > Pixels::ZERO && area.height > Pixels::ZERO
+}
+
+/// Call from paint after sampling motion, when the animation still needs a frame.
+pub(crate) fn repaint_visible(bounds: Bounds<Pixels>, window: &Window) {
+    schedule_frame(bounds, window, false)
+}
+
+fn schedule_frame(bounds: Bounds<Pixels>, window: &Window, reduced: bool) {
+    if needs_frame(
+        bounds,
+        window.content_mask().bounds,
+        window.is_visible(),
+        window.is_window_active(),
+        reduced,
+    ) {
+        window.request_animation_frame();
+    }
+}
+
+/// A layout-driven animation can start at zero width before its first visible frame.
+/// Keep its wake target one device pixel wide without affecting the layout or hit box.
+pub(crate) fn animation_frame() -> impl IntoElement {
+    gpui_kit::canvas(
+        |_, _, _| (),
+        |mut bounds, _, window, cx| {
+            if bounds.size.width == Pixels::ZERO {
+                bounds.size.width = gpui_kit::px(1. / window.scale_factor());
+            }
+            schedule_frame(bounds, window, cx.reduce_motion());
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+#[test]
+fn clipping_and_inactivity_stop_until_visible_again() {
+    use gpui_kit::{point, px, size};
+
+    let area = |x, y| Bounds::new(point(px(x), px(y)), size(px(20.), px(20.)));
+    let mask = area(0., 0.);
+    for bounds in [
+        area(20., 0.),
+        area(-40., 0.),
+        area(0., 20.),
+        Bounds::default(),
+    ] {
+        assert!(!needs_frame(bounds, mask, true, true, false));
+    }
+    let partial = area(19., 19.);
+    assert!(needs_frame(partial, mask, true, true, false));
+    assert!(!needs_frame(partial, mask, false, true, false));
+    assert!(!needs_frame(partial, mask, true, false, false));
+    assert!(!needs_frame(partial, mask, true, true, true));
+    assert!(needs_frame(partial, mask, true, true, false));
+}
+
 /// A window exit can still carry the held button. The active control keeps its
 /// gesture until up, cancellation, focus loss or a move without the button.
-pub(super) fn lost_mouse_press(event: &gpui_kit::MouseExitEvent) -> bool {
+pub fn lost_mouse_press(event: &gpui_kit::MouseExitEvent) -> bool {
     event.pressed_button != Some(gpui_kit::MouseButton::Left)
 }
 
 /// A control that claimed a touch on down may discover a vertical pan later.
 /// Let the parent scroll at the original hit point, after the current dispatch.
-pub(super) fn forward_pan(
+pub fn forward_pan(
     start: Point<Pixels>,
     touch_phase: TouchPhase,
     dy: Pixels,
@@ -209,7 +279,7 @@ pub fn selection_amount(id: ElementId, selected: bool, window: &mut Window, cx: 
 }
 
 mod disclosure;
-pub use disclosure::disclosure_body;
+pub use disclosure::{disclosure_body, resize_content};
 
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0

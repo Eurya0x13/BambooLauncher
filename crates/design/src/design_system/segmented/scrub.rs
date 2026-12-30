@@ -19,11 +19,11 @@ pub(super) struct Scrub {
     pub widths: Option<Rc<[f32]>>,
     pub rtl: bool,
     pub select: Select,
-    pub consumed: Rc<Cell<bool>>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Contact {
+    began: Instant,
     start: Point<Pixels>,
     index: usize,
     count: usize,
@@ -60,6 +60,7 @@ impl Contact {
         pitch: f32,
     ) -> Option<Self> {
         (pitch > 0. && count > 1 && index < count).then_some(Self {
+            began: Instant::now(),
             start,
             index,
             count,
@@ -77,8 +78,15 @@ impl Contact {
         })
     }
 
+    // A tap already moves the thumb. Reserve the secondary text dimming for
+    // a sustained press, otherwise one dark frame flashes before the slide.
+    pub(super) fn waiting(self, now: Instant) -> bool {
+        self.pressed().is_some()
+            && now.saturating_duration_since(self.began) < super::super::press::ROW_DELAY
+    }
+
     pub(super) fn pressed(self) -> Option<usize> {
-        if self.on_thumb || self.scrolling {
+        if self.on_thumb || self.scrolling || !self.inside {
             return None;
         }
         Some(self.origin.round().clamp(0., (self.count - 1) as f32) as usize)
@@ -159,11 +167,31 @@ impl Contact {
 pub(super) struct Pointer {
     pub(super) contact: Cell<Option<Contact>>,
     feedback: Cell<Feedback>,
-    pending: Cell<Option<(usize, u8)>>,
+    pending: Cell<Option<Landing>>,
+    pub(super) consumed: Cell<bool>,
     queued: Cell<bool>,
 }
 
+#[derive(Clone, Copy)]
+struct Landing {
+    from: usize,
+    target: usize,
+    frames: u8,
+}
+
 impl Pointer {
+    // Keyboard activation supersedes an unacknowledged drop. Keep the pointer
+    // click suppressed through release, even if cancellation causes a repaint.
+    pub(super) fn interrupt(&self) -> bool {
+        let pending = self.pending.take().is_some();
+        if self.contact.get().is_some_and(|c| !c.scrolling) {
+            self.record(None, Instant::now());
+            true
+        } else {
+            pending
+        }
+    }
+
     pub(super) fn feedback(&self, now: Instant, reduced: bool) -> (Feedback, bool) {
         let contact = self.contact.get();
         let thumb = contact.is_some_and(|p| p.on_thumb);
@@ -197,12 +225,12 @@ impl Pointer {
             self.contact
                 .set((contact.count == count && contact.rtl == rtl).then_some(contact));
         }
-        if let Some((target, frames)) = self.pending.get()
-            && target < count
-            && target != index
-            && frames > 0
+        if let Some(drop) = self.pending.get()
+            && drop.target < count
+            && drop.from == index
+            && drop.frames > 0
         {
-            return target;
+            return drop.target;
         }
         self.pending.set(None);
         index
@@ -210,14 +238,19 @@ impl Pointer {
 
     fn released(&self, contact: Contact, target: usize) {
         if contact.on_thumb {
-            self.pending.set(Some((target, 6)));
+            self.pending.set(Some(Landing {
+                from: contact.index,
+                target,
+                frames: 6,
+            }));
         }
     }
 
     fn frame(&self) {
         self.queued.set(false);
-        if let Some((target, frames)) = self.pending.get() {
-            self.pending.set(Some((target, frames.saturating_sub(1))));
+        if let Some(mut drop) = self.pending.get() {
+            drop.frames = drop.frames.saturating_sub(1);
+            self.pending.set(Some(drop));
         }
     }
 
@@ -286,9 +319,7 @@ impl Scrub {
         let start = {
             let coordinate = coordinate.clone();
             let pointer = pointer.clone();
-            let consumed = self.consumed.clone();
             move |at: Point<Pixels>, touch| {
-                consumed.set(false);
                 let slot = coordinate(at);
                 let on_thumb = (slot - head).abs() < 0.5;
                 let contact =
@@ -299,7 +330,7 @@ impl Scrub {
                         scale,
                         ..c
                     });
-                consumed.set(contact.is_some());
+                pointer.consumed.set(contact.is_some());
                 pointer.pending.set(None);
                 pointer.record(contact, Instant::now());
                 contact.is_some()
@@ -307,7 +338,6 @@ impl Scrub {
         };
         let update = {
             let pointer = pointer.clone();
-            let consumed = self.consumed.clone();
             move |at, window: &mut Window, cx: &mut App| {
                 if let Some(mut contact) = pointer.contact.get() {
                     // Preserve where the finger grabbed the thumb, just as
@@ -318,7 +348,6 @@ impl Scrub {
                     {
                         super::super::motion::forward_pan(contact.start, phase, dy, window, cx);
                     }
-                    consumed.set(true);
                     pointer.record(Some(contact), Instant::now());
                 }
             }
@@ -404,7 +433,6 @@ impl Scrub {
             }
         });
 
-        self.consumed.set(pointer.contact.get().is_some());
         window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
             if !phase.bubble() {
                 return;
@@ -560,6 +588,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_choice_or_keyboard_activation_supersedes_the_release() {
+        let pointer = Pointer::default();
+        pointer.released(contact(), 2);
+        assert_eq!(pointer.sync(1, 4, false, true), 2);
+        assert_eq!(pointer.sync(3, 4, false, true), 3);
+        assert_eq!(pointer.sync(1, 4, false, true), 1);
+        pointer.released(contact(), 2);
+        assert!(pointer.interrupt());
+        assert_eq!(pointer.sync(1, 4, false, true), 1);
+        pointer.record(Some(contact()), Instant::now());
+        pointer.consumed.set(true);
+        assert!(pointer.interrupt());
+        assert!(pointer.consumed.get());
+        assert!(pointer.contact.get().is_none());
+        assert!(!pointer.interrupt());
+    }
+
+    #[test]
     fn release_uses_the_nearest_slot_in_the_displayed_direction() {
         let mut drag = contact();
         drag.drag(point(px(89.), px(20.)), track());
@@ -596,6 +642,18 @@ mod tests {
             swipe.drag(at, track());
             assert_eq!(swipe.finish(80., false, false), None);
         }
+    }
+
+    #[test]
+    fn short_taps_do_not_dim_the_label_and_leaving_cancels_feedback() {
+        let mut press = contact();
+        press.on_thumb = false;
+        assert!(press.waiting(press.began));
+        assert!(!press.waiting(press.began + super::super::super::press::ROW_DELAY));
+        assert!(press.pressed().is_some());
+        press.inside = false;
+        assert!(!press.waiting(press.began));
+        assert_eq!(press.pressed(), None);
     }
 
     #[test]

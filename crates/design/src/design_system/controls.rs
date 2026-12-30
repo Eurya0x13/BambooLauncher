@@ -1,8 +1,10 @@
 mod activity;
 mod check;
+mod loading;
 mod overscroll;
 mod switch;
 mod wave;
+pub(super) use activity::indicator as loading_glyph;
 pub use overscroll::{ClampedWheel, ElasticWheel, elastic_list, elastic_scroll, elastic_viewport};
 
 use std::{cell::Cell, rc::Rc, time::Duration, time::Instant};
@@ -11,14 +13,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::{
     Checkbox, CheckboxState, ElementExt as _, LayoutDirection, Switch, Tab, Tabs,
 };
-use gpui_kit::component::{Icon, Sizable as _, scroll::Scrollbar, spinner::Spinner};
+use gpui_kit::component::{Icon, Sizable as _, scroll::Scrollbar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Div, ElementId, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
-    Refineable as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, UniformList,
-    UniformListScrollHandle, Window, canvas, div, point, px, relative, size,
+    AnyElement, App, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Refineable as _, RenderOnce, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, UniformList, UniformListScrollHandle, Window, canvas, div, point, px, relative,
+    size,
 };
 
 use super::{
@@ -32,22 +34,21 @@ pub enum Divider {
     Top,
     Bottom,
     Inline,
+    Vertical,
 }
 
 impl RenderOnce for Divider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = palette(cx);
         let opacity = if c.canvas.l < 0.5 { 0.11 } else { 0.085 };
-        let line = div()
-            .flex_none()
-            .w_full()
-            .h(px(1. / window.scale_factor()))
-            .bg(c.text.opacity(opacity));
+        let thickness = px(1. / window.scale_factor());
+        let line = div().flex_none().bg(c.text.opacity(opacity));
 
         match self {
-            Self::Top => line.absolute().left_0().top_0(),
-            Self::Bottom => line.absolute().left_0().bottom_0(),
-            Self::Inline => line,
+            Self::Top => line.w_full().h(thickness).absolute().left_0().top_0(),
+            Self::Bottom => line.w_full().h(thickness).absolute().left_0().bottom_0(),
+            Self::Inline => line.w_full().h(thickness),
+            Self::Vertical => line.w(thickness).h(ui_length(METRIC_SPLIT_DIVIDER)),
         }
     }
 }
@@ -593,6 +594,11 @@ pub fn progress(
         .child(progress_fill(id, fraction, colors.accent))
 }
 
+/// Overlay a round trip band on a relative track while total work is unknown.
+pub fn progress_sweep(id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
+    loading::Cycle::Sweep(id.into(), color)
+}
+
 pub fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElement {
     let fill = div()
         .h_full()
@@ -640,20 +646,16 @@ pub fn skeleton_pulse(id: &'static str, content: Div, cx: &App) -> AnyElement {
         return content.into_any_element();
     }
 
-    content
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(1500)).repeat(),
-            |group, t| group.opacity(0.6 + 0.4 * super::spring_phase((2. * t - 1.).abs())),
-        )
-        .into_any_element()
+    loading::Cycle::Skeleton(id, content).into_any_element()
 }
 
 pub fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
-    Spinner::new()
-        .icon(Icon::new(IconName::LoaderCircle))
-        .with_size(size)
-        .color(palette(cx).accent_ink)
+    loading::Cycle::Spinner(size, palette(cx).accent_ink)
+}
+
+/// Inline form of the same activity indicator used in waiting dialogs.
+pub fn loading_mark(cx: &App) -> impl IntoElement {
+    loading_glyph(palette(cx).accent_ink).size(ICON_LARGE)
 }
 
 pub fn loading_indicator(id: &'static str, message: &'static str, cx: &App) -> impl IntoElement {
@@ -672,11 +674,11 @@ pub(super) fn loading_status(id: &'static str, message: &'static str, cx: &App) 
         .items_center()
         .gap(SPACE_S3)
         .text_color(colors.text_muted)
-        .child(activity::indicator(colors.accent_ink))
+        .child(loading_mark(cx))
         .child(TEXT_LABEL.label(div().min_w_0(), message))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusTone {
     Neutral,
     Active,
@@ -706,18 +708,19 @@ impl StatusTone {
     }
 }
 
-pub fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
-    TEXT_LABEL
-        .label(div().text_color(tone.color(palette(cx))), label)
-        .when(matches!(tone, StatusTone::Active), |text| {
-            text.font_weight(FontWeight::SEMIBOLD)
-        })
-}
-
 pub fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
     let label = label.into();
+    status_content(TEXT_LABEL.label(div().min_w_0(), label), tone, cx)
+}
+
+/// A custom status label keeps the standard marker, tone and alignment.
+pub fn status_content(label: Div, tone: StatusTone, cx: &App) -> Div {
     let Some(marker) = tone.marker() else {
-        return status_text(label, tone, cx);
+        return label
+            .text_color(tone.color(palette(cx)))
+            .when(matches!(tone, StatusTone::Active), |text| {
+                text.font_weight(FontWeight::SEMIBOLD)
+            });
     };
 
     div()
@@ -731,7 +734,7 @@ pub fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div
                 .with_size(ICON_SMALL)
                 .flex_shrink_0(),
         )
-        .child(TEXT_LABEL.label(div().min_w_0(), label))
+        .child(label)
 }
 
 pub fn scrollable(

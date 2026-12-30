@@ -206,11 +206,12 @@ public final class LauncherActivity extends GpuiInputActivity {
         handleBack();
     }
 
-    public void bambooLongPressFeedback() {
+    public void bambooHapticFeedback(boolean longPress) {
         runOnUiThread(() -> {
             if (hasWindowFocus() && !isFinishing() && !isDestroyed()) {
-                getWindow().getDecorView()
-                        .performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                int kind = longPress ? HapticFeedbackConstants.LONG_PRESS
+                        : HapticFeedbackConstants.CLOCK_TICK;
+                getWindow().getDecorView().performHapticFeedback(kind);
             }
         });
     }

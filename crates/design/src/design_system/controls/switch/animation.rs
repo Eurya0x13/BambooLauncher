@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // M3Switch.kt, MochiSpringState.kt and MochiBlurTransitions.Subtle.
 use super::*;
+use crate::design_system::MotionPreset;
 
 use crate::design_system::motion::response::Spring;
 
@@ -13,7 +14,7 @@ pub(super) struct Motion {
     pub(super) speed: f32,
     pub(super) icon: f32,
     pub(super) contact: Option<Contact>,
-    pub(super) keyboard_pressed: bool,
+    pub(super) keyboard_pressed: Option<&'static str>,
     pub(super) suppress_click: bool,
     pub(super) pending: Option<(bool, u8)>,
     queued: bool,
@@ -34,7 +35,7 @@ impl Motion {
             speed: 0.,
             icon: value,
             contact: None,
-            keyboard_pressed: false,
+            keyboard_pressed: None,
             suppress_click: false,
             pending: None,
             queued: false,
@@ -44,6 +45,14 @@ impl Motion {
             previous: value,
             last: None,
         }
+    }
+
+    pub(super) fn deactivate(&mut self, checked: bool) {
+        // A mouse up can arrive after focus returns. Only a fresh down may
+        // re-enable the native click following an interrupted contact.
+        let cancelled = self.contact.is_some() || self.suppress_click;
+        *self = Self::new(checked);
+        self.suppress_click = cancelled;
     }
 
     pub(super) fn snap_drag(&mut self, value: f32) {
@@ -95,8 +104,9 @@ impl Motion {
     pub(super) fn advance(&mut self, checked: bool, reduce: bool, now: Instant) -> bool {
         let dragging = self.contact.is_some_and(|c| c.base.is_some());
         let target = f32::from(self.target(checked));
+        let waiting = self.pending.is_some_and(|(_, frames)| frames > 0);
         let held = self.held();
-        let pressed = f32::from(held || self.keyboard_pressed);
+        let pressed = f32::from(held || self.keyboard_pressed.is_some());
         if reduce {
             let p = if dragging {
                 self.position.position.clamp(0., 1.)
@@ -110,7 +120,7 @@ impl Motion {
             self.icon = f32::from(checked);
             self.visibility = Spring::rest(self.icon);
             self.clear_feedback();
-            return self.pending.is_some();
+            return waiting;
         }
 
         if !dragging {
@@ -118,7 +128,9 @@ impl Motion {
             self.slide.frame = self.position;
             self.position = self.slide.advance(now, target, 0.36, 0.52, 0.0005);
         }
-        self.press = self.pressure.advance(now, pressed, 0.28, 1., 0.0005);
+        self.press = self
+            .pressure
+            .advance_with(now, pressed, MotionPreset::Settle);
         let response = if checked { 0.32 } else { 0.2 };
         self.icon = self
             .visibility
@@ -126,11 +138,7 @@ impl Motion {
             .position
             .clamp(0., 1.);
 
-        self.feedback(now);
-        self.last.is_some()
-            || self.pending.is_some()
-            || self.pressure.running()
-            || self.visibility.running()
+        self.feedback(now) || waiting || self.pressure.running() || self.visibility.running()
     }
 
     fn clear_feedback(&mut self) {
@@ -139,18 +147,21 @@ impl Motion {
         self.speed = 0.;
     }
 
-    fn feedback(&mut self, now: Instant) {
+    fn feedback(&mut self, now: Instant) -> bool {
         let p = self.position.position;
-        let active = self.slide.running() || self.held();
+        let stretch = pull(p).abs() * 0.7 / f32::from(SWITCH_TRACK_WIDTH);
         let Some(last) = self.last else {
-            if active {
+            let moving = self.slide.running() || !self.jelly.settled(stretch, 0.5);
+            if moving || self.held() {
                 self.last = Some(now);
                 self.previous = p;
             }
-            return;
+            return moving;
         };
         if now <= last {
-            return;
+            return self.slide.running()
+                || self.speed >= STRETCH_START
+                || !self.jelly.settled(stretch, 0.5);
         }
 
         // Only the thumb-speed filter and continuously moving stretch target
@@ -165,11 +176,19 @@ impl Motion {
         let tau = if speed >= self.speed { 0.022 } else { 0.010 };
         self.speed += (speed - self.speed) * (1. - (-dt / tau).exp());
 
-        let stretch = pull(p).abs() * 0.7 / f32::from(SWITCH_TRACK_WIDTH);
         self.jelly.step(stretch, dt, 0.32, 0.38);
-        if !active && stretch == 0. && self.jelly.settled(0., 0.5) {
-            self.clear_feedback();
+        // Even a sub-threshold sample contributes to the next drag frame.
+        let dragging = self.held() && (speed > 0. || self.speed >= STRETCH_START);
+        if self.slide.running() || dragging || !self.jelly.settled(stretch, 0.5) {
+            return true;
         }
+
+        // A stationary drag needs no frames, even when pulled past the end.
+        // Keep its sampling origin so the next drag event can restart the stretch.
+        self.speed = 0.;
+        self.jelly = FollowSpring::rest(stretch);
+        self.last = self.held().then_some(now);
+        false
     }
 }
 

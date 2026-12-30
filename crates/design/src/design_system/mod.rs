@@ -1,5 +1,6 @@
 mod brand;
 mod button;
+pub mod chart;
 pub mod content;
 mod controls;
 mod curve;
@@ -10,6 +11,7 @@ pub mod dev;
 mod fields;
 mod follow;
 mod form_dialog;
+mod hold_button;
 mod icon_motion;
 mod motion;
 mod navigation;
@@ -19,6 +21,7 @@ mod segmented;
 mod slider;
 mod spring;
 mod theme;
+mod toast;
 pub mod tokens;
 
 pub use brand::{bamboo_mark, scaled_bamboo_mark};
@@ -29,8 +32,9 @@ pub use button::{
 pub use controls::{
     ClampedWheel, Divider, ElasticWheel, StatusTone, Toggle, checkbox, checkbox_mark, choice_mark,
     elastic_list, elastic_scroll, elastic_viewport, labeled_checkbox, list_scrollbar,
-    loading_indicator, loading_spinner, progress, progress_fill, progress_width, scrollable,
-    skeleton_pulse, status, status_text, tabs, toggle, transfer_progress,
+    loading_indicator, loading_mark, loading_spinner, progress, progress_fill, progress_sweep,
+    progress_width, scrollable, skeleton_pulse, status, status_content, tabs, toggle,
+    transfer_progress,
 };
 pub use curve::{Continuous, Curve, sheet_corners};
 #[cfg(not(target_os = "android"))]
@@ -40,21 +44,26 @@ pub use fields::{
     new_select, search_field, technical_field, text_field, text_field_on,
 };
 pub use follow::FollowSpring;
-pub use form_dialog::FormDialog;
+pub use form_dialog::{FormBody, FormDialog};
 pub use gpui_kit::assets::IconName;
+pub use gpui_kit::base::{LayoutDirection, TOP_PRIORITY as ALERT_PRIORITY};
 pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub use gpui_kit::component::select::SelectEvent;
 pub use gpui_kit::component::text::TextView;
+pub use hold_button::HoldButton;
 pub use icon_motion::action_glyph;
+pub use motion::response::Spring as ResponseSpring;
 pub(crate) use motion::smooth;
 pub use motion::{
-    Slide, cubic_bezier, disclosure_body, motion_progress, popup_entry, selection_amount,
+    MotionPreset, MotionSpring, Slide, VelocityTracker, cubic_bezier, disclosure_body, forward_pan,
+    lost_mouse_press, motion_progress, popup_entry, resize_content, selection_amount,
     settle_offset, state_feedback,
 };
 pub use navigation::{MarkerFrame, NavigationMarker, TabScroll};
 pub use press::{ButtonFace, ButtonMotion};
 pub use scaled_panel::scaled_panel;
 pub use segmented::{Indicator, PickerBar, segmented};
-pub use slider::square_slider;
+pub use slider::{SquareSlider, square_slider};
 pub use spring::{Spring, spring_phase, spring_progress, spring_step};
 pub use theme::{Appearance, luminance, palette, panel_selection_fill, register_fonts};
+pub use toast::ToastHost;

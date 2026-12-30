@@ -1,7 +1,12 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from MochiDisplacement.kt. Keep the natural child size during a reveal.
-use crate::design_system::{motion::response::Spring, scaled_panel, tokens::ui_length};
+use crate::design_system::{
+    MotionPreset, MotionSpring,
+    motion::{animation_frame, response::Spring},
+    scaled_panel,
+    tokens::{SPACE_S2, ui_length},
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Point, RenderOnce,
@@ -13,6 +18,135 @@ use std::{cell::Cell, time::Instant};
 pub enum Axis {
     Horizontal,
     Vertical,
+}
+
+/// Two content slots separated by one moving boundary. Both participate in
+/// flex layout, so intrinsic minimums and wrapping still apply at the extremes.
+pub fn linked_split(
+    id: impl Into<ElementId>,
+    fraction: f32,
+    leading: impl IntoElement,
+    trailing: impl IntoElement,
+) -> LinkedSplit {
+    LinkedSplit {
+        id: id.into(),
+        fraction: fraction.clamp(0., 1.),
+        leading: leading.into_any_element(),
+        trailing: trailing.into_any_element(),
+        middle: None,
+        captions: None,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct LinkedSplit {
+    id: ElementId,
+    fraction: f32,
+    leading: AnyElement,
+    trailing: AnyElement,
+    middle: Option<(bool, AnyElement)>,
+    captions: Option<[AnyElement; 2]>,
+}
+
+impl LinkedSplit {
+    /// Align captions and values with the same moving gutters. Switching
+    /// items_start/items_center on the entire column would jump on frame one.
+    pub fn captions(mut self, leading: impl IntoElement, trailing: impl IntoElement) -> Self {
+        self.captions = Some([leading.into_any_element(), trailing.into_any_element()]);
+        self
+    }
+
+    /// Reserve one equal column for an optional readout. The outer readouts
+    /// move out to the ends of the row as this column disappears.
+    pub fn middle(mut self, visible: bool, content: impl IntoElement) -> Self {
+        self.middle = Some((visible, content.into_any_element()));
+        self
+    }
+}
+
+fn weights(track: &mut MotionSpring, target: f32, now: Instant, snap: bool) -> [f32; 2] {
+    // During a drag each frame can carry a new target. Spend the elapsed
+    // interval on the previous trajectory before inheriting its velocity.
+    track.sample(now, snap);
+    track.aim(target, now, MotionPreset::Control, snap);
+    let first = track.value().clamp(0., 1.);
+    [first, 1. - first]
+}
+
+fn shares(pair: [f32; 2], presence: f32) -> [f32; 3] {
+    // Taffy treats grow sums below one as partial free-space distribution.
+    // Normalized thirds round across that boundary during motion and make the
+    // outer columns jump by a fraction of the gap. Use three units throughout.
+    let outer = 3. - presence;
+    [pair[0] * outer, presence, pair[1] * outer]
+}
+
+impl RenderOnce for LinkedSplit {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let snap = cx.reduce_motion()
+            || window.is_a11y_active()
+            || !window.is_window_active()
+            || !window.is_visible();
+        let present = f32::from(self.middle.as_ref().is_some_and(|(show, _)| *show));
+        let state = window.use_keyed_state(self.id, cx, |_, _| {
+            Cell::new((
+                MotionSpring::rest(self.fraction),
+                MotionSpring::rest(present),
+            ))
+        });
+        let (mut track, mut extra) = state.read(cx).get();
+        let now = Instant::now();
+        let pair = weights(&mut track, self.fraction, now, snap);
+        let [presence, _] = weights(&mut extra, present, now, snap);
+        let [first, middle, second] = shares(pair, presence);
+        state.read(cx).set((track, extra));
+
+        let [left, right] = self.captions.map_or([None, None], |pair| pair.map(Some));
+        let slot = |weight, child: AnyElement, caption: Option<AnyElement>, before, after| {
+            let line = |content: AnyElement| {
+                div()
+                    .flex()
+                    .child(div().flex_grow(before))
+                    // Preserve intrinsic width while the middle column disappears.
+                    .child(div().flex_none().child(content))
+                    .child(div().flex_grow(after))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .flex_basis(Pixels::ZERO)
+                .flex_grow(weight)
+                .children(caption.map(line))
+                .child(line(child))
+        };
+        let outer = if self.middle.is_some() { presence } else { 1. };
+        let gap = if presence > 0. {
+            SPACE_S2 * ((1. + presence) * 0.5)
+        } else {
+            SPACE_S2
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .w_full()
+            .justify_center()
+            .gap(ui_length(gap))
+            .child(slot(first, self.leading, left, outer, 1.))
+            .children(self.middle.and_then(|(_, child)| {
+                (presence > 0.).then(|| {
+                    let cell = slot(middle, child, None, 1., 1.).opacity(entered(presence));
+                    if presence < 1. {
+                        cell.min_w_0().overflow_hidden()
+                    } else {
+                        cell
+                    }
+                })
+            }))
+            .child(slot(second, self.trailing, right, 1., outer))
+            .children((track.running() || extra.running()).then(animation_frame))
+    }
 }
 
 #[derive(IntoElement)]
@@ -233,6 +367,45 @@ impl Element for Shift {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_column_returns_all_of_its_space_to_the_pair() {
+        assert_eq!(shares([0.5, 0.5], 1.), [1.; 3]);
+        let [left, middle, right] = shares([0.8, 0.2], 0.);
+        assert_eq!(middle, 0.);
+        assert!((left / right - 4.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn changing_columns_never_cross_the_partial_flex_growth_boundary() {
+        for pair in [[0.5, 0.5], [0.8, 0.2]] {
+            let mut previous = 0.;
+            for step in 0..=1024 {
+                let widths = shares(pair, step as f32 / 1024.);
+                let total = widths.iter().sum::<f32>();
+                assert!(total > 1. && (total - 3.).abs() < 1e-6);
+                let middle = widths[1] / total;
+                assert!(middle >= previous);
+                previous = middle;
+            }
+        }
+    }
+
+    #[test]
+    fn split_tracks_a_shared_edge_across_reversals_and_snaps_without_motion() {
+        let now = Instant::now();
+        let mut track = MotionSpring::rest(0.5);
+        assert_eq!(weights(&mut track, 0.8, now, false), [0.5; 2]);
+        let at = now + std::time::Duration::from_millis(90);
+        let [a, b] = weights(&mut track, 0.8, at, false);
+        assert!(a > 0.5 && a < 0.8 && b < 0.5);
+        assert_eq!(a + b, 1.);
+        let velocity = track.velocity();
+        assert_eq!(weights(&mut track, 0.2, at, false), [a, b]);
+        assert_eq!(track.velocity(), velocity);
+        assert_eq!(weights(&mut track, 0., at, true), [0., 1.]);
+        assert!(!track.running());
+    }
+
     #[test]
     fn shift_observes_threshold_and_reorders_from_visible_origin() {
         let mut now = Instant::now();

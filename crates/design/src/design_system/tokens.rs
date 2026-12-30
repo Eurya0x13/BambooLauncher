@@ -218,7 +218,7 @@ impl TextStyle {
         self.label_group_scaled(element, text, 1.)
     }
 
-    fn label_group_scaled<T: Styled>(&self, element: T, text: &str, scale: f32) -> T {
+    pub(super) fn label_group_scaled<T: Styled>(&self, element: T, text: &str, scale: f32) -> T {
         let offset = self.text_offset(text) * scale;
         if offset == Pixels::ZERO {
             return element;

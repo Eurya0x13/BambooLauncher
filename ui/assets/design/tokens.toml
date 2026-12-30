@@ -146,18 +146,18 @@ s10 = 40
 s12 = 48
 
 [radius]
-track = 4
-chip = 7
-control = 19
-panel = 24
-group_outer = 26
-floating = 25
-picker_menu = 20
-dialog = 28
+track = 5
+chip = 10
+control = 22
+panel = 28
+group_outer = 30
+floating = 29
+picker_menu = 24
+dialog = 32
 none = 0
-sm = 6
-md = 8
-lg = 12
+sm = 8
+md = 10
+lg = 15
 full = 999
 
 [stroke]
@@ -220,6 +220,21 @@ modal = [0, 16, 40, 0]
 
 # 弹簧在约一半时长内走完 95% 的位移，其余时间用于平稳收尾。
 [motion]
+indeterminate_sweep_ms = 1800
+loading_delay_ms = 150
+loading_spinner_ms = 800
+progress_sweep_ms = 1600
+skeleton_pulse_ms = 1500
+hold_confirm_ms = 1200
+hold_reset_delay_ms = 250
+loading_min_shown_ms = 500
+marquee_pause_ms = 1200
+toast_visible_ms = 2200
+toast_exit_ms = 280
+toast_resume_ms = 800
+chart_hold_ms = 300
+page_scrub_hold_ms = 300
+haptic_tick_gap_ms = 24
 fast_ms = 200
 normal_ms = 340
 page_ms = 280
@@ -236,6 +251,16 @@ fade_out_ms = 120
 wave_ms = 1100
 morph_ms = 650
 morph_rotation_ms = 4666
+
+# MochiMotionTokens 的自然周期（秒）和阻尼比，不是固定动画时长。
+[motion.spring]
+page = [0.42, 1.0]
+present = [0.42, 0.86]
+pop = [0.36, 0.78]
+control = [0.34, 0.86]
+press_down = [0.22, 0.62]
+settle = [0.28, 1.0]
+bounce = [0.34, 0.55]
 
 [controls]
 min_target = 32
@@ -275,8 +300,6 @@ resource_inner = 640
 stack_action = 300
 picker_room = 300
 picker_stack = 240
-settings_choice_compact = 286
-settings_choice = 370
 filter_one_column = 300
 filter_two_columns = 510
 resource_search_full = 264
@@ -287,6 +310,35 @@ wallpaper_tabs = 548
 
 # 复合组件的固定部分。使用场景语义，页面不按数值挑选无关角色。
 [component_size]
+index_bar = 20
+index_bubble = 56
+privacy_feather = 14
+lightbox_dismiss = 104
+hold_button = 52
+marquee_velocity = 30
+toast_width = 360
+toast_pull_limit = 14
+slider_bottom = 5
+# MochiChartDefaults and MochiGauge, in logical pixels.
+chart_height = 200
+chart_storage = 216
+chart_storage_small = 176
+chart_legend_dot = 9
+chart_legend_min = 202
+chart_corner = 5
+chart_inset = 1.5
+chart_bar_max = 30
+chart_bar_corner = 4
+chart_point = 3
+chart_line = 2
+gauge_size = 132
+gauge_small = 96
+gauge_stroke = 10
+gauge_small_stroke = 8
+gauge_major_width = 1.6
+gauge_minor_length = 3
+gauge_major_length = 6
+gauge_track_height = 8
 chip_height = 34
 chip_padding = 14
 split_divider = 21
@@ -304,7 +356,6 @@ menu_item_height = 34
 menu_item_follow = 3
 picker_fuse = 28
 picker_seed = 36
-settings_choice_compact_min = 150
 settings_choice_compact_max = 256
 settings_choice_min = 210
 settings_choice_max = 340
@@ -318,7 +369,10 @@ scroll_track = 16
 scroll_thumb = 6
 scroll_thumb_active = 8
 tab_min = 52
-page_step = 34
+page_dot = 8
+page_active = 20
+page_pitch = 18
+page_track = 28
 status_dot = 8
 meter_thumb = 5
 meter_progress = 10
@@ -353,8 +407,9 @@ filter_popover = 348
 # MochiTabRowDefaults.IndicatorHeight 与 MochiTabBarDefaults 的融合半径。
 tab_indicator_height = 3
 tab_fuse_radius = 22
-# 筛选面板的入口行和菜单滑块。
-shortcut_row = 64
+# 实例操作组的启动行与快捷操作行等高。
+shortcut_row = 58
+# 菜单滑块。
 menu_thumb = 3
 menu_thumb_hover = 4
 resource_target = 184
@@ -375,11 +430,6 @@ color_sample_small = 16
 wallpaper_preview = 100
 theme_preview_compact = 78
 theme_preview = 96
-setting_label = 68
-slider_readout = 48
-slider_readout_wide = 56
-slider_track = 114
-slider_track_wide = 130
 preset_preview = 96
 placeholder_short = 16
 placeholder_value = 48
@@ -433,7 +483,7 @@ recent_wide_height = 206
 recent_compact_art_width = 80
 recent_compact_art_height = 76
 recent_compact_title_gap = 3
-recent_compact_radius = 16
+recent_compact_radius = 20
 recent_badge_glyph = 15
 recent_icon = 22
 fade_launch_side = 560
@@ -540,9 +590,18 @@ height = "small"
 gap = "s2"
 selected_surface = "surface_selected"
 
+[components.page_control]
+visible_dots = 7
+edge_scale = 0.55
+scrub_scale = 1.08
+inactive_alpha = 0.25
+track_light_alpha = 0.12
+track_dark_alpha = 0.24
+
 [components.linear_track]
 height = 6
 radius = "full"
+sweep_fraction = 0.3
 
 [components.wave]
 stroke = 4
@@ -702,13 +761,13 @@ content = ["mods", "resource_packs", "shaders", "data_packs", "worlds"]
 back_alignment = "left"
 tools_panel_count = 1
 tabs_single_row = true
-tabs_alignment = "center"
+tabs_alignment = "after_back"
 compact_panel_sections = ["settings", "tools", "logs"]
 compact_section_width = "equal"
 compact_section_divider = "stroke.divider"
 width = "available"
 settings_form_width = "available"
-launch_action = "beside_instance"
+launch_action = "bottom_strip"
 delete_action = "more_menu"
 
 [layout.instance_mods]

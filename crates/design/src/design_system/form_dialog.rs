@@ -1,17 +1,18 @@
+mod fit;
 mod motion;
 
 use gpui_kit::base::Dialog;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Edges, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, Edges, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, ScrollHandle,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::tokens::{
     COMPACT_HEADER_HEIGHT, LAYOUT_ALERT_WIDTH, LAYOUT_DIALOG_WIDTH, MEASURE_COMPACT_CONTENT_FLOOR,
-    RADIUS_DIALOG, RADIUS_PANEL, SPACE_S1, SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER,
-    TEXT_BODY, TEXT_NAV_TITLE, modal_shadow, short_landscape, ui_length,
+    MOTION_FADE_IN, RADIUS_DIALOG, RADIUS_PANEL, SPACE_S1, SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6,
+    STROKE_DIVIDER, TEXT_BODY, TEXT_NAV_TITLE, modal_shadow, short_landscape, ui_length,
 };
 use super::{Continuous, Curve, elastic_scroll, elastic_viewport, palette};
 
@@ -91,6 +92,18 @@ impl DialogLayout {
     }
 }
 
+/// A pending body is positioned by the panel, outside the scroll viewport.
+pub enum FormBody {
+    Loading(&'static str),
+    Content(AnyElement),
+}
+
+impl<T: IntoElement> From<T> for FormBody {
+    fn from(content: T) -> Self {
+        Self::Content(content.into_any_element())
+    }
+}
+
 pub struct FormDialog<'a> {
     title: SharedString,
     focus: &'a FocusHandle,
@@ -99,11 +112,12 @@ pub struct FormDialog<'a> {
     before: Option<AnyElement>,
     after: Option<AnyElement>,
     exit: f32,
+    after_exit: Option<motion::Completion>,
     picker: bool,
     alert: bool,
     reserved_size: Option<Size<Pixels>>,
+    fit_height: Option<Pixels>,
     footer: Option<AnyElement>,
-    loading: Option<&'static str>,
 }
 
 impl<'a> FormDialog<'a> {
@@ -116,11 +130,12 @@ impl<'a> FormDialog<'a> {
             before: None,
             after: None,
             exit: 0.,
+            after_exit: None,
             picker: false,
             alert: false,
             reserved_size: None,
+            fit_height: None,
             footer: None,
-            loading: None,
         }
     }
 
@@ -137,24 +152,27 @@ impl<'a> FormDialog<'a> {
         self
     }
 
+    /// Start at this logical height and follow measured content up to the reserved limit.
+    pub fn fit_height(mut self, min_height: Pixels) -> Self {
+        self.fit_height = Some(min_height);
+        self
+    }
+
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
         self
     }
 
-    /// Replace only the scrolling content. The header and independent footer keep their slots.
-    pub fn loading(mut self, message: Option<&'static str>) -> Self {
-        self.loading = message;
-        self
-    }
-
-    /// A status that owns all available body space, independent of the label length.
-    pub fn waiting(id: &'static str, message: &'static str, cx: &App) -> gpui_kit::Div {
-        Self::loading_row(id, message, cx)
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
+    /// Fade in one resolved slot without changing its measured size or replaying the dialog.
+    pub fn reveal(id: &'static str, content: Div, cx: &App) -> AnyElement {
+        if cx.reduce_motion() {
+            return content.into_any_element();
+        }
+        content
+            .with_animation(id, Animation::new(MOTION_FADE_IN), |el, t| {
+                el.opacity(super::spring_phase(t))
+            })
+            .into_any_element()
     }
 
     /// A pending section within an otherwise interactive dialog.
@@ -177,6 +195,13 @@ impl<'a> FormDialog<'a> {
 
     pub fn exit_progress(mut self, progress: f32) -> Self {
         self.exit = progress;
+        self
+    }
+
+    /// Keep a closing dialog mounted and inert until its own motion settles.
+    /// The owner checks the presentation identity before releasing state and focus.
+    pub fn closing(mut self, done: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.after_exit = Some(Box::new(done));
         self
     }
 
@@ -222,13 +247,13 @@ impl<'a> FormDialog<'a> {
 
     pub fn render(
         self,
-        content: impl IntoElement,
+        content: impl Into<FormBody>,
         on_cancel: impl Fn(&mut Window, &mut App) + 'static,
         window: &Window,
         cx: &mut App,
     ) -> impl IntoElement {
         let colors = palette(cx);
-        let exit = self.exit;
+        let closing = self.exit > 0. || self.after_exit.is_some();
         let layout = self.layout(window);
         let compact = layout.stroke > Pixels::ZERO;
         let (radius, curve) = if compact {
@@ -236,11 +261,24 @@ impl<'a> FormDialog<'a> {
         } else {
             (RADIUS_DIALOG, Curve::Uniform(RADIUS_DIALOG))
         };
+        let content = content.into();
+        let bottom = if self.footer.is_some() {
+            SPACE_S1
+        } else {
+            layout.inset
+        };
+        let fit = self.fit_height.map(|min| {
+            fit::Fit::new(
+                ui_length(min).to_pixels(window.rem_size()),
+                layout.max_height,
+                matches!(&content, FormBody::Content(_)).then_some(SPACE_S1 + bottom),
+            )
+        });
         let panel = div()
             .id("form-dialog-panel")
             .occlude()
             .max_h(layout.max_height)
-            .when(self.reserved_size.is_some(), |panel| {
+            .when(self.reserved_size.is_some() && fit.is_none(), |panel| {
                 panel.h(layout.max_height)
             })
             .flex()
@@ -251,10 +289,6 @@ impl<'a> FormDialog<'a> {
             .bg(colors.floating_surface())
             .g2(curve);
 
-        let content = match self.loading {
-            Some(message) => Self::waiting("dialog-loading", message, cx).into_any_element(),
-            None => content.into_any_element(),
-        };
         let footer = self.footer.map(|content| {
             div()
                 .flex_shrink_0()
@@ -262,6 +296,7 @@ impl<'a> FormDialog<'a> {
                 .pt(layout.gap)
                 .pb(layout.inset)
                 .child(content)
+                .when_some(fit.as_ref(), |el, fit| fit.measure(el))
         });
         let title = div()
             .id("form-dialog-title")
@@ -293,53 +328,91 @@ impl<'a> FormDialog<'a> {
             .pb(layout.gap - SPACE_S1)
             .children(self.before)
             .child(TEXT_NAV_TITLE.label_group(title, &self.title))
-            .children(self.after);
-        let body = div()
-            .id("form-dialog-body")
-            .when(self.reserved_size.is_some(), |body| body.flex_1())
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .px(layout.inset)
-            // Leave room for the focus ring of the first control inside the scroll clip.
-            .pt(SPACE_S1)
-            .pb(if footer.is_some() {
-                SPACE_S1
-            } else {
-                layout.inset
-            })
-            .child(content);
-        let body = match self.scroll {
-            Some(scroll) => elastic_scroll(scroll, body.overflow_y_scroll().track_scroll(scroll))
-                .into_any_element(),
-            None => elastic_viewport(body).into_any_element(),
+            .children(self.after)
+            .when_some(fit.as_ref(), |el, fit| fit.measure(el));
+        let panel = match content {
+            FormBody::Loading(message) => {
+                // Give both sides the same share, even when one has no controls.
+                // Their intrinsic minimums protect the actions in a short window.
+                let side = || div().flex().flex_col().flex_1();
+                panel
+                    .child(side().child(header))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .px(layout.inset)
+                            .py(SPACE_S1)
+                            .child(Self::loading_row("dialog-loading", message, cx)),
+                    )
+                    .child(side().justify_end().children(footer))
+            }
+            FormBody::Content(content) => {
+                // Measure a non-shrinking child, never the constrained scroll viewport.
+                let content = match &fit {
+                    Some(fit) => fit
+                        .measure(
+                            div()
+                                .flex_none()
+                                .my(gpui_kit::Length::Auto)
+                                .w_full()
+                                .child(content),
+                        )
+                        .into_any_element(),
+                    None => content,
+                };
+                let body = div()
+                    .id("form-dialog-body")
+                    .when(self.reserved_size.is_some() || fit.is_some(), |body| {
+                        body.flex_1()
+                    })
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .px(layout.inset)
+                    // Leave room for the focus ring of the first control inside the scroll clip.
+                    .pt(SPACE_S1)
+                    .pb(bottom)
+                    .child(content);
+                let body = match self.scroll {
+                    Some(scroll) => {
+                        elastic_scroll(scroll, body.overflow_y_scroll().track_scroll(scroll))
+                            .into_any_element()
+                    }
+                    None => elastic_viewport(body).into_any_element(),
+                };
+                panel.child(header).child(body).children(footer)
+            }
         };
         let scrim = div().size_full().bg(colors.scrim);
         let dialog = Dialog::new(cx)
             .accessibility_label(self.title.clone())
             .focus_handle(self.focus.clone())
-            .close_on_escape(exit <= 0.)
-            .close_on_backdrop_press(self.picker && exit <= 0.)
+            .close_on_escape(!closing)
+            .close_on_backdrop_press(self.picker && !closing)
             // The active control owns Enter.
             .on_ok(move |_, _, cx| {
-                if exit <= 0. {
+                if !closing {
                     cx.propagate();
                 }
                 false
             })
             .on_close(move |_, window, cx| {
-                if exit <= 0. {
+                if !closing {
                     on_cancel(window, cx);
                 }
             });
         let dialog = motion::Surface {
             host: dialog,
             focus: self.focus.clone(),
-            panel: TEXT_BODY.apply(panel.child(header).child(body).children(footer)),
+            panel: TEXT_BODY.apply(panel),
+            fit,
             backdrop: scrim,
             width: layout.width,
             available: layout.available,
-            exit,
+            closing,
+            force_end: self.exit >= 1.,
+            after_exit: self.after_exit,
         };
 
         // GPUI defers the dialog. Shield the page beneath it, leaving the

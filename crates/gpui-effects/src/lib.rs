@@ -143,6 +143,11 @@ impl TextLayer {
         cx: &App,
     ) -> Option<()> {
         let scale = window.scale_factor();
+        let sigma = f32::from(frame.sigma) * scale / frame.zoom;
+        let (soft, sharp) = focus_weights(sigma);
+        if soft == 0. {
+            return None;
+        }
         let key = Key {
             device: gpu::device_id()?,
             scale,
@@ -174,8 +179,8 @@ impl TextLayer {
             *state = Some(Surface { key, image, blur });
         }
         let surface = state.as_ref()?;
-        let color = frame.color.to_rgb();
-        let sigma = f32::from(frame.sigma) * scale / frame.zoom;
+        let key = &surface.key;
+        let color = frame.color.opacity(soft).to_rgb();
         surface
             .blur
             .update([color.r, color.g, color.b, color.a], sigma)?;
@@ -184,7 +189,17 @@ impl TextLayer {
         let dim = size(px(extent[0] as f32 * pixel), px(extent[1] as f32 * pixel));
         let span = line.width.min(bounds.size.width);
         let center = point(bounds.left() + span * 0.5, bounds.center().y);
-        let dest = Bounds::centered_at(center, dim);
+        let mut dest = Bounds::centered_at(center, dim);
+        // The mask has an integer baseline, while layout and mask extents may
+        // both be fractional. Align the final baseline in window coordinates.
+        let baseline = (key.height - line.ascent - line.descent) * 0.5 + line.ascent;
+        let top = mask_top(
+            f32::from(bounds.top()) * scale,
+            f32::from(baseline) * scale,
+            key.padding,
+        );
+        let natural_top = px(top / scale);
+        dest.origin.y = natural_top + (bounds.center().y - natural_top) * (1. - frame.zoom);
         window
             .paint_image(
                 dest,
@@ -194,8 +209,39 @@ impl TextLayer {
                 0,
                 false,
             )
-            .ok()
+            .ok()?;
+
+        // For the final fraction of a pixel, hand coverage back to GPUI's
+        // glyph atlas. Use the shaped runs directly, without a second layout.
+        if sharp > 0. {
+            let color = frame.color.opacity(sharp);
+            for run in &line.runs {
+                for glyph in &run.glyphs {
+                    let origin = bounds.origin + glyph.position + point(px(0.), baseline);
+                    let _ =
+                        window.paint_glyph(origin, run.font_id, glyph.id, line.font_size, color);
+                }
+            }
+        }
+        Some(())
     }
+}
+
+// GPUI quantizes baseline ties toward zero (Window::paint_glyph).
+fn snap(value: f32) -> f32 {
+    (value.abs() - 0.5).ceil().copysign(value)
+}
+
+fn mask_top(top: f32, baseline: f32, padding: u32) -> f32 {
+    snap(top + baseline) - snap(baseline) - padding as f32
+}
+
+fn focus_weights(sigma: f32) -> (f32, f32) {
+    let t = ((sigma - 0.18) / 0.9).clamp(0., 1.);
+    let soft = t * t * (3. - 2. * t);
+    // Partially compensate for source-over blending on overlapping strokes.
+    let overlap = 0.5 * soft * (1. - soft);
+    (soft + overlap, 1. - soft + overlap)
 }
 
 fn rasterize(
@@ -208,19 +254,21 @@ fn rasterize(
         return None;
     }
     let mut mask = vec![0; (width * height) as usize];
-    let baseline = (key.height + line.ascent - line.descent) * 0.5;
-    let offset = |v: Pixels| (f32::from(v) * key.scale).round() as i32 + key.padding as i32;
+    let baseline = (key.height - line.ascent - line.descent) * 0.5 + line.ascent;
+    let offset = |v: Pixels| snap(f32::from(v) * key.scale) as i32 + key.padding as i32;
     for run in &line.runs {
         for glyph in run.glyphs.iter() {
             if glyph.is_emoji {
                 return None;
             }
+            let variants = gpui::SUBPIXEL_VARIANTS_X as f32;
+            let x = snap(f32::from(glyph.position.x) * key.scale * variants) / variants;
             let params = RenderGlyphParams {
                 font_id: run.font_id,
                 glyph_id: glyph.id,
                 font_size: line.font_size,
                 scale_factor: key.scale,
-                subpixel_variant: point(0, 0),
+                subpixel_variant: point((x.fract() * variants) as u8, 0),
                 subpixel_rendering: false,
                 is_emoji: false,
                 dilation: 0,
@@ -234,7 +282,7 @@ fn rasterize(
             if stride == 0 || bytes.len() != stride * dim.height.0 as usize {
                 return None;
             }
-            let left = offset(glyph.position.x) + rect.origin.x.0;
+            let left = x.trunc() as i32 + key.padding as i32 + rect.origin.x.0;
             let top = offset(baseline + glyph.position.y) + rect.origin.y.0;
             for (row, src) in bytes.chunks_exact(stride).enumerate() {
                 let y = top + row as i32;
@@ -252,4 +300,33 @@ fn rasterize(
         }
     }
     Some(mask)
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn mask_and_native_baselines_agree_at_fractional_origins() {
+        assert_eq!(snap(10.5), 10.);
+        for scale in [1., 1.25, 1.5, 2.] {
+            for top in [9.25, 12.5, 37.75] {
+                for baseline in [11.125, 13.5, 23.875] {
+                    let y = mask_top(top * scale, baseline * scale, 14);
+                    assert_eq!(
+                        y + 14. + snap(baseline * scale),
+                        snap((top + baseline) * scale)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_focused_mask_has_already_handed_off_to_native_glyphs() {
+        assert_eq!(focus_weights(0.15), (0., 1.));
+        assert_eq!(focus_weights(1.1), (1., 0.));
+        let (soft, sharp) = focus_weights(0.6);
+        assert!(soft > 0. && sharp > 0.);
+    }
 }

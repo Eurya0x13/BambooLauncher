@@ -107,6 +107,8 @@ pub enum Curve {
     FloatingTop,
     FloatingLeft,
     Top,
+    BottomLeft,
+    BottomRight,
     Left,
     Right,
 }
@@ -115,7 +117,12 @@ impl Curve {
     /// CSS superellipse(1.44), also used by the picker's implicit surface.
     pub const EXPONENT: f32 = 2.713_208_7;
 
-    pub fn paint(self, rect: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    pub fn paint(
+        self,
+        rect: Bounds<Pixels>,
+        color: impl Into<gpui_kit::Background>,
+        window: &mut Window,
+    ) {
         if let Some(shape) = cached_path(rect, self.scaled_radii(window), None) {
             window.paint_path(shape, color);
         }
@@ -242,6 +249,8 @@ impl Curve {
             Self::FloatingTop => [floating, floating, 0., 0.],
             Self::FloatingLeft => [floating, 0., 0., floating],
             Self::Top => [panel, panel, 0., 0.],
+            Self::BottomLeft => [0., 0., 0., panel],
+            Self::BottomRight => [0., 0., panel, 0.],
             Self::Left => [control, 0., 0., control],
             Self::Right => [0., control, control, 0.],
         }
@@ -413,7 +422,16 @@ mod tests {
         for scale in [1., 1.25, 2.] {
             let radii = Curve::Group.radii_at(scale);
             assert_eq!(radii, [f32::from(RADIUS_GROUP_OUTER) * scale; 4]);
-            assert!(radii[0] * 2. <= f32::from(METRIC_SETTINGS_ROW) * scale);
+            // Single-line groups cap the corners at half their actual height.
+            for height in [METRIC_SETTINGS_ROW, METRIC_SETTINGS_ROW_SUPPORTING] {
+                let h = height * scale;
+                let rect = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(h * 4., h));
+                let mut outline = Vec::new();
+                trace(rect, radii, 0., |at| outline.push(at));
+                let radius = px(radii[0]).min(h * 0.5);
+                assert_eq!(outline[0].y, radius);
+                assert!(outline.iter().all(|p| p.y >= px(0.) && p.y <= h));
+            }
         }
     }
 
@@ -533,7 +551,7 @@ mod tests {
             });
             let at = |x: u32, y: u32| alpha[(y * n + x) as usize];
             assert_eq!(at(0, 0), 0);
-            assert_eq!(at(24 * density, 0), 255);
+            assert_eq!(at(f32::from(RADIUS_PANEL) as u32 * density, 0), 255);
             // This point is inside the continuous corner and outside a circular one.
             let inside = (f32::from(RADIUS_PANEL) * 0.25 * density as f32).floor() as u32;
             assert!(at(inside, inside) > 127);
@@ -551,9 +569,13 @@ mod tests {
         let control = f32::from(RADIUS_CONTROL);
         assert_eq!(Curve::Left.radii(), [control, 0., 0., control]);
         assert_eq!(Curve::Right.radii(), [0., control, control, 0.]);
-        assert_eq!(Curve::Top.radii(), [24., 24., 0., 0.]);
-        assert_eq!(Curve::FloatingLeft.radii(), [25., 0., 0., 25.]);
-        assert_eq!(Curve::FloatingTop.radii(), [25., 25., 0., 0.]);
+        let panel = f32::from(RADIUS_PANEL);
+        assert_eq!(Curve::Top.radii(), [panel, panel, 0., 0.]);
+        assert_eq!(Curve::BottomLeft.radii(), [0., 0., 0., panel]);
+        assert_eq!(Curve::BottomRight.radii(), [0., 0., panel, 0.]);
+        let floating = f32::from(RADIUS_FLOATING);
+        assert_eq!(Curve::FloatingLeft.radii(), [floating, 0., 0., floating]);
+        assert_eq!(Curve::FloatingTop.radii(), [floating, floating, 0., 0.]);
     }
 
     #[test]

@@ -53,7 +53,7 @@ fn outline(seconds: f64) -> Profile {
     })
 }
 
-pub(super) fn indicator(ink: Hsla) -> impl IntoElement {
+pub(in super::super) fn indicator(ink: Hsla) -> impl IntoElement + gpui_kit::Styled {
     canvas(
         |_, window, cx| {
             let start = window.use_keyed_state("loading-morph", cx, |_, _| Instant::now());
@@ -84,7 +84,6 @@ pub(super) fn indicator(ink: Hsla) -> impl IntoElement {
             }
         },
     )
-    .size(ICON_LARGE)
     .flex_none()
 }
 

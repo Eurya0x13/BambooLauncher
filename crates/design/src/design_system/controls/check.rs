@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from M3Checkbox.kt. The hit target stays fixed while the box and mark move.
 use super::*;
-use crate::design_system::{FollowSpring, cubic_bezier as easing};
+use crate::design_system::MotionPreset;
+use crate::design_system::{cubic_bezier as easing, motion::response::Spring};
 
 #[derive(Clone, Copy)]
 pub(super) struct Check {
     on: bool,
     mixed: bool,
     start: Option<Instant>,
-    last: Instant,
-    box_scale: FollowSpring,
-    ink: FollowSpring,
-    bend: FollowSpring,
-    zoom: FollowSpring,
+    box_scale: Spring,
+    ink: Spring,
+    visibility: Spring,
+    bend: Spring,
+    zoom: Spring,
     from_trim: f32,
     from_zoom: f32,
     trim: f32,
@@ -22,21 +23,21 @@ pub(super) struct Check {
 impl Check {
     // Multi-select reveals the boxes and checks the first island in the same frame.
     fn reveal(on: bool, now: Instant) -> Self {
-        let mut pose = Self::rest(false, false, now);
+        let mut pose = Self::rest(false, false);
         pose.retarget(on, false, now);
         pose
     }
 
-    pub(super) fn rest(on: bool, mixed: bool, now: Instant) -> Self {
+    fn rest(on: bool, mixed: bool) -> Self {
         Self {
             on,
             mixed,
             start: None,
-            last: now,
-            box_scale: FollowSpring::rest(1.),
-            ink: FollowSpring::rest(f32::from(on)),
-            bend: FollowSpring::rest(f32::from(mixed)),
-            zoom: FollowSpring::rest(1.),
+            box_scale: Spring::rest(1.),
+            ink: Spring::rest(f32::from(on)),
+            visibility: Spring::rest(f32::from(on)),
+            bend: Spring::rest(f32::from(mixed)),
+            zoom: Spring::rest(1.),
             from_trim: f32::from(on),
             from_zoom: 1.,
             trim: f32::from(on),
@@ -45,16 +46,17 @@ impl Check {
 
     fn retarget(&mut self, on: bool, mixed: bool, now: Instant) {
         self.start = Some(now);
-        self.last = now;
-        self.box_scale = FollowSpring::rest(0.85);
+        self.box_scale = Spring::rest(0.85);
         if on && !self.on {
-            self.bend = FollowSpring::rest(f32::from(mixed));
-            self.zoom = FollowSpring::rest(0.5);
+            self.bend = Spring::rest(f32::from(mixed));
+            self.zoom = Spring::rest(0.5);
         }
         self.from_trim = self.trim;
-        self.from_zoom = self.zoom.position;
+        self.from_zoom = self.zoom.frame.position;
         self.on = on;
         self.mixed = mixed;
+        // Start each new target from its last painted position and velocity.
+        self.sample(now);
     }
 
     fn sample(&mut self, now: Instant) -> bool {
@@ -62,17 +64,15 @@ impl Check {
             return false;
         };
         let t = now.saturating_duration_since(start).as_secs_f32();
-        if t >= 0.7 {
-            *self = Self::rest(self.on, self.mixed, now);
-            return false;
-        }
-        let dt = now.saturating_duration_since(self.last).as_secs_f32();
-        self.last = now;
-        self.box_scale.step(1., dt, 0.34, 0.55);
-        self.ink.step(f32::from(self.on), dt, 0.28, 1.);
+        let target = f32::from(self.on);
+        self.box_scale.advance_with(now, 1., MotionPreset::Bounce);
+        self.ink.advance_with(now, target, MotionPreset::Settle);
+        let response = if self.on { 0.32 } else { 0.2 };
+        self.visibility.advance(now, target, response, 1., 0.001);
         if self.on {
-            self.bend.step(f32::from(self.mixed), dt, 0.34, 0.55);
-            self.zoom.step(1., dt, 0.34, 0.55);
+            self.bend
+                .advance_with(now, f32::from(self.mixed), MotionPreset::Bounce);
+            self.zoom.advance_with(now, 1., MotionPreset::Bounce);
             let progress = easing(t / 0.25, [0.05, 0.7, 0.1, 1.]);
             self.trim = self.from_trim + (1. - self.from_trim) * progress;
         } else if self.trim > 0. {
@@ -81,23 +81,25 @@ impl Check {
             } else {
                 1.06 - 0.46 * easing((t - 0.06) / 0.15, [0.3, 0., 0.8, 0.15])
             };
-            self.zoom = FollowSpring::rest(scale);
+            self.zoom = Spring::rest(scale);
             if t >= 0.21 {
                 self.trim = 0.;
             }
         }
 
-        !self.ink.settled(f32::from(self.on), 1.)
-            || !self.box_scale.settled(1., 1.)
-            || (self.on
-                && (!self.zoom.settled(1., 1.)
-                    || !self.bend.settled(f32::from(self.mixed), 1.)
-                    || self.trim < 1.))
-            || (!self.on && self.trim > 0.)
+        let moving = self.ink.running()
+            || self.visibility.running()
+            || self.box_scale.running()
+            || (self.on && (self.zoom.running() || self.bend.running()))
+            || self.trim != target;
+        if !moving {
+            *self = Self::rest(self.on, self.mixed);
+        }
+        moving
     }
 
     pub(super) fn amount(self) -> f32 {
-        self.ink.position.clamp(0., 1.)
+        self.ink.frame.position.clamp(0., 1.)
     }
 }
 
@@ -119,7 +121,7 @@ pub(super) fn motion(
     let state = window.with_element_namespace(id, |window| {
         window.use_keyed_state("m3-check", cx, |_, _| {
             Cell::new(match initial {
-                Initial::Current => Check::rest(active, mixed, now),
+                Initial::Current => Check::rest(active, mixed),
                 Initial::Reveal => Check::reveal(active, now),
             })
         })
@@ -127,17 +129,12 @@ pub(super) fn motion(
     let cell = state.read(cx);
     let mut next = cell.get();
     if disabled || cx.reduce_motion() || !window.is_window_active() {
-        next = Check::rest(active, mixed, now);
-    } else {
-        let moving = next.sample(now);
-        if (active, mixed) != (next.on, next.mixed) {
-            next.retarget(active, mixed, now);
-            window.request_animation_frame();
-        } else if moving {
-            window.request_animation_frame();
-        } else if next.start.is_some() {
-            next = Check::rest(active, mixed, now);
-        }
+        next = Check::rest(active, mixed);
+    } else if (active, mixed) != (next.on, next.mixed) {
+        next.retarget(active, mixed, now);
+        window.request_animation_frame();
+    } else if next.sample(now) {
+        window.request_animation_frame();
     }
     cell.set(next);
     next
@@ -167,11 +164,12 @@ fn glyph(pose: Check, color: Hsla) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             let width = f32::from(bounds.size.width);
-            let scale = pose.zoom.position.max(0.);
+            let p = pose.visibility.frame.position.clamp(0., 1.);
+            let scale = pose.zoom.frame.position.max(0.) * (0.96 + 0.04 * p);
             let stroke = ui_length(CHECKBOX_STROKE).to_pixels(window.rem_size());
             let dpi = window.scale_factor();
             let stroke = (f32::from(stroke) * dpi).floor().max(1.) * scale / dpi;
-            let [start, bend, tip] = points(pose.trim, pose.bend.position).map(|[x, y]| {
+            let [start, bend, tip] = points(pose.trim, pose.bend.frame.position).map(|[x, y]| {
                 let coord = |n: f32| px(width * (0.5 + (n - 0.5) * scale));
                 bounds.origin + point(coord(x), coord(y))
             });
@@ -181,15 +179,18 @@ fn glyph(pose: Check, color: Hsla) -> impl IntoElement {
                 let len = f32::from(delta.x).hypot(f32::from(delta.y));
                 p + delta * (stroke * 0.5 / len.max(0.0001))
             };
-            let mut path = PathBuilder::stroke(px(stroke));
-            path.move_to(cap(start, bend));
-            if bend != tip {
-                path.line_to(bend);
-            }
-            path.line_to(cap(tip, if bend == tip { start } else { bend }));
-            if let Ok(shape) = path.build() {
-                window.paint_path(shape, color);
-            }
+            let unit = width / f32::from(CHECKBOX_SIZE);
+            switch::subtle_stroke(stroke, p, unit, dpi, |width, opacity| {
+                let mut path = PathBuilder::stroke(px(width));
+                path.move_to(cap(start, bend));
+                if bend != tip {
+                    path.line_to(bend);
+                }
+                path.line_to(cap(tip, if bend == tip { start } else { bend }));
+                if let Ok(shape) = path.build() {
+                    window.paint_path(shape, color.opacity(opacity));
+                }
+            });
         },
     )
     .absolute()
@@ -212,7 +213,7 @@ pub(super) fn indicator(pose: Check, disabled: bool, focused: bool, colors: Pale
         };
         (colors.accent, edge, colors.on_accent)
     };
-    let scale = pose.box_scale.position.min(1.);
+    let scale = pose.box_scale.frame.position.min(1.);
     let curve = Curve::Uniform(CHECKBOX_RADIUS * scale);
     let stroke = CHECKBOX_STROKE * scale;
     let face = div()
@@ -236,9 +237,10 @@ pub(super) fn indicator(pose: Check, disabled: bool, focused: bool, colors: Pale
         .flex_none()
         .size(ui_length(CHECKBOX_SIZE))
         .child(face)
-        .when(pose.trim > 0. && t > 0., |el| {
-            el.child(glyph(pose, ink.opacity(t)))
-        })
+        .when(
+            pose.trim > 0. && pose.visibility.frame.position > 0.,
+            |el| el.child(glyph(pose, ink)),
+        )
         .when(focused, |mark| {
             let curve = Curve::Uniform(CHECKBOX_RADIUS).focus_ring();
             mark.child(focus_outline(colors.focus_ring).g2_stroke(curve, STROKE_FOCUS))
@@ -279,11 +281,11 @@ mod tests {
     fn interrupting_a_partial_check_finishes_the_dash_and_then_clears_it() {
         let now = Instant::now();
         let at = |ms: u64| now + Duration::from_millis(ms);
-        let mut pose = Check::rest(false, false, now);
+        let mut pose = Check::rest(false, false);
         assert!(!pose.sample(now));
         pose.retarget(true, false, now);
-        assert_eq!(pose.box_scale.position, 0.85);
-        assert_eq!(pose.zoom.position, 0.5);
+        assert_eq!(pose.box_scale.frame.position, 0.85);
+        assert_eq!(pose.zoom.frame.position, 0.5);
         assert!(pose.sample(at(40)));
         assert!(pose.trim > 0. && pose.trim < 1.);
         let trim = pose.trim;
@@ -293,13 +295,61 @@ mod tests {
             pose.sample(at(40 + 16 * frame));
         }
         assert_eq!(pose.trim, 1.);
-        assert!((pose.bend.position - 1.).abs() < 0.03);
+        assert!((pose.bend.frame.position - 1.).abs() < 0.03);
         pose.retarget(false, false, at(460));
         pose.sample(at(520));
-        assert!((pose.zoom.position - 1.06).abs() < 0.001);
+        assert!((pose.zoom.frame.position - 1.06).abs() < 0.001);
         pose.sample(at(671));
         assert_eq!(pose.trim, 0.);
         assert!(!pose.sample(at(1200)));
         assert_eq!(pose.amount(), 0.);
+    }
+
+    #[test]
+    fn missing_frames_does_not_slow_the_box_mark_or_color() {
+        let now = Instant::now();
+        let mut regular = Check::reveal(true, now);
+        let mut sparse = regular;
+        for i in 1..=10 {
+            regular.sample(now + Duration::from_millis(i * 16));
+        }
+        sparse.sample(now + Duration::from_millis(160));
+        assert_eq!(regular.box_scale.frame, sparse.box_scale.frame);
+        assert_eq!(regular.zoom.frame, sparse.zoom.frame);
+        assert_eq!(regular.amount(), sparse.amount());
+        assert_eq!(regular.visibility.frame, sparse.visibility.frame);
+        assert!(sparse.zoom.frame.position > 1.);
+        assert!(sparse.visibility.frame.position < sparse.amount());
+        assert!(!sparse.sample(now + Duration::from_secs(1)));
+        assert!(sparse.start.is_none());
+    }
+
+    #[test]
+    fn reversing_mid_stroke_inherits_velocity_and_does_not_run_a_stale_frame() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let mut pose = Check::reveal(true, now);
+        pose.sample(at(48));
+        let painted = pose;
+        pose.retarget(false, false, at(80));
+        assert_eq!(pose.ink.frame, painted.ink.frame);
+        assert_eq!(pose.visibility.frame, painted.visibility.frame);
+        assert_eq!(pose.trim, painted.trim);
+        pose.sample(at(96));
+        assert!(pose.amount() > painted.amount());
+        let exit = pose;
+        pose.retarget(true, true, at(112));
+        assert_eq!(pose.ink.frame, exit.ink.frame);
+        assert_eq!(pose.trim, exit.trim);
+        assert_eq!(pose.bend.frame.position, 1.);
+        pose.retarget(true, false, at(128));
+        pose.sample(at(176));
+        let bend = pose.bend.frame;
+        assert!(bend.velocity < 0.);
+        pose.retarget(true, true, at(208));
+        assert_eq!(pose.bend.frame, bend);
+        assert!(!pose.sample(at(1400)));
+        assert_eq!(pose.bend.frame.position, 1.);
+        assert_eq!(pose.trim, 1.);
     }
 }

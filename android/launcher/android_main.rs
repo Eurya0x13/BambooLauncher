@@ -86,7 +86,8 @@ fn android_main(app: AndroidApp) {
             native_appearance: set_native_appearance,
             navigation: Navigation {
                 publish_back: set_can_handle_back,
-                long_press: long_press_feedback,
+                long_press: || haptic_feedback(true),
+                tick: || haptic_feedback(false),
             },
             set_masked_input_provider: activity::set_masked_input_provider,
         },
@@ -101,13 +102,13 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBac
     bamboo_ui::android::back();
 }
 
-fn long_press_feedback() {
-    call_activity_void("Android long press feedback", |env, activity| {
+fn haptic_feedback(long_press: bool) {
+    call_activity_void("Android haptic feedback", |env, activity| {
         env.call_method(
             activity,
-            jni::jni_str!("bambooLongPressFeedback"),
-            jni::jni_sig!("()V"),
-            &[],
+            jni::jni_str!("bambooHapticFeedback"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(long_press.into())],
         )?;
         Ok(())
     });

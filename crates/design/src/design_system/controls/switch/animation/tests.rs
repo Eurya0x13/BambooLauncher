@@ -9,7 +9,7 @@ fn idle_time_is_not_motion_and_a_missed_frame_does_not_slow_the_slide() {
     let start = Instant::now();
     let mut m = Motion::new(false);
     let t = start + Duration::from_secs(2);
-    m.keyboard_pressed = true;
+    m.keyboard_pressed = Some("space");
     assert!(m.advance(true, false, t));
     assert_eq!(m.position, FollowSpring::rest(0.));
     assert_eq!(m.press, FollowSpring::rest(0.));
@@ -146,4 +146,71 @@ fn cancelled_tap_and_reduced_motion_leave_no_pending_animation() {
     assert_eq!(tap.jelly, FollowSpring::rest(0.));
     assert_eq!(tap.icon, 1.);
     assert!(!tap.advance(true, false, up + Duration::from_millis(100)));
+}
+
+#[test]
+fn stationary_drag_sleeps_and_wakes_on_motion_even_past_the_endpoint() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for x in [28., 65.] {
+        let mut m = Motion::new(false);
+        m.begin(point(px(0.), px(0.)), false, start);
+        m.advance(false, false, start);
+        m.drag(point(px(x), px(0.)), 1., false, false, at(16));
+        for i in 1..=100 {
+            m.advance(false, false, at(i * 16));
+        }
+        assert!(!m.advance(false, false, at(1616)));
+        assert!(m.held());
+        assert_eq!(m.speed, 0.);
+        assert_eq!(m.jelly.position > 0., x > 38.);
+        m.drag(point(px(-20.), px(0.)), 1., false, false, at(2016));
+        assert!(m.advance(false, false, at(2016)));
+        assert!(m.speed > STRETCH_START);
+    }
+}
+
+#[test]
+fn expired_write_back_does_not_spin_when_pressed_again_under_reduced_motion() {
+    let now = Instant::now();
+    let mut m = Motion::new(false);
+    m.pending = Some((true, 0));
+    m.begin(point(px(3.), px(2.)), false, now);
+    assert!(!m.advance(false, true, now));
+    assert_eq!(m.position, FollowSpring::rest(1.));
+    m.cancel();
+    assert!(!m.advance(false, true, now));
+    assert_eq!(m.position, FollowSpring::rest(0.));
+}
+
+#[test]
+fn losing_focus_discards_the_gesture_and_blocks_a_late_click_until_the_next_down() {
+    let now = Instant::now();
+    let mut m = Motion::new(false);
+    let origin = point(px(10.), px(10.));
+    m.begin(origin, false, now);
+    m.keyboard_pressed = Some("enter");
+    m.deactivate(false);
+    m.deactivate(false);
+    assert_eq!(m.release(false), None);
+    assert!(m.suppress_click);
+    assert!(!m.advance(false, false, now));
+    assert_eq!(m.press, FollowSpring::rest(0.));
+    m.begin(origin, false, now);
+    assert!(!m.suppress_click);
+}
+
+#[test]
+fn small_consecutive_drag_steps_accumulate_speed_before_stretching() {
+    let start = Instant::now();
+    let mut m = Motion::new(false);
+    m.begin(point(px(0.), px(0.)), false, start);
+    m.advance(false, false, start);
+    for i in 1..=2 {
+        let at = start + Duration::from_millis(16 * i);
+        let x = 18. + 0.6 * i as f32;
+        m.drag(point(px(x), px(0.)), 1., false, false, at);
+        assert!(m.advance(false, false, at));
+        assert_eq!(m.speed > STRETCH_START, i == 2);
+    }
 }

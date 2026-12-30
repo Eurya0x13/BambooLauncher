@@ -1,11 +1,18 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 //! Single-line GPUI adaptations of MochiBlurTransition, MochiDisplacement and MochiCounterText.
-#[cfg(feature = "gallery")]
+mod blur;
+mod inline;
+mod marquee;
+mod selection;
+pub use selection::SelectionFrame;
 mod wheel;
 
+pub use inline::InlineText;
+pub use marquee::marquee_text;
+
 use crate::design_system::{
-    motion::{fade_easing, response::Spring},
+    motion::{animation_frame, fade_easing, response::Spring},
     smooth,
     tokens::{MOTION_FADE_IN, MOTION_FADE_OUT, SPACE_S2},
 };
@@ -38,7 +45,10 @@ struct SharedLabel(BlurTextState, SharedString);
 impl RenderOnce for SharedLabel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = Instant::now();
-        let snap = cx.reduce_motion() || window.is_a11y_active() || !window.is_window_active();
+        let snap = cx.reduce_motion()
+            || window.is_a11y_active()
+            || !window.is_window_active()
+            || !window.is_visible();
         let state = self.0;
         let mut layers = state.0.borrow_mut();
         layers.update(&self.1, Mode::Replace, now, snap);
@@ -47,7 +57,7 @@ impl RenderOnce for SharedLabel {
         }
         let width = measure(&self.1, window);
         layers
-            .render(Mode::Replace, now, window)
+            .render(Mode::Replace, now, window, TextSlot::Natural)
             .w(width)
             .into_any_element()
     }
@@ -59,6 +69,46 @@ pub struct ChangingText {
     id: ElementId,
     value: SharedString,
     mode: Mode,
+    slot: TextSlot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextSlot {
+    Natural,
+    Centered,
+    Group(TextChange),
+}
+
+/// Sample related lines together. Their index is the group state, independent
+/// of whether individual measurements happen to increase or decrease.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TextChange {
+    index: usize,
+    now: Instant,
+}
+
+impl TextChange {
+    pub fn new(index: usize) -> Self {
+        Self {
+            index,
+            now: Instant::now(),
+        }
+    }
+}
+
+impl ChangingText {
+    /// The enclosing block owns clipping, so blur can cross the line boundary.
+    pub fn together(mut self, group: TextChange) -> Self {
+        self.slot = TextSlot::Group(group);
+        self
+    }
+
+    /// A two-state button reserves its widest label. Center each layer in that
+    /// same slot so a longer incoming word never passes through an ellipsis.
+    pub(crate) fn centered_in_slot(mut self) -> Self {
+        self.slot = TextSlot::Centered;
+        self
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -66,9 +116,8 @@ enum Mode {
     Replace,
     InPlace,
     Roll(bool),
-    #[cfg(feature = "gallery")]
+    Selection(usize),
     Count(i64),
-    #[cfg(feature = "gallery")]
     Formatted(i8),
 }
 
@@ -83,6 +132,7 @@ fn label(id: impl Into<ElementId>, value: impl Into<SharedString>, mode: Mode) -
         id: id.into(),
         value,
         mode,
+        slot: TextSlot::Natural,
     }
 }
 
@@ -95,6 +145,15 @@ pub fn blur_text_in_place(id: impl Into<ElementId>, text: impl Into<SharedString
     label(id, text, Mode::InPlace)
 }
 
+/// Roll a committed choice vertically, keeping its baseline, font size and hit region stable.
+pub fn selection_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    index: usize,
+) -> ChangingText {
+    label(id, text, Mode::Selection(index))
+}
+
 pub fn roll_text(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -103,25 +162,45 @@ pub fn roll_text(
     label(id, text, Mode::Roll(forward))
 }
 
-#[cfg(feature = "gallery")]
 pub fn counter_text(id: impl Into<ElementId>, value: i64) -> ChangingText {
-    label(id, value.to_string(), Mode::Count(value))
+    formatted_counter(id, value, value.to_string())
 }
 
+/// Keep the direction of the underlying measurement across changes of unit or precision.
+pub fn formatted_counter(
+    id: impl Into<ElementId>,
+    value: i64,
+    text: impl Into<SharedString>,
+) -> ChangingText {
+    label(id, text, Mode::Count(value))
+}
+
+const SELECTION_RESPONSE: f32 = 0.34;
 const REPLACE_BLUR: f32 = 7.;
+const SUBTLE_BLUR: f32 = 3.5;
 const REPLACE_ZOOM: f32 = 0.86;
 
+#[derive(Clone)]
 struct Slot {
     surface: TextLayer,
     text: SharedString,
     layer: Spring,
     sign: f32,
+    shift: Spring,
     leaving: bool,
     fade_start: Instant,
     fade_from: f32,
 }
 
 impl Slot {
+    fn move_choice(&mut self, now: Instant) {
+        let shift = if self.leaving { self.sign } else { 0. };
+        self.shift
+            .advance(now, shift, SELECTION_RESPONSE, 1., 0.001);
+        self.layer
+            .advance(now, f32::from(!self.leaving), SELECTION_RESPONSE, 1., 0.001);
+    }
+
     fn alpha(&self, now: Instant) -> f32 {
         let (duration, x2, to) = if self.leaving {
             (MOTION_FADE_OUT, 1., 0.)
@@ -133,7 +212,7 @@ impl Slot {
         self.fade_from + (to - self.fade_from) * fade_easing(t, x2)
     }
 
-    fn pose(&self, mode: Mode, now: Instant, height: Pixels, unit: f32) -> Pose {
+    fn pose(&self, mode: Mode, now: Instant, height: Pixels, unit: f32, density: f32) -> Pose {
         let p = self.layer.frame.position;
         if matches!(mode, Mode::Roll(_)) {
             return Pose {
@@ -145,25 +224,26 @@ impl Slot {
         let (scale, slide, radius) = match mode {
             Mode::Replace => (REPLACE_ZOOM, 0., REPLACE_BLUR),
             Mode::InPlace => (1., 0., REPLACE_BLUR),
+            Mode::Selection(_) => (1., 0., SUBTLE_BLUR),
             _ => (0.94, 0.55, 5.),
         };
-        let alpha = smooth(p / 0.86);
-        let blur = if p >= 0.997 || alpha < 0.01 {
-            0.
-        } else {
-            radius * unit * (1. - p.max(0.).powf(1.6))
-        };
+        let (alpha, blur) = blur::sample(p, radius, unit, density);
         Pose {
             scale: scale + (1. - scale) * p,
             alpha,
             blur,
-            y: height * (1. - p) * self.sign * slide,
+            y: if matches!(mode, Mode::Selection(_)) {
+                height * self.shift.frame.position
+            } else {
+                height * (1. - p) * self.sign * slide
+            },
         }
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Layers {
+    index: usize,
     slots: Vec<Slot>,
     roll_width: Option<Spring>,
 }
@@ -175,9 +255,13 @@ impl Layers {
             self.roll_width = None;
         }
         let sign = match mode {
+            Mode::Selection(index) => {
+                let direction = if index < self.index { -1. } else { 1. };
+                self.index = index;
+                direction
+            }
             Mode::Roll(true) => 1.,
             Mode::Roll(false) => -1.,
-            #[cfg(feature = "gallery")]
             Mode::Formatted(direction) => direction as f32,
             _ => 0.,
         };
@@ -188,6 +272,11 @@ impl Layers {
                 text: value.clone(),
                 layer: Spring::rest(from),
                 sign,
+                shift: Spring::rest(if matches!(mode, Mode::Selection(_)) {
+                    (1. - from) * sign
+                } else {
+                    0.
+                }),
                 leaving: false,
                 fade_start: now,
                 fade_from: from,
@@ -198,32 +287,50 @@ impl Layers {
         self.slots.retain_mut(|slot| {
             let leaving = slot.text != *value;
             if leaving != slot.leaving {
+                if matches!(mode, Mode::Selection(_)) {
+                    // A second input may arrive before the next paint. Sample the
+                    // previous targets up to that instant before reversing velocity.
+                    slot.move_choice(now);
+                }
                 slot.fade_from = slot.alpha(now);
                 slot.fade_start = now;
-                if leaving && !slot.layer.running() {
+                if leaving && (matches!(mode, Mode::Selection(_)) || !slot.layer.running()) {
                     slot.sign = -sign;
                 }
                 slot.leaving = leaving;
             }
-            let (response, damping) = match mode {
-                Mode::Roll(_) => (0.34, 1.),
-                _ if leaving => (0.28, 1.),
-                Mode::Replace | Mode::InPlace => (0.48, 1.),
-                #[cfg(feature = "gallery")]
-                _ => (0.44, 0.86),
-            };
-            slot.layer
-                .advance(now, f32::from(!leaving), response, damping, 0.001);
+            if matches!(mode, Mode::Selection(_)) {
+                // Retarget translation independently to avoid a jump across the slot.
+                slot.move_choice(now);
+            } else {
+                let (response, damping) = match mode {
+                    Mode::Roll(_) => (0.34, 1.),
+                    _ if leaving => (0.28, 1.),
+                    Mode::Replace | Mode::InPlace => (0.48, 1.),
+                    _ => (0.44, 0.86),
+                };
+                slot.layer
+                    .advance(now, f32::from(!leaving), response, damping, 0.001);
+            }
             !leaving || slot.layer.running()
         });
     }
 
-    fn render(&mut self, mode: Mode, now: Instant, window: &mut Window) -> Div {
+    fn running(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.layer.running() || s.shift.running())
+    }
+
+    fn render(&mut self, mode: Mode, now: Instant, window: &mut Window, layout: TextSlot) -> Div {
         let height = window.line_height();
         let unit = f32::from(window.rem_size()) / 16.;
         let mut sum = 0.;
         let mut weight = 0.;
         let mut target = 0.;
+        let grouped = matches!(layout, TextSlot::Group(_));
+        // Keep grouped captions close to the associated digit wheel.
+        let distance = if grouped { SPACE_S2 * unit } else { height };
         let mut body = div().relative().h(height);
         for slot in &self.slots {
             let width = measure(&slot.text, window);
@@ -233,32 +340,43 @@ impl Layers {
             let p = slot.layer.frame.position.clamp(0., 1.);
             sum += f32::from(width) * p;
             weight += p;
-            let pose = slot.pose(mode, now, height, unit);
+            let pose = slot.pose(mode, now, distance, unit, window.scale_factor());
             if pose.alpha <= 0.001 {
                 continue;
             }
-            if matches!(mode, Mode::Replace | Mode::InPlace) {
-                body = body.child(replace_ink(slot, pose, unit, matches!(mode, Mode::InPlace)));
+            if matches!(mode, Mode::Replace | Mode::InPlace | Mode::Selection(_)) {
+                body = body.child(replace_ink(
+                    slot,
+                    pose,
+                    unit,
+                    mode,
+                    grouped,
+                    layout == TextSlot::Centered,
+                ));
             } else {
                 body = body.child(ink(slot.text.clone(), pose, false));
             }
         }
         let mut width = sum / weight.max(0.001);
-        if matches!(mode, Mode::InPlace) {
+        if matches!(mode, Mode::InPlace | Mode::Selection(_)) {
             body = body.min_w_0().max_w_full();
             width = width.ceil();
+        }
+        if matches!(mode, Mode::Selection(_)) && !grouped {
+            body = body.overflow_hidden();
         }
         if matches!(mode, Mode::Roll(_)) {
             let spring = self.roll_width.get_or_insert_with(|| Spring::rest(target));
             width = spring.advance(now, target, 0.34, 1., 0.05).position;
             body = body.overflow_hidden();
         }
-        if self.slots.iter().any(|s| s.layer.running())
-            || self.roll_width.as_ref().is_some_and(Spring::running)
-        {
-            window.request_animation_frame();
+        if self.running() || self.roll_width.as_ref().is_some_and(Spring::running) {
+            body = body.child(animation_frame());
         }
-        body.w(px(width))
+        match layout {
+            TextSlot::Centered => body.w_full(),
+            _ => body.w(px(width)),
+        }
     }
 }
 
@@ -291,10 +409,18 @@ impl Default for Pose {
 
 // Render an unscaled mask once per label. Zoom only changes the sprite bounds,
 // so reversing an unfinished transition reuses both the mask and its GPU binding.
-fn replace_ink(slot: &Slot, pose: Pose, unit: f32, fixed: bool) -> impl IntoElement {
+fn replace_ink(
+    slot: &Slot,
+    pose: Pose,
+    unit: f32,
+    mode: Mode,
+    grouped: bool,
+    centered_slot: bool,
+) -> impl IntoElement {
     let text = slot.text.clone();
     let surface = slot.surface.clone();
-    let fit_outgoing = slot.leaving && !fixed;
+    let fit_outgoing = slot.leaving && matches!(mode, Mode::Replace);
+    let elide = !grouped && !matches!(mode, Mode::Replace);
     canvas(
         move |bounds, window, cx| {
             let mut style = window.text_style();
@@ -306,7 +432,7 @@ fn replace_ink(slot: &Slot, pose: Pose, unit: f32, fixed: bool) -> impl IntoElem
             let mut line = window
                 .text_system()
                 .shape_line(text.clone(), size, &runs, None);
-            if fixed && line.width > bounds.size.width + px(1.) {
+            if elide && line.width > bounds.size.width + px(1.) {
                 let mut wrapper = cx.text_system().line_wrapper(style.font(), size);
                 let (text, runs) = wrapper.truncate_line(
                     text,
@@ -324,18 +450,33 @@ fn replace_ink(slot: &Slot, pose: Pose, unit: f32, fixed: bool) -> impl IntoElem
             } else {
                 1.
             };
+            let radius = if matches!(mode, Mode::Selection(_)) {
+                SUBTLE_BLUR
+            } else {
+                REPLACE_BLUR
+            };
+            let max_sigma = blur::max_sigma(radius, unit, window.scale_factor());
             let frame = BlurFrame {
                 color: style.color,
                 zoom: pose.scale * fit,
-                sigma: px(pose.blur.max(REPLACE_BLUR * unit * (1. - fit)) * fit),
-                max_sigma: px(REPLACE_BLUR * unit / REPLACE_ZOOM),
+                sigma: px(pose.blur.max(max_sigma * (1. - fit)) * fit * pose.scale),
+                max_sigma: px(max_sigma),
             };
             (line, frame)
         },
-        move |bounds, (line, frame), window, cx| {
-            if f32::from(frame.sigma) * window.scale_factor() > 0.4 {
+        move |mut bounds, (line, frame), window, cx| {
+            if grouped {
+                // Layout width follows the spring. Ink retains its natural width
+                // throughout the caption transition.
+                bounds.size.width = line.width;
+            }
+            if centered_slot {
+                bounds.origin.x += (bounds.size.width - line.width).max(Pixels::ZERO) * 0.5;
+            }
+            bounds.origin.y += pose.y;
+            if frame.sigma > Pixels::ZERO {
                 let mask = ContentMask {
-                    bounds: bounds.dilate(SPACE_S2 * unit),
+                    bounds: bounds.dilate(frame.sigma * 3.),
                 };
                 let painted = window.with_content_mask(Some(mask), |window| {
                     surface.paint(&line, bounds, frame, window, cx)
@@ -361,46 +502,73 @@ fn replace_ink(slot: &Slot, pose: Pose, unit: f32, fixed: bool) -> impl IntoElem
     .inset_0()
 }
 
-// The separate rolling and per-digit demo effects keep their original sampling.
-pub(super) fn ink(text: SharedString, pose: Pose, center: bool) -> impl IntoElement {
+// The inline and standalone wheels share the same shaped glyphs and local samples.
+pub(super) struct RollerInk {
+    line: gpui_kit::ShapedLine,
+    pose: Pose,
+    samples: usize,
+}
+
+impl RollerInk {
+    pub(super) fn new(text: SharedString, pose: Pose, window: &Window) -> Self {
+        let mut style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size()) * pose.scale;
+        let blurred = pose.blur * window.scale_factor() > 0.4;
+        let samples = if blurred { 17 } else { 1 };
+        let alpha = pose.alpha.min(1.);
+        let gain = if samples == 1 {
+            alpha
+        } else {
+            1. - (1. - alpha.min(0.92)).powf(1. / samples as f32)
+        };
+        style.color = style.color.opacity(gain);
+        let runs = [style.to_run(text.len())];
+        let line = window.text_system().shape_line(text, size, &runs, None);
+        Self {
+            line,
+            pose,
+            samples,
+        }
+    }
+
+    pub(super) fn paint(
+        self,
+        bounds: gpui_kit::Bounds<Pixels>,
+        center: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Self {
+            line,
+            pose,
+            samples,
+        } = self;
+        let x = if center {
+            bounds.center().x - line.width * 0.5
+        } else {
+            bounds.left() + line.width * (1. / pose.scale - 1.) * 0.5
+        };
+        for i in 0..samples {
+            let u = i as f32 / samples as f32;
+            let radius = px(pose.blur * (-0.5 * (1. - u).ln()).sqrt());
+            let (dy, dx) = (i as f32 * 2.399963).sin_cos();
+            let origin = point(x + radius * dx, bounds.top() + pose.y + radius * dy);
+            let _ = line.paint(
+                origin,
+                bounds.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
+    }
+}
+
+fn ink(text: SharedString, pose: Pose, center: bool) -> impl IntoElement {
     canvas(
-        move |_, window, _| {
-            let mut style = window.text_style();
-            let size = style.font_size.to_pixels(window.rem_size()) * pose.scale;
-            let blurred = pose.blur * window.scale_factor() > 0.4;
-            let samples = if blurred { 17 } else { 1 };
-            let alpha = pose.alpha.min(1.);
-            let gain = if samples == 1 {
-                alpha
-            } else {
-                1. - (1. - alpha.min(0.92)).powf(1. / samples as f32)
-            };
-            style.color = style.color.opacity(gain);
-            let runs = [style.to_run(text.len())];
-            let line = window.text_system().shape_line(text, size, &runs, None);
-            (line, samples)
-        },
-        move |bounds, (line, samples), window, cx| {
-            let x = if center {
-                bounds.center().x - line.width * 0.5
-            } else {
-                bounds.left() + line.width * (1. / pose.scale - 1.) * 0.5
-            };
-            for i in 0..samples {
-                let u = i as f32 / samples as f32;
-                let radius = px(pose.blur * (-0.5 * (1. - u).ln()).sqrt());
-                let (dy, dx) = (i as f32 * 2.399963).sin_cos();
-                let origin = point(x + radius * dx, bounds.top() + pose.y + radius * dy);
-                let _ = line.paint(
-                    origin,
-                    bounds.size.height,
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
-            }
-        },
+        move |_, window, _| RollerInk::new(text, pose, window),
+        move |bounds, ink, window, cx| ink.paint(bounds, center, window, cx),
     )
     .absolute()
     .inset_0()
@@ -408,10 +576,15 @@ pub(super) fn ink(text: SharedString, pose: Pose, center: bool) -> impl IntoElem
 
 impl RenderOnce for ChangingText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let snap = cx.reduce_motion() || window.is_a11y_active() || !window.is_window_active();
-        let now = Instant::now();
+        let snap = cx.reduce_motion()
+            || window.is_a11y_active()
+            || !window.is_window_active()
+            || !window.is_visible();
+        let now = match self.slot {
+            TextSlot::Group(group) => group.now,
+            _ => Instant::now(),
+        };
         let body = window.with_element_namespace(self.id.clone(), |window| match self.mode {
-            #[cfg(feature = "gallery")]
             Mode::Count(_) | Mode::Formatted(_) => {
                 let state = window
                     .use_keyed_state("wheel", cx, |_, _| RefCell::<wheel::Counter>::default());
@@ -425,7 +598,7 @@ impl RenderOnce for ChangingText {
                     window.use_keyed_state("layers", cx, |_, _| RefCell::<Layers>::default());
                 let mut layers = state.read(cx).borrow_mut();
                 layers.update(&self.value, self.mode, now, snap);
-                layers.render(self.mode, now, window)
+                layers.render(self.mode, now, window, self.slot)
             }
         });
         body.id(self.id).aria_label(self.value)
@@ -470,7 +643,7 @@ mod tests {
             let time = now + Duration::from_millis(millis);
             layers.update(&name.into(), Mode::InPlace, time, false);
             for slot in &layers.slots {
-                let pose = slot.pose(Mode::InPlace, time, px(18.), 1.5);
+                let pose = slot.pose(Mode::InPlace, time, px(18.), 1.5, 1.);
                 assert_eq!(pose.scale, 1.);
                 assert_eq!(pose.y, Pixels::ZERO);
                 changed |= pose.blur > 0.;
@@ -511,8 +684,8 @@ mod tests {
             layers.update(&a, mode, now, false);
             layers.update(&b, mode, now, false);
             layers.update(&b, mode, mid, false);
-            let entry = layers.slots[1].pose(mode, mid, px(24.), 1.);
-            let exit = layers.slots[0].pose(mode, mid, px(24.), 1.);
+            let entry = layers.slots[1].pose(mode, mid, px(24.), 1., 1.);
+            let exit = layers.slots[0].pose(mode, mid, px(24.), 1., 1.);
             assert_eq!(entry.y > Pixels::ZERO, forward);
             assert_eq!(exit.y < Pixels::ZERO, forward);
             layers.update(&a, mode, mid, true);

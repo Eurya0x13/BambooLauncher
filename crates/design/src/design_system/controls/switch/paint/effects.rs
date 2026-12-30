@@ -46,25 +46,42 @@ pub(super) fn thumb(cap: Capsule, ink: Background, rate: f32, scale: f32, window
 
 pub(super) fn check(cap: Capsule, color: Hsla, progress: f32, scale: f32, window: &mut Window) {
     let p = progress.clamp(0., 1.);
-    let opacity = smooth(p / 0.86);
     let unit = f32::from(ICON_SMALL) * scale * (0.96 + 0.04 * p) / 24.;
-    let blur = sigma(3.5 * (1. - p.powf(1.6)) * scale, window.scale_factor());
 
     // Same 24-unit view box as IconName::Check. Keep the icon independent of the
     // handle's speed stretch and soften its stroke only during the Subtle transition.
-    let mut stroke = |width: f32, alpha: f32| {
-        let mut path = PathBuilder::stroke(px(width));
-        if let PathStyle::Stroke(style) = &mut path.style {
-            style.line_cap = LineCap::Round;
-            style.line_join = LineJoin::Round;
-        }
-        path.move_to(cap.at(8. * unit, -6. * unit));
-        path.line_to(cap.at(-3. * unit, 5. * unit));
-        path.line_to(cap.at(-8. * unit, 0.));
-        if let Ok(shape) = path.build() {
-            window.paint_path(shape, color.opacity(alpha));
-        }
-    };
+    subtle_stroke(
+        2. * unit,
+        p,
+        scale,
+        window.scale_factor(),
+        |width, alpha| {
+            let mut path = PathBuilder::stroke(px(width));
+            if let PathStyle::Stroke(style) = &mut path.style {
+                style.line_cap = LineCap::Round;
+                style.line_join = LineJoin::Round;
+            }
+            path.move_to(cap.at(8. * unit, -6. * unit));
+            path.line_to(cap.at(-3. * unit, 5. * unit));
+            path.line_to(cap.at(-8. * unit, 0.));
+            if let Ok(shape) = path.build() {
+                window.paint_path(shape, color.opacity(alpha));
+            }
+        },
+    );
+}
+
+// Both M3 controls reveal their checkmark with MochiBlurTransitions.Subtle.
+pub(in crate::design_system::controls) fn subtle_stroke(
+    width: f32,
+    p: f32,
+    scale: f32,
+    dpi: f32,
+    mut stroke: impl FnMut(f32, f32),
+) {
+    let unit = width * 0.5;
+    let opacity = smooth(p / 0.86);
+    let blur = sigma(3.5 * (1. - p.powf(1.6)) * scale, dpi);
     if blur == 0. || opacity < 0.01 || p >= 0.997 {
         stroke(2. * unit, opacity);
     } else {

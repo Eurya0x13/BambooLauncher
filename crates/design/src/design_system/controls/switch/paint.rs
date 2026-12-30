@@ -9,6 +9,7 @@ mod effects;
 use super::*;
 use capsule::Capsule;
 use color::Ink;
+pub(in crate::design_system::controls) use effects::subtle_stroke;
 
 struct Pose {
     track: Capsule,
@@ -44,7 +45,7 @@ impl Pose {
         let slack = (over - pulled) * direction * scale;
         let offset = (anchor - 0.5) * (width - height) + slack;
         let diameter = f32::from(switch_thumb(inside, motion.press.position, rtl)[1]) * scale;
-        let rate = smooth((motion.speed - 24.) / (240. - 24.));
+        let rate = smooth((motion.speed - STRETCH_START) / (240. - STRETCH_START));
         let stretch = 0.14 * rate;
         let thumb = Capsule {
             center: track.at(offset, 0.),

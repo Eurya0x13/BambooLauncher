@@ -1,6 +1,7 @@
 //! A fixed hit area drives the painted face. Reversals start at the displayed
 //! value, including a release while the pointer is still entering the button.
 mod action;
+mod keyboard;
 pub(super) use action::{FixedAction, FixedButton};
 
 use std::{
@@ -214,6 +215,7 @@ const TINT: Duration = Duration::from_millis(260);
 
 #[derive(Clone, Copy, Default)]
 struct State {
+    key: Option<gpui_kit::KeyboardButton>,
     press: Option<Press>,
     hover: Option<Hover>,
     follow: Option<Face>,
@@ -227,13 +229,14 @@ struct Face {
     lift: FollowSpring,
     target: [f32; 2],
     size: [f32; 2],
-    last: Instant,
+    last: Option<Instant>,
 }
 
 impl Face {
     fn advance(&mut self, now: Instant, held: bool, motion: &mut ButtonMotion) -> bool {
-        let elapsed = now.saturating_duration_since(self.last);
-        self.last = now;
+        // An idle held button sleeps between invalidations. A new pointer
+        // destination or release starts at the event time, never the idle interval.
+        let elapsed = now.saturating_duration_since(self.last.unwrap_or(now));
         if !held && elapsed >= FOLLOW {
             return false;
         }
@@ -247,6 +250,7 @@ impl Face {
                 .iter()
                 .zip(self.target)
                 .any(|(axis, t)| !axis.settled(t, 1.));
+        self.last = moving.then_some(now);
         if moving || held {
             motion.face_size = self.size;
             motion.lift = lift;
@@ -260,7 +264,7 @@ impl Face {
 // SPDX-License-Identifier: Apache-2.0
 // MochiListRow and MochiMotionTokens. A scroll can claim a touch before
 // the highlight appears. A confirmed tap always starts a full release fade.
-const ROW_DELAY: Duration = Duration::from_millis(70);
+pub(super) const ROW_DELAY: Duration = Duration::from_millis(70);
 const ROW_RELEASE: Duration = Duration::from_millis(350);
 const ROW_CANCEL: Duration = Duration::from_millis(120);
 
@@ -289,12 +293,15 @@ impl Press {
 
 impl State {
     fn mouse_held(self) -> bool {
-        self.press
-            .is_some_and(|press| !press.touch && press.release.is_none())
+        self.key.is_none()
+            && self
+                .press
+                .is_some_and(|press| !press.touch && press.release.is_none())
     }
 
     fn cancel_row(&mut self, now: Instant) -> bool {
         if self.grouped
+            && self.key.is_none()
             && let Some(press) = &mut self.press
             && press.release.is_none()
         {
@@ -321,16 +328,20 @@ impl State {
             axes: [FollowSpring::rest(0.); 2],
             lift: FollowSpring::rest(0.),
             size: [f32::from(bounds.size.width), f32::from(bounds.size.height)],
-            last: now,
+            last: Some(now),
             target: [0.; 2],
         });
         let changed = face.target != target;
+        if changed {
+            face.last.get_or_insert(now);
+        }
         face.target = target;
         changed
     }
 
-    fn recenter(&mut self) {
+    fn recenter(&mut self, now: Instant) {
         if let Some(face) = &mut self.follow {
+            face.last.get_or_insert(now);
             face.target = [0.; 2];
         }
     }
@@ -371,6 +382,9 @@ impl State {
     // A lost button, obscured control, window exit or rejected release is a
     // cancellation. Returning the pointer must not replay a successful release.
     fn pointer(&mut self, inside: bool, down: bool, now: Instant, duration: Duration) -> bool {
+        if self.key.is_some() {
+            return self.enter(inside && !down, now, duration);
+        }
         if self.grouped {
             return (!inside || !down)
                 && self.press.is_some_and(|p| !p.touch)
@@ -386,13 +400,14 @@ impl State {
             press.release = Some(now);
             press.duration = MOTION_FAST;
             press.cancelled = true;
-            self.recenter();
+            self.recenter(now);
             changed = true;
         }
         changed
     }
 
     fn begin(&mut self, now: Instant, touch: bool, duration: Duration) {
+        self.key = None;
         if self.grouped {
             self.press = Some(Press::begin(now, None, touch));
             return;
@@ -431,7 +446,7 @@ impl State {
         if press.touch {
             self.enter(false, now, duration);
         }
-        self.recenter();
+        self.recenter(now);
         true
     }
 
@@ -455,7 +470,7 @@ impl State {
         press.duration = MOTION_FAST;
         press.cancelled = true;
         self.enter(false, now, duration);
-        self.recenter();
+        self.recenter(now);
         true
     }
 
@@ -567,6 +582,27 @@ pub(super) fn button_feedback(
     window: &mut Window,
     cx: &mut App,
 ) -> (ButtonMotion, impl IntoElement + use<>) {
+    let (motion, element, _) = input_feedback(
+        id, duration, reduce, follow, grouped, fixed, false, window, cx,
+    );
+    (motion, element)
+}
+
+pub(super) fn input_feedback(
+    id: ElementId,
+    duration: Duration,
+    reduce: bool,
+    follow: bool,
+    grouped: bool,
+    fixed: Option<FixedAction>,
+    focused: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (
+    ButtonMotion,
+    impl IntoElement + use<>,
+    Option<keyboard::Keyboard>,
+) {
     let state = window.with_element_namespace(id, |window| {
         window.use_keyed_state("press-motion", cx, |_, _| {
             Rc::new(Cell::new(State::default()))
@@ -581,7 +617,18 @@ pub(super) fn button_feedback(
         };
     }
 
-    let (motion, moving) = current.sample(Instant::now(), duration, reduce);
+    let now = Instant::now();
+    if !focused {
+        current.blur(now, duration);
+    }
+    let keys = focused.then(|| keyboard::Keyboard {
+        state: state.clone(),
+        bounds: Rc::default(),
+        follow,
+        duration,
+    });
+    let key_bounds = keys.as_ref().map(|keys| keys.bounds.clone());
+    let (motion, moving) = current.sample(now, duration, reduce);
     state.set(current);
     if moving {
         window.request_animation_frame();
@@ -591,6 +638,9 @@ pub(super) fn button_feedback(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
             let view = window.current_view();
+            if let Some(area) = key_bounds {
+                area.set(bounds);
+            }
             if let Some(action) = fixed {
                 action.observe(state.clone(), hitbox.clone(), duration, window);
             }
@@ -670,7 +720,9 @@ pub(super) fn button_feedback(
             window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                 if phase.capture() && e.button == MouseButton::Left {
                     let mut current = up.get();
-                    if current.press.is_none_or(|press| press.release.is_some()) {
+                    if current.key.is_some()
+                        || current.press.is_none_or(|press| press.release.is_some())
+                    {
                         return;
                     }
 
@@ -791,7 +843,7 @@ pub(super) fn button_feedback(
     .left_0()
     .size_full();
 
-    (motion, observer)
+    (motion, observer, keys)
 }
 #[cfg(test)]
 mod tests {
@@ -950,6 +1002,49 @@ mod tests {
             [0.; 2]
         );
         assert!(state.follow.is_none());
+    }
+
+    #[test]
+    fn parked_hold_restarts_on_input_without_spending_the_idle_interval() {
+        let start = Instant::now();
+        let mut state = State::default();
+        let bounds = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(px(92.), px(38.)));
+        state.begin(start, false, MOTION_FAST);
+        state.track(bounds, bounds.center(), start);
+        for i in 1..=100 {
+            state.sample(start + Duration::from_millis(i * 16), MOTION_FAST, false);
+        }
+        let (held, pending) = state.sample(start + Duration::from_secs(2), MOTION_FAST, false);
+        assert!(!pending);
+        assert!((held.lift - 1.).abs() < 0.001);
+        let resume = start + Duration::from_secs(5);
+        let mut moved = state;
+        moved.track(bounds, point(px(89.), px(20.)), resume);
+        let (first, pending) = moved.sample(resume, MOTION_FAST, false);
+        assert!(pending);
+        assert_eq!(first.follow, held.follow);
+        assert!(
+            moved
+                .sample(resume + FOLLOW / 10, MOTION_FAST, false)
+                .0
+                .follow[0]
+                > 0.
+        );
+
+        assert!(state.end(resume, MOTION_FAST));
+        let (first, pending) = state.sample(resume, MOTION_FAST, false);
+        assert!(pending);
+        assert_eq!(first.lift, held.lift);
+        assert!(
+            state
+                .sample(resume + FOLLOW / 10, MOTION_FAST, false)
+                .0
+                .lift
+                < held.lift
+        );
+        let (last, pending) = state.sample(resume + FOLLOW * 2, MOTION_FAST, false);
+        assert_eq!(last.lift, 0.);
+        assert!(!pending);
     }
 
     #[test]

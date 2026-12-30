@@ -9,6 +9,7 @@ use super::{
     tokens::{MOTION_FADE_IN, MOTION_FADE_OUT, Palette},
 };
 use follow::Ink;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Div, ElementId, ParentElement as _, SharedString, Styled, Window, div};
 use std::{cell::Cell, time::Instant};
 pub use tabs::TabScroll;
@@ -39,9 +40,16 @@ impl MarkerFrame {
         let curve = self.curve;
         let cover = self.coverage(bounds[0], bounds[1]);
 
+        // MochiSidebar.SidebarRow keeps a separate press layer even on a selected row.
+        let press_alpha = if c.canvas.l < 0.5 { 0.10 } else { 0.06 };
         let duration = super::ICON_HOVER_MS;
         Button::animated(id, label, duration, move |f| {
             let rest = c.text_muted.blend(c.text.opacity(f.tint));
+            let press = if f.contact.is_some() {
+                f.depth.clamp(0., 1.)
+            } else {
+                0.
+            };
 
             // G2 appends its paint layer. Install it before the label and glyph.
             div()
@@ -51,6 +59,15 @@ impl MarkerFrame {
                     .opacity(if active { 0. } else { f.hover * (1. - cover) }))
                 .g2(curve)
                 .text_color(rest.blend(c.on_selected.opacity(cover)))
+                .when(press > 0., |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(c.text.opacity(press_alpha * press))
+                            .g2(curve),
+                    )
+                })
                 .child(content(f))
         })
         .focus_curve(curve)

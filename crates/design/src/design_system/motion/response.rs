@@ -38,7 +38,7 @@ impl Spring {
         // can also start at its own destination with a nonzero velocity.
         if self.target != target || !self.running() {
             if self.frame == FollowSpring::rest(target) {
-                self.started = None;
+                *self = Self::rest(target);
                 return self.frame;
             }
             self.from = self.frame;

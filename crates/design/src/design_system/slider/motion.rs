@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // M3Slider.kt. Adapted the gesture, spring and handle-speed calculations to GPUI frames.
 
-use super::super::FollowSpring;
+use super::super::{FollowSpring, motion::response::Spring};
+use crate::design_system::MotionPreset;
 use gpui_kit::{Pixels, Point, TouchPhase};
 use std::time::{Duration, Instant};
 
@@ -36,8 +37,11 @@ struct Contact {
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
     pub width: f32,
-    position: FollowSpring,
-    press: FollowSpring,
+    scale: f32,
+    rtl: bool,
+    steps: f32,
+    position: Spring,
+    press: Spring,
     jelly: FollowSpring,
     previous: f32,
     speed: f32,
@@ -66,14 +70,56 @@ impl Motion {
     pub fn new(position: f32, now: Instant) -> Self {
         Self {
             width: 1.,
-            position: FollowSpring::rest(position),
-            press: FollowSpring::rest(0.),
+            scale: 1.,
+            rtl: false,
+            steps: 0.,
+            position: Spring::rest(position),
+            press: Spring::rest(0.),
             jelly: FollowSpring::rest(0.),
             previous: position,
             speed: 0.,
             last: now,
             contact: None,
         }
+    }
+
+    pub fn layout(&mut self, width: f32, scale: f32, rtl: bool, steps: f32) -> bool {
+        let steps = if steps.is_finite() { steps } else { 0. };
+        if self.width == width && self.scale == scale && self.rtl == rtl && self.steps == steps {
+            return false;
+        }
+        self.width = width;
+        self.scale = scale;
+        self.rtl = rtl;
+        self.steps = steps;
+        self.previous = self.position.frame.position;
+        self.speed = 0.;
+        self.jelly = FollowSpring::rest(0.);
+
+        // M3Slider restarts its pointer handler when the coordinate system changes.
+        self.interrupt()
+    }
+
+    // A page pan still needs its ending event. A pending tap or preview
+    // must not emit Release if the pointer comes back after interruption.
+    pub fn interrupt(&mut self) -> bool {
+        if self
+            .contact
+            .is_some_and(|c| !matches!(c.axis, Axis::Scroll(_)))
+        {
+            self.contact = None;
+            return true;
+        }
+        false
+    }
+
+    // Live sliders keep their last written value. Delayed settings may only
+    // differ from their committed value while an actual drag owns the preview.
+    pub fn restore(self, committed: Option<f32>, current: f32) -> Option<f32> {
+        let editing = self
+            .contact
+            .is_some_and(|c| matches!(c.axis, Axis::Drag(_)));
+        committed.filter(|value| !editing && value.is_finite() && *value != current)
     }
 
     pub fn start(self) -> Point<Pixels> {
@@ -98,7 +144,7 @@ impl Motion {
             start,
             touch,
             since: now,
-            hit: (origin - self.position.position).abs() * self.width <= hit_radius,
+            hit: (origin - self.position.frame.position).abs() * self.width <= hit_radius,
             origin,
             initial,
             axis: Axis::Pending,
@@ -111,7 +157,11 @@ impl Motion {
         };
         let dx = f32::from(at.x - c.start.x) / scale * if rtl { -1. } else { 1. };
         let dy = f32::from(at.y - c.start.y) / scale;
-        let slop = if c.touch { 8. } else { 18. };
+        let slop = if c.touch {
+            f32::from(gpui_kit::GestureTuning::default().touch_slop)
+        } else {
+            18.
+        };
         let base = match c.axis {
             Axis::Scroll(y) => {
                 c.axis = Axis::Scroll(at.y);
@@ -126,7 +176,7 @@ impl Motion {
             Axis::Pending => {
                 // Take up the slop once. A reversal must not introduce a second jump.
                 let base = if c.hit {
-                    self.position.position - slop.copysign(dx) / self.width
+                    self.position.frame.position - slop.copysign(dx) / self.width
                 } else {
                     c.origin
                 };
@@ -136,7 +186,7 @@ impl Motion {
         };
         let raw = base + dx / self.width;
         let value = raw.clamp(0., 1.);
-        self.position = FollowSpring::rest(if reduce {
+        self.position = Spring::rest(if reduce {
             value
         } else {
             rubber_band(raw, self.width)
@@ -178,43 +228,46 @@ impl Motion {
                 && now.saturating_duration_since(c.since) < Duration::from_millis(100)
         });
         let held = f32::from(!waiting && matches!(axis, Some(Axis::Pending | Axis::Drag(_))));
-        if !dragging {
-            self.position.step(value, dt, 0.36, 0.52);
-            if reduce || self.position.settled(value, 0.5) {
-                self.position = FollowSpring::rest(value);
-            }
+        if reduce {
+            let p = if dragging {
+                self.position.frame.position.clamp(0., 1.)
+            } else {
+                value
+            };
+            self.position = Spring::rest(p);
+            self.previous = p;
+            self.jelly = FollowSpring::rest(0.);
+            self.press = Spring::rest(held);
+            self.speed = 0.;
+            return waiting;
         }
-        let p = self.position.position;
+
+        // M3Slider uses Compose springs for slide and press. Only the track's jelly
+        // follows a moving target with MochiElastic's substepped integrator.
+        if !dragging {
+            self.position.advance(now, value, 0.36, 0.52, 0.0005);
+        }
+        self.press.advance_with(now, held, MotionPreset::Settle);
+        let p = self.position.frame.position;
         let speed = (p - self.previous).abs() * self.width / dt;
         self.previous = p;
         let tau = if speed >= self.speed { 0.022 } else { 0.010 };
         self.speed += (speed - self.speed) * (1. - (-dt / tau).exp());
         let over = ((p - p.clamp(0., 1.)) * self.width).abs().min(PULL);
         let stretch = over * over / (over + 0.3) * 0.7 / self.width;
-        if reduce {
-            self.position = FollowSpring::rest(p.clamp(0., 1.));
-            self.jelly = FollowSpring::rest(0.);
-            self.press = FollowSpring::rest(held);
-            self.speed = 0.;
-            return waiting;
-        }
-        self.press.step(held, dt, 0.28, 1.);
         self.jelly.step(stretch, dt, 0.32, 0.38);
-        if self.press.settled(held, 1.) {
-            self.press = FollowSpring::rest(held);
-        }
         if self.jelly.settled(stretch, 0.5) {
             self.jelly = FollowSpring::rest(stretch);
         }
         waiting
             || self.speed > 24.
-            || !self.press.settled(held, 1.)
+            || self.press.running()
             || !self.jelly.settled(stretch, 0.5)
-            || (!dragging && !self.position.settled(value, 0.5))
+            || self.position.running()
     }
 
     pub fn pose(self, rtl: bool) -> Pose {
-        let p = self.position.position;
+        let p = self.position.frame.position;
         let p = if rtl { 1. - p } else { p };
         let anchor = p.clamp(0., 1.);
         let over = ((p - anchor) * self.width).clamp(-PULL, PULL);
@@ -222,7 +275,7 @@ impl Motion {
         let rate = ((self.speed - 24.) / (240. - 24.)).clamp(0., 1.);
         Pose {
             position: anchor + (over - pull) / self.width,
-            depth: self.press.position,
+            depth: self.press.frame.position,
             rate: rate * rate * (3. - 2. * rate),
             stretch: self.jelly.position,
             offset: pull / self.width - anchor * self.jelly.position,
@@ -304,6 +357,105 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_frame_and_a_reversal_start_at_the_last_painted_position_and_velocity() {
+        let start = Instant::now();
+        let mut motion = Motion::new(0.25, start);
+        motion.width = 200.;
+        let now = start + Duration::from_secs(2);
+        assert!(motion.advance(0.75, now, false));
+        assert_eq!(motion.position.frame, FollowSpring::rest(0.25));
+
+        motion.advance(0.75, now + Duration::from_millis(48), false);
+        let painted = motion.position.frame;
+        assert!(painted.velocity > 0.);
+        motion.advance(0.1, now + Duration::from_millis(64), false);
+        assert_eq!(motion.position.frame, painted);
+        motion.advance(0.1, now + Duration::from_millis(160), false);
+        assert!(motion.position.frame.velocity < 0.);
+        assert!(!motion.advance(0.1, now + Duration::from_secs(2), true));
+        assert_eq!(motion.position.frame, FollowSpring::rest(0.1));
+    }
+
+    #[test]
+    fn grabbing_a_moving_handle_stops_the_slide_without_flinging_on_release() {
+        let now = Instant::now();
+        let mut motion = Motion::new(0.25, now);
+        motion.width = 200.;
+        motion.advance(0.75, now, false);
+        motion.advance(0.75, now + Duration::from_millis(48), false);
+        let painted = motion.pose(false).position;
+        motion.begin(at(100., 20.), true, painted, 75., 8.);
+        motion.drag(at(133., 20.), 1., false, false);
+        let dragged = motion.pose(false).position;
+        assert!((dragged - painted - 0.125).abs() < 1e-6);
+        assert_eq!(motion.end(false), Action::Release(None));
+        motion.advance(dragged, now + Duration::from_millis(64), false);
+        assert_eq!(motion.position.frame, FollowSpring::rest(dragged));
+        assert!(!motion.position.running());
+    }
+
+    #[test]
+    fn interrupted_previews_restore_only_release_bound_values() {
+        for resize in [false, true] {
+            let mut motion = contact(0.5);
+            motion.drag(at(133., 20.), 1., false, false);
+            assert_eq!(motion.restore(Some(50.), 65.), None);
+            if resize {
+                assert!(motion.layout(160., 1., false, 0.));
+            } else {
+                assert!(motion.interrupt());
+            }
+            assert_eq!(motion.end(false), Action::Idle);
+            assert_eq!(motion.restore(None, 65.), None);
+            assert_eq!(motion.restore(Some(50.), 65.), Some(50.));
+            assert_eq!(motion.restore(Some(50.), 50.), None);
+        }
+    }
+
+    #[test]
+    fn remount_discards_an_orphaned_preview_and_keeps_a_real_release() {
+        let mut drag = contact(0.5);
+        drag.drag(at(133., 20.), 1., false, false);
+        let fresh = Motion::new(0.625, Instant::now());
+        assert_eq!(fresh.restore(Some(50.), 62.5), Some(50.));
+        assert_eq!(drag.end(false), Action::Release(None));
+        assert_eq!(drag.restore(Some(62.5), 62.5), None);
+    }
+
+    #[test]
+    fn changing_the_track_interrupts_a_drag_but_preserves_a_forwarded_pan() {
+        let mut motion = contact(0.5);
+        motion.drag(at(133., 20.), 1., false, false);
+        assert!(!motion.layout(200., 1., false, 0.));
+        assert!(motion.layout(200., 1., true, 0.));
+        assert_eq!(motion.end(false), Action::Idle);
+        assert!(motion.advance(0.6, Instant::now(), false));
+
+        let mut pan = contact(0.5);
+        pan.drag(at(103., 9.), 1., false, false);
+        assert!(!pan.layout(300., 1., false, 0.));
+        assert_eq!(pan.end(false), Action::Scroll(TouchPhase::Ended, px(0.)));
+    }
+
+    #[test]
+    fn touch_waits_before_pressing_and_release_inherits_the_press_velocity() {
+        let mut motion = contact(0.5);
+        let since = motion.last;
+        assert!(motion.advance(0.5, since + Duration::from_millis(99), false));
+        assert!(!motion.press.running());
+        assert!(motion.advance(0.5, since + Duration::from_millis(100), false));
+        assert!(motion.press.running());
+        motion.advance(0.5, since + Duration::from_millis(140), false);
+        let pressed = motion.press.frame;
+        assert!(pressed.velocity > 0.);
+        assert_eq!(motion.end(true), Action::Idle);
+        motion.advance(0.5, since + Duration::from_millis(157), false);
+        assert_eq!(motion.press.frame, pressed);
+        assert!(!motion.advance(0.5, since + Duration::from_secs(2), false));
+        assert_eq!(motion.pose(false).depth, 0.);
+    }
+
+    #[test]
     fn reduced_motion_clamps_an_overpull_and_stops_all_followers() {
         let mut motion = contact(0.5);
         motion.drag(at(400., 20.), 1., false, false);
@@ -314,5 +466,7 @@ mod tests {
         assert_eq!(pose.offset, 0.);
         assert_eq!(pose.stretch, 0.);
         assert_eq!(pose.rate, 0.);
+        assert!(!motion.advance(1., Instant::now(), false));
+        assert_eq!(motion.pose(false).rate, 0.);
     }
 }

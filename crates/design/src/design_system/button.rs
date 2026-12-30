@@ -1,4 +1,5 @@
 mod connected;
+mod loading;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -20,8 +21,8 @@ use super::tokens::{
     BUTTON_MEDIUM, BUTTON_MIN_WIDTH_MEDIUM, BUTTON_MIN_WIDTH_SMALL, BUTTON_PADDING, BUTTON_SMALL,
     CONTROL_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH, ICON_INLINE, ICON_LAUNCH, ICON_MEDIUM,
     LIST_ACTION_PADDING, Palette, RADIUS_NONE, SPACE_S0, SPACE_S1, SPACE_S2, STROKE_CONTROL,
-    STROKE_DIVIDER, STROKE_FOCUS, STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_ACTION, TEXT_LABEL,
-    control_radius, ui_length,
+    STROKE_DIVIDER, STROKE_FOCUS, STROKE_FOCUS_OFFSET, TEXT_ACTION, TEXT_LABEL, control_radius,
+    ui_length,
 };
 use super::{Continuous, Curve};
 use gpui_kit::assets::IconName;
@@ -71,6 +72,8 @@ pub enum ButtonState {
     #[default]
     Ready,
     Loading,
+    /// Block input and report disabled without flashing the face during a short write.
+    Guarded,
     Disabled,
 }
 
@@ -265,6 +268,7 @@ enum FocusFace {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    roll_label: Option<(bool, Pixels)>,
     spoken: Option<SharedString>,
     content: ButtonContent,
     focus: Option<FocusHandle>,
@@ -282,6 +286,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ControlSize,
     state: ButtonState,
+    loading: Option<loading::Config>,
     on_click: Option<ClickHandler>,
     fixed: Option<FixedButton>,
     menu_width: Option<Pixels>,
@@ -334,6 +339,7 @@ impl Button {
         Self {
             id,
             label,
+            roll_label: None,
             spoken: None,
             content,
             focus: None,
@@ -351,6 +357,7 @@ impl Button {
             variant: ButtonVariant::default(),
             size: ControlSize::default(),
             state: ButtonState::default(),
+            loading: None,
             on_click: None,
             fixed: None,
             menu_width: None,
@@ -437,12 +444,22 @@ impl Button {
             }
             _ => LabelGlyph::Fixed(control_glyph(glyph, width).into_any_element()),
         };
+        Self::label_glyph(id, label, glyph, width, trailing).layout_scale(scale)
+    }
+
+    fn label_glyph(
+        id: ElementId,
+        label: SharedString,
+        glyph: LabelGlyph,
+        glyph_width: Pixels,
+        trailing: bool,
+    ) -> Self {
         let content = ButtonContent::Labeled {
             glyph,
-            glyph_width: width,
+            glyph_width,
             trailing,
         };
-        Self::from_parts(id, label, content).layout_scale(scale)
+        Self::from_parts(id, label, content)
     }
 
     pub fn labeled_glyph(
@@ -451,14 +468,28 @@ impl Button {
         glyph: impl IntoElement,
         glyph_width: Pixels,
     ) -> Self {
-        Self::from_parts(
+        Self::label_glyph(
             id.into(),
             label.into(),
-            ButtonContent::Labeled {
-                glyph: LabelGlyph::Fixed(glyph.into_any_element()),
-                glyph_width,
-                trailing: false,
-            },
+            LabelGlyph::Fixed(glyph.into_any_element()),
+            glyph_width,
+            false,
+        )
+    }
+
+    /// Keep an animated trailing glyph in the same slot as a trailing icon.
+    pub fn trailing_glyph(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        glyph: impl IntoElement,
+        glyph_width: Pixels,
+    ) -> Self {
+        Self::label_glyph(
+            id.into(),
+            label.into(),
+            LabelGlyph::Fixed(glyph.into_any_element()),
+            glyph_width,
+            true,
         )
     }
 
@@ -562,6 +593,25 @@ impl Button {
         self
     }
 
+    /// Call on both the idle and busy frames. The operation owns the boolean,
+    /// and the button owns the delayed indicator and its minimum visible time.
+    pub fn loading(mut self, active: bool) -> Self {
+        self.loading.get_or_insert_with(Default::default).active = active;
+        self
+    }
+
+    /// Animate only the caption of a two-state button. Its icon and hit region stay put.
+    pub fn roll_label(mut self, forward: bool, span: Pixels) -> Self {
+        self.roll_label = Some((forward, span));
+        self
+    }
+
+    /// Keep this text stable across both states so the wider face sets the slot.
+    pub fn loading_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.loading.get_or_insert_with(Default::default).label = Some(label.into());
+        self
+    }
+
     pub fn state(mut self, state: ButtonState) -> Self {
         self.state = state;
         self
@@ -599,8 +649,30 @@ impl RenderOnce for Button {
         });
         let show_focus = focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
-        let ready = self.state == ButtonState::Ready;
-        let loading = self.state == ButtonState::Loading;
+        let requested = self.state == ButtonState::Loading
+            || self.loading.as_ref().is_some_and(|config| config.active);
+        let pending = self.loading.and_then(|config| {
+            let glyph = match &self.content {
+                ButtonContent::Text => None,
+                ButtonContent::Labeled {
+                    glyph_width,
+                    trailing,
+                    ..
+                } => Some((*glyph_width, *trailing)),
+                // Icon-only actions keep immediate feedback. Custom artwork owns its status.
+                _ => return None,
+            };
+            Some(config.frame(&self.id, requested, glyph, window, cx))
+        });
+        let busy = requested || pending.as_ref().is_some_and(|frame| frame.shown);
+        let loading = busy && self.state != ButtonState::Disabled;
+        let ready = !busy && self.state == ButtonState::Ready;
+        let guarded = self.state == ButtonState::Guarded;
+        let dimmed = !ready && !loading && !guarded;
+        let description = pending
+            .as_ref()
+            .and_then(|frame| frame.label.clone())
+            .filter(|text| *text != self.label);
 
         let duration = match &self.content {
             ButtonContent::Animated { duration, .. } => *duration,
@@ -618,8 +690,7 @@ impl RenderOnce for Button {
         let compact = super::tokens::compact_window(window);
         let touch = window.last_input_was_touch();
         let curved = !custom && (compact || !content_selection);
-        // Lists share a continuous surface. Keep the baseline, separators and
-        // selection rail stationary even while the press spring settles.
+        // Keep the baseline and separators stationary while the press spring settles.
         let list_row =
             row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
         let still = if compact { list_row } else { flush || row };
@@ -644,7 +715,15 @@ impl RenderOnce for Button {
         let split = self
             .menu_width
             .map(|width| (width, Rc::new(Cell::new(Pixels::ZERO))));
-        let on_click = match (self.on_click, &split) {
+        let on_click = if !ready {
+            None
+        } else if pending.is_some() {
+            self.on_click
+                .map(|handler| loading::once(handler, window.current_view()))
+        } else {
+            self.on_click
+        };
+        let on_click = match (on_click, &split) {
             (Some(handler), Some((_, boundary))) => {
                 let boundary = boundary.clone();
                 let click: ClickHandler = Rc::new(move |event, window, cx| {
@@ -660,24 +739,26 @@ impl RenderOnce for Button {
             .fixed
             .zip(on_click.as_ref())
             .map(|(kind, handler)| FixedAction::new(kind, focus.clone(), handler.clone()));
-        let (motion, observer) = if ready && (!reduce || custom || curved || fixed.is_some()) {
+        let (motion, observer, keys) = if ready && (!reduce || custom || curved || fixed.is_some())
+        {
             let follow = !reduce
                 && self.joined.is_none()
                 && (split.is_some()
                     || (curved && !still && (!icon_only || self.surface_opacity > 0.)));
-            let (sample, listener) = super::press::button_feedback(
+            let (sample, listener, keys) = super::press::input_feedback(
                 self.id.clone(),
                 duration,
                 reduce,
                 follow,
                 self.grouped,
                 fixed,
+                on_click.is_some() && focus.is_focused(window),
                 window,
                 cx,
             );
-            (sample, Some(listener))
+            (sample, Some(listener), keys)
         } else {
-            (Default::default(), None)
+            (Default::default(), None, None)
         };
         let motion = if self.grouped {
             ROW_HIGHLIGHT.set(motion.depth);
@@ -721,7 +802,7 @@ impl RenderOnce for Button {
                     ..
                 }
         );
-        let foreground = if favorite && ready {
+        let foreground = if favorite && (ready || guarded) {
             colors.accent_ink
         } else if self.joined.is_some() {
             colors.text
@@ -735,7 +816,6 @@ impl RenderOnce for Button {
         } else {
             style.foreground
         };
-        let selected_row = matches!(self.selection, Some((true, SelectionStyle::Row)));
         let selected = self.selection.is_some_and(|(selected, _)| selected);
 
         let selection = if let Some((selected, _)) = self.selection
@@ -859,11 +939,21 @@ impl RenderOnce for Button {
         );
         let glyph_scale = scale * face.scale;
         let label = || {
-            let text = label_style.label_scaled(
-                div().min_w_0().truncate().text_center(),
-                self.label.clone(),
-                scale,
-            );
+            let slot = div().min_w_0().truncate().text_center();
+            let text = if let Some((forward, span)) = self.roll_label {
+                let slot = slot.w(ui_length(span * scale)).flex().justify_center();
+                let slot = label_style.label_group_scaled(slot, &self.label, scale);
+                label_style.apply_scaled(slot, scale).child(
+                    super::content::text::selection_text(
+                        "button-choice",
+                        self.label.clone(),
+                        usize::from(forward),
+                    )
+                    .centered_in_slot(),
+                )
+            } else {
+                label_style.label_scaled(slot, self.label.clone(), scale)
+            };
             if self.joined.is_some() {
                 return text;
             }
@@ -878,6 +968,9 @@ impl RenderOnce for Button {
         };
         let content = match self.content {
             ButtonContent::Text => label().into_any_element(),
+            ButtonContent::Icon(_) if loading => super::controls::loading_glyph(foreground)
+                .size(ui_length(ICON_MEDIUM * scale))
+                .into_any_element(),
             ButtonContent::Icon(name) if elastic_icon => {
                 // MochiIconButton uses the same ButtonCore spring as its container.
                 // Keep the slot fixed even when the glyph follows an off-center press.
@@ -914,31 +1007,37 @@ impl RenderOnce for Button {
                 glyph,
                 glyph_width,
                 trailing,
-            } => div()
-                .flex()
-                .when(self.joined.is_some(), |row| {
-                    row.relative().left(face.offset.x).top(face.offset.y)
-                })
-                .when(trailing, |row| row.flex_row_reverse())
-                .min_w_0()
-                .items_center()
-                .gap(ui_length(s2 * scale))
-                .child(
+            } => {
+                let icon = div()
+                    .w(ui_length(glyph_width))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match glyph {
+                        LabelGlyph::Fixed(element) => element,
+                        LabelGlyph::Action(name) => {
+                            super::action_glyph(name, ui_length(glyph_width), motion)
+                        }
+                    });
+                // A labeled loading face replaces the icon separately from the text.
+                if pending.as_ref().is_some_and(|p| p.label.is_some()) {
+                    icon.into_any_element()
+                } else {
                     div()
-                        .w(ui_length(glyph_width))
-                        .flex_shrink_0()
                         .flex()
+                        .when(self.joined.is_some(), |row| {
+                            row.relative().left(face.offset.x).top(face.offset.y)
+                        })
+                        .when(trailing, |row| row.flex_row_reverse())
+                        .min_w_0()
                         .items_center()
-                        .justify_center()
-                        .child(match glyph {
-                            LabelGlyph::Fixed(element) => element,
-                            LabelGlyph::Action(name) => {
-                                super::action_glyph(name, ui_length(glyph_width), motion)
-                            }
-                        }),
-                )
-                .child(label())
-                .into_any_element(),
+                        .gap(ui_length(s2 * scale))
+                        .child(icon)
+                        .child(label())
+                        .into_any_element()
+                }
+            }
             ButtonContent::Custom(content) => content,
             // During a menu handoff its surface owns the hover tint. Preserve
             // the glyph motion and the original focus and pointer target.
@@ -946,6 +1045,21 @@ impl RenderOnce for Button {
                 tint: motion.tint * self.surface_opacity,
                 ..motion
             }),
+        };
+
+        let content = if let Some(frame) = pending {
+            let face = loading::Content {
+                idle: content,
+                label: &self.label,
+                style: &label_style,
+                scale,
+                gap: s2 * scale,
+                color: foreground,
+                offset: face.offset,
+            };
+            window.with_element_namespace(self.id.clone(), |window| frame.render(face, window, cx))
+        } else {
+            content
         };
 
         let inset_face = curved || (depth != 0. && !list_row);
@@ -968,6 +1082,7 @@ impl RenderOnce for Button {
 
         let button = BaseButton::new(self.id.clone())
             .track_focus(&focus)
+            .when_some(keys, |button, keys| keys.bind(button, window))
             .accessibility_label(self.spoken.unwrap_or_else(|| self.label.clone()))
             .disabled(!ready)
             .relative()
@@ -1014,7 +1129,7 @@ impl RenderOnce for Button {
                             .text_color(colors.on_selected)
                     })
                     .disabled(|disabled| {
-                        disabled.when(!loading, |disabled| {
+                        disabled.when(dimmed, |disabled| {
                             disabled
                                 .bg(painted(disabled_fill))
                                 .text_color(colors.text_disabled)
@@ -1054,7 +1169,22 @@ impl RenderOnce for Button {
                         })
                 },
             )
-            .when(loading, |button| button.aria_description(tr!("正在处理")))
+            .when(busy, |button| {
+                button
+                    .aria_description(description.unwrap_or_else(|| tr!("正在处理").into()))
+                    .on_key_down(|event, window, cx| {
+                        let key = &event.keystroke;
+                        let modifiers = &key.modifiers;
+                        if !modifiers.control
+                            && !modifiers.alt
+                            && !modifiers.platform
+                            && loading::activation(&key.key)
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+            })
             .when_some(split, |button, (width, boundary)| {
                 let measured = boundary.clone();
                 let primary = on_click.clone();
@@ -1097,7 +1227,7 @@ impl RenderOnce for Button {
                 let fill = if self.joined.is_some() {
                     let amount = motion.tint.clamp(0., 1.) * 0.08;
                     colors.text.opacity(amount + (0.12 - amount) * compression)
-                } else if curved && !ready && !loading {
+                } else if curved && dimmed {
                     disabled_fill
                 } else if curved && row {
                     selected_background
@@ -1138,18 +1268,6 @@ impl RenderOnce for Button {
                 )
             })
             .child(content)
-            .when(selected_row, |button| {
-                button.child(
-                    div()
-                        .absolute()
-                        .left(STROKE_SELECTION)
-                        .top(gpui_kit::relative(0.5 - 0.2 * selection))
-                        .bottom(gpui_kit::relative(0.5 - 0.2 * selection))
-                        .w(STROKE_SELECTION)
-                        .bg(colors.accent)
-                        .g2(Curve::Pill),
-                )
-            })
             .when(show_focus, |button| {
                 button.child(
                     div()

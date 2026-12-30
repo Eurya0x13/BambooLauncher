@@ -38,7 +38,9 @@ fn write_geometry(spec: &Table, output: &mut String) -> Result<(), Box<dyn std::
             );
             let value = token
                 .as_integer()
-                .filter(|n| if allow_zero { *n == 0 } else { *n > 0 })
+                .map(|n| n as f64)
+                .or_else(|| token.as_float().filter(|_| section == "component_size"))
+                .filter(|n| n.is_finite() && if allow_zero { *n == 0. } else { *n > 0. })
                 .ok_or_else(|| format!("invalid length token {section}.{name}"))?;
             let key = format!("{prefix}_{}", role_name(name)?);
             if pixels {
@@ -311,6 +313,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pub const HOME_RECENT_TILE_LIMIT: usize = {recent_limit};"
     )?;
 
+    let pager = &spec["components"]["page_control"];
+    let visible = pager["visible_dots"]
+        .as_integer()
+        .filter(|&n| n > 0)
+        .ok_or("invalid page_control.visible_dots")?;
+    writeln!(generated, "pub const PAGE_VISIBLE_DOTS: usize = {visible};")?;
+    for name in [
+        "edge_scale",
+        "scrub_scale",
+        "inactive_alpha",
+        "track_light_alpha",
+        "track_dark_alpha",
+    ] {
+        let value = pager[name]
+            .as_float()
+            .filter(|v| v.is_finite() && *v > 0.)
+            .ok_or_else(|| format!("invalid page_control.{name}"))?;
+        let token = role_name(name)?;
+        writeln!(generated, "pub const PAGE_{token}: f32 = {value}f32;")?;
+    }
+
+    let sweep = spec["components"]["linear_track"]["sweep_fraction"]
+        .as_float()
+        .filter(|&width| width > 0. && width < 1.)
+        .ok_or("invalid linear_track.sweep_fraction")?;
+    writeln!(
+        generated,
+        "pub const LINEAR_TRACK_SWEEP_FRACTION: f32 = {sweep}f32;"
+    )?;
+
     for layer in ["modal", "popover"] {
         let elevation = spec["elevation"][layer]
             .as_array()
@@ -334,6 +366,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("NORMAL", "normal_ms"),
         ("PAGE", "page_ms"),
         ("PAGE_SLIDE", "page_slide_ms"),
+        ("CHART_HOLD", "chart_hold_ms"),
+        ("PAGE_SCRUB_HOLD", "page_scrub_hold_ms"),
+        ("HAPTIC_TICK_GAP", "haptic_tick_gap_ms"),
+        ("INDETERMINATE_SWEEP", "indeterminate_sweep_ms"),
+        ("LOADING_DELAY", "loading_delay_ms"),
+        ("LOADING_SPINNER", "loading_spinner_ms"),
+        ("PROGRESS_SWEEP", "progress_sweep_ms"),
+        ("SKELETON_PULSE", "skeleton_pulse_ms"),
+        ("HOLD_CONFIRM", "hold_confirm_ms"),
+        ("HOLD_RESET_DELAY", "hold_reset_delay_ms"),
+        ("LOADING_MIN_SHOWN", "loading_min_shown_ms"),
+        ("MARQUEE_PAUSE", "marquee_pause_ms"),
+        ("TOAST_VISIBLE", "toast_visible_ms"),
+        ("TOAST_EXIT", "toast_exit_ms"),
+        ("TOAST_RESUME", "toast_resume_ms"),
         ("RELAY_RESPONSE", "relay_response_ms"),
         ("RELAY_WAIT", "relay_wait_ms"),
         ("SETTLE", "settle_ms"),
@@ -355,6 +402,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             generated,
             "pub const MOTION_{name}: std::time::Duration = std::time::\
                 Duration::from_millis({duration});"
+        )?;
+    }
+
+    for key in [
+        "page",
+        "present",
+        "pop",
+        "control",
+        "press_down",
+        "settle",
+        "bounce",
+    ] {
+        let invalid = || format!("invalid spring response or damping for {key}");
+        let pair = spec["motion"]["spring"][key]
+            .as_array()
+            .ok_or_else(invalid)?;
+        let [response, damping] = pair.as_slice() else {
+            return Err(invalid().into());
+        };
+        let positive = |value: &toml::Value| value.as_float().filter(|v| v.is_finite() && *v > 0.);
+        let response = positive(response).ok_or_else(invalid)?;
+        let damping = positive(damping).filter(|v| *v <= 1.).ok_or_else(invalid)?;
+        let name = key.to_ascii_uppercase();
+        writeln!(
+            generated,
+            "pub const SPRING_{name}: (f32, f32) = ({response}f32, {damping}f32);"
         )?;
     }
 

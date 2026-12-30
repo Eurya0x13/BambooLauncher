@@ -14,7 +14,9 @@ use gpui_kit::{
     ClickEvent, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, Point, TouchDragEvent, TouchPhase,
 };
+pub(super) use paint::subtle_stroke;
 
+const STRETCH_START: f32 = 24.;
 const TRAVEL: f32 = 20.;
 const MAX_PULL: f32 = 14.;
 const WRITE_BACK_FRAMES: u8 = 8;
@@ -51,9 +53,9 @@ pub(super) fn render(toggle: Toggle, window: &mut Window, cx: &mut App) -> impl 
     let show_focus = focused && (window.last_input_was_keyboard() || window.is_a11y_active());
     let mut motion = shared.get();
     if disabled || !window.is_window_active() {
-        motion = Motion::new(checked);
+        motion.deactivate(checked);
     } else if !focused {
-        motion.keyboard_pressed = false;
+        motion.keyboard_pressed = None;
     }
     if motion.advance(checked, reduce, now) {
         motion.schedule(&shared, window);
@@ -94,20 +96,24 @@ pub(super) fn render(toggle: Toggle, window: &mut Window, cx: &mut App) -> impl 
             control
                 .on_key_down(move |event, window, cx| {
                     let key = &event.keystroke;
-                    let pressed = !window.default_prevented()
-                        && !key.modifiers.modified()
-                        && matches!(key.key.as_str(), "space" | "enter");
+                    if event.is_held || window.default_prevented() || key.modifiers.modified() {
+                        return;
+                    }
                     let mut motion = key_down.get();
-                    if motion.keyboard_pressed != pressed {
-                        motion.keyboard_pressed = pressed;
+                    if motion.keyboard_pressed.is_none() {
+                        motion.keyboard_pressed = match key.key.as_str() {
+                            "space" => Some("space"),
+                            "enter" => Some("enter"),
+                            _ => return,
+                        };
                         key_down.set(motion);
                         cx.notify(view);
                     }
                 })
-                .on_key_up(move |_, _, cx| {
+                .on_key_up(move |event, _, cx| {
                     let mut motion = key_up.get();
-                    if motion.keyboard_pressed {
-                        motion.keyboard_pressed = false;
+                    if motion.keyboard_pressed == Some(event.keystroke.key.as_str()) {
+                        motion.keyboard_pressed = None;
                         key_up.set(motion);
                         cx.notify(view);
                     }
@@ -115,7 +121,9 @@ pub(super) fn render(toggle: Toggle, window: &mut Window, cx: &mut App) -> impl 
         })
         .child(track)
         .on_change(move |next, event, window, cx| {
-            if matches!(event, ClickEvent::Keyboard(_)) || !shared.get().suppress_click {
+            if window.is_window_active()
+                && (matches!(event, ClickEvent::Keyboard(_)) || !shared.get().suppress_click)
+            {
                 change(&next, window, cx);
             }
         })

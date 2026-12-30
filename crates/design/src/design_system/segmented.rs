@@ -48,11 +48,14 @@ impl PickerBar {
         cx: &App,
         select: impl Fn(&usize, &mut Window, &mut App) + 'static,
     ) -> Div {
+        if N == 0 {
+            return div();
+        }
         div().w_full().child(Segments {
             id,
             items: labels.map(|label| (None, label)).into(),
             widths: Some(widths.into()),
-            selected,
+            selected: selected.min(N.saturating_sub(1)),
             rtl: LayoutDirection::global(cx).is_rtl(),
             select: Rc::new(select),
         })
@@ -118,6 +121,12 @@ struct Segments {
     select: scrub::Select,
 }
 
+// With source-over compositing, two half-opaque glyphs lose a quarter of their
+// shared stroke. Compensate the overlap without changing either endpoint.
+fn stroke_alpha(weight: f32) -> f32 {
+    weight + 0.5 * weight * (1. - weight)
+}
+
 fn segment_label(text: SharedString, weight: f32) -> Div {
     let label = |bold| {
         TEXT_SETTINGS_FOOTNOTE
@@ -134,7 +143,7 @@ fn segment_label(text: SharedString, weight: f32) -> Div {
     div()
         .relative()
         .min_w_0()
-        .child(label(true).opacity(weight))
+        .child(label(true).opacity(stroke_alpha(weight)))
         .child(
             div()
                 .absolute()
@@ -142,8 +151,19 @@ fn segment_label(text: SharedString, weight: f32) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(label(false).opacity(1. - weight)),
+                .child(label(false).opacity(stroke_alpha(1. - weight))),
         )
+}
+
+fn key_target(key: &str, focused: usize, count: usize, rtl: bool) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match key {
+        "home" => 0,
+        "end" => last,
+        "left" | "right" if (key == "right") != rtl => (focused + 1).min(last),
+        "left" | "right" => focused.saturating_sub(1),
+        _ => return None,
+    })
 }
 
 impl RenderOnce for Segments {
@@ -158,17 +178,26 @@ impl RenderOnce for Segments {
         } = self;
         let count = items.len();
         let colors = palette(cx);
-        let consumed = Rc::new(Cell::new(false));
         let scrub = scrub::Scrub {
             count,
             widths: widths.clone(),
             rtl,
             select: select.clone(),
-            consumed: consumed.clone(),
         };
-        let (pose, track) = rail::render(id, selected, scrub, window, cx);
+        let (pose, pointer, track) = rail::render(id, selected, scrub, window, cx);
         let keyboard = window.last_input_was_keyboard();
         let padding = SPACE_S3 + SPACE_MICRO;
+        let focus = (0..count)
+            .map(|index| {
+                window
+                    .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        let view = window.current_view();
+        let input = pointer.clone();
+        let change = select.clone();
 
         div()
             .relative()
@@ -185,17 +214,28 @@ impl RenderOnce for Segments {
                 let width = widths.as_ref().map(|w| w[index]);
                 let active = index == selected;
                 let on_select = select.clone();
-                let consumed = consumed.clone();
+                let pointer = pointer.clone();
                 let weight = pose.weight(index);
                 let shift = pose.shift();
-                let down = pose.pressed == Some(index);
+                // Keep feedback on the original cell through release. Switching
+                // selection must not reset a half-finished press to full opacity.
+                let down = super::selection_amount(
+                    (id, index).into(),
+                    !active && pose.pressed == Some(index),
+                    window,
+                    cx,
+                );
 
                 Button::animated(
                     (id, index),
                     text.clone(),
                     MOTION_FAST.as_millis() as u64,
                     move |motion| {
-                        let pressed = !active && (down || (keyboard && motion.held));
+                        let pressed = if keyboard && !active {
+                            motion.depth.clamp(0., 1.)
+                        } else {
+                            down
+                        };
                         div()
                             .relative()
                             .left(ui_length(px(shift[0])))
@@ -216,20 +256,54 @@ impl RenderOnce for Segments {
                                     .min_w(CONTROL_TOUCH_MIN_TARGET)
                             })
                             .text_color(colors.text)
-                            .opacity(if pressed { 0.55 } else { 1. })
+                            .opacity(1. - 0.45 * pressed)
                             .children(glyph.map(|glyph| control_glyph(glyph, ICON_INLINE)))
                             .child(segment_label(text, weight))
                     },
                 )
                 .size(ControlSize::Small)
+                .track_focus(&focus[index])
                 .focus_inside(Curve::Pill)
                 .selected_in_content(active)
                 .on_click(move |event, window, cx| {
-                    if !active && (matches!(event, ClickEvent::Keyboard(_)) || !consumed.get()) {
+                    if matches!(event, ClickEvent::Keyboard(_)) {
+                        if pointer.interrupt() {
+                            cx.notify(view);
+                        }
+                    } else if pointer.consumed.get() {
+                        return;
+                    }
+                    if !active {
                         on_select(&index, window, cx);
                     }
                 })
             }))
+            .on_key_down(move |event, window, cx| {
+                let key = &event.keystroke;
+                if key.modifiers.modified() || window.default_prevented() {
+                    return;
+                }
+                if key.key == "escape" {
+                    if !input.interrupt() {
+                        return;
+                    }
+                } else {
+                    let Some(i) = focus.iter().position(|f| f.is_focused(window)) else {
+                        return;
+                    };
+                    let Some(next) = key_target(&key.key, i, count, rtl) else {
+                        return;
+                    };
+                    input.interrupt();
+                    focus[next].focus(window, cx);
+                    if next != selected {
+                        change(&next, window, cx);
+                    }
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify(view);
+            })
     }
 }
 
@@ -394,6 +468,35 @@ impl RenderOnce for Indicator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weight_change_keeps_shared_strokes_visible() {
+        assert_eq!(stroke_alpha(0.), 0.);
+        assert_eq!(stroke_alpha(1.), 1.);
+        for step in 0..=100 {
+            let w = step as f32 / 100.;
+            let coverage = 1. - (1. - stroke_alpha(w)) * (1. - stroke_alpha(1. - w));
+            assert!((0.85..=1.).contains(&coverage));
+        }
+    }
+
+    #[test]
+    fn keyboard_follows_the_displayed_order_and_leaves_activation_to_buttons() {
+        for rtl in [false, true] {
+            assert_eq!(key_target("home", 2, 4, rtl), Some(0));
+            assert_eq!(key_target("end", 1, 4, rtl), Some(3));
+            assert_eq!(key_target("enter", 1, 4, rtl), None);
+            assert_eq!(key_target("space", 1, 4, rtl), None);
+            let (back, next) = if rtl {
+                ("right", "left")
+            } else {
+                ("left", "right")
+            };
+            assert_eq!(key_target(back, 1, 4, rtl), Some(0));
+            assert_eq!(key_target(next, 1, 4, rtl), Some(2));
+            assert_eq!(key_target(next, 3, 4, rtl), Some(3));
+        }
+    }
 
     #[test]
     fn release_hands_the_current_pose_to_the_selected_slot() {
