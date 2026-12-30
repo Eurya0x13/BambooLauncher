@@ -4,7 +4,7 @@
 // button hit areas and the launcher's selectable palette.
 
 use crate::design_system::{
-    Button, ButtonMotion, Continuous as _, ControlSize, Curve, FollowSpring, palette, tokens::*,
+    Button, ButtonMotion, Continuous as _, ControlSize, Curve, ResponseSpring, palette, tokens::*,
 };
 use crate::{row, staging::line_width};
 use gpui_kit::{
@@ -55,56 +55,49 @@ struct Face {
 
 #[derive(Clone, Copy)]
 struct Selection {
-    color: FollowSpring,
-    slot: FollowSpring,
-    stroke: FollowSpring,
+    color: ResponseSpring,
+    slot: ResponseSpring,
+    stroke: ResponseSpring,
     target: f32,
-    last: Instant,
 }
 
 impl Selection {
-    fn rest(target: f32, now: Instant) -> Self {
-        let spring = FollowSpring::rest(target);
+    fn rest(target: f32) -> Self {
+        let spring = ResponseSpring::rest(target);
         Self {
             color: spring,
             slot: spring,
             stroke: spring,
             target,
-            last: now,
         }
     }
 
     fn advance(&mut self, target: f32, check: bool, reduced: bool, now: Instant) -> bool {
         if reduced {
-            *self = Self::rest(target, now);
+            *self = Self::rest(target);
             return false;
         }
 
-        // Time spent idle before the click is not part of the transition.
-        let dt = if self.target == target {
-            now.saturating_duration_since(self.last).as_secs_f32()
-        } else {
-            self.target = target;
-            0.
-        };
-        self.last = now;
-        let step = |spring: &mut FollowSpring, response, damping| {
-            if *spring == FollowSpring::rest(target) {
-                return false;
+        let previous = self.target;
+        self.target = target;
+        let step = |spring: &mut ResponseSpring, response, damping, threshold| {
+            // The elapsed interval belongs to the previous selection. Retarget
+            // at the same instant, inheriting the position and velocity there.
+            if previous != target && spring.running() {
+                spring.advance(now, previous, response, damping, threshold);
             }
-            spring.step(target, dt, response, damping);
-            if (spring.position - target).abs() < 0.001 && spring.velocity.abs() < 0.01 {
-                *spring = FollowSpring::rest(target);
-                return false;
-            }
-            true
+            spring.advance(now, target, response, damping, threshold);
+            spring.running()
         };
-        // Compose Animatable's default spring, then the independent CheckSlot
-        // and MochiDrawIcon springs. Reversals keep each velocity.
-        let mut moving = step(&mut self.color, TAU / 1500_f32.sqrt(), 1.);
+
+        // ColorAnimatable, MochiMorphIconDefaults.Spring and MochiDrawIconDefaults.Spring.
+        let mut moving = step(&mut self.color, TAU / 1500_f32.sqrt(), 1., 0.001);
         if check {
-            moving |= step(&mut self.slot, 0.44, 0.90);
-            moving |= step(&mut self.stroke, 0.70, 1.);
+            moving |= step(&mut self.slot, 0.44, 0.90, 0.001);
+            moving |= step(&mut self.stroke, 0.70, 1., 0.0005);
+        } else {
+            self.slot = ResponseSpring::rest(target);
+            self.stroke = ResponseSpring::rest(target);
         }
         moving
     }
@@ -132,7 +125,7 @@ impl RenderOnce for Face {
         let target = f32::from(self.selected);
         let reduced = cx.reduce_motion() || window.is_a11y_active();
         let state = window.use_keyed_state((self.id, "chip-selection"), cx, |_, _| {
-            Cell::new(Selection::rest(target, now))
+            Cell::new(Selection::rest(target))
         });
         let state = state.read(cx);
         let mut selection = state.get();
@@ -143,14 +136,14 @@ impl RenderOnce for Face {
         state.set(selection);
 
         let depth = self.press.depth.clamp(0., 1.);
-        let amount = selection.color.position.clamp(0., 1.);
+        let amount = selection.color.frame.position.clamp(0., 1.);
         let (fill, ink) = inks(palette(cx), amount);
         let density = f32::from(window.rem_size()) / 16.;
         let mut style = window.text_style();
         style.font_weight = FontWeight::MEDIUM;
         let text = line_width(&self.label, TEXT_ACTION.size * density, &style, window);
         let slot = if multiple {
-            (ICON_SMALL + SPACE_TIGHT) * selection.slot.position.clamp(0., 1.)
+            (ICON_SMALL + SPACE_TIGHT) * selection.slot.frame.position.clamp(0., 1.)
         } else {
             SPACE_S0
         };
@@ -166,7 +159,7 @@ impl RenderOnce for Face {
                 .flex_none()
                 .w(ui_length(slot * scale))
                 .overflow_hidden()
-                .child(check_mark(selection.stroke.position, scale, ink))
+                .child(check_mark(selection.stroke.frame.position, scale, ink))
         });
 
         // Scale only the painted surface. The group keeps its original slots
@@ -232,6 +225,7 @@ fn check_mark(progress: f32, scale: f32, ink: Hsla) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design_system::FollowSpring;
     use std::time::Duration;
 
     #[test]
@@ -256,24 +250,77 @@ mod tests {
         }
     }
 
+    fn tracks(state: Selection) -> [FollowSpring; 3] {
+        [state.color.frame, state.slot.frame, state.stroke.frame]
+    }
+
+    #[test]
+    fn a_skipped_frame_spends_the_full_elapsed_time_on_each_track() {
+        let start = Instant::now();
+        let mut sparse = Selection::rest(0.);
+        assert!(sparse.advance(1., true, false, start));
+        let mut dense = sparse;
+        for i in 1..=12 {
+            dense.advance(1., true, false, start + Duration::from_millis(i * 10));
+        }
+        assert!(sparse.advance(1., true, false, start + Duration::from_millis(120)));
+        assert_eq!(tracks(sparse), tracks(dense));
+
+        // Analytic positions at 120 ms for the color, slot and stroke springs.
+        for (frame, expected) in tracks(sparse).into_iter().zip([0.94587, 0.54299, 0.29258]) {
+            assert!((frame.position - expected).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn consecutive_reversals_match_sampling_the_previous_target_at_each_click() {
+        let start = Instant::now();
+        let mut state = Selection::rest(0.);
+        state.advance(1., true, false, start);
+        for (ms, next) in [(45, 0.), (85, 1.), (148, 0.)] {
+            let now = start + Duration::from_millis(ms);
+            let mut before = state;
+            before.advance(state.target, true, false, now);
+            assert!(state.advance(next, true, false, now));
+            assert_eq!(tracks(state), tracks(before));
+        }
+        let end = start + Duration::from_secs(2);
+        assert!(!state.advance(0., true, false, end));
+        assert_eq!(tracks(state), [FollowSpring::rest(0.); 3]);
+        assert!(!state.advance(0., true, false, end + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn single_choice_does_not_wait_for_a_hidden_check_or_replay_reduced_motion() {
+        let start = Instant::now();
+        let mut state = Selection::rest(0.);
+        assert!(state.advance(1., false, false, start));
+        assert!(!state.slot.running() && !state.stroke.running());
+        assert!(!state.advance(1., false, false, start + Duration::from_millis(300)));
+        assert!(state.advance(0., true, false, start + Duration::from_millis(350)));
+        assert!(!state.advance(1., true, true, start + Duration::from_millis(400)));
+        assert!(!state.advance(1., true, false, start + Duration::from_millis(416)));
+        assert_eq!(tracks(state), [FollowSpring::rest(1.); 3]);
+    }
+
     #[test]
     fn the_check_draws_behind_its_slot_and_reverses_without_resetting() {
         let now = Instant::now();
-        let mut state = Selection::rest(0., now);
+        let mut state = Selection::rest(0.);
         assert!(!state.advance(0., true, false, now));
         let click = now + Duration::from_secs(5);
         assert!(state.advance(1., true, false, click));
-        assert_eq!(state.color.position, 0.);
+        assert_eq!(state.color.frame.position, 0.);
         let frame = click + Duration::from_millis(30);
         assert!(state.advance(1., true, false, frame));
-        assert!(state.color.position > state.slot.position);
-        assert!(state.slot.position > state.stroke.position);
-        let stroke = state.stroke;
+        assert!(state.color.frame.position > state.slot.frame.position);
+        assert!(state.slot.frame.position > state.stroke.frame.position);
+        let stroke = state.stroke.frame;
         assert!(state.advance(0., true, false, frame));
-        assert_eq!(state.stroke, stroke);
+        assert_eq!(state.stroke.frame, stroke);
         assert!(!state.advance(0., true, true, frame));
-        assert_eq!(state.stroke, FollowSpring::rest(0.));
-        assert_eq!(state.slot, FollowSpring::rest(0.));
-        assert_eq!(state.color, FollowSpring::rest(0.));
+        assert_eq!(state.stroke.frame, FollowSpring::rest(0.));
+        assert_eq!(state.slot.frame, FollowSpring::rest(0.));
+        assert_eq!(state.color.frame, FollowSpring::rest(0.));
     }
 }

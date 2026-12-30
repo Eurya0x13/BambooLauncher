@@ -4,7 +4,7 @@
 // Only the committed page is live, so a single short slide also covers long jumps.
 
 use super::Pagination;
-use crate::design_system::{Slide, Spring, tokens::*};
+use crate::design_system::{Slide, tokens::*};
 use gpui_kit::{
     App, Div, ElementId, IntoElement, Pixels, RenderOnce, Styled as _, Window,
     base::LayoutDirection, px,
@@ -61,6 +61,7 @@ pub(super) struct Content {
     pager: Pagination,
     body: Div,
     span: Pixels,
+    immediate: bool,
 }
 
 impl Content {
@@ -70,7 +71,13 @@ impl Content {
             pager,
             body,
             span,
+            immediate: false,
         }
+    }
+
+    pub(super) fn immediate(mut self, immediate: bool) -> Self {
+        self.immediate = immediate;
+        self
     }
 }
 
@@ -81,7 +88,11 @@ impl RenderOnce for Content {
         });
         let state = state.read(cx);
         let mut turn = state.get();
-        let offset = turn.update(self.pager, Instant::now(), cx.reduce_motion());
+        let offset = turn.update(
+            self.pager,
+            Instant::now(),
+            self.immediate || cx.reduce_motion(),
+        );
         state.set(turn);
 
         let Some(offset) = offset else {
@@ -93,67 +104,6 @@ impl RenderOnce for Content {
             .relative()
             .left(ui_length(self.span * physical(offset, rtl)))
             .opacity(depth_alpha(offset))
-    }
-}
-
-// Adapted PageControlGeometry.kt, MochiPageControl.kt and MochiTabRow.kt. Transfer
-// the highlight between adjacent numbers without shrinking text or its hit area.
-// Only the three visible slots use floats, even for very large page numbers.
-#[derive(Clone, Copy)]
-pub(super) struct Labels {
-    position: f32,
-    shift: f32,
-}
-
-impl Labels {
-    pub(super) fn frame(
-        id: &'static str,
-        pager: Pagination,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let visible = pager.visible();
-        let first = visible.start;
-        let slot = (pager.current - first) as f32;
-        let now = Instant::now();
-        let state = window.with_element_namespace(id, |window| {
-            window.use_keyed_state("page-labels", cx, |_, _| {
-                Cell::new((Turn::default(), Spring::rest(slot, now)))
-            })
-        });
-        let state = state.read(cx);
-        let (mut turn, cursor) = state.get();
-        let reduce = cx.reduce_motion();
-        let cursor = if reduce {
-            Spring::rest(slot, now)
-        } else {
-            cursor.aim(slot, now, MOTION_NORMAL)
-        };
-        let shift = turn.update(Pagination::new(first, pager.pages), now, reduce);
-        state.set((turn, cursor));
-        if shift.is_some() || cursor.moving(now) {
-            window.request_animation_frame();
-        }
-
-        let rtl = LayoutDirection::global(cx).is_rtl();
-        Self {
-            position: cursor
-                .position(now)
-                .clamp(0., visible.len().saturating_sub(1) as f32),
-            shift: physical(shift.unwrap_or(0.), rtl),
-        }
-    }
-
-    pub(super) fn amount(self, slot: usize) -> f32 {
-        (1. - (self.position - slot as f32).abs()).clamp(0., 1.)
-    }
-
-    pub(super) fn digit(self, label: Div) -> Div {
-        // Recycling the middle slot changes its number, even when the marker stays put.
-        label
-            .relative()
-            .left(ui_length(SPACE_S1 * self.shift))
-            .opacity(depth_alpha(self.shift))
     }
 }
 
@@ -206,17 +156,29 @@ mod tests {
     }
 
     #[test]
-    fn mirrored_turns_keep_text_visible_and_split_tint_between_neighbors() {
+    fn mirrored_turns_keep_text_visible() {
         for shift in [-1., -0.5, 0., 0.5, 1.] {
             assert_eq!(physical(shift, true), -physical(shift, false));
             assert_eq!(depth_alpha(shift), depth_alpha(-shift));
             assert!((0.76..=1.).contains(&depth_alpha(shift)));
         }
         assert_eq!(depth_alpha(0.), 1.);
-        let labels = Labels {
-            position: 1.25,
-            shift: 0.,
-        };
-        assert_eq!([0, 1, 2].map(|slot| labels.amount(slot)), [0., 0.75, 0.25]);
+    }
+
+    #[test]
+    fn scrubbing_cancels_the_previous_slide_without_replaying_on_release() {
+        let now = Instant::now();
+        let mut turn = Turn::default();
+        for (index, direct, animated) in [
+            (0, false, false),
+            (1, false, true),
+            (2, true, false),
+            (5, true, false),
+            (5, false, false),
+            (4, false, true),
+        ] {
+            let offset = turn.update(Pagination::new(index, 6), now, direct);
+            assert_eq!(offset.is_some(), animated);
+        }
     }
 }

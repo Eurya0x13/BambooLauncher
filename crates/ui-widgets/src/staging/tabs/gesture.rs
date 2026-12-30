@@ -3,6 +3,7 @@
 //! MochiTabRow uses the same fractional page for text, underline and scroll.
 //! On desktop the strip also accepts a direct drag across the measured labels.
 use crate::design_system::{Spring, TabScroll, tokens::MOTION_SETTLE};
+use gpui_kit::base::TextSelection;
 use gpui_kit::{
     App, Bounds, Div, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
@@ -42,6 +43,12 @@ struct Contact {
 }
 
 impl Contact {
+    fn matches_strip<const N: usize>(self, slots: &Slots<N>, selected: usize) -> bool {
+        self.selected == selected
+            && self.viewport == slots.viewport
+            && (self.mode == Mode::Browse || self.extent == slots.extent)
+    }
+
     fn sample(&mut self, dx: f32, now: Instant) {
         if self.dx != dx {
             let elapsed = now.duration_since(self.last).as_secs_f32();
@@ -89,6 +96,7 @@ pub(super) struct Slots<const N: usize> {
     widths: [f32; N],
     pub extent: f32,
     pub viewport: f32,
+    pages: usize,
 }
 
 impl<const N: usize> Slots<N> {
@@ -106,6 +114,7 @@ impl<const N: usize> Slots<N> {
         });
         Self {
             centers,
+            pages: N,
             widths,
             extent: (edge - gap).max(0.),
             viewport: viewport.max(1.),
@@ -137,8 +146,73 @@ impl<const N: usize> Slots<N> {
             self.page(self.center(contact.origin) + contact.dx)
         } else {
             let fraction = (-contact.dx / self.viewport.max(1.)).clamp(-1., 1.);
-            (contact.origin + fraction).clamp(0., (N - 1) as f32)
+            (contact.origin + fraction).clamp(0., self.pages.saturating_sub(1) as f32)
         }
+    }
+}
+
+// A page control has a dynamic page count and no strip of measured text labels.
+impl Slots<0> {
+    fn pages(count: usize, viewport: f32) -> Self {
+        Self {
+            pages: count,
+            extent: count as f32,
+            ..Self::spaced([], viewport, 0.)
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PageSwipe {
+    gesture: Rc<Gesture>,
+    scroll: Rc<TabScroll>,
+}
+
+impl PageSwipe {
+    pub(crate) fn frame(
+        &self,
+        [selected, count]: [usize; 2],
+        width: f32,
+        position: f32,
+        window: &Window,
+        cx: &App,
+        select: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> (impl FnOnce(Div) -> Div, Option<f32>) {
+        let scale = f32::from(window.rem_size()) / 16.;
+        let slots = Slots::pages(count, width);
+        let (preview, _) = self.gesture.preview(&slots, selected, window);
+        // Adjacent pages move as one strip. Only pulling past an end has resistance.
+        let end = count.saturating_sub(1) as f32;
+        let at_end = self.gesture.drag.get().is_some_and(|drag| {
+            drag.origin == drag.position && (drag.origin == 0. || drag.origin == end)
+        });
+        let shift = if at_end || preview.is_none() {
+            let (shift, moving) = self.gesture.slide(
+                selected,
+                count,
+                scale,
+                Instant::now(),
+                cx.reduce_motion() || !window.is_window_active(),
+            );
+            if moving {
+                window.request_animation_frame();
+            }
+            shift
+        } else {
+            self.gesture.slide.set(None);
+            0.
+        };
+        let pager = Rc::new(Pager {
+            gesture: self.gesture.clone(),
+            scroll: self.scroll.clone(),
+            slots,
+            scale,
+            selected,
+            position: preview.unwrap_or(position),
+            shift,
+            select: Rc::new(select),
+        });
+        (move |body| pager.body(body), preview)
     }
 }
 
@@ -194,11 +268,7 @@ impl Gesture {
         let Some(drag) = self.drag.get() else {
             return (None, false);
         };
-        if !window.is_window_active()
-            || drag.selected != selected
-            || drag.viewport != slots.viewport
-            || drag.extent != slots.extent
-        {
+        if !window.is_window_active() || !drag.matches_strip(slots, selected) {
             self.clear();
             return (None, false);
         }
@@ -268,7 +338,8 @@ impl<const N: usize> Pager<N> {
     }
 
     fn update(&self, mut drag: Contact, dx: f32, dy: f32) -> bool {
-        if !drag.active {
+        let taking_over = !drag.active;
+        if taking_over {
             let slop = if drag.touch { 0.01 } else { 5. * self.scale };
             if dx.abs().max(dy.abs()) < slop {
                 return false;
@@ -277,10 +348,21 @@ impl<const N: usize> Pager<N> {
                 self.gesture.clear();
                 return false;
             }
+            // The line can keep sliding while a press is below slop. Only a
+            // grab anchored to the line follows it, not one on a distant label.
+            if drag.mode == Mode::Label && drag.origin == drag.position {
+                drag.origin = self.position;
+            }
             self.scroll.stop();
             drag.active = true;
         }
 
+        if drag.mode == Mode::Browse && (taking_over || drag.extent != self.slots.extent) {
+            // Pick up the live offset at takeover. A count refresh can also
+            // clamp an ongoing pan, so retain only the new pointer delta.
+            drag.offset = f32::from(self.scroll.handle().offset().x) - drag.dx;
+            drag.extent = self.slots.extent;
+        }
         drag.sample(dx, Instant::now());
         if drag.mode == Mode::Browse {
             self.pan(drag.offset + dx);
@@ -301,7 +383,7 @@ impl<const N: usize> Pager<N> {
         if !cancel
             && window.is_window_active()
             && let Some(index) = drag.target(self.scale, Instant::now())
-            && index < N
+            && index < self.slots.pages
         {
             (self.select)(index, window, cx);
         }
@@ -320,10 +402,14 @@ impl<const N: usize> Pager<N> {
             // Bubble behind the content. Focusable controls, text selection
             // and other drag handlers get the first chance to own a press.
             .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-                if !window.default_prevented()
+                if N != 0
+                    && !window.default_prevented()
                     && !window.last_input_was_touch()
                     && window.captured_hitbox().is_none()
                     && !cx.has_active_drag()
+                    // Window selection is registered above the page and claims drags
+                    // after mouse-down. Check the original text hit before arming a swipe.
+                    && !TextSelection::is_selectable_at(e.position, window, cx)
                 {
                     down.begin(e.position, false, None);
                 }
@@ -343,16 +429,20 @@ impl<const N: usize> Pager<N> {
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hit, window, _| {
                 let view = window.current_view();
-                if row {
+                // Focusable grid cards consume the bubbling down to preserve focus.
+                // Observe it in capture, without taking the click away from the card.
+                if row || N == 0 {
                     let down = self.clone();
                     let area = hit.clone();
-                    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
-                        if phase.bubble()
+                    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                        if (if row { phase.bubble() } else { phase.capture() })
+                            && window.captured_hitbox().is_none()
+                            && !cx.has_active_drag()
                             && e.button == MouseButton::Left
                             && !window.last_input_was_touch()
                             && area.is_hovered(window)
                         {
-                            down.begin(e.position, false, Some(bounds));
+                            down.begin(e.position, false, row.then_some(bounds));
                         }
                     });
                 }

@@ -37,7 +37,7 @@ impl TabViewport {
         cx: &App,
         select: impl Fn(&T, &mut Window, &mut App) + 'static,
     ) -> Div {
-        let tabs = measure_tabs(items, window);
+        let tabs = measure_tabs(items, width, window);
         self.measured(id, tabs, selected, width, 0., window, cx, select)
             .0
     }
@@ -54,7 +54,7 @@ impl TabViewport {
         cx: &App,
         select: impl Fn(&T, &mut Window, &mut App) + 'static,
     ) -> (Div, Div) {
-        let tabs = measure_tabs(items, window);
+        let tabs = measure_tabs(items, width, window);
         let (strip, pager) = self.measured(id, tabs, selected, width, 0., window, cx, select);
         let body = match pager {
             Some(pager) => pager.body(page),

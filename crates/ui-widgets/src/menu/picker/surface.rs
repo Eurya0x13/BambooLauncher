@@ -324,6 +324,8 @@ pub(super) fn layer(
             let (chip_color, tray_color) = if cover {
                 let fill = cover_fill(colors, state.custom, tint);
                 (fill, fill)
+            } else if state.group.is_some() {
+                (chip_color, colors.floating_surface())
             } else if state.action_anchor {
                 (action_fill, action_fill)
             } else {
@@ -369,7 +371,8 @@ pub(super) fn layer(
                     return;
                 }
                 let surface = Surface::new(chip, tray, fuse);
-                if !live.is_empty()
+                if state.group.is_none()
+                    && !live.is_empty()
                     && !surface.separate()
                     && let Some(path) = surface.path(bounds.origin)
                 {

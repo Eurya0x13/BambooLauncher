@@ -1,6 +1,7 @@
 //! Shared pieces of the pages that stand on a scene: panels, faces and their grid.
 mod search;
 mod tabs;
+pub(crate) use tabs::PageSwipe;
 mod title;
 mod toolbar;
 
@@ -229,7 +230,7 @@ pub fn field_face(
     active: bool,
     clears: bool,
     cx: &App,
-) -> impl FnOnce(bool) -> Button + 'static {
+) -> impl FnOnce(bool, usize) -> Button + 'static {
     FilterPlacement::Page.face(id, label, active, clears, cx)
 }
 
@@ -259,7 +260,7 @@ pub fn sheet_face(
     active: bool,
     clears: bool,
     cx: &App,
-) -> impl FnOnce(bool) -> Button + 'static {
+) -> impl FnOnce(bool, usize) -> Button + 'static {
     FilterPlacement::Sheet.face(id, label, active, clears, cx)
 }
 
@@ -301,10 +302,10 @@ impl FilterPlacement {
         active: bool,
         clears: bool,
         cx: &App,
-    ) -> impl FnOnce(bool) -> Button + 'static {
+    ) -> impl FnOnce(bool, usize) -> Button + 'static {
         let c = palette(cx);
         let label = label.into();
-        move |open| menu_button(id, label, self, active, clears, c, open)
+        move |open, index| menu_button(id, label, self, active, clears, c, open, index)
     }
 }
 
@@ -324,6 +325,7 @@ fn menu_button(
     clears: bool,
     c: Palette,
     open: bool,
+    index: usize,
 ) -> Button {
     let (label_style, padding, gap) = placement.metrics();
     let split = clears;
@@ -385,7 +387,12 @@ fn menu_button(
                     .when(split, |el| el.relative().top(px(f.icon_depth)))
                     .child(
                         label_style
-                            .label(div().min_w_0().truncate(), text)
+                            .apply(label_style.label_group(div().min_w_0().truncate(), &text))
+                            .child(crate::design_system::content::text::selection_text(
+                                "filter-value",
+                                text,
+                                index,
+                            ))
                             .font_weight(FontWeight::MEDIUM),
                     ),
             )
@@ -438,7 +445,7 @@ pub fn fit_title(
 pub fn filter_menu<T: Clone + PartialEq + 'static>(
     id: &'static str,
     name: &'static str,
-    face: impl FnOnce(bool) -> Button + 'static,
+    face: impl FnOnce(bool, usize) -> Button + 'static,
     options: impl AsRef<[Choice<T>]> + 'static,
     current: T,
     field: &Entity<SelectFieldState<T>>,
@@ -457,16 +464,21 @@ pub fn filter_menu<T: Clone + PartialEq + 'static>(
 pub fn filter_menu_with<T: Clone + PartialEq + 'static>(
     id: &'static str,
     name: &'static str,
-    face: impl FnOnce(bool) -> Button + 'static,
+    face: impl FnOnce(bool, usize) -> Button + 'static,
     options: impl AsRef<[Choice<T>]> + 'static,
     current: T,
     field: &Entity<SelectFieldState<T>>,
     presentation: menu::Presentation<T>,
 ) -> Div {
     let field = field.clone();
+    let index = options
+        .as_ref()
+        .iter()
+        .position(|item| item.value == current)
+        .map_or(0, |i| i + 1);
     let menu = menu::attach_choices_with(
         id,
-        face,
+        move |open| face(open, index),
         name,
         options,
         current,

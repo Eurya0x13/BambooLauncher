@@ -23,7 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, Div, ElementId, Entity, Focusable as _, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
     UniformListScrollHandle, WeakEntity, Window,
     base::{Popover, PopoverState},
     div, px, uniform_list,
@@ -91,6 +91,17 @@ impl RenderOnce for Arrow {
     }
 }
 
+/// Standard text trigger for choices. Keep the same glyph mounted across both states.
+pub fn choice_button(id: &'static str, label: impl Into<SharedString>, open: bool) -> Button {
+    let arrow = Arrow {
+        id,
+        open,
+        size: ICON_INLINE,
+        scale: 1.,
+    };
+    Button::trailing_glyph(id, label, arrow, ICON_INLINE)
+}
+
 pub fn attach(
     id: impl Into<ElementId>,
     trigger: Button,
@@ -103,6 +114,29 @@ pub fn attach(
     } else {
         attach_context(id, trigger, title, entries)
     }
+}
+
+/// A trailing cell in a group keeps its own ink and hit box. Use the whole
+/// group's logical size for placement, aligned to the cell's bottom right.
+pub fn grouped_dropdown(
+    id: impl Into<ElementId>,
+    button: Button,
+    group: Size<Pixels>,
+    title: String,
+    entries: impl FnOnce(Handle, &App) -> Vec<Item> + 'static,
+) -> AnyElement {
+    picker::actions(
+        id.into(),
+        Anchor::TopRight,
+        None,
+        Some(group),
+        move |_| button.into_any_element(),
+        Some(title.into()),
+        move |state, cx| Panel {
+            width: PANEL_WIDTH,
+            entries: entries(state, cx),
+        },
+    )
 }
 
 pub fn dropdown(
@@ -149,6 +183,7 @@ pub fn sized_icon_dropdown(
         id.clone(),
         Anchor::TopRight,
         Some(icon),
+        None,
         move |_| {
             Button::icon_only((id, "trigger"), label, glyph)
                 .layout_scale(f32::from(side) / f32::from(BUTTON_MEDIUM))
@@ -289,6 +324,7 @@ pub fn anchored_panel(
     picker::actions(
         id.into(),
         anchor,
+        None,
         None,
         trigger,
         title.map(Into::into),

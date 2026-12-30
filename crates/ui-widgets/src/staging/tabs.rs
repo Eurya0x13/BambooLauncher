@@ -1,5 +1,6 @@
 //! Tab text, hit targets and the animated marker share the same measured slots.
 mod gesture;
+pub(crate) use gesture::PageSwipe;
 mod viewport;
 pub use viewport::TabViewport;
 
@@ -107,12 +108,41 @@ fn render_tabs<T: Copy + Eq, const N: usize>(
         .children(buttons)
 }
 
-fn measure_tabs<T, const N: usize>(items: [(T, SharedString); N], window: &Window) -> [Tab<T>; N] {
-    items.map(|(value, label)| Tab {
+/// Spend the outer half of each label's padding before scrolling. Never squeeze
+/// the text or the minimum target. Use these same slots for the marker and drag.
+fn fit_tab_padding<const N: usize>(natural: [f32; N], viewport: f32) -> [f32; N] {
+    let overflow = natural.iter().sum::<f32>() - viewport;
+    if overflow <= 0. {
+        return natural;
+    }
+
+    let budget = 2. * (logical::SPACE_S4 - logical::SPACE_S2);
+    let removable = natural.map(|w| (w - f32::from(BUTTON_LARGE)).clamp(0., budget));
+    let total = removable.iter().sum::<f32>();
+    if total == 0. {
+        return natural;
+    }
+    let fraction = (overflow / total).min(1.);
+    // Let layout snap the edges. Rounding each share would move every tab
+    // by a whole unit as soon as the strip overflows by a fraction of one.
+    std::array::from_fn(|i| natural[i] - removable[i] * fraction)
+}
+
+fn measure_tabs<T, const N: usize>(
+    items: [(T, SharedString); N],
+    width: f32,
+    window: &Window,
+) -> [Tab<T>; N] {
+    let mut tabs = items.map(|(value, label)| Tab {
         value,
         width: scrollable_tab_width(&label, window),
         label,
-    })
+    });
+    let natural = tabs.each_ref().map(|tab| tab.width);
+    for (tab, slot) in tabs.iter_mut().zip(fit_tab_padding(natural, width)) {
+        tab.width = slot;
+    }
+    tabs
 }
 
 fn fill_slots<const N: usize>(minimum: [f32; N], width: f32) -> Option<[f32; N]> {
@@ -257,6 +287,37 @@ mod tests {
     fn short_text_reserves_the_rendered_minimum() {
         assert_eq!(tab_width(1.), f32::from(BUTTON_LARGE));
         assert_eq!(tab_width(48.), 48. + 2. * logical::SPACE_S4);
+    }
+
+    #[test]
+    fn scrollable_tabs_spend_padding_before_clipping_a_label() {
+        let natural = [1., 16., 72., 92.].map(tab_width);
+        let extent = natural.iter().sum::<f32>();
+        assert_eq!(fit_tab_padding(natural, extent), natural);
+        let fitted = fit_tab_padding(natural, extent - 23.);
+        assert!((fitted.iter().sum::<f32>() - (extent - 23.)).abs() < 0.001);
+        assert_eq!(fitted[0], f32::from(BUTTON_LARGE));
+        let tight = fit_tab_padding(natural, 90.);
+        assert_eq!(tight, [44., 44., 88., 108.]);
+        assert!(tight.iter().sum::<f32>() > 90.);
+        assert_eq!(fit_tab_padding([44.; 2], 50.), [44.; 2]);
+    }
+
+    #[test]
+    fn six_tabs_share_fractional_overflow_without_a_jump() {
+        let natural = [51., 84., 58., 29., 79., 40.].map(tab_width);
+        let extent = natural.iter().sum::<f32>();
+        let mut previous = natural;
+        for overflow in [0.1, 0.2, 0.3, 0.4, 0.5] {
+            let viewport = extent - overflow;
+            let slots = fit_tab_padding(natural, viewport);
+            assert!((slots.iter().sum::<f32>() - viewport).abs() < 0.001);
+            for (before, after) in previous.into_iter().zip(slots) {
+                assert!((0. ..=0.1).contains(&(before - after)));
+                assert!(after >= f32::from(BUTTON_LARGE));
+            }
+            previous = slots;
+        }
     }
 
     #[test]

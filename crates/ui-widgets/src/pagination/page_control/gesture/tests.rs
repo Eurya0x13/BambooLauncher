@@ -1,0 +1,131 @@
+use super::*;
+use crate::design_system::tokens::{METRIC_PAGE_PITCH, PAGE_SCRUB_SCALE};
+use gpui_kit::{point, px};
+
+fn press(x: f32, touch: bool, deadline: Instant) -> Contact {
+    Contact {
+        start: point(px(x), px(0.)),
+        touch,
+        phase: Phase::Waiting(deadline),
+    }
+}
+
+fn input(pointer: &Pointer, x: f32, y: f32, end: bool) -> Effect {
+    let p = pointer.contact.get().unwrap();
+    pointer.advance(p, point(px(x), px(y)), end, px(0.), 1., 1.)
+}
+
+#[test]
+fn taps_use_the_down_half_and_rounded_live_position_without_wrapping() {
+    let pointer = Pointer::default();
+    let tap = |x, at, pos, rtl| {
+        pointer.layout.set((8, rtl));
+        pointer.position.set(pos);
+        let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
+        pointer.contact.set(Some(press(x, false, deadline)));
+        let effect = input(&pointer, at, 0., true);
+        assert!(!pointer.arm(deadline));
+        effect
+    };
+    assert_eq!(tap(0., -1., 2.5, false), Effect::Select(4, false));
+    assert_eq!(tap(0., -1., 2.5, true), Effect::Select(2, false));
+    assert_eq!(tap(-60., -60., 3., true), Effect::Select(4, false));
+    assert_eq!(tap(-60., -60., 0., false), Effect::Consume);
+    assert_eq!(tap(-60., -60., 7., true), Effect::Consume);
+}
+
+#[test]
+fn cancelled_strokes_cannot_arm_a_replacement_or_turn_on_late_release() {
+    let pointer = Pointer::default();
+    pointer.layout.set((4, false));
+    let first = Instant::now();
+    let next = first + MOTION_PAGE_SCRUB_HOLD;
+    pointer.contact.set(Some(press(5., true, first)));
+    pointer.take();
+    assert!(!pointer.arm(first));
+    pointer.contact.set(Some(press(5., true, next)));
+    assert!(!pointer.arm(first));
+    assert!(pointer.arm(next));
+    assert!(!pointer.arm(next));
+    assert_eq!(input(&pointer, 5., 0., true), Effect::Release);
+    assert!(pointer.contact.get().is_none());
+    pointer.contact.set(Some(press(5., true, first)));
+    assert_eq!(input(&pointer, 5., 0., true), Effect::Consume);
+}
+
+#[test]
+fn diagonal_motion_before_hold_hands_off_one_pan_and_cancels_mouse() {
+    let pointer = Pointer::default();
+    let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
+    let slop = f32::from(GestureTuning::default().touch_slop);
+    pointer.contact.set(Some(press(0., true, deadline)));
+    assert_eq!(input(&pointer, slop, 0., false), Effect::Yield);
+    assert_eq!(
+        input(&pointer, slop, slop, false),
+        Effect::Pan(TouchPhase::Started, px(slop))
+    );
+    assert!(!pointer.arm(deadline));
+    assert_eq!(
+        input(&pointer, slop, slop + 2., false),
+        Effect::Pan(TouchPhase::Moved, px(2.))
+    );
+    assert_eq!(
+        input(&pointer, 0., 0., true),
+        Effect::Pan(TouchPhase::Ended, px(0.))
+    );
+    pointer.contact.set(Some(press(0., false, deadline)));
+    assert_eq!(input(&pointer, slop, slop, false), Effect::Yield);
+    assert!(pointer.contact.get().is_none());
+}
+
+#[test]
+fn scrub_tracks_live_window_across_frames_and_can_reverse_outside_the_hitbox() {
+    let gesture = Gesture::default();
+    let pointer = &gesture.0;
+    pointer.layout.set((20, true));
+    pointer.position.set(5.);
+    let deadline = Instant::now();
+    pointer.contact.set(Some(press(0., true, deadline)));
+    assert!(pointer.arm(deadline));
+    assert!(gesture.scrubbing());
+    let pitch = f32::from(METRIC_PAGE_PITCH);
+    let moved = |x| {
+        let p = pointer.contact.get().unwrap();
+        let at = point(px(x * pitch * 1.2 * PAGE_SCRUB_SCALE), px(-150.));
+        pointer.advance(p, at, false, px(0.), 1.2, PAGE_SCRUB_SCALE)
+    };
+    assert_eq!(moved(-0.49), Effect::Consume);
+    assert_eq!(moved(-1.), Effect::Select(6, true));
+    assert_eq!(moved(-1.), Effect::Consume);
+    gesture.clone().0.position.set(6.);
+    assert_eq!(moved(-1.2), Effect::Select(7, true));
+    assert_eq!(moved(-80.), Effect::Select(19, true));
+    assert_eq!(moved(80.), Effect::Select(0, true));
+    assert_eq!(input(pointer, 200., 0., true), Effect::Release);
+    assert!(!gesture.scrubbing());
+}
+
+#[test]
+fn keys_mirror_horizontal_navigation_but_keep_absolute_ends() {
+    let pager = Pagination::new(3, 10);
+    assert_eq!(key_page(pager, false, "right"), Some(4));
+    assert_eq!(key_page(pager, true, "right"), Some(2));
+    assert_eq!(key_page(pager, true, "home"), Some(0));
+    assert_eq!(key_page(pager, false, "end"), Some(9));
+    assert_eq!(key_page(pager, false, "tab"), None);
+}
+
+#[test]
+fn first_move_at_deadline_wins_once_even_if_timer_is_delayed() {
+    let pointer = Pointer::default();
+    pointer.layout.set((3, false));
+    let now = Instant::now();
+    let deadline = now + MOTION_PAGE_SCRUB_HOLD;
+    let contact = press(10., true, deadline);
+    pointer.contact.set(Some(contact));
+    assert!(!pointer.arm_on_move(contact, now));
+    assert!(pointer.arm_on_move(contact, deadline));
+    assert!(!pointer.arm(deadline));
+    assert_eq!(input(&pointer, 50., 0., false), Effect::Select(2, true));
+    assert_eq!(input(&pointer, 50., 0., true), Effect::Release);
+}

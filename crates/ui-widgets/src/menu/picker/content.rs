@@ -13,8 +13,9 @@ pub fn icon_popover(
 ) -> AnyElement {
     Picker {
         id: id.into(),
-        trigger: Box::new(move |open, _| trigger(open).into_any_element()),
+        trigger: Box::new(move |state, _| trigger(state.open).into_any_element()),
         anchor: Some(Anchor::TopRight),
+        group: None,
         icon: Some(icon),
         width,
         fixed_ink: true,

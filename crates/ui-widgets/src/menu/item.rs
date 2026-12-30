@@ -1,7 +1,7 @@
 //! The popup owns scrolling and the moving selection. Each row owns a fixed hit target.
 use super::*;
 use crate::design_system::tokens::{METRIC_MENU_ITEM_HEIGHT, MOTION_SETTLE};
-use crate::design_system::{ButtonMotion, ButtonState, ControlSize};
+use crate::design_system::{ButtonMotion, ButtonState, ControlSize, content::text::InlineText};
 use gpui_kit::{Bounds, Point};
 
 /// Layout, highlight and drag hit testing must agree even if the input source changes.
@@ -303,9 +303,11 @@ impl MenuItem {
                 })
                 .child(label)
                 .children(detail.map(|detail| {
+                    let slot = div().flex_none().ml(ui_length(SPACE_S3));
                     TEXT_LABEL
-                        .label(div().flex_none().ml(ui_length(SPACE_S3)), detail)
+                        .apply(TEXT_LABEL.label_group(slot, &detail))
                         .text_color(if disabled { fg } else { c.text_muted })
+                        .child(InlineText::new("menu-counter").counter_label(detail))
                 }))
                 .children(selected.then(|| {
                     div().flex_none().text_color(fg).child(draw_glyph(
@@ -364,12 +366,15 @@ mod tests {
         for scale in [0.88, 1., 1.1, 1.5, 2.] {
             let row = logical::METRIC_MENU_ITEM_HEIGHT * scale;
             let radius = row_radius(scale);
-            assert_eq!(panel_radius(scale), px(20. * scale));
-            assert!((radius - px(12. * scale)).abs() < px(0.001));
+            let panel = logical::RADIUS_PICKER_MENU;
+            let inner = panel - logical::SPACE_S2;
+            assert_eq!(panel_radius(scale), px(panel * scale));
+            assert!((radius - px(inner * scale)).abs() < px(0.001));
+            assert!(radius <= px(row * 0.5));
             for (height, extra) in [(1., 0.), (1.5, 3.), (2., 6.), (4., 6.)] {
                 let inset = band_inset(px(height * row), row, scale);
                 assert!((inset - px(extra * scale)).abs() < px(0.001));
-                assert!((radius + inset - px((12. + extra) * scale)).abs() < px(0.001));
+                assert!((radius + inset - px((inner + extra) * scale)).abs() < px(0.001));
             }
         }
     }

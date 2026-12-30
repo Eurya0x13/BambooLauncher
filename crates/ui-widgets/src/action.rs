@@ -5,9 +5,9 @@ pub mod steps;
 
 use crate::design_system::{
     Button, ButtonMotion, ButtonState, ButtonVariant, Continuous as _, Curve, ICON_HOVER_DEGREES,
-    ICON_HOVER_MS, IconName, action_glyph, tokens::*,
+    ICON_HOVER_MS, IconName, tokens::*,
 };
-use crate::{column, glyph, menu, row};
+use crate::{glyph, menu, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Div, ElementId, FontWeight, IntoElement, ParentElement as _, Pixels, Styled as _, div, px,
@@ -58,39 +58,6 @@ pub fn favorite_icon(active: bool) -> IconName {
     } else {
         IconName::Star
     }
-}
-
-pub fn shortcut(
-    id: &'static str,
-    label: &'static str,
-    icon: IconName,
-    active: bool,
-    scale: f32,
-    colors: Palette,
-) -> Button {
-    Button::animated(id, label, ICON_HOVER_MS, move |f: ButtonMotion| {
-        let ink = if active {
-            colors.accent_ink
-        } else {
-            colors.text
-        };
-        let height = METRIC_SHORTCUT_ROW - (SPACE_S1 + STROKE_DIVIDER) * 2.;
-
-        column()
-            .w_full()
-            .h(height * scale)
-            .items_center()
-            .justify_center()
-            .whitespace_nowrap()
-            .gap(SPACE_MICRO * scale)
-            .bg(colors.surface_selected.opacity(f.tint))
-            .g2(Curve::Control)
-            .text_color(ink)
-            .child(action_glyph(icon, ICON_MEDIUM * scale, f))
-            .child(TEXT_LABEL.label(div(), label))
-    })
-    .full_width()
-    .focus_inside(Curve::Control)
 }
 
 /// Header tools and recent-instance links share the same press and release feedback.

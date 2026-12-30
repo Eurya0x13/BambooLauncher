@@ -1,4 +1,4 @@
-//! Settings surfaces and row presentations. Page state owns search and focus tracking.
+//! Settings surfaces and row presentations. Page state owns the search query and scroll handles.
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 // Adapted MochiListCard, its grouped separators and MochiListIconTile to GPUI.
@@ -7,11 +7,14 @@ mod field;
 mod highlight;
 mod navigation;
 mod select;
+mod slider;
+mod tracked;
 
 pub use appearance::{color_chip, custom_color, preview_choice, swatch};
 pub use field::select_field;
 pub use navigation::Destination;
 pub use select::Select;
+pub use tracked::TrackedRow;
 
 use crate::design_system::{
     Button, ButtonVariant, Continuous as _, Curve, IconName, Spring, disclosure_body, palette,
@@ -121,6 +124,7 @@ impl Panel {
 pub struct Section {
     fill: Hsla,
     divider_inset: Pixels,
+    row_height: Pixels,
     header: Option<AnyElement>,
     rows: Vec<SectionRow>,
 }
@@ -178,9 +182,16 @@ impl Section {
         Self {
             fill,
             divider_inset: Panel::INSET,
+            row_height: METRIC_SETTINGS_ROW,
             header: None,
             rows: Vec::new(),
         }
+    }
+
+    /// Use the panel list rhythm for short rows without setting controls.
+    pub fn panel_rows(mut self) -> Self {
+        self.row_height = METRIC_PANEL_ROW;
+        self
     }
 
     /// All titles in this group follow the same leading symbol column.
@@ -236,12 +247,12 @@ impl Section {
         self.build()
     }
 
-    fn surface() -> Div {
+    fn surface(row_height: Pixels) -> Div {
         column()
             .relative()
             .flex_none()
             .w_full()
-            .min_h(ui_length(METRIC_SETTINGS_ROW))
+            .min_h(ui_length(row_height))
             .justify_center()
             .gap_0()
             .px(ui_length(Panel::INSET))
@@ -261,6 +272,7 @@ impl Section {
             .children(SectionRow::render_all(
                 self.rows,
                 self.divider_inset,
+                self.row_height,
                 false,
                 card,
             ));
@@ -282,6 +294,7 @@ impl SectionRow {
     fn render_all(
         rows: Vec<Self>,
         inset: Pixels,
+        row_height: Pixels,
         follows_trigger: bool,
         card: highlight::Card,
     ) -> impl Iterator<Item = Div> {
@@ -289,7 +302,7 @@ impl SectionRow {
             let face = div()
                 .w_full()
                 .flex_none()
-                .child(card.row(Section::surface().child(row.content), rule));
+                .child(card.row(Section::surface(row_height).child(row.content), rule));
             let Some(fold) = row.fold else {
                 return face;
             };
@@ -299,7 +312,13 @@ impl SectionRow {
                     .w_full()
                     .flex_none()
                     .gap_0()
-                    .children(Self::render_all(fold.children, inset, true, card.clone()))
+                    .children(Self::render_all(
+                        fold.children,
+                        inset,
+                        row_height,
+                        true,
+                        card.clone(),
+                    ))
             });
             let disclosure = disclosure_body(fold.id, body)
                 .expanded(fold.open)
@@ -369,7 +388,7 @@ impl SettingRow {
     }
 
     /// MochiListIconTile uses the same corner-to-side ratio at every scale.
-    pub(crate) fn icon_tile(icon: IconName, colors: Palette) -> Div {
+    pub fn icon_tile(icon: IconName, colors: Palette) -> Div {
         let side = METRIC_SETTINGS_LEADING;
         row()
             .flex_none()
@@ -436,6 +455,23 @@ impl SettingRow {
                     .py(ui_length(padding * 0.5))
                     .flex_1(),
             )
+    }
+
+    /// Keep a single hit target and keyboard focus for the label and checkmark.
+    pub fn check(
+        id: impl Into<ElementId>,
+        label: &'static str,
+        checked: bool,
+        disabled: bool,
+        change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        crate::design_system::checkbox(id, label, checked, false, disabled, change)
+            .w_full()
+            .flex_row_reverse()
+            .justify_between()
+            .gap(ui_length(SPACE_S3))
+            .min_h(ui_length(METRIC_SETTINGS_ROW))
+            .child(TEXT_SETTINGS_BODY.label(div().min_w_0(), label))
     }
 
     pub fn control(

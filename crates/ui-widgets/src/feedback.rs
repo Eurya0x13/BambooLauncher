@@ -2,15 +2,15 @@
 pub(crate) mod chip;
 
 use crate::design_system::{
-    Button, ButtonState, Continuous as _, Curve, IconName, loading_spinner, palette,
-    progress_width, sized_icon, tokens::*,
+    Button, ButtonState, Continuous as _, Curve, IconName, action_glyph, content::text::InlineText,
+    loading_spinner, palette, progress_width, sized_icon, tokens::*,
 };
 use crate::staging::units;
 use crate::{column, muted, row};
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _,
-    component::tooltip::Tooltip, div, prelude::FluentBuilder as _, px,
+    App, Div, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, component::tooltip::Tooltip, div,
+    prelude::FluentBuilder as _,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,44 +205,6 @@ pub fn skeleton(
         .child(crate::design_system::skeleton_pulse(animation, content, cx))
 }
 
-pub struct Notice {
-    pub text: String,
-    pub link: &'static str,
-    pub ink: Hsla,
-    pub width: f32,
-    pub inner: Curve,
-}
-
-impl Notice {
-    pub fn button(self, id: &'static str, icon: impl IntoElement + 'static, c: Palette) -> Button {
-        let Self {
-            text,
-            link,
-            ink,
-            width,
-            inner,
-        } = self;
-        Button::animated(id, format!("{text} · {link}"), 180, move |f| {
-            row()
-                .w(units(width))
-                .h(ui_length(METRIC_SECTION_HEADER))
-                .px(ui_length(SPACE_S3))
-                .gap(ui_length(SPACE_S2))
-                .bg(ink.opacity(0.09 + 0.08 * f.hover))
-                .g2(inner)
-                .text_color(ink)
-                .child(icon)
-                .child(
-                    TEXT_LABEL
-                        .label(div().flex_1().min_w_0().truncate(), text)
-                        .text_color(c.text),
-                )
-                .child(TEXT_LABEL.label(div(), link))
-                .child(sized_icon(IconName::ChevronRight, ICON_SMALL))
-        })
-    }
-}
-
 pub enum ActionKind {
     Primary,
     Danger,
@@ -258,14 +220,8 @@ pub struct ProgressAction {
 }
 
 impl ProgressAction {
-    pub fn button(
-        self,
-        id: impl Into<ElementId>,
-        width: f32,
-        height: f32,
-        inner: Curve,
-        c: Palette,
-    ) -> Button {
+    /// In-flight installs keep their progress inside the standalone action.
+    pub fn button(self, id: impl Into<ElementId>, width: f32, c: Palette) -> Button {
         let Self {
             kind,
             caption,
@@ -273,25 +229,37 @@ impl ProgressAction {
             progress,
             blocked,
         } = self;
+        if !matches!(kind, ActionKind::Progress) {
+            let variant = match kind {
+                ActionKind::Danger => crate::design_system::ButtonVariant::DangerOutline,
+                _ => crate::design_system::ButtonVariant::Primary,
+            };
+            return Button::labeled_icon(id, caption, glyph)
+                .variant(variant)
+                .min_width(gpui_kit::px(width))
+                .fill_height(BUTTON_LARGE)
+                .state(ButtonState::disabled_if(blocked));
+        }
         let id = id.into();
         Button::animated(id.clone(), caption.clone(), 220, move |f| {
-            let (fill, ink) = match kind {
-                ActionKind::Progress => (c.control_surface(), c.text),
-                ActionKind::Danger => (c.danger.opacity(0.09 + 0.09 * f.hover), c.danger),
-                _ if blocked => (c.surface_disabled, c.text_disabled),
-                _ => (c.accent.blend(c.accent_hover.opacity(f.hover)), c.on_accent),
+            let label = TEXT_CARD_TITLE.label_group(div().min_w_0().truncate(), &caption);
+            let content = InlineText::new("action-progress");
+            let content = match progress {
+                Some(fraction) => {
+                    content.number_in("percent", caption, (fraction * 100.).round() as u64)
+                }
+                None => content.field("stage", caption),
             };
             row()
                 .relative()
-                .top(px(f.depth))
                 .justify_center()
                 .gap(ui_length(SPACE_S2))
-                .w(units(width))
-                .h(units(height))
-                .bg(fill)
-                .g2(inner)
+                .w_full()
+                .h(ui_length(BUTTON_LARGE))
+                .bg(c.control_surface())
+                .g2(Curve::Pill)
                 .overflow_hidden()
-                .text_color(ink)
+                .text_color(c.text)
                 .children(progress.map(|fraction| {
                     let clip = div()
                         .absolute()
@@ -305,17 +273,19 @@ impl ProgressAction {
                                 .w(units(width))
                                 .h_full()
                                 .bg(c.accent.opacity(0.25))
-                                .g2(inner),
+                                .g2(Curve::Pill),
                         );
                     progress_width(id, fraction, clip)
                 }))
-                .child(sized_icon(glyph, ICON_MEDIUM))
+                .child(action_glyph(glyph, ui_length(ICON_MEDIUM), f))
                 .child(
                     TEXT_CARD_TITLE
-                        .label(div(), caption)
+                        .apply(label.child(content))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
         })
+        .full_width()
+        .focus_inside(Curve::Pill)
         .state(ButtonState::disabled_if(blocked))
     }
 }

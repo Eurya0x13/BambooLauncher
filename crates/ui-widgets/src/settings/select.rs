@@ -2,7 +2,9 @@
 mod picker;
 
 use super::SettingRow;
-use crate::design_system::{ButtonState, Choice, SelectFieldState, tokens::*};
+use crate::design_system::{
+    ButtonState, Choice, SelectFieldState, content::text::SelectionFrame, tokens::*,
+};
 use crate::menu;
 use crate::staging::{choose, line_width, units};
 use gpui_kit::{
@@ -11,6 +13,8 @@ use gpui_kit::{
     Styled as _, Window, component::tooltip::Tooltip, div, prelude::FluentBuilder as _, px,
     relative,
 };
+
+const MAX_TRAILING_FRACTION: f32 = 0.54;
 
 enum Placement {
     Trailing(Option<f32>),
@@ -27,6 +31,7 @@ pub struct Select {
     id: &'static str,
     placement: Placement,
     value: SharedString,
+    index: usize,
     options: Vec<SharedString>,
     style: picker::Style,
     menu: Box<dyn FnOnce(Pixels, picker::Frame, picker::Style, &App) -> Div>,
@@ -111,13 +116,27 @@ impl Select {
         items: impl AsRef<[Choice<T>]> + 'static,
         cx: &App,
     ) -> AnyElement {
-        let mut picker = Self::selection(id, title, state, items, cx);
-        picker.placement = Placement::Row {
+        if let Some(text) = fixed_value(items.as_ref(), state.read(cx).selected_value()) {
+            let value = SettingRow::value(text.to_string(), cx)
+                .min_w_0()
+                .max_w(relative(MAX_TRAILING_FRACTION));
+            return SettingRow::control(title, hint, value, cx).into_any_element();
+        }
+
+        Self::selection(id, title, state, items, cx)
+            .in_row(width, title, hint)
+            .into_any_element()
+    }
+
+    /// A standalone picker can share the measured title, hint and wrapping
+    /// rules of an entity-backed row, including the full width on a second line.
+    pub fn in_row(mut self, width: f32, title: &'static str, hint: &'static str) -> Self {
+        self.placement = Placement::Row {
             room: width,
             title,
             hint,
         };
-        picker.into_any_element()
+        self
     }
 
     pub fn picker<T: Clone + PartialEq + 'static>(
@@ -147,6 +166,11 @@ impl Select {
             placement: Placement::Trailing(None),
             value,
             style: picker::Style::default(),
+            index: items
+                .as_ref()
+                .iter()
+                .position(|choice| Some(&choice.value) == current.as_ref())
+                .map_or(0, |i| i + 1),
             options: items.as_ref().iter().map(Choice::text).collect(),
             menu: Box::new(move |width, labels, mut style, cx| {
                 let selection =
@@ -171,25 +195,29 @@ impl Select {
     }
 }
 
-/// Wrap the picker below its title when the visible text needs more room.
-fn inline_width(room: f32, compact: bool, required: f32) -> Option<f32> {
+// A missing or obsolete choice still needs a way to select the remaining value.
+fn fixed_value<T: Clone + PartialEq>(
+    items: &[Choice<T>],
+    current: Option<&T>,
+) -> Option<SharedString> {
+    match items {
+        [only] if current == Some(&only.value) => Some(only.text()),
+        _ => None,
+    }
+}
+
+/// MochiListRow measures the trailing control before allocating the label column.
+/// Keep the title intact and leave room for supporting text to wrap naturally.
+fn fits_inline(room: f32, title: f32, picker: f32, compact: bool) -> bool {
     use logical::*;
 
-    let (threshold, limit) = if compact {
-        (
-            BREAKPOINT_SETTINGS_CHOICE_COMPACT,
-            (room * 0.54).clamp(
-                METRIC_SETTINGS_CHOICE_COMPACT_MIN,
-                METRIC_SETTINGS_CHOICE_COMPACT_MAX,
-            ),
-        )
+    let limit = if compact {
+        METRIC_SETTINGS_CHOICE_COMPACT_MAX
     } else {
-        (
-            BREAKPOINT_SETTINGS_CHOICE,
-            (room * 0.45).clamp(METRIC_SETTINGS_CHOICE_MIN, METRIC_SETTINGS_CHOICE_MAX),
-        )
+        (room * 0.45).clamp(METRIC_SETTINGS_CHOICE_MIN, METRIC_SETTINGS_CHOICE_MAX)
     };
-    (room >= threshold && required <= limit).then_some(required)
+    let available = room - SPACE_S4;
+    picker <= limit.min(available * MAX_TRAILING_FRACTION) && title + picker <= available
 }
 
 // Snap the whole trigger outwards. Rounding the label alone leaves a
@@ -204,7 +232,7 @@ impl RenderOnce for Select {
         let scale = f32::from(window.rem_size()) / 16.;
         let mut style = window.text_style();
         style.font_weight = FontWeight::NORMAL;
-        let labels = picker::Labels::frame(self.id, self.value.clone(), window, cx);
+        let labels = SelectionFrame::sample(self.id, self.value.clone(), self.index, window, cx);
         let measure =
             |label: &str| line_width(label, TEXT_SETTINGS_BODY.size * scale, &style, window);
         let required = |width: f32| trigger_width(width, scale, window.scale_factor());
@@ -216,7 +244,7 @@ impl RenderOnce for Select {
             .fold(0., f32::max);
         let (room, available) = match self.placement {
             Placement::Row { room, .. } => (room, room),
-            Placement::Trailing(Some(room)) => (room, room * 0.54),
+            Placement::Trailing(Some(room)) => (room, room * MAX_TRAILING_FRACTION),
             Placement::Trailing(None) | Placement::Full => (f32::INFINITY, f32::INFINITY),
         };
         let visible = labels.width(|label| required(measure(label)).min(available));
@@ -247,11 +275,17 @@ impl RenderOnce for Select {
 
         let (title, hint) = match self.placement {
             Placement::Full => return menu,
-            Placement::Trailing(_) => return menu.w(width).max_w(relative(0.54)).flex_shrink_0(),
+            Placement::Trailing(_) => {
+                return menu
+                    .w(width)
+                    .max_w(relative(MAX_TRAILING_FRACTION))
+                    .flex_shrink_0();
+            }
             Placement::Row { title, hint, .. } => (title, hint),
         };
         let menu = menu.w(width).flex_shrink_0();
-        if inline_width(room, compact_window(window), visible).is_some() {
+        let title_width = measure(title).ceil() / scale;
+        if fits_inline(room, title_width, visible, compact_window(window)) {
             SettingRow::control(title, hint, menu, cx)
         } else {
             let trailing = crate::row().w_full().justify_end().child(menu);
@@ -263,6 +297,20 @@ impl RenderOnce for Select {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_already_selected_single_option_is_read_only() {
+        let options = [
+            Choice::new(None::<u8>, "default"),
+            Choice::new(Some(1), "GPU"),
+        ];
+        let single = &options[..1];
+        assert_eq!(fixed_value(single, Some(&None)).as_deref(), Some("default"));
+        assert_eq!(fixed_value(single, None), None);
+        assert_eq!(fixed_value(single, Some(&Some(1))), None);
+        assert_eq!(fixed_value(&options, Some(&None)), None);
+        assert_eq!(fixed_value(&options[..0], None), None);
+    }
 
     #[test]
     fn short_labels_keep_their_last_glyph_after_pixel_snapping() {
@@ -295,37 +343,39 @@ mod tests {
     }
 
     #[test]
-    fn leading_icon_can_make_an_otherwise_inline_choice_wrap() {
+    fn first_two_column_width_keeps_short_choices_beside_their_titles() {
         let panel = super::super::Panel::new(false);
-        let width = BREAKPOINT_SETTINGS_CHOICE + panel.inset() * 2.;
-        let room = panel.inner_width(width);
-        let label = f32::from(picker::padding()) + f32::from(TEXT_SETTINGS_BODY.size);
-        assert_eq!(inline_width(room, false, label), Some(label));
-
+        let width = (BREAKPOINT_SETTINGS_COLUMNS - logical::SPACE_S4) / 2.;
         let icon = Some(crate::design_system::IconName::Globe);
-        let room = SettingRow::content_width(room, icon);
-        assert_eq!(inline_width(room, false, label), None);
+        let room = SettingRow::content_width(panel.inner_width(width), icon);
+        let glyph = f32::from(TEXT_SETTINGS_BODY.size);
+        let choice = trigger_width(8. * glyph, 1., 1.);
+        assert!(fits_inline(room, 6. * glyph, choice, false));
+        assert!(fits_inline(room, 6. * glyph, choice, true));
+        assert!(!fits_inline(room, 11. * glyph, choice, false));
     }
 
     #[test]
-    fn short_values_have_no_width_floor_and_long_values_wrap() {
-        for (compact, room, limit) in [
-            (
-                true,
-                BREAKPOINT_SETTINGS_CHOICE_COMPACT,
-                BREAKPOINT_SETTINGS_CHOICE_COMPACT * 0.54,
-            ),
-            (
-                false,
-                BREAKPOINT_SETTINGS_CHOICE,
-                logical::METRIC_SETTINGS_CHOICE_MIN,
-            ),
-        ] {
-            assert_eq!(inline_width(room - 1., compact, 0.), None);
-            let narrow = f32::from(picker::padding()) + f32::from(TEXT_SETTINGS_BODY.size) * 4.;
-            assert_eq!(inline_width(room, compact, narrow), Some(narrow));
-            assert_eq!(inline_width(room, compact, limit), Some(limit));
-            assert_eq!(inline_width(room, compact, limit + 1.), None);
+    fn leading_icon_and_gap_are_charged_once_before_wrapping() {
+        let title = 156.;
+        let picker = 132.;
+        let room = title + logical::SPACE_S4 + picker;
+        let icon = Some(crate::design_system::IconName::Globe);
+        for compact in [false, true] {
+            assert!(fits_inline(room, title, picker, compact));
+            assert!(!fits_inline(room - 1., title, picker, compact));
+            let with_icon = SettingRow::content_width(room, icon);
+            assert!(!fits_inline(with_icon, title, picker, compact));
+            assert!(fits_inline(with_icon, title, 80., compact));
+        }
+    }
+
+    #[test]
+    fn short_titles_do_not_let_long_choices_crowd_the_description() {
+        for compact in [false, true] {
+            assert!(fits_inline(260., 32., 88., compact));
+            assert!(!fits_inline(260., 32., 148., compact));
+            assert!(!fits_inline(960., 32., 420., compact));
         }
     }
 }

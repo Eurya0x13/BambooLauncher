@@ -1,18 +1,17 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
-// MochiListExtras.kt picker chip, MochiGlyphs.UpDown and MochiBlurText's
-// non-blur fallback. The existing GPUI menu owns focus and selection.
+// MochiListExtras.kt picker chip and MochiGlyphs.UpDown with shared selection motion.
 
 use crate::design_system::{
-    Button, Continuous, ControlSize, Curve, FollowSpring, palette, tokens::*,
+    Button, Continuous, ControlSize, Curve, content::text::SelectionFrame, palette, tokens::*,
 };
 use crate::row;
 use gpui_kit::{
-    App, FocusHandle, FontWeight, Hsla, IntoElement, LineLayout, ParentElement as _, PathBuilder,
-    Pixels, ShapedLine, SharedString, Styled as _, TextAlign, TruncateFrom, Window, canvas, div,
-    point, prelude::FluentBuilder as _,
+    App, Bounds, ContentMask, FocusHandle, FontWeight, Hsla, IntoElement, LineLayout,
+    ParentElement as _, PathBuilder, Pixels, ShapedLine, SharedString, Styled as _, TruncateFrom,
+    Window, canvas, div, point, prelude::FluentBuilder as _,
 };
-use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc, time::Instant};
+use std::sync::Arc;
 
 pub(super) fn padding() -> Pixels {
     SPACE_S3 + SPACE_COMPACT + SPACE_TIGHT + ICON_PICKER * 0.7
@@ -48,7 +47,7 @@ pub(super) fn face(
     move |open, press| {
         let button = Button::animated(
             id,
-            format!("{title} {}", frame.labels.current),
+            format!("{title} {}", frame.labels.current()),
             MOTION_FAST.as_millis() as u64,
             move |f| {
                 // The open popover owns the whole surface, including the anchor.
@@ -104,130 +103,15 @@ fn up_down(ink: Hsla, press: f32, unit: f32) -> impl IntoElement {
     .inset_0()
 }
 
-#[derive(Clone)]
-pub(super) struct Labels {
-    current: SharedString,
-    layers: Rc<Vec<(SharedString, FollowSpring)>>,
-    last: Instant,
-}
-
-impl Labels {
-    // The trigger and text must sample the same springs once per frame.
-    pub(super) fn frame(
-        id: &'static str,
-        label: SharedString,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let now = Instant::now();
-        let key = (gpui_kit::ElementId::from(id), "picker-text");
-        let state = window.use_keyed_state(key, cx, |_, _| {
-            RefCell::new(Labels::rest(label.clone(), now))
-        });
-        let mut labels = state.read(cx).borrow_mut();
-        if labels.update(label, now, cx.reduce_motion() || window.is_a11y_active()) {
-            window.request_animation_frame();
-        }
-        labels.clone()
-    }
-
-    // MochiBlurCrossfade weights measured widths by visibility, before opacity easing.
-    pub(super) fn width(&self, measure: impl Fn(&str) -> f32) -> f32 {
-        if self.layers.len() == 1 {
-            return measure(&self.current);
-        }
-        let mut weighted = 0.;
-        let mut total = 0.;
-        for (text, spring) in self.layers.iter() {
-            let visibility = spring.position.clamp(0., 1.);
-            weighted += measure(text) * visibility;
-            total += visibility;
-        }
-        if total > 0.001 {
-            weighted / total
-        } else {
-            measure(&self.current)
-        }
-    }
-
-    fn rest(text: SharedString, now: Instant) -> Self {
-        Self {
-            layers: Rc::new(vec![(text.clone(), FollowSpring::rest(1.))]),
-            current: text,
-            last: now,
-        }
-    }
-
-    fn update(&mut self, label: SharedString, now: Instant, reduced: bool) -> bool {
-        let dt = now.saturating_duration_since(self.last).as_secs_f32();
-        self.last = now;
-        if self.current == label && self.settled() {
-            return false;
-        }
-        if reduced {
-            *self = Self::rest(label, now);
-            return false;
-        }
-
-        // Advance to the event time with the previous targets. A new value must not
-        // consume the idle interval, nor restart layers that are already fading out.
-        let layers = Rc::make_mut(&mut self.layers);
-        layers.retain_mut(|(text, spring)| {
-            let entering = *text == self.current;
-            advance(spring, entering, dt);
-            *text == label || *spring != FollowSpring::rest(0.)
-        });
-        if self.current != label {
-            // Reverse in place, preserving velocity, opacity and paint order.
-            if !layers.iter().any(|(text, _)| *text == label) {
-                layers.push((label.clone(), FollowSpring::rest(0.)));
-            }
-            self.current = label;
-        }
-        !self.settled()
-    }
-
-    fn settled(&self) -> bool {
-        self.layers.len() == 1 && self.layers[0].1 == FollowSpring::rest(1.)
-    }
-}
-
-// Exact critically damped response, including elapsed time between sparse frames.
-fn advance(spring: &mut FollowSpring, entering: bool, dt: f32) {
-    let (target, response) = if entering {
-        (1., MOTION_CONTENT_ENTER)
-    } else {
-        (0., MOTION_SETTLE)
-    };
-    if dt == 0. || *spring == FollowSpring::rest(target) {
-        return;
-    }
-    let omega = TAU / response.as_secs_f32();
-    let decay = (-omega * dt).exp();
-    let offset = spring.position - target;
-    let drift = (spring.velocity + omega * offset) * dt;
-    spring.position = target + (offset + drift) * decay;
-    spring.velocity = (spring.velocity - omega * drift) * decay;
-    if (spring.position - target).abs() < 0.001 && spring.velocity.abs() < 0.01 {
-        *spring = FollowSpring::rest(target);
-    }
-}
-
-fn text_frame(progress: f32) -> (f32, f32) {
-    let amount = progress.clamp(0., 1.);
-    let t = (amount / 0.86).min(1.);
-    (0.86 + 0.14 * amount, t * t * (3. - 2. * t))
-}
-
 // Like DropdownOverlay's graphicsLayer, keep the text layout independent of press scale.
 pub(super) struct Frame {
-    labels: Labels,
+    labels: SelectionFrame,
     rem: Pixels,
     limit: Option<Pixels>,
 }
 
 impl Frame {
-    pub(super) fn new(labels: Labels, rem: Pixels, limit: Option<Pixels>) -> Self {
+    pub(super) fn new(labels: SelectionFrame, rem: Pixels, limit: Option<Pixels>) -> Self {
         Self { labels, rem, limit }
     }
 }
@@ -276,8 +160,10 @@ impl Frame {
     fn content(self, press: f32, arrow: Hsla) -> impl IntoElement {
         let unit = f32::from(self.rem) / 16.;
         let size = ui_length(TEXT_SETTINGS_BODY.size).to_pixels(self.rem);
-        let label = |(text, spring): &(SharedString, FollowSpring)| {
-            let (scale, alpha) = text_frame(spring.position);
+        let height = TEXT_SETTINGS_BODY.line_height * (unit * press);
+        let lines = self.labels.lines(height, unit).map(|layer| {
+            let text = &layer.text;
+            let alpha = layer.opacity();
             let offset = TEXT_SETTINGS_BODY.text_offset(text) * unit;
             let text = if text.contains(['\n', '\r']) {
                 text.replace(['\n', '\r'], " ").into()
@@ -285,7 +171,7 @@ impl Frame {
                 text.clone()
             };
             let limit = self.limit;
-            let zoom = scale * press;
+            let zoom = press;
             let line = canvas(
                 move |bounds, window, _| {
                     let limit = limit.unwrap_or_else(|| {
@@ -300,19 +186,29 @@ impl Frame {
                 move |bounds, line, window, cx| {
                     let start = bounds.left() + SPACE_S3 * unit;
                     let x = ink_x(bounds.center().x, start, press);
-                    let height = TEXT_SETTINGS_BODY.line_height * (unit * zoom);
                     let y = bounds.center().y - height * 0.5 + offset * zoom;
-                    let _ = line.paint(point(x, y), height, TextAlign::Left, None, window, cx);
+                    // A shrinking trigger can briefly be narrower than the outgoing
+                    // line. Clip the ink before the chevrons without re-shaping it.
+                    let end = bounds.right() - (SPACE_COMPACT + ICON_PICKER * 0.7) * unit;
+                    let mut clip = bounds;
+                    clip.size.width =
+                        (ink_x(bounds.center().x, end, press) - bounds.left()).max(Pixels::ZERO);
+                    let slot = Bounds::new(point(x, y), gpui_kit::size(line.width, height));
+                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                        layer.paint(line, slot, window, cx);
+                    });
                 },
             )
             .absolute()
             .inset_0();
             div().absolute().inset_0().opacity(alpha).child(line)
-        };
+        });
         div()
             .absolute()
             .inset_0()
-            .children(self.labels.layers.iter().map(label))
+            .overflow_hidden()
+            .children(lines)
+            .children(self.labels.tick())
             .child(up_down(arrow, press, unit))
     }
 }
@@ -320,7 +216,6 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn press_preserves_the_center_and_fractional_spacing_on_an_odd_width_field() {
@@ -374,73 +269,5 @@ mod tests {
                 line.runs[0].glyphs.last().unwrap().position.x * zoom
             );
         }
-    }
-
-    #[test]
-    fn width_tracks_both_text_layers_and_settles_at_the_current_value() {
-        let now = Instant::now();
-        let mut labels = Labels::rest("A".into(), now);
-        let measure = |label: &str| label.len() as f32;
-        assert_eq!(labels.width(measure), 1.);
-        labels.update("Long".into(), now, false);
-        assert_eq!(labels.width(measure), 1.);
-        let later = now + Duration::from_millis(40);
-        labels.update("Long".into(), later, false);
-        let width = labels.width(measure);
-        assert!(width > 1. && width < 4.);
-        labels.update("A".into(), later, false);
-        assert!((labels.width(measure) - width).abs() < 0.001);
-        labels.update("Long".into(), later, true);
-        assert_eq!(labels.width(measure), 4.);
-    }
-
-    #[test]
-    fn interrupting_with_a_third_value_keeps_every_layer_and_its_velocity() {
-        let now = Instant::now();
-        let measure = |text: &str| text.len() as f32;
-        let mut labels = Labels::rest("A".into(), now);
-        let start = now + Duration::from_secs(5);
-        labels.update("Long".into(), start, false);
-        assert_eq!(labels.width(measure), 1.);
-
-        let interrupt = start + Duration::from_millis(60);
-        labels.update("Long".into(), interrupt, false);
-        let before = labels.clone();
-        assert!(labels.update("Medium".into(), interrupt, false));
-        assert_eq!(labels.layers.len(), 3);
-        assert_eq!(&labels.layers[..2], before.layers.as_slice());
-        assert_eq!(labels.width(measure), before.width(measure));
-
-        let later = interrupt + Duration::from_millis(20);
-        let mut uninterrupted = before;
-        uninterrupted.update("Long".into(), later, false);
-        labels.update("Medium".into(), later, false);
-        assert_eq!(labels.layers[0], uninterrupted.layers[0]);
-        let reversing = labels.clone();
-        assert!(labels.update("A".into(), later, false));
-        assert_eq!(labels.layers, reversing.layers);
-        assert_eq!(labels.width(measure), reversing.width(measure));
-        assert!(labels.layers[0].1.velocity < 0.);
-
-        assert!(!labels.update("A".into(), later + Duration::from_secs(2), false));
-        assert_eq!(labels.layers.len(), 1);
-        assert_eq!(labels.width(measure), 1.);
-    }
-
-    #[test]
-    fn immediate_reversal_and_reduced_motion_leave_only_the_target() {
-        let now = Instant::now();
-        let mut labels = Labels::rest("Auto".into(), now);
-        assert!(!labels.update("Auto".into(), now, false));
-        assert!(labels.update("Manual".into(), now, false));
-        assert!(!labels.update("Auto".into(), now, false));
-        assert!(labels.update("Manual".into(), now, false));
-        let later = now + Duration::from_millis(30);
-        assert!(labels.update("Third".into(), later, false));
-        assert_eq!(labels.layers.len(), 3);
-        assert!(!labels.update("Manual".into(), later, true));
-        assert_eq!(labels.layers.len(), 1);
-        assert_eq!(labels.layers[0].0.as_ref(), "Manual");
-        assert_eq!(text_frame(labels.layers[0].1.position), (1., 1.));
     }
 }

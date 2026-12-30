@@ -23,18 +23,33 @@ use crate::design_system::tokens::{
 use gpui_kit::{
     Bounds, LongPressEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Point, TouchDragEvent,
     TouchPhase,
-    base::{POPUP_PRIORITY, Positioner},
+    base::{POPUP_PRIORITY, Positioner, layer_priority},
     canvas, deferred,
 };
 use std::cell::RefCell;
 
-type Trigger = Box<dyn FnOnce(bool, f32) -> AnyElement>;
+/// An exiting menu still paints the shared surface. Its chevron can already
+/// turn back, but a field must not paint a second background under the join.
+#[derive(Clone, Copy)]
+struct TriggerState {
+    open: bool,
+    visible: bool,
+}
+
+impl TriggerState {
+    fn expanded(self, owns_anchor: bool) -> bool {
+        if owns_anchor { self.visible } else { self.open }
+    }
+}
+
+type Trigger = Box<dyn FnOnce(TriggerState, f32) -> AnyElement>;
 
 #[derive(IntoElement)]
 struct Picker {
     id: ElementId,
     trigger: Trigger,
     anchor: Option<Anchor>,
+    group: Option<Size<Pixels>>,
     icon: Option<IconName>,
     width: Pixels,
     fixed_ink: bool,
@@ -72,14 +87,16 @@ pub(super) fn actions(
     id: ElementId,
     anchor: Anchor,
     icon: Option<IconName>,
+    group: Option<Size<Pixels>>,
     trigger: impl FnOnce(bool) -> AnyElement + 'static,
     title: Option<SharedString>,
     build: impl FnOnce(WeakEntity<PopoverState>, &App) -> Panel + 'static,
 ) -> AnyElement {
     Picker {
         id,
-        trigger: Box::new(move |open, _| trigger(open)),
+        trigger: Box::new(move |state, _| trigger(state.open)),
         anchor: Some(anchor),
+        group,
         icon,
         width: px(0.),
         fixed_ink: true,
@@ -142,14 +159,16 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
     choose: impl Fn(&T, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let fit_labels = matches!(presentation, Presentation::FitLabels);
+    let unselected = matches!(presentation, Presentation::Unselected);
+    let owns_anchor = unselected || matches!(presentation, Presentation::Field(_));
     let width = match presentation {
         Presentation::Field(size) => size,
         _ => px(0.),
     };
     Picker {
         id: id.into(),
-        trigger: Box::new(move |open, press| {
-            let button = trigger(open, press);
+        trigger: Box::new(move |state, press| {
+            let button = trigger(state.expanded(owns_anchor), press);
             if fit_labels {
                 // A custom sheet face may already have claimed the anchor in its builder.
                 surface::action_button(button)
@@ -159,12 +178,10 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
             .into_any_element()
         }),
         anchor: None,
+        group: None,
         icon: None,
         width,
-        fixed_ink: matches!(
-            presentation,
-            Presentation::Field(_) | Presentation::Unselected | Presentation::FitLabels
-        ),
+        fixed_ink: owns_anchor || fit_labels,
         title: Some(title),
         rows: options.as_ref().len(),
         searchable: matches!(presentation, Presentation::Versions(_)),
@@ -175,8 +192,6 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
             let mut matching = None;
             let mut mark = None;
             let mut counts = None;
-            let unselected = matches!(presentation, Presentation::Unselected);
-            let owns_anchor = unselected || matches!(presentation, Presentation::Field(_));
             match presentation {
                 Presentation::Plain
                 | Presentation::FitLabels
@@ -257,6 +272,7 @@ struct Session {
     closing: Option<Instant>,
     popup: Option<WeakEntity<PopoverState>>,
     anchor: Bounds<Pixels>,
+    group: Option<Size<Pixels>>,
     action_anchor: bool,
     icon: Option<IconName>,
     anchor_fill: Option<Hsla>,
@@ -322,16 +338,31 @@ impl PointerSession {
     }
 }
 
+// Match Popup's dialog layer for the separately deferred surface, trigger and exit.
 // A fresh popover's background, trigger and list must all cover a retiring one.
 fn paint_priority(state: &Shared) -> usize {
+    let priority = layer_priority(POPUP_PRIORITY);
     if state.borrow().closing.is_some() {
-        POPUP_PRIORITY - 2
+        priority - 2
     } else {
-        POPUP_PRIORITY
+        priority
     }
 }
 
 impl Session {
+    // Pointer capture always stays on the original cell, even when the menu is
+    // constrained by the larger surface to which the cell belongs.
+    fn placement_bounds(&self) -> Bounds<Pixels> {
+        let Some(size) = self.group.filter(|_| !self.anchor.is_empty()) else {
+            return self.anchor;
+        };
+        let origin = gpui_kit::point(
+            self.anchor.right() - size.width,
+            self.anchor.bottom() - size.height,
+        );
+        Bounds::new(origin, size)
+    }
+
     fn begin(&mut self, p: Point<Pixels>, from_button: bool) {
         if self.closing.is_some() {
             return;
@@ -412,7 +443,13 @@ impl Session {
 fn anchor_sensor(state: Shared, open: bool) -> impl IntoElement {
     let placement = state.clone();
     canvas(
-        move |bounds, _, _| placement.borrow_mut().anchor = bounds,
+        move |bounds, window, _| {
+            let mut session = placement.borrow_mut();
+            if open && session.group.is_some() && session.anchor != bounds {
+                window.request_animation_frame();
+            }
+            session.anchor = bounds;
+        },
         move |_, _, window, _| {
             // A short tap can finish before the first panel sensor is painted.
             // Once the panel is live, let it resolve the final drag position.
@@ -452,9 +489,20 @@ impl RenderOnce for Picker {
             .read(cx)
             .clone();
         let cover = self.icon.is_some();
+        let scale = f32::from(window.rem_size()) / 16.;
+        let grouped = self.group.is_some();
         {
             let mut state = shared.borrow_mut();
             state.icon = self.icon;
+            state.group = self.group.map(|size| {
+                // The right edge is fixed. Round the width inward so a fractional
+                // column never lends an extra pixel to the left of the menu.
+                let density = window.scale_factor();
+                gpui_kit::size(
+                    (size.width * scale * density).floor() / density,
+                    (size.height * scale * density).round() / density,
+                )
+            });
             state.custom = matches!(self.build, Build::Content(_));
             if cover {
                 state.morph.cover_anchor();
@@ -464,12 +512,12 @@ impl RenderOnce for Picker {
         let toggle = shared.clone();
         let anchor = shared.clone();
         let anchor_bounds = shared.borrow().anchor;
+        let placement_bounds = shared.borrow().placement_bounds();
         let now = Instant::now();
-        let scale = f32::from(window.rem_size()) / 16.;
         let trigger = self.trigger;
         let origin = match self.anchor {
             Some(Anchor::TopRight)
-                if anchor_bounds.center().y > window.viewport_size().height * 0.5 =>
+                if placement_bounds.center().y > window.viewport_size().height * 0.5 =>
             {
                 Anchor::BottomRight
             }
@@ -483,6 +531,8 @@ impl RenderOnce for Picker {
             .anchor(origin)
             .offset(if cover {
                 -anchor_bounds.size.height
+            } else if grouped && matches!(origin, Anchor::BottomRight) {
+                SPACE_S2 * scale + anchor_bounds.top() - placement_bounds.top()
             } else {
                 SPACE_S2 * scale
             })
@@ -539,6 +589,7 @@ impl RenderOnce for Picker {
         };
         host.trigger_with(move |open, _, cx| {
             let visible = open || exit.is_some();
+            let state = TriggerState { open, visible };
             if cover {
                 // Keep the button in the focus chain. The overlay draws both the
                 // moving glyph and its surface until the last frame of dismissal.
@@ -547,8 +598,17 @@ impl RenderOnce for Picker {
                     .child(
                         div()
                             .when(visible, |slot| slot.opacity(0.))
-                            .child(trigger(open, 1.)),
+                            .child(trigger(state, 1.)),
                     )
+                    .child(anchor_sensor(anchor, open))
+                    .children(exit)
+                    .into_any_element();
+            }
+            if grouped {
+                return div()
+                    .relative()
+                    .w_full()
+                    .child(trigger(state, 1.))
                     .child(anchor_sensor(anchor, open))
                     .children(exit)
                     .into_any_element();
@@ -556,7 +616,7 @@ impl RenderOnce for Picker {
             if self.anchor.is_some() {
                 // The fused surface includes the trigger. Keep its ink above the
                 // join and its measured slot in the toolbar throughout dismissal.
-                let face = surface::trigger(|open| trigger(open, 1.), visible, &anchor);
+                let face = surface::trigger(|_| trigger(state, 1.), visible, &anchor);
                 let face = if visible {
                     deferred(face)
                         .with_priority(paint_priority(&anchor))
@@ -594,7 +654,7 @@ impl RenderOnce for Picker {
                         .h(gpui_kit::relative(zoom))
                 })
                 .child(surface::trigger(
-                    |open| trigger(open, press),
+                    |_| trigger(state, press),
                     visible,
                     &anchor,
                 ));
@@ -971,7 +1031,7 @@ impl PanelData {
         if first {
             s.popup = Some(self.popup.clone());
         }
-        let anchor = s.anchor;
+        let anchor = s.placement_bounds();
         let Layout {
             scale,
             row,
@@ -1021,7 +1081,8 @@ impl PanelData {
                     .max(f32::from(METRIC_PICKER_MENU_WIDTH) * scale)
                     .max(fitted)
             })
-            .min(max_width);
+            .min(max_width)
+            .min(s.group.map_or(max_width, |size| f32::from(size.width)));
         let reduced = cx.reduce_motion();
         let view = s.panel_frame([width, height], up, now, reduced, window);
         let frame = &view.frame;
@@ -1318,6 +1379,26 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn grouped_menu_uses_card_edges_without_expanding_the_button_hitbox() {
+        for scale in [0.88, 1., 1.5] {
+            let width = px(186. * scale);
+            let height = px(logical::METRIC_SHORTCUT_ROW * scale);
+            let anchor = Bounds::new(point(px(160.), px(220.)), size(width / 3., height));
+            let mut session = Session {
+                anchor,
+                ..Session::default()
+            };
+            assert_eq!(session.placement_bounds(), anchor);
+            session.group = Some(size(width, height * 2.));
+            let card = session.placement_bounds();
+            assert!((card.right() - anchor.right()).abs() < px(0.01));
+            assert!((card.top() - (anchor.top() - height)).abs() < px(0.01));
+            assert_eq!(session.anchor, anchor);
+            assert!(!session.anchor.contains(&card.center()));
+        }
+    }
+
+    #[test]
     fn drag_uses_the_scrolled_row_boundary_at_each_density() {
         let origin = point(px(12.), px(40.));
         for row in [logical::METRIC_MENU_ITEM_HEIGHT, 48., 33.5, 21.25] {
@@ -1388,6 +1469,15 @@ mod tests {
         assert!(session.closing.is_some());
         assert!(session.outside_press(point(px(92.), px(24.)), MouseButton::Left, false));
         assert!(session.closing.is_none());
+    }
+
+    #[test]
+    fn chevron_follows_dismissal_even_while_the_sheet_still_owns_the_field() {
+        for (open, visible) in [(true, true), (false, true), (true, true), (false, false)] {
+            let state = super::TriggerState { open, visible };
+            assert_eq!(state.expanded(false), open);
+            assert_eq!(state.expanded(true), visible);
+        }
     }
 
     #[test]

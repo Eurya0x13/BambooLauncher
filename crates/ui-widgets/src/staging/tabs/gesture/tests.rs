@@ -149,3 +149,67 @@ fn counted_labels_drag_across_the_same_gaps_as_the_painted_underlines() {
     assert_eq!(drag.position, 2.);
     assert_eq!(drag.target(1., Instant::now()), Some(2));
 }
+
+#[test]
+fn a_browse_drag_picks_up_the_visible_offset_and_survives_a_count_refresh() {
+    let mut view = pager(220., 1.);
+    view.pan(-40.);
+    view.begin(point(px(107.), px(22.)), false, Some(bounds(1.)));
+    let press = view.contact(true, false).unwrap();
+    assert!(!view.update(press, -3., 0.));
+    view.pan(-115.);
+    assert!(view.update(press, -6., 0.));
+    assert_eq!(view.scroll.handle().offset().x, px(-121.));
+
+    let drag = view.contact(true, false).unwrap();
+    view.slots = Slots::new([60., 94., 128., 48.], 220.);
+    assert!(drag.matches_strip(&view.slots, view.selected));
+    assert!(!drag.matches_strip(&view.slots, 2));
+    assert!(!drag.matches_strip(&Slots::new(view.slots.widths, 180.), view.selected));
+    // The new right edge stops the strip at -110. The next 8px of reverse
+    // movement must not fight a hidden 11px overshoot.
+    view.pan(-121.);
+    assert!(view.update(drag, 2., 0.));
+    assert_eq!(view.scroll.handle().offset().x, px(-102.));
+}
+
+#[test]
+fn dragging_a_moving_underline_starts_at_the_shown_position() {
+    let mut view = pager(220., 1.);
+    view.begin(point(px(107.), px(42.)), false, Some(bounds(1.)));
+    let press = view.contact(true, false).unwrap();
+    assert!(!view.update(press, 2., 0.));
+    view.position = 1.5;
+    assert!(view.update(press, 7., 0.));
+    let drag = view.contact(true, false).unwrap();
+    assert!((view.slots.center(drag.position) - view.slots.center(1.5) - 7.).abs() < 0.001);
+    assert!(view.update(drag, -7., 0.));
+    let reversed = view.contact(true, false).unwrap();
+    assert!((view.slots.center(reversed.position) - view.slots.center(1.5) + 7.).abs() < 0.001);
+
+    view.slots.viewport = 480.;
+    view.position = 1.;
+    view.begin(point(px(260.), px(22.)), false, Some(bounds(1.)));
+    let label = view.contact(true, false).unwrap();
+    view.position = 1.5;
+    assert!(view.update(label, 7., 0.));
+    assert_eq!(view.contact(true, false).unwrap().origin, 2.);
+}
+
+#[test]
+fn numbered_pages_follow_a_swipe_and_clamp_both_ends() {
+    let view = pager(400., 1.);
+    view.begin(point(px(300.), px(90.)), false, None);
+    let mut drag = view.contact(false, false).unwrap();
+    let slots = Slots::pages(18, 400.);
+    drag.origin = 10.;
+    drag.dx = -100.;
+    assert_eq!(slots.progress(&drag), 10.25);
+    drag.dx = -950.;
+    assert_eq!(slots.progress(&drag), 11.);
+    drag.origin = 17.;
+    assert_eq!(slots.progress(&drag), 17.);
+    drag.origin = 0.;
+    drag.dx = 250.;
+    assert_eq!(slots.progress(&drag), 0.);
+}

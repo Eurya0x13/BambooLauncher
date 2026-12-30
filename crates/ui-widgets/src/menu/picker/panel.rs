@@ -21,6 +21,7 @@ impl Session {
         let scale = f32::from(window.rem_size()) / 16.;
         let pad = f32::from(SPACE_S2) * scale;
         let anchor = self.anchor;
+        let placement = self.placement_bounds();
         let deadline = self.closing.filter(|&time| now >= time || reduced);
         if let Some(time) = deadline {
             self.morph.set_closing(time.min(now), true, reduced);
@@ -39,7 +40,7 @@ impl Session {
             gpui_kit::point(
                 anchor.right() - px(width),
                 if up {
-                    anchor.top() - px(height) - gap
+                    placement.top() - px(height) - gap
                 } else {
                     anchor.bottom() + gap
                 },
@@ -57,9 +58,16 @@ impl Session {
             (safe_top - target.y).into(),
             pointer,
         );
-        let frame = self
+        let mut frame = self
             .morph
             .frame(now, closing, reduced, up, width, height, scale);
+        if let Some(group) = self.group {
+            // The host already right-aligns its content on this frame. A cached
+            // target can still describe the previous window size during layout.
+            let span = f32::from(group.width);
+            frame.width = frame.width.min(span);
+            frame.x = frame.x.clamp(width - span, width - frame.width);
+        }
         PanelFrame {
             frame,
             target,
