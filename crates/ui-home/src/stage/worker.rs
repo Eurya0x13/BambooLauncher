@@ -107,6 +107,7 @@ pub(super) enum WorkerCommand {
 pub(super) struct Worker {
     pub(super) requests: Sender<WorkerCommand>,
     pub(super) frames: Receiver<Output>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Worker {
@@ -116,7 +117,7 @@ impl Worker {
 
         // The consumer owns the GPU context. Dropping the request channel shuts it
         // down on this thread, including when a page is closed during device setup.
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("bamboo-landscape".into())
             .spawn(move || {
                 #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
@@ -137,6 +138,11 @@ impl Worker {
                 };
 
                 while let Ok(command) = rx.recv_blocking() {
+                    // close() may still yield queued frames. Never start a new GPU
+                    // operation once the window has stopped consuming results.
+                    if tx.is_closed() {
+                        break;
+                    }
                     match command {
                         WorkerCommand::Render(frame) => {
                             #[cfg(any(
@@ -258,6 +264,51 @@ impl Worker {
                     }
                 }
             })?;
-        Ok(Self { requests, frames })
+        Ok(Self {
+            requests,
+            frames,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // A frame receiver and a blur sender can outlive the stage. Close both
+        // directions before joining, including a renderer blocked on a full queue.
+        self.frames.close();
+        self.requests.close();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("Landscape worker panicked during rendering or shutdown");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_joins_with_live_channel_clones_and_a_full_output_queue() {
+        let (requests, rx) = async_channel::bounded::<WorkerCommand>(1);
+        let (tx, frames) = async_channel::bounded::<Output>(1);
+        let producer = requests.clone();
+        let consumer = frames.clone();
+        assert!(tx.try_send(Err(anyhow::anyhow!("queued"))).is_ok());
+        let (signal, done) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            assert!(tx.send_blocking(Err(anyhow::anyhow!("blocked"))).is_err());
+            assert!(rx.recv_blocking().is_err());
+            signal.send(()).unwrap();
+        });
+        drop(Worker {
+            requests,
+            frames,
+            thread: Some(thread),
+        });
+        assert!(producer.is_closed() && consumer.is_closed());
+        assert_eq!(done.try_recv(), Ok(()));
     }
 }

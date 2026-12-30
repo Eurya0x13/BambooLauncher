@@ -41,6 +41,10 @@ pub(super) struct SharedGpu {
     pub(super) errors: Option<Arc<gpui_wgpu::DeviceErrorState>>,
 }
 
+fn can_read_surface(renderer: Option<u64>, surface: u64, needs_recreate: bool) -> bool {
+    !needs_recreate && renderer == Some(surface)
+}
+
 impl Renderer {
     pub(crate) fn new_for_world_shared(world: World) -> Result<Self> {
         let Some(shared) = gpui_wgpu::shared_gpu_device() else {
@@ -261,6 +265,17 @@ impl Renderer {
         target_w: u32,
         target_h: u32,
     ) -> Result<Option<Vec<u8>>> {
+        // A queued render can replace the device while the UI is still displaying
+        // the previous frame. Its Arc keeps the texture alive only on the old device.
+        let device = self.shared.as_ref().map(|shared| shared.device_id);
+        if !can_read_surface(
+            device,
+            surface.slot.device_id(),
+            self.needs_device_recreate(),
+        ) {
+            return Ok(None);
+        }
+
         let [width, height] = surface.size;
         let row = (width * 4).next_multiple_of(gpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let bytes = u64::from(row) * u64::from(height);
@@ -319,5 +334,21 @@ impl Renderer {
             }
         }
         Ok(Some(soft.into_raw()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_read_surface;
+
+    #[test]
+    fn blur_readback_requires_the_same_live_shared_device() {
+        assert!(can_read_surface(Some(1), 1, false));
+        // A new renderer has already replaced the owner of the queued texture.
+        assert!(!can_read_surface(Some(2), 1, false));
+        // The original renderer is still present, but GPUI reports it lost or replaced.
+        assert!(!can_read_surface(Some(1), 1, true));
+        // A private fallback device cannot read an earlier zero-copy frame.
+        assert!(!can_read_surface(None, 1, false));
     }
 }

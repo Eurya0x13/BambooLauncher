@@ -236,10 +236,16 @@ impl ParkedScene {
 impl Stage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release_in(window, |stage, window, cx| {
+            stage.shutdown();
             stage.clear(window, cx);
             stage.clear_pin(window, cx);
             stage.clear_ghost(window, cx);
             stage.clear_blur(window, cx);
+        })
+        .detach();
+        cx.on_app_quit(|stage, _| {
+            stage.shutdown();
+            async {}
         })
         .detach();
         cx.observe_window_activation(window, |stage, _, cx| stage.wake(cx))
@@ -454,6 +460,15 @@ impl Stage {
         self.arrived = still.elapsed.map(|age| Instant::now() - age);
         self.dirty = true;
         cx.notify();
+    }
+
+    /// Release shared GPU handles before GPUI tears down the native window.
+    /// Unlike temporarily hiding the stage, final close has no idle grace period.
+    pub fn shutdown(&mut self) {
+        self.visible = false;
+        self.retire = None;
+        self.worker = None;
+        self.pending = false;
     }
 
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
