@@ -1,57 +1,28 @@
 use super::*;
 
 #[test]
-fn resolves_both_palettes_and_keeps_missing_builtin_roles() {
-    let definition = ThemeDefinition::from_lua(include_bytes!(
-        "../../../ui/examples/lua/moonlight-theme.lua"
-    ))
-    .unwrap();
-    let theme = definition.resolve().unwrap();
-    assert_eq!(theme.name, "Moonlight");
-    assert_eq!(theme.colors(Appearance::Dark).accent, rgb(0xB0C9F5).into());
-    assert_eq!(
-        theme.colors(Appearance::Dark).on_selected,
-        rgb(0xD8E6FE).into()
-    );
-    assert_eq!(theme.colors(Appearance::Light).accent, rgb(0x344E90).into());
-    assert_eq!(
-        theme.colors(Appearance::Light).warning,
-        Appearance::Light.default_palette().warning
-    );
-
-    let temporary = tempfile::tempdir().unwrap();
-    let path = temporary.path().join("custom-theme.json");
-    assert!(CustomTheme::load(&path).unwrap().is_none());
-    std::fs::write(&path, serde_json::to_vec(&definition).unwrap()).unwrap();
-    let cached = CustomTheme::load(&path).unwrap().unwrap();
-    assert_eq!(cached.colors(Appearance::Dark).accent, theme.dark.accent);
-    assert_eq!(cached.colors(Appearance::Light).accent, theme.light.accent);
-}
-
-#[test]
-fn rejects_incorrect_roles_and_colors_before_installation() {
-    for source in [
-        r##"return {name = "Example", dark = { accented = "#000000" }}"##,
-        r##"return {name = "Example", dark = { text = "#00000055" }}"##,
-        r##"return {name = "Example", dark = { scrim = "#000000" }}"##,
-        r##"return {name = "Example", dark = { text = "#+00000" }}"##,
+fn rejects_incorrect_roles_and_colors() {
+    for (role, value) in [
+        ("accented", "#000000"),
+        ("text", "#00000055"),
+        ("scrim", "#000000"),
+        ("text", "#+00000"),
     ] {
-        assert!(
-            ThemeDefinition::from_lua(source.as_bytes())
-                .unwrap()
-                .resolve()
-                .is_err()
-        );
+        let colors = BTreeMap::from([(role.to_owned(), value.to_owned())]);
+        assert!(resolve_palette(Appearance::Dark, &colors).is_err());
     }
 }
 
 #[test]
-fn bounds_theme_execution_and_uses_a_data_only_environment() {
-    assert!(ThemeDefinition::from_lua(b"return loadfile('another.lua')()").is_err());
-    assert!(ThemeDefinition::from_lua(b"while true do end").is_err());
-    let source = br##"
-        local accent = "#ADC5FF"
-        return {name = "Local colors", dark = {accent = accent}}
-    "##;
-    assert!(ThemeDefinition::from_lua(source).unwrap().resolve().is_ok());
+fn legacy_selection_uses_accent_unless_an_explicit_foreground_is_set() {
+    let mut colors = BTreeMap::from([
+        ("accent".to_owned(), "#ADC5FF".to_owned()),
+        ("surface_selected".to_owned(), "#36495E".to_owned()),
+    ]);
+    let legacy = resolve_palette(Appearance::Dark, &colors).unwrap();
+    assert_eq!(legacy.on_selected, legacy.accent);
+
+    colors.insert("on_selected".to_owned(), "#D8E6FE".to_owned());
+    let explicit = resolve_palette(Appearance::Dark, &colors).unwrap();
+    assert_eq!(explicit.on_selected, rgb(0xD8E6FE).into());
 }

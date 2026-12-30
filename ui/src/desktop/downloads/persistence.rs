@@ -70,7 +70,7 @@ impl AppShell {
     fn restore_download(
         &mut self,
         ticket: Ticket,
-        record: Record,
+        mut record: Record,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -107,6 +107,18 @@ impl AppShell {
                     .iter()
                     .find(|instance| instance.directory.as_ref() == Some(directory))
                     .context(tr!("目标实例目录不存在"))?;
+
+                if let DownloadKind::ModUpdates { request, .. } = &record.kind {
+                    if instance.content_directory() != Some(request.directory.as_path()) {
+                        record.state = State::Failed(tr!("目标实例目录不存在").into());
+                    } else {
+                        match bamboo_ui_store::store::mod_updates_committed(request) {
+                            Ok(true) => return ticket.finish(),
+                            Ok(false) => {}
+                            Err(error) => record.state = State::Failed(format!("{error:#}")),
+                        }
+                    }
+                }
 
                 if let DownloadKind::PackUpdate { plan, .. } = &record.kind
                     && instance
@@ -159,7 +171,7 @@ impl AppShell {
         self.downloads.push(download);
 
         if running {
-            self.watch_download(id, window, cx);
+            self.watch_download(window, cx);
         }
 
         Ok(())

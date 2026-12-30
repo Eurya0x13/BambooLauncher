@@ -1,77 +1,12 @@
-use std::{
-    fs::{self, File},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context as _, Result, ensure};
-use serde::{Deserialize, Serialize};
-use tempfile::TempDir;
-use zip::ZipArchive;
 
-use super::{ProjectType, Version, checked_id};
-use crate::minecraft::{
-    Control, Stage,
-    files::{self, FileSpec},
+use super::{
+    ContentKind, ContentRecord, ContentRelease, ProjectType, StagedContent, Version, checked_id,
+    stage_content_file,
 };
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContentKind {
-    ResourcePack,
-    Shader,
-    DataPack,
-}
-
-impl ContentKind {
-    pub fn directory(self, loaders: &[String]) -> PackDirectory {
-        if self == Self::Shader {
-            let uses_resources = loaders
-                .iter()
-                .any(|name| matches!(name.as_str(), "canvas" | "vanilla"));
-            let uses_shaderpacks = loaders
-                .iter()
-                .any(|name| matches!(name.as_str(), "iris" | "optifine"));
-
-            if !uses_resources || uses_shaderpacks {
-                return PackDirectory::ShaderPacks;
-            }
-        }
-
-        match self {
-            Self::DataPack => PackDirectory::DataPacks,
-            _ => PackDirectory::ResourcePacks,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PackDirectory {
-    ResourcePacks,
-    ShaderPacks,
-    DataPacks,
-}
-
-impl PackDirectory {
-    pub const INSTANCE: [Self; 3] = [Self::ResourcePacks, Self::ShaderPacks, Self::DataPacks];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ResourcePacks => "resourcepacks",
-            Self::ShaderPacks => "shaderpacks",
-            Self::DataPacks => "datapacks",
-        }
-    }
-
-    pub fn default_kind(self) -> ContentKind {
-        match self {
-            Self::ResourcePacks => ContentKind::ResourcePack,
-            Self::ShaderPacks => ContentKind::Shader,
-            Self::DataPacks => ContentKind::DataPack,
-        }
-    }
-}
+use crate::minecraft::{Control, files::FileSpec};
 
 pub fn shader_loader_name(code: &str) -> &str {
     match code {
@@ -83,34 +18,6 @@ pub fn shader_loader_name(code: &str) -> &str {
     }
 }
 
-pub fn valid_content_name(name: &str) -> bool {
-    files::valid_path_component(name)
-}
-
-pub fn valid_zip_name(name: &str) -> bool {
-    valid_content_name(name)
-        && name.len() > 4
-        && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".zip")
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-pub struct ContentRelease {
-    pub project_id: String,
-    pub version_id: String,
-    pub version: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-pub struct ContentRecord {
-    pub kind: ContentKind,
-    pub folder: PackDirectory,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub world: Option<String>,
-    pub name: String,
-    pub filename: String,
-    pub release: Option<ContentRelease>,
-}
-
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ContentRequest {
     pub directory: PathBuf,
@@ -120,11 +27,6 @@ pub struct ContentRequest {
     pub game: String,
     pub title: String,
     pub version: Arc<Version>,
-}
-
-pub struct StagedContent {
-    pub directory: TempDir,
-    pub record: ContentRecord,
 }
 
 pub fn stage_content(request: ContentRequest, control: &Control) -> Result<StagedContent> {
@@ -170,47 +72,6 @@ pub fn stage_content(request: ContentRequest, control: &Control) -> Result<Stage
         &spec,
         control,
     )
-}
-
-pub fn stage_content_file(
-    instance: &Path,
-    record: ContentRecord,
-    cached_file: Option<&Path>,
-    spec: &FileSpec,
-    control: &Control,
-) -> Result<StagedContent> {
-    let directory = tempfile::Builder::new()
-        .prefix(".content-download-")
-        .tempdir_in(instance)
-        .context(tr!("创建内容下载临时目录"))?;
-    let size = spec.size.context(tr!("缺少下载文件大小"))?;
-    control.totals(1, size);
-    control.stage(Stage::ContentFile, Some(record.filename.clone()));
-    let path = directory.path().join(&spec.path);
-    if let Some(cached) = cached_file.filter(|path| {
-        fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
-    }) {
-        let _ = fs::copy(cached, &path);
-    }
-
-    spec.fetch(directory.path(), control, Some(0))?;
-    let mut archive =
-        ZipArchive::new(File::open(&path)?).context(tr!("下载的内容不是有效的 ZIP 存档"))?;
-
-    if record.kind == ContentKind::DataPack {
-        ensure!(
-            archive
-                .by_name("pack.mcmeta")
-                .is_ok_and(|entry| entry.is_file()),
-            tr!("数据包的 ZIP 根目录缺少 pack.mcmeta")
-        );
-    }
-
-    control.checkpoint()?;
-    control.stage(Stage::Save, None);
-
-    Ok(StagedContent { directory, record })
 }
 
 #[cfg(test)]

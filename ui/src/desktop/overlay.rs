@@ -5,13 +5,13 @@ use gpui_kit::{
 use std::time::Instant;
 
 use crate::design_system::{
-    Button, ButtonVariant, FormDialog, InputEvent, InputState, motion_progress, palette,
-    scrollable, text_field, tokens::*,
+    Button, ButtonVariant, FormDialog, HoldButton, InputEvent, InputState, motion_progress,
+    palette, scrollable, text_field, tokens::*,
 };
 
 use super::{
     app_shell::AppShell,
-    widgets::{column, focus_text_on_desktop, muted, row},
+    widgets::{column, focus_text_or_container, muted, row},
 };
 
 type ConfirmAction = Box<dyn FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>)>;
@@ -41,6 +41,7 @@ pub(super) struct Overlay {
     title: &'static str,
     button: &'static str,
     variant: ButtonVariant,
+    hold: bool,
     focus: FocusHandle,
     cancel_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -73,6 +74,30 @@ impl AppShell {
         );
     }
 
+    pub(super) fn confirm_hold(
+        &mut self,
+        title: &'static str,
+        description: String,
+        button: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.confirm(
+            title,
+            description,
+            Vec::new(),
+            button,
+            ButtonVariant::Danger,
+            window,
+            cx,
+            action,
+        );
+        if let Some(dialog) = self.overlay.as_mut() {
+            dialog.hold = true;
+        }
+    }
+
     pub(super) fn confirm_with_fields(
         &mut self,
         title: &'static str,
@@ -90,6 +115,7 @@ impl AppShell {
         cancel_focus.focus(window, cx);
         self.overlay = Some(Overlay {
             closing: None,
+            hold: false,
             title,
             button,
             variant,
@@ -136,17 +162,16 @@ impl AppShell {
         action: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let input = cx.new(|cx| {
-            let state = InputState::new(window, cx).default_value(value);
-            #[cfg(target_os = "android")]
-            let state = state.placeholder(label);
-            state
+            InputState::new(window, cx)
+                .default_value(value)
+                .placeholder(label)
         });
         let return_focus = window.focused(cx);
         let focus = cx.focus_handle().tab_stop(false);
 
-        focus_text_on_desktop(&input, &focus, window, cx);
+        focus_text_or_container(&input, &focus, window, cx);
 
-        if fields.is_none() && !cfg!(target_os = "android") {
+        if fields.is_none() && !window.last_input_was_touch() {
             input.update(cx, |input, cx| input.select_all(window, cx));
         }
 
@@ -176,7 +201,7 @@ impl AppShell {
                     secondary: false,
                     shift: false,
                 } if fields.is_none() => {
-                    view.submit_overlay(window, cx);
+                    view.submit_overlay(None, window, cx);
                 }
                 _ => {}
             }
@@ -184,6 +209,7 @@ impl AppShell {
         .detach();
         self.overlay = Some(Overlay {
             closing: None,
+            hold: false,
             title,
             button,
             variant: ButtonVariant::Primary,
@@ -249,8 +275,18 @@ impl AppShell {
         }
     }
 
-    fn submit_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.as_ref().is_some_and(|d| d.closing.is_some()) {
+    fn submit_overlay(
+        &mut self,
+        held: Option<&FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Ignore ordinary submits and callbacks from a replaced or closing confirmation.
+        if self
+            .overlay
+            .as_ref()
+            .is_none_or(|d| d.closing.is_some() || d.hold.then_some(&d.focus) != held)
+        {
             return;
         }
 
@@ -273,7 +309,7 @@ impl AppShell {
                 };
 
                 if error.is_some() {
-                    focus_text_on_desktop(input, &dialog.focus, window, cx);
+                    focus_text_or_container(input, &dialog.focus, window, cx);
                     self.overlay = Some(dialog);
                     cx.notify();
                     return;
@@ -352,6 +388,24 @@ impl AppShell {
                     .children(fields.as_ref().map(|fields| fields(cx)))
                     .into_any_element(),
             };
+        let submit = if dialog.hold {
+            let owner = cx.weak_entity();
+            let identity = dialog.focus.clone();
+            HoldButton::new(&dialog.focus, dialog.button)
+                .disabled(dialog.closing.is_some())
+                .on_confirm(move |window, cx| {
+                    let _ = owner.update(cx, |view, cx| {
+                        view.submit_overlay(Some(&identity), window, cx);
+                    });
+                })
+                .into_any_element()
+        } else {
+            Button::new("submit-dialog", dialog.button)
+                .tile()
+                .variant(dialog.variant)
+                .on_click(cx.listener(|view, _, window, cx| view.submit_overlay(None, window, cx)))
+                .into_any_element()
+        };
         let body = column().min_h_0().gap(SPACE_S6).child(content).child(
             row()
                 .flex_shrink_0()
@@ -365,14 +419,7 @@ impl AppShell {
                             cx.listener(|view, _, window, cx| view.close_overlay(window, cx)),
                         ),
                 )
-                .child(
-                    Button::new("submit-dialog", dialog.button)
-                        .tile()
-                        .variant(dialog.variant)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.submit_overlay(window, cx)),
-                        ),
-                ),
+                .child(submit),
         );
         let owner = cx.weak_entity();
         let exit = dialog.closing.map_or(0., |started| {
@@ -384,8 +431,15 @@ impl AppShell {
             progress
         });
 
+        // Lists and extra options need the regular width.
+        let alert = match &dialog.body {
+            DialogBody::Confirm { lines, fields, .. } => lines.is_empty() && fields.is_none(),
+            DialogBody::Prompt { fields, .. } => fields.is_none(),
+        };
+
         Some(
             FormDialog::new(dialog.title, &dialog.focus)
+                .alert(alert)
                 .exit_progress(exit)
                 .render(
                     body,

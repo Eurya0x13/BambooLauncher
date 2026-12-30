@@ -3,6 +3,7 @@ set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 root="$(cd -- "$script_dir/../../.." && pwd)"
+source "$root/scripts/android/toolchain.sh"
 cache="$(mkdir -p -- "$1" && cd -- "$1" && pwd)"
 ndk="$2"
 glfw="$3"
@@ -13,18 +14,12 @@ archive="$cache/SDL-$version.tar.gz"
 source="$cache/SDL-release-$version"
 url="https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-$version"
 digest=9d57b178fb297e121ef2605275937b7afaa7cd24d99ce1f95953e69e7a2535d6
-verify() {
-    printf '%s  %s\n' "$digest" "$1" | sha256sum --check --status
-}
-if ! verify "$archive" 2>/dev/null; then
-    curl -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$url" -o "$archive.part"
-    verify "$archive.part"
-    mv -- "$archive.part" "$archive"
-fi
+bamboo_fetch_verified "$url" "$digest" "$archive"
 if [[ ! -f "$source/LICENSE.txt" ]]; then
     tar -xf "$archive" -C "$cache"
 fi
-for sdl_patch in "$script_dir/native-activity.patch" \
+for sdl_patch in \
+    "$root/android/third_party/sdl3/native-activity.patch" \
     "$root/android/third_party/sdl3/native-activity-focus.patch" \
     "$root/android/third_party/sdl3/adpf-wait.patch"; do
     if ! patch -d "$source" -p1 --reverse \

@@ -1,20 +1,43 @@
-//! cargo run --profile fast -p bamboo-launcher --example gallery
+//! cargo run --profile fast -p bamboo-launcher --features gallery --example gallery
 
+#[path = "gallery/charts.rs"]
+mod charts;
+#[path = "gallery/effects.rs"]
+mod effects;
+#[path = "gallery/interactions.rs"]
+mod interactions;
+#[path = "gallery/pages.rs"]
+mod pages;
+#[path = "gallery/tasks.rs"]
+mod tasks;
 use std::sync::Arc;
 
 use bamboo_design::design_system::{tokens::*, *};
 use bamboo_ui_assets::LauncherAssets;
-use bamboo_ui_widgets::{column, detail_section, muted, panel_on, row};
+use bamboo_ui_widgets::{
+    action::panel_action,
+    card::Card,
+    feedback::{self, EmptyLayout, EmptyState},
+    list::ListRow,
+    pagination::Pagination,
+    settings::{Panel, Select, SettingRow, select_field},
+    staging,
+};
+use bamboo_ui_widgets::{column, group_label, muted, panel_on, row};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, IntoElement, ObjectFit,
     ParentElement as _, Render, RenderImage, ScrollHandle, Styled as _, StyledImage as _,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, application, div, img, init, open_window,
-    px, size, transparent_black,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, init, open_window, px, size,
+    transparent_black,
 };
 
 fn main() {
-    application().with_assets(LauncherAssets).run(|cx| {
+    let platform = gpui_kit::platform::current_platform(false);
+    let fonts = platform.text_system();
+    let app = gpui_kit::Application::with_platform(platform);
+    app.with_assets(LauncherAssets).run(move |cx| {
+        bamboo_gpui_effects::install(cx, fonts);
         init(cx);
         register_fonts(cx);
         Appearance::Light.apply(cx);
@@ -30,15 +53,36 @@ fn main() {
             ..Default::default()
         };
 
-        open_window(options, cx, |window, cx| {
+        let opening = open_window(options, cx, |window, cx| {
             cx.new(|cx| Gallery::new(window, cx))
+        });
+        cx.spawn(async move |cx| {
+            opening.await.expect("failed to open window");
+            cx.update(|cx| cx.activate(true));
         })
-        .expect("open component gallery");
-        cx.activate(true);
+        .detach();
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Demo {
+    Effects,
+    Charts,
+    Tasks,
+    Interactions,
+}
+
 struct Gallery {
+    pages: Option<pages::PageDemo>,
+    effects: effects::Effects,
+    charts: charts::Charts,
+    tasks: tasks::Tasks,
+    interactions: interactions::Interactions,
+    toasts: Entity<ToastHost>,
+    marker: staging::TabViewport,
+    scope: usize,
+    page: usize,
+    favorite: Option<usize>,
     name: Entity<InputState>,
     search: Entity<InputState>,
     loader: Entity<SelectFieldState<usize>>,
@@ -50,6 +94,7 @@ struct Gallery {
     narrow: bool,
     accent: bool,
     checked: bool,
+    tags: [bool; 3],
     enabled: bool,
     percent: f32,
     state: usize,
@@ -87,18 +132,36 @@ impl Gallery {
             .map(|(index, name)| Choice::new(index, name))
             .collect();
 
+        let loader = new_select(choices, 1, window, cx);
+        cx.subscribe(&loader, |_, _, _: &SelectEvent<_>, cx| cx.notify())
+            .detach();
+
         Self {
+            pages: pages::PageDemo::load(),
+            effects: Default::default(),
+            charts: charts::Charts::new(cx),
+            tasks: tasks::Tasks::new(),
+            interactions: interactions::Interactions::new(window, cx),
+            toasts: cx.new(|_| ToastHost::default()),
+            marker: staging::TabViewport::default(),
+            scope: 0,
+            page: 0,
+            favorite: None,
             name,
             search: cx.new(|cx| InputState::new(window, cx).placeholder("输入实例名称")),
-            loader: new_select(choices, 1, window, cx),
+            loader,
             slider,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            wallpaper: bamboo_ui_wallpaper::first_frame(None, 2),
+            wallpaper: std::env::args_os().nth(1).and_then(|path| {
+                let image = bamboo_ui_wallpaper::open(std::path::Path::new(&path)).ok()?;
+                Some(bamboo_ui_wallpaper::render(&image, 2))
+            }),
             backdrop: false,
             narrow: false,
             accent: false,
             checked: true,
+            tags: [false, true, true],
             enabled: true,
             percent: 64.,
             state: 0,
@@ -107,17 +170,51 @@ impl Gallery {
     }
 
     fn apply_theme(&self, mode: Appearance, cx: &mut App) {
-        let mut colors = mode.default_palette();
-
-        if self.accent {
-            colors = accent_palette(mode, colors, 0xc94064);
-        }
-
+        let colors = mode.palette_for(self.accent.then_some(0xc94064));
         mode.apply_palette(colors, cx);
     }
 
     fn header(&self, cx: &Context<Self>) -> Div {
         let dark = matches!(Appearance::current(cx), Appearance::Dark);
+        let tabs = [
+            (
+                Demo::Effects,
+                "show-effects",
+                "内容变换",
+                self.effects.visible,
+            ),
+            (
+                Demo::Charts,
+                "show-charts",
+                "图表与仪表",
+                self.charts.visible,
+            ),
+            (Demo::Tasks, "show-tasks", "任务与反馈", self.tasks.visible),
+            (
+                Demo::Interactions,
+                "show-interactions",
+                "交互",
+                self.interactions.visible,
+            ),
+        ];
+        let demos = row().gap(SPACE_S2).flex_wrap().min_w_0().children(tabs.map(
+            |(demo, id, label, shown)| {
+                Button::new(id, label).selected(shown).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        let next = (!shown).then_some(demo);
+                        if view.effects.visible != (next == Some(Demo::Effects)) {
+                            view.effects.toggle();
+                        }
+                        view.charts.visible = next == Some(Demo::Charts);
+                        view.tasks.visible = next == Some(Demo::Tasks);
+                        view.interactions.visible = next == Some(Demo::Interactions);
+                        view.interactions.index.cancel();
+                        view.scroll.set_offset(Default::default());
+                        cx.notify();
+                    },
+                ))
+            },
+        ));
         let actions = row()
             .gap(SPACE_S2)
             .flex_wrap()
@@ -145,16 +242,15 @@ impl Gallery {
                         cx.notify();
                     })),
             )
-            .child(
+            .children(self.wallpaper.as_ref().map(|_| {
                 Button::new("wallpaper", "壁纸")
                     .tile()
                     .selected(self.backdrop)
-                    .state(ButtonState::disabled_if(self.wallpaper.is_none()))
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.backdrop = !view.backdrop;
                         cx.notify();
-                    })),
-            )
+                    }))
+            }))
             .child(
                 Button::new("compact", "窄屏")
                     .tile()
@@ -173,6 +269,7 @@ impl Gallery {
                     .child(bamboo_mark(cx))
                     .child(TEXT_H1.apply(div().child("组件预览"))),
             )
+            .child(demos)
             .child(actions)
     }
 
@@ -181,7 +278,7 @@ impl Gallery {
 
         panel_on(palette(cx).surface.opacity(opacity), cx)
             .flex_shrink_0()
-            .child(detail_section(self.backdrop, glyph, title, cx))
+            .child(group_label(glyph, title, cx))
     }
 
     fn buttons(&self, cx: &Context<Self>) -> Div {
@@ -240,14 +337,7 @@ impl Gallery {
             .then_some("请输入实例名称");
 
         self.section(IconName::Pencil, "输入与选择", cx)
-            .child(search_field_on(
-                "search",
-                "搜索",
-                true,
-                &self.search,
-                clear,
-                cx,
-            ))
+            .child(staging::ToolbarSearch::new("search", "搜索", &self.search).render(false))
             .child(text_field_on(
                 "name",
                 "实例名称",
@@ -256,12 +346,11 @@ impl Gallery {
                 clear,
                 cx,
             ))
-            .child(select_field_on(
+            .child(select_field(
                 "loader",
                 "模组加载器",
                 "选择加载器",
                 &self.loader,
-                clear,
                 cx,
             ))
     }
@@ -306,7 +395,149 @@ impl Gallery {
             )
     }
 
-    fn feedback(&self, cx: &App) -> Div {
+    fn preferences(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let choices = ["原版", "Fabric", "NeoForge", "Quilt"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Choice::new(index, name))
+            .collect::<Vec<_>>();
+        let select = Select::selection(
+            "gallery-setting-loader",
+            "加载器",
+            &self.loader,
+            choices.clone(),
+            cx,
+        );
+        let chips = staging::choice_chips(
+            "gallery-loader-filter",
+            "加载器",
+            None,
+            &choices,
+            &self.loader,
+            compact,
+            cx,
+        );
+        let toggle = toggle(
+            "gallery-sync",
+            "启用滑块",
+            self.enabled,
+            false,
+            cx.listener(|view, value, _, cx| {
+                view.enabled = *value;
+                cx.notify();
+            }),
+        )
+        .with_thumb_check();
+
+        Panel::new(compact)
+            .group("设置与筛选", cx)
+            .child(SettingRow::control(
+                "加载器",
+                "下拉菜单与筛选项同步",
+                select,
+                cx,
+            ))
+            .child(chips)
+            .child(SettingRow::control(
+                "启用滑块",
+                "控制上方的进度滑块",
+                toggle,
+                cx,
+            ))
+            .build()
+    }
+
+    fn collection(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let colors = palette(cx);
+        let tabs = self.marker.render(
+            "gallery-scope",
+            [(0, "全部".into()), (1, "已收藏".into())],
+            self.scope,
+            f32::MAX,
+            window,
+            cx,
+            cx.listener(|view, index, _, cx| {
+                view.scope = *index;
+                view.page = 0;
+                cx.notify();
+            }),
+        );
+        let body = self.section(IconName::Layers, "卡片与列表", cx).child(tabs);
+        if self.scope == 1 && self.favorite.is_none() {
+            let reset = panel_action(
+                "gallery-reset",
+                "查看全部",
+                None,
+                ButtonVariant::Ghost,
+                true,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.scope = 0;
+                cx.notify();
+            }));
+            return body.child(EmptyState::new(IconName::Star, "尚未收藏实例").render(
+                EmptyLayout::Centered,
+                Some("在全部列表中选择实例"),
+                Some(reset),
+                cx,
+            ));
+        }
+
+        let index = if self.scope == 0 {
+            self.page
+        } else {
+            self.favorite.unwrap_or_default()
+        };
+        let title = ["秋日工坊", "云杉山谷", "赤沙遗迹", "极昼雪原"][index];
+        let selected = self.favorite == Some(index);
+        let label = if selected {
+            "取消收藏"
+        } else {
+            "收藏实例"
+        };
+        let scene = row()
+            .size_full()
+            .justify_center()
+            .bg(colors.surface_selected)
+            .g2(Curve::Panel)
+            .child(icon(IconName::Package))
+            .child(title);
+        let card = Card::new(METRIC_MENU_WIDTH, BUTTON_LARGE, RADIUS_PANEL)
+            .selectable("gallery-card", title, selected, scene, None, cx)
+            .full_width()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.favorite = (!selected).then_some(index);
+                cx.notify();
+            }));
+        let action = ListRow::navigation(
+            "gallery-favorite",
+            label,
+            selected,
+            Some(IconName::Star),
+            ListRow::navigation_labels(label, "", cx),
+            colors,
+        )
+        .full_width()
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.favorite = (!selected).then_some(index);
+            cx.notify();
+        }));
+        let pages = if self.scope == 0 { 4 } else { 1 };
+        let pager = Pagination::new(self.page, pages);
+        let controls = pager.page_control("gallery-page", window, cx, |view, page, _, cx| {
+            view.page = page;
+            cx.notify();
+        });
+
+        let items = column()
+            .child(card)
+            .child(ListRow::group([action], cx).build());
+        let items = controls.content(("gallery-items", self.scope), items);
+        body.child(div().w_full().overflow_hidden().child(items))
+            .child(row().justify_center().child(controls))
+    }
+
+    fn feedback(&self, cx: &Context<Self>) -> Div {
         let statuses = [
             ("未安装", StatusTone::Neutral),
             ("下载中", StatusTone::Active),
@@ -314,24 +545,6 @@ impl Gallery {
             ("有冲突", StatusTone::Warning),
             ("启动失败", StatusTone::Danger),
         ];
-
-        let colors = palette(cx);
-        let tag = |label: &'static str, selected: bool| {
-            let (background, foreground) = if selected {
-                (colors.accent_pressed, colors.on_accent)
-            } else {
-                (colors.surface_selected, colors.on_selected)
-            };
-
-            TEXT_CAPTION.apply(
-                div()
-                    .px(SPACE_S2)
-                    .bg(background)
-                    .g2(Curve::Chip)
-                    .text_color(foreground)
-                    .child(label),
-            )
-        };
 
         self.section(IconName::Activity, "状态与反馈", cx)
             .child(
@@ -341,29 +554,68 @@ impl Gallery {
             )
             .child(
                 row()
-                    .child(tag("Fabric", false))
-                    .child(tag("轻量", self.checked))
-                    .child(tag("多人", self.checked)),
-            )
-            .child(
-                row()
                     .child(loading_spinner(ICON_SMALL, cx))
                     .child(format!("模拟下载  /  {:.0}%", self.percent)),
             )
-            .child(progress("progress", "模拟下载", self.percent / 100., cx))
+            .child(
+                row().flex_wrap().gap(ui_length(SPACE_S2)).children(
+                    ["Fabric", "轻量", "多人"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            feedback::tag(("gallery-tag", i), label, self.tags[i]).on_click(
+                                cx.listener(move |view, _, _, cx| {
+                                    view.tags[i] = !view.tags[i];
+                                    cx.notify();
+                                }),
+                            )
+                        }),
+                ),
+            )
+            .children((self.state == 1).then(|| {
+                feedback::skeleton(
+                    "gallery-loading",
+                    "gallery-pulse",
+                    "加载中",
+                    div()
+                        .w_full()
+                        .h(TEXT_LABEL.line_height)
+                        .bg(palette(cx).surface_selected)
+                        .g2(Curve::Control),
+                    cx,
+                )
+            }))
+            .child(feedback::summary(
+                "gallery-summary",
+                self.last_action.into(),
+                self.state == 1,
+                cx,
+            ))
+            .child(progress("progress", "普通进度", self.percent / 100., cx))
+            .child(transfer_progress(
+                "transfer",
+                "模拟下载",
+                self.percent / 100.,
+                self.state != 2,
+                cx,
+            ))
+            .child(loading_indicator("activity", "正在加载资源", cx))
     }
 }
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(16.));
+        if let Some(demo) = &self.pages {
+            return demo.render(window, cx);
+        }
 
         let colors = palette(cx);
         let stacked = self.narrow || window.viewport_size().width < px(900.);
         let mut content = column().w_full().p(SPACE_S6).gap(SPACE_S4).mx_auto();
 
         if self.narrow {
-            content = content.max_w(px(440.));
+            content = content.max_w(px(MEASURE_CARD_WIDTH));
         }
 
         let pair = |first: Div, second: Div| {
@@ -378,10 +630,34 @@ impl Render for Gallery {
             }
         };
 
-        let content = content
-            .child(self.header(cx))
-            .child(pair(self.buttons(cx), self.fields(cx)))
-            .child(pair(self.switches(cx), self.feedback(cx)));
+        let content = content.child(self.header(cx));
+        let content = if self.interactions.visible {
+            content.child(pair(
+                column()
+                    .child(self.suggestions(cx))
+                    .child(self.hold_demo(cx))
+                    .child(self.preview_demo(cx)),
+                self.index_demo(window, cx),
+            ))
+        } else if self.tasks.visible {
+            content
+                .child(pair(self.task_buttons(cx), self.task_progress(window, cx)))
+                .child(self.task_log(stacked, cx))
+        } else if self.charts.visible {
+            content
+                .child(pair(self.bars(window, cx), self.temperatures(cx)))
+                .child(pair(self.storage(cx), self.gauges(cx)))
+        } else if self.effects.visible {
+            content.child(self.effects_page(window, cx))
+        } else {
+            content
+                .child(pair(self.buttons(cx), self.fields(cx)))
+                .child(pair(self.switches(cx), self.feedback(cx)))
+                .child(pair(
+                    self.preferences(stacked, cx),
+                    self.collection(window, cx),
+                ))
+        };
 
         let mut root = div()
             .size_full()
@@ -404,6 +680,15 @@ impl Render for Gallery {
             );
         }
 
-        TEXT_BODY.apply(root.child(scrollable("gallery", &self.scroll, content).flex_1()))
+        let toast = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(self.toasts.clone());
+        TEXT_BODY.apply(
+            root.child(scrollable("gallery", &self.scroll, content).flex_1())
+                .child(toast),
+        )
     }
 }

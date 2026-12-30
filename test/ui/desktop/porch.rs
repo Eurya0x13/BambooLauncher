@@ -130,3 +130,104 @@ fn transparent_preset_previews() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a desktop GPU"]
+fn moving_fox_keeps_its_body_across_the_porch_cut_plane() -> Result<()> {
+    let world = World::Island {
+        seed: 791_233_956,
+        biome: 4,
+    };
+    let mut renderer = Renderer::new_for_world(world)?;
+    let mut request = Request {
+        world,
+        logical: [640., 580.],
+        size: [640, 580],
+        camera: Shot::Cabin.camera(),
+        framing: Framing::Gathering,
+        ..desktop_request()
+    };
+
+    // Follow the red fox through the windmill courtyard. The ground is opaque too,
+    // so alpha alone cannot detect a torso disappearing while the paws remain.
+    for step in 46..=50 {
+        request.time = step as f32 * 0.5;
+        let frame = renderer.render(request)?;
+        let [x, y] = frame
+            .projection
+            .anchor(Shot::Fox)
+            .unwrap()
+            .map(|v| v as usize);
+        let pixels = &frame.images[0].1;
+        let mut fur = 0;
+        for row in y - 32..y {
+            let start = (row * 640 + x - 16) * 4;
+            for bgra in pixels[start..start + 32 * 4].chunks_exact(4) {
+                let [b, g, r] = [bgra[0], bgra[1], bgra[2]].map(f32::from);
+                if r > 110. && r > g * 1.45 && r > b * 1.65 {
+                    fur += 1;
+                }
+            }
+        }
+        assert!(fur > 400, "time {}s, only {fur} fox pixels", request.time);
+    }
+    Ok(())
+}
+
+fn animal_worlds() -> impl Iterator<Item = World> {
+    // Bits 21..24 select the island layout. Vary the lower bits for different
+    // animals, paths and mirror orientations within each layout.
+    let islands = (0..8).flat_map(|layout| {
+        (0..6).map(move |biome| World::Island {
+            seed: (layout << 21) | (u32::from(biome) * 71_273 + 37),
+            biome,
+        })
+    });
+    // The six farm variants above all place pigs on the second path.
+    let chickens = World::Island {
+        seed: 4098,
+        biome: 0,
+    };
+    World::ALL.into_iter().chain(islands).chain([chickens])
+}
+
+#[test]
+#[ignore = "requires a desktop GPU"]
+fn porch_cut_does_not_remove_moving_parts_on_any_layout() -> Result<()> {
+    let mut renderer = Renderer::new_for_world(World::Spruce)?;
+    for world in animal_worlds() {
+        let mut request = Request {
+            world,
+            logical: [320., 256.],
+            size: [320, 256],
+            camera: Shot::Cabin.camera(),
+            framing: Framing::Gathering,
+            interactive: true,
+            ..desktop_request()
+        };
+        let samples = request.samples();
+        for time in [0., 3.5, 7., 13., 18.5, 23.5, 30., 38.] {
+            request.time = time;
+            let (changed, count, mut view) = renderer.prepare_frame(&mut request, samples)?;
+
+            // Compare the same pose twice without static scenery. Widen the lens
+            // to include trails that normally leave the close-up at either side.
+            let mesh = &mut renderer.meshes[0].1;
+            mesh.opaque_buckets.fill(0..0);
+            mesh.foliage = 0..0;
+            view.params[3] = [72., 72., 40., 0.];
+            view.params[4] = [2. / 224., 2. / 180., 0., 0.];
+            assert_ne!(view.params[0][3], 0.);
+            assert!(!renderer.packed_joints.is_empty());
+            let cut = renderer.render_prepared(request, samples, changed, count, view)?;
+
+            view.params[0][3] = 0.;
+            let full = renderer.render_prepared(request, samples, false, count, view)?;
+            assert!(
+                cut.images[0].1 == full.images[0].1,
+                "foreground cut changed moving geometry at {time}s on {world:?}"
+            );
+        }
+    }
+    Ok(())
+}

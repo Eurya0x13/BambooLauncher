@@ -1,5 +1,6 @@
 [workspace]
-members = ["core", "ui", "crates/*", "scripts/build-platform"]
+members = ["core", "ui", "crates/*"]
+exclude = ["scripts/build-platform", "target/vendor"]
 default-members = ["core", "ui", "crates/*"]
 resolver = "3"
 
@@ -18,6 +19,7 @@ bamboo-design = { path = "crates/design" }
 bamboo-diagnostics = { path = "crates/diagnostics" }
 bamboo-download = { path = "crates/download" }
 bamboo-game = { path = "crates/game" }
+bamboo-gpui-effects = { path = "crates/gpui-effects" }
 bamboo-i18n = { path = "crates/i18n" }
 bamboo-images = { path = "crates/images" }
 bamboo-install = { path = "crates/install" }
@@ -46,7 +48,6 @@ bamboo-ui-java = { path = "crates/ui-java" }
 bamboo-ui-launch = { path = "crates/ui-launch" }
 bamboo-ui-lua = { path = "crates/ui-lua" }
 bamboo-ui-model = { path = "crates/ui-model" }
-bamboo-ui-multiplayer = { path = "crates/ui-multiplayer" }
 bamboo-ui-player = { path = "crates/ui-player" }
 bamboo-ui-resources = { path = "crates/ui-resources" }
 bamboo-ui-settings = { path = "crates/ui-settings" }
@@ -65,7 +66,7 @@ dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.4"
-gpui-kit = "0.11"
+gpui-kit = "=1.2.0"
 hex = "0.4"
 httpdate = "1"
 if-addrs = "0.14"
@@ -109,15 +110,18 @@ url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 webpki-roots = "1"
 xz2 = { version = "0.1", features = ["static"] }
-wgpu = { version = "30.0.1", default-features = false }
+wgpu = { version = "31.0.1", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [patch.crates-io]
 # Keep the Linux font catalog and per-face weight cache on GPUI's normal startup path.
-cosmic-text = { path = "vendor/cosmic-text" }
+cosmic-text = { path = "target/vendor/sources/cosmic-text" }
+# Expose zero-copy external wgpu::Texture slots on GPUI's shared wgpu device.
+gpui_renderer_wgpu = { path = "target/vendor/sources/gpui_renderer_wgpu" }
+gpui_renderer_d3d11 = { path = "target/vendor/sources/gpui_renderer_d3d11" }
 
 # Keep layout and text shaping responsive in desktop debug builds.
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 1
 
 [profile.dev.package.cosmic-text]
@@ -142,202 +146,12 @@ codegen-units = 16
 incremental = true
 debug = 2
 strip = "none"
+split-debuginfo = "unpacked"
 panic = "unwind"
 
-# Android builds Core and UI as path dependencies in a generated workspace.
-# Keep full, separate DWARF for our code even under the dependency override.
 [profile.fast.package."*"]
 debug = "line-tables-only"
-
-[profile.fast.package.bamboo-account]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-controls]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-core]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-curseforge]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-design]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-diagnostics]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-download]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-game]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-i18n]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-images]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-install]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-instance]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-java]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-lan]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-launch]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-launcher]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-loaders]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-migration]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-minecraft]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-mod-icon]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-modpack]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-modrinth]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-multiplayer]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-platform]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-scripting]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-storage]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-accounts]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-assets]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-badges]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-create]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-downloads]
-debug = 2
-split-debuginfo = "unpacked"
+split-debuginfo = "off"
 
 [profile.fast.package.bamboo-ui-home]
 opt-level = 1
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-instances]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-java]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-launch]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-lua]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-model]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-multiplayer]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-player]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-resources]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-settings]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-storage]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-store]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-types]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-wallpaper]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-widgets]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-update]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-world]
-debug = 2
-split-debuginfo = "unpacked"

@@ -1,78 +1,49 @@
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, Div, InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, div, px, relative,
-};
-
+//! Non-interactive placeholders. The browser supplies the same slots as the live rows.
 use super::{column, palette, row};
-pub use crate::design_system::skeleton_pulse as pulse;
-use crate::design_system::{Continuous as _, Curve, tokens::*};
+use crate::design_system::{Continuous as _, Curve, skeleton_pulse, tokens::*};
+use bamboo_ui_widgets::feedback;
+use gpui_kit::{App, Div, ParentElement as _, Pixels, Styled as _, div, relative};
 
-fn bar(width: f32, height: f32, cx: &App) -> Div {
+pub fn block(cx: &App) -> Div {
     div()
-        .w(relative(width))
-        .h(ui_length(px(height)))
-        .flex_shrink_0()
-        .bg(palette(cx).text.opacity(0.13))
-        .g2(Curve::Chip)
-}
-
-fn thumbnail(cx: &App) -> Div {
-    div()
-        .flex_shrink_0()
+        .flex_none()
         .bg(palette(cx).text.opacity(0.11))
-        .size(ui_length(RESOURCE_RESULT_THUMBNAIL_SIZE))
         .g2(Curve::Control)
 }
 
-pub fn results(message: &'static str, cx: &App) -> Div {
-    let rows = column().gap_0().children(
-        [
-            0.43, 0.66, 0.54, 0.71, 0.38, 0.58, 0.48, 0.63, 0.42, 0.56, 0.68, 0.47,
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, width)| {
-            row()
-                .flex_shrink_0()
-                .p(ui_length(SPACE_S3))
-                .border_b(STROKE_DIVIDER)
-                .border_color(palette(cx).border)
-                .child(thumbnail(cx))
-                .child(
-                    column()
-                        .flex_1()
-                        .gap(SPACE_S2)
-                        .child(bar(width, 14., cx))
-                        .child(bar(0.94, 9., cx))
-                        .when(index % 3 != 1, |text| {
-                            text.child(bar(0.8 - width * 0.5, 9., cx))
-                        }),
-                )
-                .child(div().w(METRIC_PLACEHOLDER_ACTION).child(bar(0.7, 10., cx)))
-        }),
-    );
+pub fn line(width: f32, height: Pixels, cx: &App) -> Div {
+    row().h(ui_length(height)).child(
+        block(cx)
+            .w(relative(width))
+            .h(ui_length(METRIC_PLACEHOLDER_LINE)),
+    )
+}
 
-    column()
-        .h_full()
+pub fn results(message: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+    let items = column().gap_0().children(rows);
+    div()
+        .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .gap(SPACE_S2)
+        .child(feedback::skeleton(
+            "resource-search-status",
+            "resource-results-pulse",
+            message,
+            items,
+            cx,
+        ))
+}
+
+pub fn pagination(cx: &App) -> Div {
+    let arrow = || block(cx).size(ui_length(BUTTON_MEDIUM));
+    let controls = row()
+        .gap(ui_length(SPACE_S3))
+        .child(arrow())
         .child(
-            row()
-                .h(ui_length(BUTTON_SMALL))
-                .flex_shrink_0()
-                .justify_between()
-                .child(
-                    TEXT_CAPTION.apply(
-                        div()
-                            .id("resource-search-status")
-                            .role(Role::Status)
-                            .text_color(palette(cx).text_muted)
-                            .child(message),
-                    ),
-                )
-                .child(bar(0.22, 16., cx)),
+            block(cx)
+                .w(ui_length(METRIC_PLACEHOLDER_VALUE))
+                .h(ui_length(METRIC_PLACEHOLDER_LINE)),
         )
-        .child(pulse("resource-results-pulse", rows, cx))
+        .child(arrow());
+    div().child(skeleton_pulse("resource-pages-pulse", controls, cx))
 }

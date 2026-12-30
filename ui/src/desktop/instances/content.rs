@@ -38,11 +38,7 @@ pub(super) struct ContentPage {
 
 impl ContentPage {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
-        let hint = if cfg!(target_os = "android") {
-            "按名称搜索"
-        } else {
-            "搜索内容"
-        };
+        let hint = "搜索内容";
         let query = input(hint, window, cx, |view, _| view.reset_content_scroll());
         let world = select(Vec::new(), None, window, cx, |view, _, _| {
             view.reset_content_scroll()
@@ -90,11 +86,7 @@ impl ContentPage {
         selected: Option<ItemId>,
     ) -> (Vec<Choice<Option<ItemId>>>, Option<ItemId>) {
         let mut options = Vec::with_capacity(instance.worlds.len() + 1);
-        let unassigned = if cfg!(target_os = "android") {
-            "无（实例已下载）"
-        } else {
-            "保存在实例"
-        };
+        let unassigned = "保存在实例";
         options.push(Choice::localized(None, unassigned));
         let mut current = None;
         for world in &instance.worlds {
@@ -141,7 +133,7 @@ impl AppShell {
             .flatten()
     }
 
-    // The overview links describe the whole category, independent of a
+    // The navigation entries describe the whole category, independent of a
     // previous search. Normal tab navigation still preserves its filters.
     pub(super) fn open_content_category(
         &mut self,

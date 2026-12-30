@@ -89,3 +89,31 @@ fn sync_copies_all_content_and_invalidates_only_installed_peers_on_both_sides() 
         assert_eq!(other.mod_updates.revision, 0);
     }
 }
+
+#[test]
+fn category_counts_include_all_matching_assets_and_worlds() {
+    let mut instance = shared(1, "shared");
+    for (kind, name) in [
+        (ContentKind::DataPack, "Hills"),
+        (ContentKind::Shader, "Glass"),
+        (ContentKind::DataPack, "Valleys"),
+        (ContentKind::DataPack, "Rivers"),
+    ] {
+        instance.assets.push(InstalledAsset {
+            id: instance.assets.len() as ItemId + 1,
+            record: ContentRecord {
+                kind,
+                folder: kind.directory(&[]),
+                world: None,
+                name: name.into(),
+                filename: format!("{name}.zip"),
+                release: None,
+            },
+        });
+    }
+
+    assert_eq!(instance.content_count(ResourceKind::Data), 3);
+    assert_eq!(instance.content_count(ResourceKind::Shader), 1);
+    assert_eq!(instance.content_count(ResourceKind::World), 1);
+    assert_eq!(instance.content_count(ResourceKind::Texture), 0);
+}

@@ -2,8 +2,11 @@
 extern crate bamboo_i18n;
 
 pub mod export;
+pub mod library;
 pub mod organize;
 pub mod rows;
+pub mod selection;
+pub mod toolbar;
 
 use bamboo_design::design_system::{Choice, InputState, SelectFieldState};
 use bamboo_ui_model::{
@@ -11,7 +14,7 @@ use bamboo_ui_model::{
     model::{Instance, ItemId},
 };
 use bamboo_ui_widgets::reset_scroll;
-use gpui_kit::{App, Entity, FocusHandle, Focusable as _, UniformListScrollHandle, Window};
+use gpui_kit::{App, Entity, FocusHandle, Focusable as _, ScrollHandle, Window};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -40,7 +43,13 @@ pub struct LibraryChoices {
 
 pub struct InstanceList {
     pub choices: LibraryChoices,
-    #[cfg(not(target_os = "android"))]
+    /// The launch target follows filters, independently of the grid's page and capacity.
+    pub preview: Option<(usize, ItemId)>,
+    /// A single island picked by the user, independent of the strip's fallback and batch mode.
+    pub picked: Option<ItemId>,
+    pub result_count: usize,
+    /// Consume on the first layout after entering the library from home.
+    pub reveal_home: bool,
     pub page_anchor: usize,
     pub scope: Scope,
     pub order: Entity<SelectFieldState<Order>>,
@@ -48,19 +57,23 @@ pub struct InstanceList {
     pub query: Entity<InputState>,
     pub version: Entity<SelectFieldState<Option<String>>>,
     pub loader: Entity<SelectFieldState<Option<Loader>>>,
-    pub grid_scroll: UniformListScrollHandle,
+    pub grid_scroll: ScrollHandle,
     pub create_focus: FocusHandle,
     pub export_focus: FocusHandle,
     pub row_focus: HashMap<ItemId, FocusHandle>,
     pub multi_select: bool,
+    pub stroke: Option<selection::Stroke>,
+    /// The touch library keeps its menus in a panel beside the results.
+    pub filters_open: bool,
+    /// The touch search field replaces the scope tabs while it is open.
+    pub search_open: bool,
     pub selected: HashSet<ItemId>,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub deduplicating: bool,
 }
 
 impl InstanceList {
     pub fn reset_scroll(&self) {
-        reset_scroll(&self.grid_scroll.0.borrow().base_handle);
+        reset_scroll(&self.grid_scroll);
     }
 
     pub fn filter<'a>(&'a self, cx: &'a App) -> impl Fn(&Instance) -> bool + 'a {
@@ -116,51 +129,72 @@ impl InstanceList {
                 .or_insert_with(|| cx.focus_handle());
         }
 
-        let versions = version_choices(instances);
-        self.choices.versions = versions.clone().into();
-        self.version
-            .update(cx, |state, cx| state.set_items(versions, window, cx));
-
-        if self.version.read(cx).selected_value().is_none() {
-            self.version
-                .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
-        }
+        self.choices.versions =
+            refresh_options(&self.version, version_choices(instances), window, cx);
+        self.choices.loaders = refresh_options(&self.loader, loader_choices(instances), window, cx);
     }
 
     pub fn filters_active(&self, cx: &App) -> bool {
         self.scope != Scope::All
-            || self
-                .organizer
-                .filter
-                .read(cx)
-                .selected_value()
-                .is_some_and(|v| v != &organize::Filter::All)
             || !self.query.read(cx).value().trim().is_empty()
-            || self
-                .order
-                .read(cx)
-                .selected_value()
-                .is_some_and(|v| *v != Order::Default)
-            || self
-                .version
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
-            || self
-                .loader
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
+            || self.filter_count(cx) > 0
+    }
+
+    /// Changed menus: group, version, loader and order. The search and scope stay in view.
+    pub fn filter_count(&self, cx: &App) -> usize {
+        let order = self
+            .order
+            .read(cx)
+            .selected_value()
+            .is_some_and(|value| *value != Order::Default);
+        self.facet_count(cx) + usize::from(order)
+    }
+
+    /// The desktop filter panel has no sort control.
+    pub fn facet_count(&self, cx: &App) -> usize {
+        let group = self
+            .organizer
+            .filter
+            .read(cx)
+            .selected_value()
+            .is_some_and(|value| value != &organize::Filter::All);
+        self.content_filter_count(cx) + usize::from(group)
+    }
+
+    pub fn content_filter_count(&self, cx: &App) -> usize {
+        let version = self
+            .version
+            .read(cx)
+            .selected_value()
+            .is_some_and(Option::is_some);
+        let loader = self
+            .loader
+            .read(cx)
+            .selected_value()
+            .is_some_and(Option::is_some);
+
+        usize::from(version) + usize::from(loader)
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.scope = Scope::All;
         self.query
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.clear_filters(window, cx);
 
+        if !window.last_input_was_touch() {
+            self.query.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    pub fn clear_filters(&mut self, window: &mut Window, cx: &mut App) {
         self.order.update(cx, |state, cx| {
             state.set_selected_value(&Order::Default, window, cx)
         });
+        self.clear_facets(window, cx);
+    }
+
+    pub fn clear_facets(&mut self, window: &mut Window, cx: &mut App) {
         self.organizer.filter.update(cx, |state, cx| {
             state.set_selected_value(&organize::Filter::All, window, cx)
         });
@@ -169,10 +203,38 @@ impl InstanceList {
         self.loader
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.reset_scroll();
-        if !cfg!(target_os = "android") {
-            self.query.focus_handle(cx).focus(window, cx);
-        }
     }
+}
+
+/// Preserve the selected value when possible, otherwise return to the first ("all") option.
+fn refresh_options<T: Clone + PartialEq + 'static>(
+    field: &Entity<SelectFieldState<Option<T>>>,
+    items: Vec<Choice<Option<T>>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> std::rc::Rc<[Choice<Option<T>>]> {
+    let choices = items.clone().into();
+    field.update(cx, |field, cx| {
+        field.set_items(items, window, cx);
+
+        if field.selected_value().is_none() {
+            field.set_selected_value(&None, window, cx);
+        }
+    });
+
+    choices
+}
+
+/// Build options from the whole library so applying one filter never hides another.
+pub fn loader_choices(instances: &[Instance]) -> Vec<Choice<Option<Loader>>> {
+    let used = Loader::ALL
+        .into_iter()
+        .filter(|loader| instances.iter().any(|item| item.loader == *loader))
+        .map(|loader| Choice::localized(Some(loader), loader.source_label()));
+
+    std::iter::once(Choice::localized(None, "加载器"))
+        .chain(used)
+        .collect()
 }
 
 pub fn version_choices(instances: &[Instance]) -> Vec<Choice<Option<String>>> {

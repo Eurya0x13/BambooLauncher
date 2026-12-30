@@ -1,6 +1,6 @@
 use super::*;
-use crate::design_system::sized_icon;
-use crate::design_system::{FormDialog, scrollable};
+use crate::design_system::{Divider, FormBody, FormDialog, scrollable};
+use bamboo_ui_widgets::{list::ListRow, settings::SettingRow};
 use gpui_kit::StyledImage as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,39 @@ impl Tool {
     }
 }
 
+/// The form owns scrolling and focus. Primary actions stay outside its scroll viewport.
+pub(super) struct ToolPanel {
+    pub(super) body: Div,
+    footer: Option<Div>,
+    loading: Option<&'static str>,
+}
+
+impl ToolPanel {
+    pub(super) fn new(body: Div) -> Self {
+        Self {
+            body,
+            footer: None,
+            loading: None,
+        }
+    }
+
+    pub(super) fn waiting(label: &'static str) -> Self {
+        Self {
+            loading: Some(label),
+            ..Self::new(div())
+        }
+    }
+
+    pub(super) fn footer(mut self, actions: Div) -> Self {
+        self.footer = Some(actions);
+        self
+    }
+
+    pub(super) fn action(self, button: Button) -> Self {
+        self.footer(row().justify_end().child(button))
+    }
+}
+
 impl AppShell {
     pub(super) fn open_tool(
         &mut self,
@@ -94,6 +127,9 @@ impl AppShell {
         }
 
         self.detail.tool = Some(tool);
+        self.detail.tool_closing = false;
+        // A fresh identity also isolates a newly opened copy of the same tool.
+        self.detail.tool_focus = cx.focus_handle().tab_stop(false);
         reset_scroll(&self.detail.scroll);
 
         match tool {
@@ -104,7 +140,7 @@ impl AppShell {
             Tool::Recovery if self.detail.recovery.is_none() => self.load_recovery(id, window, cx),
             Tool::Storage => self.load_tool_storage(id, cx),
             #[cfg(any(target_os = "linux", windows))]
-            Tool::Shortcut if self.detail.shortcut.is_none() => self.begin_shortcut(window, cx),
+            Tool::Shortcut => self.begin_shortcut(id, window, cx),
             _ => {}
         }
 
@@ -112,117 +148,26 @@ impl AppShell {
         cx.notify();
     }
 
-    #[cfg(not(target_os = "android"))]
-    pub(super) fn stage_tools(
-        &self,
-        page: PageScaffold,
-        id: ItemId,
-        room: f32,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let height = ((room - 364.) / 3.).clamp(100., 126.);
-        page.track_scroll(&self.detail.tool_list_scroll).body(
-            column()
-                .w_full()
-                .gap(SPACE_S3)
-                .child(self.health_summary(id, cx))
-                .child(self.tool_grid(id, true, height, 2, cx)),
-        )
-    }
-
-    fn tool_grid(
-        &self,
-        id: ItemId,
-        summary: bool,
-        height: f32,
-        columns: usize,
-        cx: &Context<Self>,
-    ) -> Div {
+    /// `index` is the position in `Tool::all`, which also owns the focus handles.
+    fn tool_row(&self, id: ItemId, index: usize, tool: Tool, cx: &Context<Self>) -> Button {
         let c = palette(cx);
-        let mobile = cfg!(target_os = "android");
-        let gap = if mobile { px(6.) } else { SPACE_S3 };
-        let surface = if mobile {
-            c.control_surface()
-        } else {
-            c.floating_surface()
-                .opacity(self.appearance.workspace_surface_opacity())
-        };
-        let tile = |index: usize, tool: Tool| {
-            let (name, glyph) = tool.entry();
-            let hint = tool.description();
-            let active = self.detail.tool == Some(tool);
-            let fill = if active { c.surface_selected } else { surface };
-            let label = format!("{name} - {hint}");
-            let button = Button::animated(("instance-tool", index), label, 160, move |f| {
-                column()
-                    .w_full()
-                    .min_h(ui_length(px(height)))
-                    .relative()
-                    .top(px(f.icon_depth))
-                    .justify_center()
-                    .gap(if mobile { SPACE_S1 } else { SPACE_S2 })
-                    .px(if mobile { SPACE_COMPACT } else { SPACE_S4 })
-                    .py(if mobile {
-                        px(6.)
-                    } else if summary {
-                        SPACE_S4
-                    } else {
-                        SPACE_S3
-                    })
-                    .bg(c.state_layer(fill, f.hover, f.depth))
-                    .when(!mobile, |card| {
-                        card.rounded(RADIUS_PANEL).shadow(detail_shadow(c))
-                    })
-                    .g2(Curve::Panel)
-                    .child(
-                        row()
-                            .gap(SPACE_S2)
-                            .child(
-                                div()
-                                    .text_color(c.accent)
-                                    .child(sized_icon(glyph, ICON_MEDIUM)),
-                            )
-                            .child(
-                                TEXT_ACTION
-                                    .apply(div().flex_1().min_w_0().child(name))
-                                    .when(mobile, |title| {
-                                        title.text_size(ui_length(TEXT_LABEL.size))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .left(px(3. * f.hover - f.depth))
-                                    .text_color(c.text_muted.blend(c.accent.opacity(f.hover)))
-                                    .child(sized_icon(IconName::ChevronRight, ICON_SMALL)),
-                            ),
-                    )
-                    .child(
-                        TEXT_CAPTION
-                            .apply(div().text_color(c.text_muted).child(hint))
-                            .when(mobile, |hint| hint.text_size(ui_length(TEXT_MICRO.size))),
-                    )
-            })
-            .focus_inside(Curve::Panel);
+        let (name, glyph) = tool.entry();
+        let hint = tool.description();
+        let active = self.detail.tool == Some(tool);
+        let text = ListRow::navigation_labels(name, hint, cx);
+        let button = ListRow::navigation(
+            ("instance-tool", index),
+            format!("{name} - {hint}"),
+            active,
+            Some(glyph),
+            text,
+            c,
+        );
 
-            self.tool_trigger(button, id, index, tool, cx)
-        };
-
-        let tiles = Tool::all().enumerate().skip(usize::from(summary));
-        #[cfg(target_os = "android")]
-        let tiles = tiles.filter(|(_, tool)| self.offers_tool(id, *tool));
-        let tiles: Vec<_> = tiles.collect();
-        column()
-            .gap(ui_length(gap))
-            .children(tiles.chunks(columns).map(|pair| {
-                row().items_stretch().gap(ui_length(gap)).children(
-                    pair.iter()
-                        .map(|&(i, t)| div().flex_1().min_w_0().child(tile(i, t))),
-                )
-            }))
+        self.tool_trigger(button, id, index, tool, cx)
     }
 
-    /// The tiles and the phone rows open a tool, and regain focus from it, the same way.
+    /// Desktop and compact rows open a tool, and regain focus from it, the same way.
     fn tool_trigger(
         &self,
         button: Button,
@@ -250,73 +195,28 @@ impl AppShell {
             })
     }
 
-    /// The tools beside the scene, as rows in the width of the settings form.
-    #[cfg(target_os = "android")]
     pub(super) fn tool_list(
         &self,
         page: PageScaffold,
         id: ItemId,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let c = palette(cx);
-        let rows = Tool::all()
-            .enumerate()
-            .filter(|(_, tool)| self.offers_tool(id, *tool))
-            .map(|(index, tool)| {
-                let (name, glyph) = tool.entry();
-                let hint = tool.description();
-                let active = self.detail.tool == Some(tool);
-                let label = format!("{name} - {hint}");
-                let button = Button::animated(("instance-tool", index), label, 180, move |f| {
-                    // Translated hints may take a second line, so the row has no fixed height.
-                    let text = column()
-                        .gap_0()
-                        .child(TEXT_LABEL.apply(div().child(name)))
-                        .child(TEXT_CAPTION.apply(div().text_color(c.text_muted).child(hint)));
-
-                    Self::stage_row(c, f, active, Some(glyph), text, IconName::ChevronRight)
-                })
-                .focus_inside(Curve::Control);
-
-                self.tool_trigger(button, id, index, tool, cx)
-            });
-
-        page.track_scroll(&self.detail.tool_list_scroll).body(
-            div()
-                .pt(ui_length(SPACE_S1))
-                .child(self.stage_rows(rows, cx)),
-        )
-    }
-
-    pub(super) fn tools_page(
-        &self,
-        page: PageScaffold,
-        id: ItemId,
-        layout: WorkspaceLayout,
-        spacious: bool,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let mobile = cfg!(target_os = "android");
-        let width = f32::from(layout.width) / self.appearance.ui_scale();
-        let columns = if width >= if mobile { 388. } else { 540. } {
-            2
-        } else {
-            1
-        };
-        let height = if mobile {
-            52.
-        } else if spacious {
-            108.
-        } else {
-            80.
-        };
-
+        // Keep indices stable when a platform hides one of the available tools.
+        let tools = Tool::all().enumerate();
+        #[cfg(target_os = "android")]
+        let tools = tools.filter(|(_, tool)| self.offers_tool(id, *tool));
+        let rows = tools.map(|(index, tool)| self.tool_row(id, index, tool, cx));
         page.track_scroll(&self.detail.tool_list_scroll)
-            .body(self.tool_grid(id, false, height, columns, cx))
+            .body(ListRow::group(rows, cx).with_symbols().build())
     }
 
     pub(in crate::desktop) fn dismiss_tool(&mut self) {
         self.detail.tool = None;
+        self.detail.tool_closing = false;
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(draft) = &mut self.detail.shortcut {
+            draft.cancel_suggestions();
+        }
 
         // Dropping the transfer panel also stops advertising a LAN share.
         self.detail.lan = None;
@@ -341,6 +241,23 @@ impl AppShell {
     }
 
     fn close_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tool) = self.detail.tool else { return };
+        // Never extend the lifetime of an advertised LAN share.
+        if tool == Tool::Transfer || cx.reduce_motion() || window.is_a11y_active() {
+            return self.finish_tool(window, cx);
+        }
+        if !self.detail.tool_closing {
+            self.detail.tool_closing = true;
+            #[cfg(any(target_os = "linux", windows))]
+            if let Some(draft) = &mut self.detail.shortcut {
+                draft.cancel_suggestions();
+            }
+            self.detail.tool_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn finish_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tool) = self.detail.tool {
             self.dismiss_tool();
 
@@ -367,16 +284,13 @@ impl AppShell {
         }
 
         let instance = self.library.instance(id)?;
-        let viewport = window.viewport_size();
-        let scale = if cfg!(target_os = "android") {
-            1.
-        } else {
-            self.appearance.ui_scale()
-        };
-        let compact = viewport.height < COMPACT_HEADER_HEIGHT * scale
-            || viewport.width < COMPACT_HEADER_WIDTH * scale;
+        let compact = self.appearance.compact;
         let (title, glyph) = tool.entry();
-        let panel = match tool {
+        let ToolPanel {
+            body: panel,
+            footer,
+            loading,
+        } = match tool {
             Tool::Health => self.health_panel(id, cx),
             Tool::SafeLaunch => self.safe_launch_panel(id, cx),
             Tool::Recovery => self.recovery_panel(id, cx),
@@ -395,18 +309,69 @@ impl AppShell {
             &self.detail.scroll
         };
 
-        let body = if compact
+        let mut dialog = FormDialog::new(title, &self.detail.tool_focus);
+        if self.detail.tool_closing {
+            let owner = cx.weak_entity();
+            let focus = self.detail.tool_focus.clone();
+            dialog = dialog.closing(move |window, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    if view.detail.tool_closing
+                        && view.detail.tool_focus == focus
+                        && view.detail.tool == Some(tool)
+                        && view.has_tool_dialog()
+                    {
+                        view.finish_tool(window, cx);
+                    }
+                });
+            });
+        }
+        if let Some(actions) = footer {
+            dialog = dialog.footer(
+                column()
+                    .gap(ui_length(SPACE_S2))
+                    .child(Divider::Inline)
+                    .child(actions),
+            );
+        }
+        let initial_height = match tool {
+            Tool::Recovery => Some(METRIC_SETTINGS_ROW_SUPPORTING * 2.),
+            Tool::Storage
+                if matches!(
+                    self.detail.storage,
+                    Some(storage::Page::Ready(_) | storage::Page::Working(_))
+                ) =>
+            {
+                Some(METRIC_SETTINGS_ROW * 5. + METRIC_SETTINGS_ROW_SUPPORTING)
+            }
+            Tool::Health
+                if matches!(
+                    self.detail.health,
+                    Some(health::State::Running(..) | health::State::Ready(_))
+                ) =>
+            {
+                Some(METRIC_SETTINGS_ROW_SUPPORTING * 6. + BUTTON_MEDIUM + SPACE_S6 * 2.)
+            }
+            _ => None,
+        };
+        if let Some(height) = initial_height {
+            dialog = dialog.fit_height(height);
+        }
+        let (dialog, body) = if compact
             && tool == Tool::Transfer
             && let Some(image) = self.detail.lan.as_ref().and_then(lan::Panel::pairing_image)
         {
-            row()
+            // Let the dialog deduct its actual title, footer and safe insets.
+            let height = METRIC_LAN_CODE + BUTTON_MEDIUM * 2. + SPACE_S6 * 2. + SPACE_S4 * 2.;
+            let dialog = dialog.reserve_size(gpui_kit::size(LAYOUT_DIALOG_WIDTH, height));
+            let body = row()
                 .min_h_0()
-                .h((viewport.height - px(124.)).max(px(80.)))
-                .gap(SPACE_S2)
+                .flex_1()
+                .h_full()
+                .gap(ui_length(SPACE_S2))
                 .child(
                     gpui_kit::img(image)
                         .w(relative(0.35))
-                        .max_w(METRIC_TOOL_LABEL)
+                        .max_w(ui_length(METRIC_TOOL_LABEL))
                         .h_full()
                         .object_fit(gpui_kit::ObjectFit::Contain)
                         .flex_shrink_0(),
@@ -416,32 +381,22 @@ impl AppShell {
                         .flex_1()
                         .h_full(),
                 )
-                .into_any_element()
+                .into_any_element();
+            (dialog, body)
         } else {
-            // Let the scroll viewport include the focus ring without moving the fields.
-            let ring = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
-
-            div()
-                .id(("tool-dialog-body", tool as usize))
-                .min_h_0()
-                .m(-ring)
-                .p(ring)
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .child(panel)
-                .into_any_element()
+            let body = panel.id(("tool-dialog-body", tool as usize)).flex_none();
+            (dialog.track_scroll(scroll), body.into_any_element())
         };
 
+        let body = loading.map_or(FormBody::Content(body), FormBody::Loading);
         let owner = cx.weak_entity();
 
         Some(
-            FormDialog::new(title, &self.detail.tool_focus)
-                .leading(Some(
-                    div().text_color(palette(cx).accent).child(icon(glyph)),
-                ))
+            dialog
+                .leading(Some(SettingRow::icon_tile(glyph, palette(cx))))
                 .trailing(
                     row()
-                        .gap(SPACE_S1)
+                        .gap(ui_length(SPACE_S1))
                         .children((tool == Tool::Health).then(|| self.health_refresh(id, cx)))
                         .children((tool == Tool::Storage).then(|| self.storage_refresh(id, cx)))
                         .children((tool == Tool::Recovery).then(|| self.recovery_refresh(id, cx)))

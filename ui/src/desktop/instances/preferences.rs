@@ -1,183 +1,65 @@
 use super::*;
-#[cfg(not(target_os = "android"))]
-use crate::design_system::text_field_on;
-use crate::design_system::{segmented, square_slider, technical_field};
-use crate::desktop::settings::game::{GameHost, SettingChoice, gib, graphics_api_label};
+use crate::design_system::{
+    Divider, content::text::InlineText, disclosure_body, resize_content, segmented, square_slider,
+    technical_field, text_field_on,
+};
+use crate::desktop::settings::game::{
+    GameHost, SettingChoice, gib_number, graphics_api_label, memory_warning,
+};
 use crate::minecraft::settings::{MemoryInfo, MemoryMode, MemorySetting, Priority};
+use bamboo_ui_widgets::settings::{Panel, Section, Select, SettingRow};
 use gpui_kit::FontWeight;
 use gpui_kit::base::slider::{Slider, SliderIndicator, SliderTrack};
-use gpui_kit::component::tooltip::Tooltip;
-
-#[cfg(target_os = "android")]
-#[derive(IntoElement)]
-struct InstanceName {
-    state: Entity<InputState>,
-    invalid: bool,
-}
-
-#[cfg(target_os = "android")]
-impl gpui_kit::RenderOnce for InstanceName {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = palette(cx);
-        let focus = self.state.focus_handle(cx);
-        let focused = focus.is_focused(window);
-        let label = tr!("实例名称");
-        let error = tr!("请输入实例名称。");
-        let input = gpui_kit::component::input::Input::new(&self.state)
-            .id("instance-name")
-            .accessibility_id("instance-name")
-            .aria_label(if self.invalid {
-                format!("{label}。{error}")
-            } else {
-                label.to_owned()
-            })
-            .appearance(false)
-            .w_full()
-            .h(ui_length(TEXT_BODY.line_height))
-            .min_h(ui_length(TEXT_BODY.line_height))
-            .p_0()
-            .border_0()
-            .text_color(c.text)
-            .text_size(ui_length(TEXT_LABEL.size));
-        let outline = if self.invalid {
-            c.danger
-        } else if focused {
-            c.focus_ring
-        } else {
-            gpui_kit::transparent_black()
-        };
-        let field = column()
-            .gap_0()
-            .justify_center()
-            .h(ui_length(METRIC_SECTION_HEADER))
-            .px(ui_length(SPACE_COMPACT))
-            .bg(c.control_surface())
-            .border(STROKE_FIELD)
-            .border_color(outline)
-            .g2_stroke(Curve::Control, STROKE_FIELD)
-            .child(
-                muted(label, cx)
-                    .text_size(ui_length(TEXT_MICRO.size))
-                    .line_height(ui_length(TEXT_MICRO.line_height))
-                    .on_mouse_down(gpui_kit::MouseButton::Left, move |_, window, cx| {
-                        focus.focus(window, cx);
-                    }),
-            )
-            .child(input);
-
-        column()
-            .gap(SPACE_S1)
-            .child(field)
-            .children(self.invalid.then(|| status(error, StatusTone::Danger, cx)))
-    }
-}
 
 fn setting<T: Clone + PartialEq + 'static>(
+    mobile: bool,
     id: &'static str,
     label: &'static str,
     state: &SettingChoice<T>,
-    compact: bool,
     summary: Option<&str>,
     cx: &Context<AppShell>,
 ) -> Div {
     let current = state.read(cx).selected_value().cloned().flatten();
     let local = current.is_some();
-    let choices = state.items();
-    let selected = choices.iter().find(|item| item.value == current);
-    let caption = match summary {
-        Some(value) if !local => value.to_owned(),
-        _ => selected
-            .map(|item| item.text().to_string())
-            .unwrap_or_else(|| tr!("请选择").to_owned()),
-    };
-    let full_value = (caption.chars().count() > 20).then(|| caption.clone());
-    #[cfg(not(target_os = "android"))]
-    let face = crate::desktop::staging::setting_face(id, caption, !local, cx);
-    #[cfg(target_os = "android")]
-    let face = {
-        let c = palette(cx);
-        move |open: bool| {
-            let name = format!("{label} - {caption}");
-            Button::animated(id, name, 180, move |f| {
-                row()
-                    .w_full()
-                    .h(ui_length(BUTTON_MEDIUM))
-                    .justify_end()
-                    .gap(SPACE_S1)
-                    .text_size(ui_length(TEXT_CAPTION.size))
-                    .text_color(if local { c.text } else { c.text_muted })
-                    .bg(c.surface_hover.opacity(if open { 1. } else { f.tint }))
-                    .g2(Curve::Control)
-                    .child(div().min_w_0().truncate().child(caption))
-                    .child(crate::design_system::sized_icon(
-                        IconName::ChevronRight,
-                        ICON_COMPACT,
-                    ))
-            })
-            .full_width()
-            .focus_inside(Curve::Control)
-        }
-    };
-    let menu = crate::desktop::staging::filter_menu(id, label, face, choices, current, state);
-    let reset = local.then(|| {
-        let field = Entity::clone(state);
-
-        Button::icon_only(
-            format!("reset-{id}"),
-            tr!("恢复跟随全局"),
-            IconName::RotateCcw,
-        )
-        .variant(ButtonVariant::Ghost)
-        .on_click(cx.listener(move |_, _, window, cx| {
-            crate::desktop::staging::choose(&field, &None, window, cx);
-            cx.notify();
-        }))
-    });
-
-    let mobile = cfg!(target_os = "android");
-    let height = if mobile {
-        40.
-    } else if compact {
-        48.
+    let control = Select::selection(id, label, state, state.items(), cx);
+    let control = if local {
+        control
     } else {
-        50.
+        control.inherited(summary)
     };
-    row()
-        .min_h(ui_length(px(height)))
-        .when(mobile, |line| {
-            line.border_t(STROKE_DIVIDER)
-                .border_color(palette(cx).divider())
-        })
-        .gap(SPACE_S2)
+    if mobile {
+        return SettingRow::entry(label, "", cx)
+            .gap(ui_length(SPACE_S3))
+            .child(control);
+    }
+
+    // Only the supporting line changes height. Keep the picker and its focus ring
+    // outside the clip so they follow the row's center through the entire edit.
+    let inset = (METRIC_SETTINGS_ROW - TEXT_SETTINGS_BODY.line_height) * 0.5;
+    let detail = TEXT_SETTINGS_SUPPORTING.label(
+        div()
+            .pt(ui_length(SPACE_S1))
+            .text_color(palette(cx).text_muted),
+        tr!("已自定义"),
+    );
+    let labels = column()
+        .min_w_0()
+        .flex_1()
+        .gap_0()
+        .py(ui_length(inset))
+        .whitespace_normal()
+        .child(SettingRow::label(label, cx))
         .child(
-            column()
-                .flex_1()
-                .gap_0()
-                .child(
-                    TEXT_LABEL
-                        .apply(div().child(label))
-                        .when(mobile, |el| el.text_size(ui_length(TEXT_CAPTION.size))),
-                )
-                .children(
-                    (!mobile && !local && summary.is_some())
-                        .then(|| TEXT_CAPTION.apply(muted(tr!("跟随全局"), cx))),
-                ),
-        )
-        .children(reset)
-        .child(
-            menu.w(ui_length(METRIC_OPTION_MAX))
-                .max_w(relative(if mobile && !local { 0.66 } else { 0.56 }))
-                .id(gpui_kit::SharedString::from(format!("instance-value-{id}")))
-                .when_some(full_value, |menu, value| {
-                    menu.tooltip(move |window, cx| Tooltip::new(value.clone()).build(window, cx))
-                }),
-        )
+            disclosure_body((gpui_kit::ElementId::from(id), "override"), Some(detail))
+                .expanded(local),
+        );
+    SettingRow::line().child(labels).child(control)
 }
 
 impl AppShell {
     fn instance_memory(&self, instance: &Instance, form: &InstanceForm, cx: &Context<Self>) -> Div {
         let c = palette(cx);
-        let mobile = cfg!(target_os = "android");
+        let mobile = self.appearance.compact;
         let game = &form.game;
         let host = self.game_settings.memory;
         let global = self.game_settings.saved.game.memory;
@@ -185,6 +67,7 @@ impl AppShell {
         let value = local.unwrap_or(global);
         let manual = local.is_some() && value.mode == MemoryMode::Manual;
         let limit = MemoryInfo::allocation(host, value, instance.loader != Loader::Vanilla);
+        let id = instance.id;
         let modes = [
             (None, tr!("跟随全局")),
             (Some(MemoryMode::Auto), tr!("自动")),
@@ -201,7 +84,7 @@ impl AppShell {
             tr!("内存分配"),
             &modes.map(|(_, label)| (None, label)),
             selected,
-            cx.listener(move |_, index: &usize, window, cx| {
+            cx.listener(move |view, index: &usize, window, cx| {
                 let mode = modes[*index].0;
                 let amount = if mode.is_none() {
                     global.limit_mib
@@ -218,12 +101,13 @@ impl AppShell {
                         limit_mib: mib as u32,
                     })
                 });
+                view.persist_instance_edits(id, window, cx);
                 cx.notify();
             }),
             cx,
         );
         let amount = row()
-            .gap(SPACE_S1)
+            .gap(ui_length(SPACE_S1))
             .items_baseline()
             .child(
                 div()
@@ -238,13 +122,17 @@ impl AppShell {
                         TEXT_H1.line_height
                     }))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(gib(limit).trim_end_matches(" GiB").to_owned()),
+                    .child(InlineText::new("instance-allocation-value").number(
+                        "limit",
+                        gib_number(limit),
+                        u64::from(limit),
+                    )),
             )
             .child(TEXT_LABEL.apply(div().child("GiB")));
         let header = row()
             .flex_wrap()
             .justify_between()
-            .gap(SPACE_S2)
+            .gap(ui_length(SPACE_S2))
             .child(
                 column()
                     .gap_0()
@@ -253,22 +141,8 @@ impl AppShell {
             )
             .child(choices.when(mobile, |bar| bar.max_w_full().overflow_x_scroll()));
         let mut panel = column()
-            .gap(if mobile { SPACE_S1 } else { SPACE_S2 })
-            .when_else(
-                mobile,
-                |el| {
-                    el.pt(SPACE_S2)
-                        .border_t(STROKE_DIVIDER)
-                        .border_color(c.divider())
-                },
-                |el| {
-                    el.p(SPACE_S4)
-                        .bg(c.floating_surface())
-                        .rounded(RADIUS_PANEL)
-                        .shadow(detail_shadow(c))
-                        .g2(Curve::Panel)
-                },
-            )
+            .gap(ui_length(if mobile { SPACE_S1 } else { SPACE_S2 }))
+            .py(ui_length(if mobile { SPACE_S2 } else { SPACE_S4 }))
             .child(header);
 
         let slider_label = tr!("最大游戏内存（MiB）");
@@ -281,34 +155,42 @@ impl AppShell {
                     .min_w_0()
                     .flex_1()
                     .flex_grow(n as f32)
-                    .h(ui_length(if mobile {
-                        METRIC_METER_THIN
-                    } else {
-                        METRIC_METER_THICK
-                    }))
+                    .h(ui_length(METRIC_METER_THIN))
                     .bg(color)
-                    .g2(Curve::Uniform(RADIUS_SM))
+                    .g2(Curve::Pill)
             };
+            // The thumb takes no width of its own, so the segments keep their true scale.
+            // Without a manual limit there is nothing to drag, and no thumb suggests it.
+            let thumb = manual.then(|| {
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .w_0()
+                    .h(ui_length(METRIC_METER_GRIP))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(ui_length(-(SLIDER_HANDLE_WIDTH / 2.)))
+                            .w(ui_length(SLIDER_HANDLE_WIDTH))
+                            .h_full()
+                            .bg(c.accent)
+                            .g2(Curve::Pill),
+                    )
+            });
             let meter = row()
-                .gap(SPACE_S1)
-                .h(ui_length(if mobile && !manual {
-                    METRIC_METER_THICK
-                } else {
+                .gap(ui_length(SPACE_S1))
+                .h(ui_length(if manual {
                     METRIC_METER_GRIP
+                } else {
+                    METRIC_METER_THICK
                 }))
                 .when(used > 0, |r| {
                     r.child(part(used, c.text_muted.opacity(0.55)))
                 })
                 .child(part(limit.min(host.available_mib), c.accent))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .w(METRIC_METER_THUMB)
-                        .h_full()
-                        .bg(c.text)
-                        .rounded_full(),
-                )
-                .when(free > 0, |r| r.child(part(free, c.text.opacity(0.12))));
+                .children(thumb)
+                .when(free > 0, |r| r.child(part(free, c.track())));
             let state = game.slider.read(cx);
             let min = state.min_value();
             let max = state.max_value();
@@ -353,36 +235,46 @@ impl AppShell {
                 ));
             }
 
-            let short = |n| gib(n).trim_end_matches(" GiB").to_owned();
+            let metric = |key: &'static str, label: &'static str, mib: u32| {
+                InlineText::new(key).fixed(label).fixed(" ").number(
+                    "value",
+                    gib_number(mib),
+                    u64::from(mib),
+                )
+            };
             let details = row()
                 .flex_wrap()
                 .gap(if mobile { SPACE_S1 } else { SPACE_S4 })
                 .text_color(c.text_muted)
-                .child(format!("{} {}", tr!("系统已用"), short(used)))
-                .child(format!("{} {}", tr!("分给游戏"), short(limit)))
-                .child(format!("{} {}", tr!("剩余"), short(free)))
+                .child(metric("instance-used", tr!("系统已用"), used))
+                .child(metric("instance-game", tr!("分给游戏"), limit))
+                .child(metric("instance-free", tr!("剩余"), free))
                 .child(div().flex_1())
-                .child(format!("{} {}", tr!("总计"), gib(host.total_mib)));
+                .child(metric("instance-total", tr!("总计"), host.total_mib).fixed(" GiB"));
             let details = TEXT_CAPTION
                 .apply(details)
                 .when(mobile, |line| line.text_size(ui_length(TEXT_MICRO.size)));
             panel = panel
                 .child(details)
                 .children((limit > host.available_mib).then(|| {
-                    status(
-                        tr_format!("超出当前可用内存 {}", gib(limit - host.available_mib)),
+                    memory_warning(
+                        "instance-excess",
+                        limit - host.available_mib,
                         StatusTone::Warning,
                         cx,
                     )
                 }));
         }
-        panel.when(manual && host.is_none(), |p| {
+        let panel = panel.when(manual && host.is_none(), |p| {
             p.child(square_slider(
                 &game.slider,
                 &game.slider_focus,
                 slider_label,
             ))
-        })
+        });
+        Section::on(c.inset_surface())
+            .child(resize_content("instance-memory-layout", panel))
+            .build()
     }
 
     pub(super) fn stage_preferences(
@@ -414,117 +306,34 @@ impl AppShell {
         .into_iter()
         .filter(|item| *item)
         .count();
-        let invalid = form.name.read(cx).value().trim().is_empty();
-        let desktop = !cfg!(target_os = "android");
-        let scale = if desktop {
-            self.appearance.ui_scale()
+        let name_error = self.instance_name_error(instance, form, cx);
+        let desktop = !self.appearance.compact;
+        let (side, inset) = if desktop {
+            (METRIC_INSTANCE_ICON, SPACE_COMPACT)
         } else {
-            1.
+            (METRIC_SECTION_HEADER, SPACE_S2)
         };
-        let icon_side = if desktop { 34. } else { 24. };
-        let art = instance_icon_mark(instance, &form.icon.selected, px(icon_side) * scale, cx);
-        let edit = move |f: crate::design_system::ButtonMotion| {
-            let hover = f.icon_hover.clamp(0., 1.);
-            let depth = f.icon_depth;
-            let ink = c.text.blend(c.accent.opacity(f.tint));
-            let offset = |v: f32| px((v * scale).round());
-            let surface = if desktop {
-                c.floating_surface()
-            } else {
-                c.control_surface()
-            };
-            let base = c.state_layer(surface, f.tint, f.depth);
-
-            // The pencil draws a short underline, then sinks onto it while held.
-            let pencil = div()
-                .absolute()
-                .right_0()
-                .bottom_0()
-                .size(ui_length(ICON_LARGE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c.surface)
-                .rounded(RADIUS_CHIP)
-                .shadow(detail_shadow(c))
-                .g2(Curve::Control)
-                .text_color(ink)
-                .when(hover > 0., |badge| {
-                    badge.child(
-                        div()
-                            .absolute()
-                            .bottom(offset(5.))
-                            .left(offset(4.))
-                            .w(offset(9. * hover))
-                            .h(px((1.5 * scale).round()))
-                            .bg(ink)
-                            .rounded_full(),
-                    )
-                })
-                .child(
-                    div()
-                        .relative()
-                        .left(offset(3. * hover))
-                        .top(offset(2. * depth - 2. * hover))
-                        .child(crate::design_system::sized_icon(
-                            IconName::Pencil,
-                            ICON_COMPACT * f.icon_scale(),
-                        )),
-                );
-            div()
-                .relative()
-                .size(ui_length(if desktop {
-                    METRIC_INSTANCE_ICON
-                } else {
-                    METRIC_SECTION_HEADER
-                }))
-                .flex()
-                .justify_center()
-                .items_center()
-                .bg(base)
-                .when(desktop, |face| {
-                    face.rounded(RADIUS_PANEL).shadow(detail_shadow(c))
-                })
-                .g2(if desktop {
-                    Curve::Panel
-                } else {
-                    Curve::Control
-                })
-                .child(
-                    div()
-                        .relative()
-                        .left(offset(-2. * hover))
-                        .top(offset(2. * depth - 2. * hover))
-                        .child(art),
-                )
-                .when(desktop, |button| button.child(pencil))
-        };
-        let key = "change-instance-icon";
-        let label = tr!("更换实例图标");
-        let change = if desktop {
-            Button::animated(key, label, 210, edit).focus_curve(Curve::Panel)
-        } else {
-            Button::with_content(key, label, edit(Default::default()))
-                .tile()
-                .padding(SPACE_S0, SPACE_S0)
-                .variant(ButtonVariant::Ghost)
-        }
-        .track_focus(&form.icon.trigger)
-        .on_click(cx.listener(move |view, _, win, cx| {
-            view.open_instance_icon(IconTarget::Instance(id), win, cx)
-        }));
-        #[cfg(target_os = "android")]
-        let name = InstanceName {
-            state: form.name.clone(),
-            invalid,
-        };
-        #[cfg(not(target_os = "android"))]
+        let art = instance_icon_mark(
+            instance,
+            &form.icon.selected,
+            (side - inset * 2.) * self.appearance.ui_scale(),
+            cx,
+        );
+        let change = Button::with_content("change-instance-icon", tr!("更换实例图标"), art)
+            .padding(inset, inset)
+            .variant(ButtonVariant::Secondary)
+            .track_focus(&form.icon.trigger)
+            .on_click(cx.listener(move |view, _, win, cx| {
+                view.open_instance_icon(IconTarget::Instance(id), win, cx)
+            }));
         let name = text_field_on(
             "instance-name",
             tr!("实例名称"),
             &form.name,
-            invalid.then_some(tr!("请输入实例名称。")),
-            if c.canvas.l < 0.5 {
+            name_error,
+            if !desktop {
+                c.control_surface()
+            } else if c.canvas.l < 0.5 {
                 c.floating_surface()
             } else {
                 c.canvas
@@ -555,26 +364,29 @@ impl AppShell {
             .required_java()
             .map_or_else(|| tr!("自动").to_owned(), |v| format!("Java {v}"));
         let change_loader = Button::new("change-instance-loader", tr!("更换"))
-            .state(ButtonState::disabled_if(
-                instance.directory.is_none() || self.instance_busy(id),
-            ))
+            .state(self.instance_action_state(id, instance.directory.is_none()))
             .on_click(cx.listener(move |v, _, w, cx| v.open_loader_change(id, w, cx)));
-        #[cfg(target_os = "android")]
-        let change_loader = div().flex_shrink_0().child(
-            change_loader
-                .tile()
-                .min_width(BUTTON_MIN_WIDTH_SMALL)
-                .fill_height(BUTTON_SMALL)
-                .padding(SPACE_S1, SPACE_S1),
-        );
+        let change_loader = if desktop {
+            change_loader.into_any_element()
+        } else {
+            div()
+                .flex_shrink_0()
+                .child(
+                    change_loader
+                        .tile()
+                        .min_width(BUTTON_MIN_WIDTH_SMALL)
+                        .fill_height(BUTTON_SMALL)
+                        .padding(SPACE_S1, SPACE_S1),
+                )
+                .into_any_element()
+        };
         let versions = row()
             .gap(if desktop { SPACE_S3 } else { SPACE_S1 })
             .when(desktop, |row| {
-                row.px(SPACE_S4)
-                    .py(SPACE_S3)
-                    .bg(c.floating_surface())
+                row.px(ui_length(SPACE_S4))
+                    .py(ui_length(SPACE_S3))
+                    .bg(c.inset_surface())
                     .rounded(RADIUS_PANEL)
-                    .shadow(detail_shadow(c))
                     .g2(Curve::Panel)
             })
             .child(
@@ -606,106 +418,127 @@ impl AppShell {
         } else {
             tr!("已自定义")
         };
-        let rows =
-            column()
-                .gap_0()
-                .child(setting(
-                    "instance-java",
-                    "Java",
-                    &game.java,
-                    compact,
-                    Some(&java),
-                    cx,
-                ))
-                .child(setting(
-                    "graphics-api",
-                    tr!("图形 API"),
-                    &game.api,
-                    compact,
-                    Some(graphics_api_label(global.api)),
-                    cx,
-                ))
-                .child(setting(
-                    "game-priority",
-                    tr!("进程优先级"),
-                    &game.priority,
-                    compact,
-                    priority,
-                    cx,
-                ))
-                .child(setting(
+        let action = if advanced {
+            tr!("收起")
+        } else {
+            tr!("展开")
+        };
+        let title = tr!("高级游戏设置");
+        let face = SettingRow::line()
+            .child(SettingRow::label(title, cx).flex_1().min_w_0())
+            .child(SettingRow::arrow("instance-advanced", advanced));
+        let disclosure =
+            Button::with_content("instance-advanced", format!("{title} - {action}"), face)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    ui.update(cx, |s, _| s.graphics_open = !s.graphics_open);
+                    cx.notify();
+                }));
+
+        let surface = c.inset_surface();
+        let rows = Section::on(surface)
+            .child(setting(
+                !desktop,
+                "instance-java",
+                "Java",
+                &game.java,
+                Some(&java),
+                cx,
+            ))
+            .child(setting(
+                !desktop,
+                "graphics-api",
+                tr!("图形 API"),
+                &game.api,
+                Some(graphics_api_label(global.api)),
+                cx,
+            ))
+            .child(setting(
+                !desktop,
+                "game-priority",
+                tr!("进程优先级"),
+                &game.priority,
+                priority,
+                cx,
+            ))
+            .child_disclosure(
+                "instance-jvm-body",
+                values.jvm_args.is_some(),
+                setting(
+                    !desktop,
                     "game-args-mode",
                     tr!("JVM 参数模式"),
                     &game.custom_args,
-                    compact,
                     Some(args),
                     cx,
+                ),
+                // Drop the editable view on close. The disclosure retains only its height.
+                values
+                    .jvm_args
+                    .iter()
+                    .map(|_| {
+                        div()
+                            .py(ui_length(SPACE_S3))
+                            .child(technical_field(
+                                "game-jvm-arguments",
+                                tr!("JVM 参数"),
+                                &game.args,
+                                cx,
+                            ))
+                            .into_any_element()
+                    })
+                    .collect(),
+            )
+            .build();
+        let options =
+            Section::on(surface).child(Panel::new(!desktop).action_row(disclosure, SPACE_S0));
+        let options = {
+            #[cfg(target_os = "linux")]
+            let options = options.child(setting(
+                !desktop,
+                "preferred-gpu",
+                tr!("首选显卡"),
+                &game.gpu,
+                None,
+                cx,
+            ));
+            options
+                .child(setting(
+                    !desktop,
+                    "game-scheduling",
+                    tr!("Java 线程调度"),
+                    &game.java_scheduling,
+                    None,
+                    cx,
                 ))
-                .children(values.jvm_args.as_ref().map(|_| {
-                    technical_field("game-jvm-arguments", tr!("JVM 参数"), &game.args, cx)
-                }))
-                .child(
-                    Button::labeled_icon(
-                        "instance-advanced",
-                        tr!("高级游戏设置"),
-                        if advanced {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        },
-                    )
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        ui.update(cx, |s, _| s.graphics_open = !s.graphics_open);
-                        cx.notify();
-                    })),
-                )
-                .when(advanced, |rows| {
-                    #[cfg(target_os = "linux")]
-                    let rows = rows.child(setting(
-                        "preferred-gpu",
-                        tr!("首选显卡"),
-                        &game.gpu,
-                        compact,
-                        None,
-                        cx,
-                    ));
-                    rows.child(setting(
-                        "game-scheduling",
-                        tr!("Java 线程调度"),
-                        &game.java_scheduling,
-                        compact,
-                        None,
-                        cx,
-                    ))
-                    .child(setting(
-                        "opengl-renderer",
-                        tr!("OpenGL 渲染器"),
-                        &game.opengl,
-                        compact,
-                        None,
-                        cx,
-                    ))
-                    .child(setting(
-                        "vulkan-renderer",
-                        tr!("Vulkan 驱动"),
-                        &game.vulkan,
-                        compact,
-                        None,
-                        cx,
-                    ))
-                });
+                .child(setting(
+                    !desktop,
+                    "opengl-renderer",
+                    tr!("OpenGL 渲染器"),
+                    &game.opengl,
+                    None,
+                    cx,
+                ))
+                .child(setting(
+                    !desktop,
+                    "vulkan-renderer",
+                    tr!("Vulkan 驱动"),
+                    &game.vulkan,
+                    None,
+                    cx,
+                ))
+        };
         let body = column()
-            .gap(if desktop {
-                if compact { SPACE_S2 } else { SPACE_S3 }
-            } else {
-                px(10.)
-            })
+            .gap(ui_length(if compact { SPACE_S2 } else { SPACE_S3 }))
             .when(!desktop, |el| el.pt(ui_length(SPACE_S2)))
             .child(identity)
             .child(versions)
+            .children(instance.pack.as_ref().map(|pack| {
+                let label = format!("{} - {}", pack.record.title, pack.record.version);
+                crate::desktop::widgets::configuration_row(tr!("整合包"), label, cx)
+            }))
             .child(self.instance_memory(instance, form, cx))
             .child(rows)
+            .child(options.disclosure("instance-advanced-body", advanced))
             .children(
                 game.error(&self.game_settings, cx)
                     .map(|error| status(error, StatusTone::Danger, cx)),
@@ -714,42 +547,36 @@ impl AppShell {
             Button::labeled_icon("restore-global-game", tr!("全部恢复"), IconName::RotateCcw)
                 .variant(ButtonVariant::Ghost)
                 .state(ButtonState::disabled_if(overrides == 0))
-                .on_click(cx.listener(|view, _, win, cx| view.reset_instance_form(win, cx)));
-        if !desktop || !self.appearance.staged {
-            // Compact desktop already has a persistent save action beside launch.
-            let changed = form.name.read(cx).value().trim() != instance.name
-                || form.icon.selected != instance.icon
-                || values != instance.options;
+                .on_click(cx.listener(move |view, _, win, cx| {
+                    view.reset_instance_form(win, cx);
+                    view.persist_instance_edits(id, win, cx);
+                }));
+        if !desktop {
             let body = body
                 .children(self.pack_update_action(instance, cx))
                 .children((overrides != 0).then(|| restore.tile()));
-            let save = !desktop && (changed || self.detail.saving.contains_key(&id));
-            return page.body(body).when(save, |page| {
-                page.footer(
-                    self.save_settings_button(instance, cx)
-                        .full_width()
-                        .variant(ButtonVariant::Primary),
-                )
-            });
+            return page.gutter(SPACE_S4).body(body);
         }
 
         let footer = row()
             .relative()
-            .child(crate::design_system::Divider::Top)
-            .pt(SPACE_S3)
+            .child(Divider::Top)
+            .pt(ui_length(SPACE_S3))
             .child(
                 TEXT_CAPTION.apply(
-                    muted(tr_format!("{} 项单独设置，其余跟随全局", overrides), cx)
+                    div()
+                        .text_color(c.text_muted)
                         .flex_1()
                         .min_w_0()
-                        .truncate(),
+                        .truncate()
+                        .child(InlineText::new("instance-override-count").number_in(
+                            "count",
+                            tr_format!("{} 项单独设置，其余跟随全局", overrides),
+                            overrides as u64,
+                        )),
                 ),
             )
-            .child(restore)
-            .child(
-                self.save_settings_button(instance, cx)
-                    .variant(ButtonVariant::Primary),
-            );
+            .child(restore);
         let page = if let Some(update) = self.pack_update_action(instance, cx) {
             page.actions(row().child(update))
         } else {

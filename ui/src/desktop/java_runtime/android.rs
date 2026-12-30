@@ -1,97 +1,70 @@
-use bamboo_ui_java::{Action, Panel};
-use bamboo_ui_widgets::Dispatch;
-use gpui_kit::{Context, IntoElement, ScrollHandle, Styled as _, Task, Window};
+use bamboo_ui_java::{Job, Record};
+use gpui_kit::{Context, Div, Window};
 
-use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, IconName},
-    minecraft::java::{self, BundledRuntime},
-};
+use crate::{design_system::ButtonVariant, minecraft::java};
 
-use super::app_shell::AppShell;
+pub(super) use crate::minecraft::java::BundledRuntime as RuntimeEntry;
 
-pub(super) struct JavaSettings {
-    pub(super) scroll: ScrollHandle,
-    runtimes: Vec<BundledRuntime>,
-    work: Option<(&'static str, Task<()>)>,
-    refresh_pending: bool,
-    error: Option<String>,
+use super::super::{app_shell::AppShell, model::ItemId};
+
+#[derive(Clone)]
+pub(super) enum Action {
+    Progress(ItemId),
+    Edit(u8, bool),
 }
 
-impl JavaSettings {
-    pub(super) fn available_count(&self) -> usize {
-        self.runtimes
-            .iter()
-            .filter(|entry| entry.version.is_some())
-            .count()
-    }
+pub(super) enum Activity {
+    Check,
+    Clear,
+}
 
-    pub(super) fn activity(&self) -> Option<&'static str> {
-        self.work.as_ref().map(|(activity, _)| *activity)
-    }
-
-    pub(super) fn new(_: &Context<AppShell>) -> Self {
-        Self {
-            scroll: ScrollHandle::new(),
-            runtimes: Vec::new(),
-            work: None,
-            refresh_pending: false,
-            error: None,
+impl Activity {
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Check => tr!("正在检查内置 Java…"),
+            Self::Clear => tr!("正在清理 Java 解包文件…"),
         }
     }
+}
+
+pub(super) struct State;
+
+impl State {
+    pub(super) fn new(_cx: &Context<AppShell>) -> Self {
+        Self
+    }
+}
+
+pub(super) fn discover() -> anyhow::Result<Vec<RuntimeEntry>> {
+    java::android_runtimes()
 }
 
 impl AppShell {
-    pub(super) fn refresh_java(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.java_settings.work.is_some() {
-            self.java_settings.refresh_pending = true;
-            return;
-        }
-
-        self.android_java_operation(tr!("正在检查内置 Java…"), || Ok(()), window, cx);
+    pub(super) fn on_java_scan_complete(
+        &mut self,
+        _scanned: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
     }
 
-    fn android_java_operation(
+    pub(super) fn java_panel_actions(&self, _cx: &Context<Self>) -> Option<Div> {
+        None
+    }
+
+    pub(super) fn java_action(
         &mut self,
-        activity: &'static str,
-        action: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.java_settings.work.is_some() {
-            return;
+        match action {
+            Action::Progress(id) => self.open_java_progress(id, window, cx),
+            Action::Edit(major, installed) => self.edit_bundled_java(major, installed, window, cx),
         }
-
-        self.java_settings.error = None;
-        let check = cx.background_executor().spawn(async move {
-            let error = action().err();
-            (error, java::android_runtimes())
-        });
-        let task = cx.spawn_in(window, async move |view, cx| {
-            let (error, runtimes) = check.await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                let settings = &mut view.java_settings;
-                settings.work = None;
-                let error = match runtimes {
-                    Ok(runtimes) => {
-                        settings.runtimes = runtimes;
-                        error
-                    }
-                    Err(scan_error) => error.or(Some(scan_error)),
-                };
-                settings.error = error.map(|error| format!("{error:#}"));
-
-                if std::mem::take(&mut settings.refresh_pending) && settings.error.is_none() {
-                    view.refresh_java(window, cx);
-                }
-
-                cx.notify();
-            });
-        });
-        self.java_settings.work = Some((activity, task));
-        cx.notify();
     }
 
-    fn edit_android_java(
+    fn edit_bundled_java(
         &mut self,
         major: u8,
         installed: bool,
@@ -118,8 +91,9 @@ impl AppShell {
                 cx,
                 move |view, window, cx| {
                     if !view.game_launch.is_active() {
-                        view.android_java_operation(
-                            tr!("正在清理 Java 解包文件…"),
+                        view.java_operation(
+                            Activity::Clear,
+                            None,
                             move || java::clear_android_runtime(major),
                             window,
                             cx,
@@ -132,34 +106,28 @@ impl AppShell {
         }
     }
 
-    pub(super) fn java_actions(&self, cx: &Context<Self>) -> impl IntoElement {
-        Button::labeled_icon("check-bundled-java", tr!("重新检查"), IconName::RefreshCcw)
-            .tile()
-            .variant(ButtonVariant::Ghost)
-            .state(ButtonState::disabled_if(self.java_settings.work.is_some()))
-            .on_click(cx.listener(|view, _, window, cx| view.refresh_java(window, cx)))
-    }
-
-    pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let settings = &self.java_settings;
-
-        Panel {
-            runtimes: &settings.runtimes,
-            busy: settings.work.is_some(),
-            error: settings.error.as_ref(),
-            actions: Dispatch::new(cx, Self::java_action),
-            game_active: self.game_launch.is_active(),
-            download: &|major| self.android_java_download(major),
-        }
-        .render(
-            super::widgets::column().w_full(),
-            super::settings::cards::heading(tr!("Java 运行时"), cx),
-            cx,
-        )
-    }
-
-    fn java_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Action::Edit(major, installed) = action;
-        self.edit_android_java(major, installed, window, cx);
+    pub(super) fn java_records(&self) -> Vec<Record<Action>> {
+        let game_active = self.game_launch.is_active();
+        self.java_settings
+            .runtimes
+            .iter()
+            .map(|entry| {
+                let major = entry.major;
+                let job = self
+                    .android_java_download(major)
+                    .map(|(id, state, tone)| Job {
+                        state,
+                        tone,
+                        progress: Action::Progress(id),
+                    });
+                Record::bundled(
+                    major,
+                    entry.version.clone(),
+                    job,
+                    Action::Edit(major, entry.version.is_some()),
+                    game_active,
+                )
+            })
+            .collect()
     }
 }

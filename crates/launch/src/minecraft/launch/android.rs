@@ -13,8 +13,262 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
-use super::{Event, game_agent::AndroidAgent, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
+use super::{
+    ArtifactChecker, Control, Event, ExecutionInputs, LaunchControl, LaunchLocks, Phase, Request,
+    android_vulkan,
+    game_agent::{self, AndroidAgent},
+    java,
+    jvm::{invocation_arguments, launch_request},
+    loaders,
+    lwjgl::Lwjgl,
+    options, path_text,
+    settings::GAME_USE_LOCK,
+    version_file,
+};
 use crate::minecraft::{Loader, private_data_dir};
+
+pub(super) struct Runtime {
+    pub(super) root: PathBuf,
+}
+
+impl Runtime {
+    pub(super) fn resolve(
+        request: &Request,
+        required: u8,
+        control: &Control,
+        report: &impl Fn(Event),
+    ) -> Result<Self> {
+        let root = java::bundled_runtime(&request.game.java, required, control)?;
+        report(Event::PhaseFinished(
+            Phase::Java,
+            root.display().to_string(),
+        ));
+
+        Ok(Self { root })
+    }
+
+    pub(super) fn unified_gc(&self) -> bool {
+        !self.root.join("lib/rt.jar").is_file()
+    }
+}
+
+pub(super) fn natives_parent(_request: &Request) -> Result<PathBuf> {
+    private_data_dir()
+}
+
+pub(super) struct PreparedExecution {
+    runtime: Runtime,
+    cache: PathBuf,
+    log_path: PathBuf,
+    classpath: String,
+    jna_dispatch: Option<&'static str>,
+    vulkan: android_vulkan::Plan,
+    lwjgl: Lwjgl,
+    main: String,
+    client: Option<(PathBuf, String)>,
+    client_mappings: Option<PathBuf>,
+    input_only_entry: bool,
+    account_agent: Option<crate::minecraft::account::agent::Agent>,
+    jvm: Vec<String>,
+    args: Vec<String>,
+    locks: LaunchLocks,
+    natives: tempfile::TempDir,
+}
+
+impl PreparedExecution {
+    pub(super) fn prepare(
+        inputs: ExecutionInputs<'_>,
+        checker: &mut ArtifactChecker<'_>,
+        log: &mut File,
+        report: &impl Fn(Event),
+    ) -> Result<(Self, Vec<String>)> {
+        let ExecutionInputs {
+            request,
+            game_id,
+            cache,
+            game,
+            log_path,
+            official,
+            layer_present,
+            main,
+            classpath,
+            account_agent,
+            jvm,
+            mut args,
+            runtime,
+            locks,
+            natives,
+            control,
+        } = inputs;
+
+        let lwjgl = classpath.lwjgl;
+        let legacy = matches!(lwjgl, Lwjgl::Legacy);
+        let input_only_entry =
+            game_agent::android_input_only_entry(request.loader, layer_present, main);
+        let loader = game_agent::loader(request.loader, layer_present, main, legacy);
+        let client = (loader.is_some() || input_only_entry).then(|| {
+            (
+                version_file(cache, game_id, "jar"),
+                official.downloads.client.sha1.clone(),
+            )
+        });
+        let vanilla_client = loader == Some("vanilla");
+        let mut client_mappings = None;
+
+        if client.is_some()
+            && !legacy
+            && runtime.unified_gc()
+            && !input_only_entry
+            && let Some(artifact) = &official.downloads.client_mappings
+        {
+            let spec = loaders::client_mappings(game_id, artifact);
+            let path = cache.join(&spec.path);
+            let prepare = || -> Result<()> {
+                if spec.cached(&path, control)?.is_none() {
+                    checker.repair(&spec)?;
+                }
+
+                Ok(())
+            };
+
+            match prepare() {
+                Ok(()) => client_mappings = Some(path),
+                Err(error) => {
+                    control.check_cancelled()?;
+                    writeln!(
+                        log,
+                        "Bamboo Minecraft: client mapping unavailable ({error:#})"
+                    )?;
+                }
+            }
+        }
+
+        writeln!(log, "Android Java - {}", runtime.root.display())?;
+        writeln!(log, "Android LWJGL - {}", lwjgl.version())?;
+        control.check_cancelled()?;
+
+        let (vulkan, details) = android_vulkan::configure(
+            game_id,
+            &request.game,
+            &mut args,
+            lwjgl == Lwjgl::V343 && vanilla_client,
+        );
+
+        if !details.is_empty() {
+            for detail in &details {
+                writeln!(log, "Vulkan - {detail}")?;
+            }
+
+            report(Event::GraphicsDiagnostics(details));
+        }
+
+        report(Event::PhaseFinished(
+            Phase::Graphics,
+            format!("Android - LWJGL {}", lwjgl.version()),
+        ));
+
+        if legacy
+            && game_id != "1.7.10"
+            && let Err(error) = options::GameOptionsFile::open(game)
+                .and_then(|options| options.set_default("useVbo", "true"))
+        {
+            writeln!(log, "Android legacy VBO default - {error:#}")?;
+        }
+
+        Ok((
+            Self {
+                runtime,
+                cache: cache.to_owned(),
+                log_path: log_path.to_owned(),
+                classpath: classpath.value,
+                jna_dispatch: classpath.jna_dispatch,
+                vulkan,
+                lwjgl,
+                main: main.to_owned(),
+                client,
+                client_mappings,
+                input_only_entry,
+                account_agent,
+                jvm,
+                args,
+                locks,
+                natives,
+            },
+            Vec::new(),
+        ))
+    }
+
+    pub(super) fn before_launch(
+        &self,
+        _job: &LaunchControl,
+        _request: &Request,
+        _game: &Path,
+        _log: &mut File,
+        _report: &impl Fn(Event),
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    pub(super) fn execute(
+        self,
+        _job: &LaunchControl,
+        request: &Request,
+        game: &Path,
+        _log: &mut File,
+        report: &impl Fn(Event),
+    ) -> Result<()> {
+        let Self {
+            runtime,
+            cache,
+            log_path,
+            classpath,
+            jna_dispatch,
+            vulkan,
+            lwjgl,
+            main,
+            client,
+            client_mappings,
+            input_only_entry,
+            account_agent,
+            jvm,
+            args,
+            locks,
+            natives,
+        } = self;
+
+        let LaunchLocks {
+            instance: _instance_lock,
+            content: _content_lock,
+            game_use,
+        } = locks;
+        drop(game_use);
+
+        Game {
+            options: &request.game,
+            runtime: &runtime.root,
+            cache: &cache,
+            directory: game,
+            lock: &request.content.join(GAME_USE_LOCK),
+            log: &log_path,
+            classpath: &classpath,
+            jna_dispatch,
+            vulkan,
+            lwjgl,
+            natives: natives.path(),
+            main: &main,
+            client: client
+                .as_ref()
+                .map(|(path, sha1)| (path.as_path(), sha1.as_str())),
+            client_mappings: client_mappings.as_deref(),
+            input_only_entry,
+            loader: request.loader,
+            account_agent: account_agent.as_ref(),
+            java: &jvm,
+            args: &args,
+        }
+        .run(report)
+    }
+}
 
 static NEXT_GAME: AtomicI64 = AtomicI64::new(1);
 static GAME: Mutex<Option<(i64, mpsc::Sender<i32>)>> = Mutex::new(None);
@@ -371,20 +625,14 @@ impl Game<'_> {
             self.jna_dispatch.unwrap_or_default().into(),
             self.vulkan.native.wire().into(),
             self.vulkan.opengl.wire().into(),
-            jvm.len().to_string(),
         ];
-
-        for field in fields
-            .iter()
-            .map(String::as_str)
-            .chain(jvm.iter().map(|argument| argument.as_ref()))
-            .chain(self.args.iter().map(String::as_str))
-        {
-            ensure!(!field.contains('\0'), tr!("JVM 参数包含无效字符"));
-            file.write_all(field.as_bytes())?;
-            file.write_all(&[0])?;
-        }
-
+        file.write_all(&launch_request(
+            &fields,
+            &jvm,
+            self.args,
+            lwjgl2,
+            self.vulkan.native != android_vulkan::Route::OpenGl,
+        )?)?;
         file.flush()?;
 
         let id = NEXT_GAME.fetch_add(1, Ordering::Relaxed);

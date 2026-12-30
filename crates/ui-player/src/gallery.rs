@@ -1,64 +1,39 @@
-use crate::model;
+mod thumbnails;
+
 use bamboo_account::account::skin::{self, Model, Skin, Wardrobe};
-use gpui_kit::{App, Image, ImageFormat, WeakEntity};
-use std::sync::{Arc, Once, OnceLock};
+use gpui_kit::{Image, ImageFormat};
+use std::sync::{Arc, OnceLock};
+pub use thumbnails::{ThumbnailState, Thumbnails};
 use uuid::Uuid;
-
-// Only the two bundled projections outlive the page.
-#[derive(Default)]
-struct Thumbnail {
-    started: Once,
-    image: OnceLock<Arc<gpui_kit::RenderImage>>,
-}
-
-impl Preview {
-    pub fn thumbnail<T: 'static>(
-        &self,
-        owner: WeakEntity<T>,
-        cx: &App,
-    ) -> Option<Arc<gpui_kit::RenderImage>> {
-        self.thumbnail.started.call_once(|| {
-            let cache = Arc::downgrade(&self.thumbnail);
-            let atlas = self.atlas.clone();
-            let model = self.skin.model;
-            let task = cx.background_executor().spawn(async move {
-                let frame = model::thumbnail(&atlas, model);
-                Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(frame)]))
-            });
-
-            cx.spawn(async move |cx| {
-                let image = task.await;
-                if let Some(cache) = cache.upgrade() {
-                    let _ = cache.image.set(image);
-                    let _ = owner.update(cx, |_, cx| cx.notify());
-                }
-            })
-            .detach();
-        });
-        self.thumbnail.image.get().cloned()
-    }
-}
 
 #[derive(Clone)]
 pub struct Preview {
     pub skin: Skin,
-    thumbnail: Arc<Thumbnail>,
-    pub atlas: Arc<image::RgbaImage>,
+    key: Arc<()>,
+    // The equipped skin and freshly imported textures are already decoded.
+    // Catalog entries acquire pixels only while visible or selected.
+    pub atlas: Option<Arc<image::RgbaImage>>,
 }
+
 impl Preview {
     pub fn new(skin: Skin) -> anyhow::Result<Self> {
-        let atlas = skin.rgba()?;
-        Ok(Self::decoded(skin, atlas))
+        let atlas = Arc::new(skin.rgba()?);
+        Ok(Self {
+            skin,
+            key: Arc::new(()),
+            atlas: Some(atlas),
+        })
     }
 
-    fn decoded(skin: Skin, atlas: image::RgbaImage) -> Self {
+    fn listed(skin: Skin) -> Self {
         Self {
-            atlas: Arc::new(atlas),
-            thumbnail: Default::default(),
             skin,
+            key: Arc::new(()),
+            atlas: None,
         }
     }
 }
+
 pub struct Tile {
     pub name: String,
     pub preview: Preview,
@@ -100,15 +75,10 @@ pub fn gallery() -> anyhow::Result<Vec<Tile>> {
     }
 
     let builtin_count = tiles.len();
-    let entries = skin::library::previews()?;
-    let mut names = backup_names(
-        entries
-            .iter()
-            .filter_map(|(e, _)| e.name.parse().ok())
-            .collect(),
-    );
+    let entries = skin::library::catalog()?;
+    let mut names = backup_names(entries.iter().filter_map(|e| e.name.parse().ok()).collect());
 
-    for (mut entry, atlas) in entries {
+    for mut entry in entries {
         // An imported copy of a bundled skin must not create a second slot.
         if tiles[..builtin_count]
             .iter()
@@ -127,7 +97,7 @@ pub fn gallery() -> anyhow::Result<Vec<Tile>> {
 
         tiles.push(Tile {
             name: entry.name,
-            preview: Preview::decoded(entry.skin, atlas),
+            preview: Preview::listed(entry.skin),
             local: true,
         });
     }

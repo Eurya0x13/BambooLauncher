@@ -1,7 +1,8 @@
 //! A single session drives the scene, detail sheet and six launch stages.
 use super::*;
 use crate::design_system::{
-    Continuous, Curve, IconName, loading_spinner, palette, progress_fill, scrollable, sized_icon,
+    Continuous, Curve, IconName, loading_spinner, palette, progress_fill, progress_sweep,
+    scrollable, sized_icon,
 };
 use crate::desktop::{
     staging::{fit_title, stage_panel, units},
@@ -10,9 +11,8 @@ use crate::desktop::{
 use crate::minecraft::settings::MemoryMode;
 use bamboo_ui_home::{layout::Layout, motion::rise};
 use gpui_kit::{
-    Animation, AnimationExt as _, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(Default)]
@@ -26,6 +26,21 @@ pub(super) struct LaunchDisplay {
 }
 
 impl LaunchDisplay {
+    fn set_open(&mut self, open: bool) {
+        if self.open != open {
+            self.open = open;
+            self.since = None;
+        }
+    }
+
+    /// The inspector only borrows space from the caption on short or narrow screens.
+    fn caption(&self, compact: bool, height: f32) -> (f32, f32) {
+        let expanded = if height < 650. { 58. } else { 76. };
+        let visible = if compact { 1. - self.amount } else { 1. };
+        let minimum = f32::from(BUTTON_MEDIUM);
+        (minimum + (expanded - minimum) * visible, visible)
+    }
+
     fn advance(&mut self, now: Instant, snap: bool) -> bool {
         let target = if self.open { 1. } else { 0. };
         if self.amount == target {
@@ -36,7 +51,8 @@ impl LaunchDisplay {
             self.from = self.amount;
             now
         });
-        let t = now.saturating_duration_since(start).as_secs_f32() / 0.42;
+        let elapsed = now.saturating_duration_since(start);
+        let t = elapsed.as_secs_f32() / MOTION_PAGE_SLIDE.as_secs_f32();
         if snap || t >= 1. {
             self.amount = target;
             self.since = None;
@@ -75,7 +91,7 @@ impl AppShell {
             };
         }
         if s.state == LaunchState::Failed {
-            d.open = true;
+            d.set_open(true);
         }
         if d.advance(Instant::now(), cx.reduce_motion()) {
             window.request_animation_frame();
@@ -101,12 +117,12 @@ impl AppShell {
         let retryable = failed || session.state == LaunchState::Cancelled;
         let active = session.state == LaunchState::Preparing;
         let focus = session.phase.unwrap_or(Phase::Java) as usize;
-        let accent = if failed { c.danger } else { c.accent };
+        let accent = if failed { c.danger } else { c.text_muted };
         let gap = layout.inset;
         let width = (layout.width - gap * 2.) / layout.scale;
         let height = (layout.height - layout.header) / layout.scale;
         let compact = height < 500. || width < 980.;
-        let inspecting = compact && d.amount > 0.;
+        let (title_height, visible) = d.caption(compact, height);
         let enter = self.entry(cx);
         let game = instance.options.resolve(&self.game_settings.saved.game);
         let memory = match game.memory.mode {
@@ -143,8 +159,7 @@ impl AppShell {
         .selected(d.open)
         .on_click(cx.listener(|view, _, _, cx| {
             let d = &mut view.game_launch.display;
-            d.open = !d.open;
-            d.since = None;
+            d.set_open(!d.open);
             cx.notify();
         }));
         let actions = Dispatch::new(cx, Self::launch_action);
@@ -160,14 +175,13 @@ impl AppShell {
                         .on_click(actions.click(Action::Cancel(id))),
                 )
             })
-            .when(!active || session.control.is_none(), |r| {
-                r.child(
-                    Button::labeled_icon("back-launch", tr!("返回"), IconName::ArrowLeft)
-                        .fill_height(METRIC_PANEL_ROW)
-                        .min_width(METRIC_LAUNCH_ACTION)
-                        .on_click(actions.click(Action::Back(id))),
-                )
-            })
+            // The sidebar is away here, so leaving never depends on the launch state.
+            .child(
+                Button::labeled_icon("back-launch", tr!("返回"), IconName::ArrowLeft)
+                    .fill_height(METRIC_PANEL_ROW)
+                    .min_width(METRIC_LAUNCH_ACTION)
+                    .on_click(actions.click(Action::Back(id))),
+            )
             .when(retryable && !self.launch_blocked(id), |r| {
                 r.child(
                     Button::labeled_icon("retry-launch", tr!("重试"), IconName::RefreshCw)
@@ -188,15 +202,19 @@ impl AppShell {
         } else {
             session.label()
         };
+        let caption_line = |line: Div| {
+            line.when(compact, |line| {
+                line.h(window.line_height() * visible)
+                    .opacity(visible)
+                    .overflow_hidden()
+            })
+        };
         let title = column()
             .flex_1()
             .min_w_0()
             .gap_0()
-            .when(!compact, |title| {
-                title.child(div().text_color(accent).child(heading))
-            })
-            .when(compact && !inspecting, |title| {
-                title.child(
+            .when(visible > 0., |title| {
+                title.child(caption_line(
                     row()
                         .gap(SPACE_S2)
                         .child(div().flex_shrink_0().text_color(accent).child(heading))
@@ -204,23 +222,17 @@ impl AppShell {
                             let text = session.current_step();
                             line.child(TEXT_CAPTION.apply(muted(text, cx).min_w_0().truncate()))
                         }),
-                )
+                ))
             })
             .child(fit_title(
                 &instance.name,
                 width - 340.,
-                if inspecting {
-                    38.
-                } else if height < 650. {
-                    58.
-                } else {
-                    76.
-                },
+                title_height,
                 window,
                 cx,
             ))
-            .when(!inspecting, |title| {
-                title.child(muted(summary, cx).truncate())
+            .when(visible > 0., |title| {
+                title.child(caption_line(muted(summary, cx).truncate()))
             });
         let names = [
             tr!("JVM 检查"),
@@ -259,28 +271,17 @@ impl AppShell {
                         .relative()
                         .w_full()
                         .h(ui_length(METRIC_METER_PROGRESS))
-                        .rounded_full()
                         .bg(c.text.opacity(0.17))
+                        .g2(Curve::Pill)
                         .child(progress_fill(("launch-phase", i).into(), value, fill))
                         .when(pulse, |bar| {
-                            let segment = div()
-                                .absolute()
-                                .top_0()
-                                .h_full()
-                                .w(relative(0.3))
-                                .rounded_full()
-                                .bg(fill)
-                                .with_animation(
-                                    ("launch-sweep", i),
-                                    Animation::new(Duration::from_millis(1600)).repeat(),
-                                    |band, t| {
-                                        let wave = (t * std::f32::consts::TAU).cos();
-                                        band.left(relative(0.35 * (1. - wave)))
-                                    },
-                                );
-                            bar.child(segment)
+                            bar.child(progress_sweep(("launch-sweep", i), fill))
                         });
+                    // Keep the six tracks and their labels still as the active step changes.
+                    // The variable-length step detail lives beside the heading.
                     let info = row()
+                        .w_full()
+                        .min_w_0()
                         .gap(SPACE_S1)
                         .text_size(ui_length(TEXT_BODY.size))
                         .text_color(if current && failed {
@@ -304,22 +305,13 @@ impl AppShell {
                         .when(current && active && !done, |r| {
                             r.child(loading_spinner(ICON_SMALL, cx))
                         })
-                        .map(|line| {
-                            if compact {
-                                line.w_full()
-                                    .child(div().flex_1().min_w_0().overflow_hidden().child(name))
-                            } else {
-                                line.child(name)
-                            }
+                        .when(!done && !(current && (active || failed)), |r| {
+                            r.child(div().flex_none().size(ICON_SMALL))
                         })
-                        .when(!compact && current && !done && !failed, |r| {
-                            let text = session.current_step();
-                            r.child(TEXT_CAPTION.apply(muted(text, cx).min_w_0().truncate()))
-                        });
+                        .child(div().flex_1().min_w_0().overflow_hidden().child(name));
                     column()
                         .flex_1()
                         .min_w_0()
-                        .flex_grow(if current && !compact { 2.4 } else { 1. })
                         .gap(if compact { SPACE_S1 } else { SPACE_S3 })
                         .child(bar)
                         .child(info)
@@ -480,6 +472,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_caption_follows_the_inspector_without_hiding_wide_status() {
+        let mut sheet = LaunchDisplay::default();
+        let closed = sheet.caption(true, 360.);
+        let wide = sheet.caption(false, 820.);
+        sheet.amount = 0.5;
+        let middle = sheet.caption(true, 360.);
+        assert_eq!(middle.1, 0.5);
+        assert_eq!(sheet.caption(false, 820.), wide);
+
+        sheet.amount = 1.;
+        let open = sheet.caption(true, 360.);
+        assert_eq!(open.1, 0.);
+        assert_eq!(middle.0, (open.0 + closed.0) / 2.);
+        assert!(open.0 < closed.0);
+        assert_eq!(sheet.caption(false, 820.), wide);
+    }
+
+    #[test]
+    fn failure_while_closing_reopens_from_the_visible_pose() {
+        let mut sheet = LaunchDisplay {
+            amount: 1.,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        assert!(sheet.advance(start, false));
+        let now = start + MOTION_PAGE_SLIDE / 4;
+        assert!(sheet.advance(now, false));
+        let visible = sheet.amount;
+        sheet.set_open(true);
+        assert!(sheet.advance(now, false));
+        assert_eq!(sheet.amount, visible);
+        sheet.set_open(true);
+        assert!(!sheet.advance(now + MOTION_PAGE_SLIDE, false));
+        assert_eq!(sheet.amount, 1.);
+    }
+
+    #[test]
     fn sheet_reverses_from_visible_position_and_respects_reduced_motion() {
         let mut sheet = LaunchDisplay {
             open: true,
@@ -491,8 +520,7 @@ mod tests {
         assert!(sheet.advance(mid, false));
         let visible = sheet.amount;
         assert!(visible > 0. && visible < 1.);
-        sheet.open = false;
-        sheet.since = None;
+        sheet.set_open(false);
         assert!(sheet.advance(mid, false));
         assert_eq!(sheet.amount, visible);
         assert!(!sheet.advance(mid, true));

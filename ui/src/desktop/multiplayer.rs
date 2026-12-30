@@ -16,11 +16,12 @@ use uuid::Uuid;
 
 mod rooms;
 mod stage;
+mod state;
 
-pub(super) use bamboo_ui_multiplayer::Multiplayer;
-use bamboo_ui_multiplayer::{Ping, SavedServer};
 use bamboo_ui_widgets::Dispatch;
 pub(super) use stage::Lounge;
+pub(super) use state::Multiplayer;
+use state::{Ping, RoomPage, SavedServer};
 
 #[derive(Clone)]
 enum Action {
@@ -61,11 +62,11 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
         servers: Vec::new(),
         pings: HashMap::new(),
         read_error: None,
-        room: bamboo_ui_multiplayer::RoomPage::new(window, cx),
+        room: RoomPage::new(window, cx),
     }
 }
 
-fn read(directory: &Path) -> anyhow::Result<Vec<SavedServer>> {
+pub(super) fn saved_servers(directory: &Path) -> anyhow::Result<Vec<SavedServer>> {
     match File::open(directory.join("bamboo-servers.json")) {
         Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -129,7 +130,7 @@ impl AppShell {
             .multiplayer_instance(cx)
             .and_then(|id| self.library.instance(id))
             .and_then(|instance| instance.directory.as_deref())
-            .map(read)
+            .map(saved_servers)
             .transpose();
         self.multiplayer.read_error = result.as_ref().err().map(|error| format!("{error:#}"));
         self.multiplayer.servers = result.ok().flatten().unwrap_or_default();
@@ -153,7 +154,7 @@ impl AppShell {
                 .and_then(|item| item.directory.as_deref())
                 .ok_or_else(|| anyhow::anyhow!(tr!("实例还未安装完成")))?;
             let _lock = store::lock(&path.join("bamboo-servers.lock"))?;
-            let mut changed = read(path)?;
+            let mut changed = saved_servers(path)?;
 
             change(&mut changed)?;
             store::write(&path.join("bamboo-servers.json"), &changed)?;
@@ -321,7 +322,7 @@ impl AppShell {
                 self.multiplayer
                     .scroll
                     .scroll_to_top_of_item(1 + usize::from(self.show_join_panel()));
-                if !cfg!(target_os = "android") {
+                if !window.last_input_was_touch() {
                     self.multiplayer.name.focus_handle(cx).focus(window, cx);
                 }
 

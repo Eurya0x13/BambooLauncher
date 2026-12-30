@@ -131,6 +131,11 @@ impl AppShell {
 
         // Coalesce UI notifications. An idle window has no recurring timer.
         let (wake, dirty) = async_channel::bounded(1);
+        let transfers = wake.clone();
+        cx.observe(&self.monitor, move |_, _, _| {
+            let _ = transfers.try_send(());
+        })
+        .detach();
         cx.observe_self(move |_, _| {
             let _ = wake.try_send(());
         })

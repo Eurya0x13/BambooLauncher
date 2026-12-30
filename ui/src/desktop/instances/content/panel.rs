@@ -1,16 +1,17 @@
 //! The four installed content categories share one virtual list and one set of actions.
-use super::super::management::{Target, file_label};
+use super::super::management::{COPY_PATH_ONLY, Target, file_label, path_icon};
 use super::*;
-use crate::design_system::{Continuous as _, Curve, animated_icon, list_scrollbar, sized_icon};
+use crate::design_system::list_scrollbar;
 use crate::desktop::{
-    staging::{field_face, filter_field, icon_ink, units},
-    widgets::{kind_icon, menu},
+    staging::{ToolbarSearch, filter_field},
+    widgets::kind_icon,
 };
 use crate::minecraft::world::backup::Action;
+use bamboo_ui_widgets::list::{ActionRow, ListRow};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Div, InteractiveElement as _, IntoElement as _, Role,
-    StatefulInteractiveElement as _, component::tooltip::Tooltip, uniform_list,
+    AnyElement, InteractiveElement as _, IntoElement as _, StatefulInteractiveElement as _,
+    component::tooltip::Tooltip, uniform_list,
 };
 
 fn matches_query(query: &str, name: &str, file: &str, version: &str) -> bool {
@@ -28,8 +29,8 @@ struct ContentRows {
     items: Vec<(usize, ItemId)>,
 }
 
-fn add_label(kind: ResourceKind) -> (&'static str, IconName) {
-    if !cfg!(target_os = "android") {
+fn add_label(kind: ResourceKind, compact: bool) -> (&'static str, IconName) {
+    if !compact {
         return (tr!("添加"), IconName::Plus);
     }
 
@@ -113,11 +114,6 @@ impl AppShell {
         compact: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let page = if compact {
-            page.header_padding(SPACE_S1, SPACE_S1)
-        } else {
-            page
-        };
         let state = &self.detail.content;
         if let Some(backups) = &state.backups {
             return self.world_backups(page, instance, backups, cx);
@@ -132,16 +128,20 @@ impl AppShell {
                 .map(|w| w.record.folder.as_str())
         });
         let search = state.query.read(cx).value().trim().to_lowercase();
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
         let ContentRows {
             has_content,
             in_target,
             items,
         } = matching_rows(instance, kind, world, &search);
         let data = kind == ResourceKind::Data;
-        let separate = stage && data;
+        let choose_world = data && state.world_options.len() > 1;
+        let separate = compact && choose_world;
+        let target = match state.world_options.as_ref() {
+            [only] if data => Some(TEXT_DETAIL.apply(muted(only.text(), cx).min_w_0().truncate())),
+            _ => None,
+        };
         let count = items.len();
-        let actions = row().flex_shrink_0().gap(SPACE_S2);
+        let actions = row().flex_shrink_0().gap(ui_length(SPACE_S2));
         #[cfg(not(target_os = "android"))]
         let actions = {
             let (key, label, glyph) = ("import-local-content", tr!("导入"), IconName::Download);
@@ -157,26 +157,26 @@ impl AppShell {
                     .on_click(cx.listener(|view, _, window, cx| view.pick_incoming(window, cx))),
             )
         };
-        let actions =
-            actions.child(self.content_add(id, kind, compact && (has_content || separate), cx));
+        let world_tab = kind == ResourceKind::World;
+        let actions = actions
+            .children((compact && world_tab).then(|| self.content_backups_button(id, true, cx)))
+            .child(self.content_add(id, kind, compact && (has_content || separate), cx));
         // Keep the current query editable when switching to an empty world.
         let show_search = in_target || (has_content && !search.is_empty());
         let mut query = show_search.then(|| {
-            div().flex_1().min_w_0().child(Self::installed_search(
-                "installed-content-query",
-                tr!("搜索内容"),
-                &state.query,
-                stage,
-                cx,
-            ))
+            let input =
+                ToolbarSearch::new("installed-content-query", tr!("搜索内容"), &state.query);
+            div().flex_1().min_w_0().child(input.render(false))
         });
-        let fields = (has_content || data || kind == ResourceKind::World).then(|| {
+        let back = self.world_data_back(cx);
+        let show_fields = show_search || choose_world || back.is_some() || (!compact && world_tab);
+        let fields = show_fields.then(|| {
             row()
-                .gap(if stage { SPACE_S1 } else { SPACE_S2 })
+                .gap(if compact { SPACE_S1 } else { SPACE_S2 })
                 .when(!has_content, |bar| bar.justify_end())
-                .children(self.world_data_back(cx))
+                .children(back)
                 .when(!separate, |bar| bar.children(query.take()))
-                .children(data.then(|| {
+                .children(choose_world.then(|| {
                     filter_field(
                         "content-world",
                         tr!("目标存档"),
@@ -195,73 +195,26 @@ impl AppShell {
                     )
                 }))
                 .children(
-                    (kind == ResourceKind::World)
-                        .then(|| self.content_backups_button(id, compact, cx)),
+                    (!compact && world_tab).then(|| self.content_backups_button(id, false, cx)),
                 )
         });
-        let total = TEXT_DETAIL.apply(muted(tr_format!("{} 个", count), cx));
-        let tools = |fields: Option<Div>, actions: Div| {
-            row()
-                .gap(SPACE_S2)
-                .justify_end()
-                .children(fields.map(|bar| bar.flex_1().min_w_0()))
-                .child(actions)
-        };
-        let page = if stage {
-            // Target and search each need a full line at phone widths.
-            let header = column()
-                .pt(ui_length(SPACE_S1))
-                .gap(ui_length(SPACE_S1))
-                .child(tools(fields, actions))
-                .children(query.map(|field| row().child(field)));
-            page.headerless().body_header(Some(header))
-        } else if self.appearance.staged {
-            page.title_companion(Some(total))
-                .actions(actions)
-                .body_header(fields)
-        } else if compact {
-            // Keep a whole row visible at 150% scale, even with the instance footer.
-            let caption = format!("{} · {count}", kind.label());
-            let picker = menu::attach_choices(
-                "content-kind-picker",
-                field_face("content-kind", caption, false, false, cx),
-                tr!("内容"),
-                ResourceKind::CONTENT.map(|item| Choice::new(item, item.label())),
-                kind,
-                cx.listener(|view, item, window, cx| {
-                    view.open_content_category(*item, window, cx);
-                }),
-            );
-            page.actions(div().w(ui_length(METRIC_WORLD_PICKER)).child(picker))
-                .body_header(Some(tools(fields, actions)))
-        } else {
-            // The narrow layout doesn't have the scene's category tiles.
-            let categories = ResourceKind::CONTENT;
-            let labels = categories.map(|item| item.label());
-            let tabs = crate::design_system::tabs(
-                "installed-content-kinds",
-                &labels,
-                categories
-                    .iter()
-                    .position(|item| *item == kind)
-                    .unwrap_or_default(),
-                self.appearance.workspace_surface(cx).a,
-                cx.listener(move |view, index: &usize, window, cx| {
-                    view.open_content_category(categories[*index], window, cx);
-                }),
-                cx,
-            );
-            let head = row().justify_between().child(tabs).child(total);
-            page.body_header(Some(
+        let fields = fields.map(|bar| {
+            // A narrow target selector and search need independent lines.
+            bar.when_some(query, |bar, field| {
                 column()
-                    .gap(SPACE_S2)
-                    .child(head)
-                    .child(tools(fields, actions)),
-            ))
-        };
+                    .gap(ui_length(SPACE_S1))
+                    .child(bar)
+                    .child(row().child(field))
+            })
+        });
+        let page = page
+            .title_count(count)
+            .title_companion(target)
+            .actions(actions)
+            .body_header(fields);
         if items.is_empty() {
             let searched = in_target;
-            let note = if data && has_content && world.is_none() && stage {
+            let note = if data && has_content && world.is_none() && compact {
                 tr!("这里显示保存在实例中的数据包，可复制路径后手动导入。")
             } else {
                 empty_note(kind)
@@ -274,29 +227,29 @@ impl AppShell {
             let body = self.installed_blank(
                 glyph,
                 message,
-                (!searched && (!compact || stage)).then_some(note),
+                (!searched).then_some(note),
                 show_search.then(|| self.clear_content_button(cx)),
                 compact,
                 cx,
             );
-            let page = if stage { page } else { page.fixed_body() };
-            return page.body(body);
+            return page
+                .when(compact, |page| page.body_bottom(SPACE_S2))
+                .fixed_body()
+                .body(body);
         }
 
-        let row_height = if stage {
+        let row_height = if compact {
             // Two 46-unit touch rows and their dividers fit under two toolbar lines.
             48.
-        } else if compact {
-            50.
         } else {
             60.
         };
-        let list = self.content_list(id, kind, items, row_height, stage, cx);
+        let list = self.content_list(id, kind, items, row_height, compact, cx);
         let body = page.fixed_body().body(list);
         if compact {
             return body;
         }
-        let hint = if kind == ResourceKind::Data && world.is_none() && cfg!(target_os = "android") {
+        let hint = if kind == ResourceKind::Data && world.is_none() && COPY_PATH_ONLY {
             tr!("这里显示保存在实例中的数据包，可复制路径后手动导入。")
         } else if kind == ResourceKind::Data && world.is_none() {
             tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
@@ -304,11 +257,7 @@ impl AppShell {
             kind.content_hint()
         };
         let caption = TEXT_CAPTION.apply(muted(hint, cx));
-        if self.appearance.staged {
-            body.footer(caption)
-        } else {
-            body.body(caption.mt(SPACE_S2))
-        }
+        body.footer(caption)
     }
 
     fn content_list(
@@ -358,7 +307,7 @@ impl AppShell {
         compact: bool,
         cx: &Context<Self>,
     ) -> Button {
-        let (label, glyph) = add_label(kind);
+        let (label, glyph) = add_label(kind, self.appearance.compact);
         let button = if compact {
             Button::icon_only("browse-instance-content", label, glyph)
         } else {
@@ -397,7 +346,7 @@ impl AppShell {
                 tr_format!("返回{}", tr!("世界存档")),
                 IconName::ArrowLeft,
             )
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Tonal)
             .on_click(cx.listener(|view, _, window, cx| {
                 view.dismiss_world_data(window, cx);
             }))
@@ -470,78 +419,18 @@ impl AppShell {
             stage.then(|| action.to_owned())
         };
         let c = palette(cx);
-        let main = Button::animated(
-            ("content-open", key),
-            format!("{action} · {name}"),
-            190,
-            move |f| {
-                let glyph = if world {
-                    IconName::ChevronRight
-                } else if cfg!(target_os = "android") {
-                    IconName::Copy
-                } else {
-                    IconName::FolderOpen
-                };
-                let ink = icon_ink(c, f.hover);
-                #[cfg(target_os = "android")]
-                if stage {
-                    let text = column()
-                        .gap_0()
-                        .child(TEXT_LABEL.apply(div().truncate().child(title)))
-                        .children(caption.map(|caption| {
-                            TEXT_CAPTION
-                                .apply(div().text_color(c.text_muted).truncate().child(caption))
-                        }));
-                    return Self::stage_row(c, f, false, Some(kind_icon(kind)), text, glyph)
-                        .h(units(row_height - 2.))
-                        .overflow_hidden();
-                }
-                row()
-                    .w_full()
-                    .h(units(row_height - 4.))
-                    .px(ui_length(SPACE_TIGHT))
-                    .gap(ui_length(SPACE_COMPACT))
-                    .bg(c.state_layer(c.surface, f.hover, f.depth))
-                    .g2(Curve::Control)
-                    .child(
-                        div()
-                            .size(ui_length(BUTTON_MEDIUM))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(c.control_surface())
-                            .text_color(c.accent)
-                            .g2(Curve::Control)
-                            .child(animated_icon(kind_icon(kind), ICON_MEDIUM, f)),
-                    )
-                    .child(
-                        column()
-                            .flex_1()
-                            .gap_0()
-                            .child(TEXT_ACTION.apply(div().truncate().text_color(ink).child(title)))
-                            .children(caption.map(|caption| {
-                                TEXT_CAPTION.apply(
-                                    div()
-                                        .truncate()
-                                        .text_ellipsis_start()
-                                        .text_color(c.text_muted)
-                                        .child(caption),
-                                )
-                            })),
-                    )
-                    .child(
-                        row()
-                            .flex_shrink_0()
-                            .gap(SPACE_S1)
-                            .text_color(c.text_muted)
-                            .child(TEXT_DETAIL.apply(div().child(action)))
-                            .child(sized_icon(glyph, ICON_INLINE)),
-                    )
+        let main = ActionRow {
+            title,
+            caption,
+            icon: kind_icon(kind),
+            action,
+            glyph: if world {
+                IconName::ChevronRight
+            } else {
+                path_icon()
             },
-        )
-        .full_width()
-        .focus_inside(Curve::Control)
+        }
+        .button(("content-open", key), stage, row_height, c)
         .state(ButtonState::disabled_if(
             !world && instance.content_directory().is_none(),
         ))
@@ -554,12 +443,9 @@ impl AppShell {
         }));
         let more = Button::icon_only(("content-more", key), tr!("更多操作"), IconName::Ellipsis)
             .variant(ButtonVariant::Ghost);
-        let line = row()
-            .id(("content-row", key))
-            .role(Role::ListItem)
-            .w_full()
+        let line = ListRow::item(("content-row", key), row())
             .h_full()
-            .gap(SPACE_S1)
+            .gap(ui_length(SPACE_S1))
             .child(
                 div()
                     .id(("content-info", key))
@@ -644,6 +530,10 @@ mod tests {
                 folder: folder.into(),
             },
         };
+        let (only, _) = ContentPage::world_choices(&instance, None);
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].value, None);
+
         instance.worlds.push(save(12, "Plains"));
         let (before, _) = ContentPage::world_choices(&instance, None);
         assert_eq!(before.len(), 2);

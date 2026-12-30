@@ -72,7 +72,7 @@ fn project(v: Vertex) -> Vertex {
     rel.z -= pow(1. - phase, 3.) * 21.;
     let x = dot(scene.right.xyz, rel);
     let y = dot(scene.up.xyz, rel) + scene.focus.w;
-    let depth = .5 - dot(scene.look.xyz, rel) / 480.;
+    let depth = .5 - dot(scene.look.xyz, rel) / 400.;
     result.clip = vec4f(vec2f(x, y) * scene.lens.xy + scene.lens.zw, depth, 1.);
     return result;
 }
@@ -85,9 +85,9 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     out.material = i32(q.base.w) / 8;
     out.face = i32(q.base.w) % 8;
     out.flags = u32(fract(q.base.w) * 4.);
-    // In the porch view, omit entire foreground faces above the steps. This
-    // leaves the original island mesh intact and avoids fragment discard.
-    if scene.right.w != 0. {
+    // Only cut static scenery away from the porch. Articulated boxes (material 5)
+    // must stay whole as a walker crosses the plane, even above the step height.
+    if scene.right.w != 0. && out.material != 5 {
         let other = q.base.xyz + q.u + q.v;
         let ahead = select(max(q.base.y, other.y) < scene.up.w,
             min(q.base.x, other.x) > scene.up.w, scene.right.w > 0.);
@@ -96,7 +96,7 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
             return out;
         }
     }
-    // The caldera material and the lantern sprites share a palette slot.
+    // The caldera and cave materials share a palette slot.
     if scene.effects.z > 0. && out.material == 20 && (out.flags & 1u) == 0u {
         out.material = -1;
     }
@@ -107,6 +107,15 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     let uv = vec2f(f32(corner & 1u), f32(corner >> 1u));
     out.uv = uv;
     out.pos = q.base.xyz + q.u * uv.x + q.v * uv.y;
+
+    // The mineral reliefs are part of the static mesh. Keep their facets legible at night.
+    if mat == 256 {
+        let side = select(.55, 1., out.face == 2);
+        let light = select(side, 1.13, out.face == 5) * mix(1., .81, night);
+        out.color = vec4f(q.paint * (light / 255.), 1.);
+        out.material = -2;
+        return project(out);
+    }
 
     if scene.effects.z > 0. && (mat == 3 || mat == 14) {
         out.pos.x += .14 * sin(wind * 1.64 + out.pos.y * .08 + out.pos.z * .07);
@@ -223,11 +232,6 @@ fn particles(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> 
         }
         size = .13 + b * .44;
         out.color = vec4f(.93, 1., 1., .73 * sin(3.14159 * life) * (1. - .53 * night));
-    } else if id < 52. {
-        out.pos = select(scene.west.xyz, scene.east.xyz, n == 51u) + scene.look.xyz * 3.25;
-        size = 13.;
-        out.material = 20;
-        out.color = vec4f(1., .58, .196, night * .81);
     } else {
         let snow = mode == 1.;
         let leaf = mode >= 3.;
@@ -350,15 +354,43 @@ fn surfaces(base: vec3f, p: vec3f, face: i32, mat: i32) -> vec3f {
     let mode = scene.effects.x;
     let uv = select(select(p.xy, p.xz, face <= 3), p.yz, face <= 1);
     let h = hash(floor(uv * 1.44) + f32(face) * 7.);
-    let micro = hash(floor(uv * 3.5));
+    if mat == 3 || mat == 14 {
+        let q = floor(uv * 2.5);
+        let branch = floor((q + vec2f((q.y % 4.) * .36, 0.)) * .5);
+        let clump = hash(branch + f32(face) * 7.);
+        let hole = hash(q + vec2f(35., 16.));
+        let leaf = hash(vec2f(floor((q.x + q.y) * .32), floor(q.y * .48)));
+        let vein = step(.58, leaf) * step(.53, clump);
+        var shade = (h - .5) * .11 + (clump - .5) * .32 + .16 * vein;
+        shade -= .16 * step(.8, hole);
+        shade -= .18 * step(.80, hash(q * .5)) * step(.65, clump);
+        shade += .13 * step(.69, hole) * step(.6, leaf);
+        var rgb = base;
+        if mat == 14 {
+            rgb *= vec3f(.97 + .21 * leaf, 1.02, .92 + .08 * clump);
+        } else if mode != 3. {
+            rgb *= vec3f(1. + .13 * leaf, 1.02, .95);
+        } else {
+            rgb += vec3f(.045, .027, .039) * vein;
+        }
+        return rgb * (1. + shade * (.31 + .69 * detail));
+    }
     let fine = smoothstep(.18, .86, detail);
-    var shade = (h - .5) * .11 + (micro - .5) * fine * .073;
+    var micro = 0.;
+    var shade = (h - .5) * .11;
+    if fine > 0. {
+        micro = hash(floor(uv * 3.5));
+        shade += (micro - .5) * fine * .073;
+    }
     var rgb = base;
     if mat == 0 || mat == 12 || mat == 17 {
         let blocks = uv * .5;
         let m = hash(floor(blocks + vec2f(.5 * (floor(blocks.y) % 2.), 0.)));
         shade += (m - .5) * .065;
         if h > .88 {
+            if fine == 0. {
+                micro = hash(floor(uv * 3.5));
+            }
             shade -= .11 * smoothstep(.57, .86, micro);
         }
         if mat == 17 && face != 5 {
@@ -373,31 +405,17 @@ fn surfaces(base: vec3f, p: vec3f, face: i32, mat: i32) -> vec3f {
     } else if mat == 6 || mat == 11 {
         rgb *= vec3f(1. + .086 * (h - .5), 1., 1. - .12 * (h - .5));
         shade += (hash(floor(uv * .82)) - .5) * .053;
-        if mat == 6 && h < .18 && micro < .3 {
-            shade -= .12;
+        if mat == 6 && h < .18 {
+            if fine == 0. {
+                micro = hash(floor(uv * 3.5));
+            }
+            if micro < .3 {
+                shade -= .12;
+            }
         }
         if mat == 11 {
             shade *= .46;
         }
-    } else if mat == 3 || mat == 14 {
-        let q = floor(uv * 2.5);
-        let branch = floor((q + vec2f((q.y % 4.) * .36, 0.)) * .5);
-        let clump = hash(branch + f32(face) * 7.);
-        let hole = hash(q + vec2f(35., 16.));
-        let leaf = hash(vec2f(floor((q.x + q.y) * .32), floor(q.y * .48)));
-        let vein = step(.58, leaf) * step(.53, clump);
-        shade = (h - .5) * .11 + (clump - .5) * .32 + .16 * vein;
-        shade -= .16 * step(.8, hole);
-        shade -= .18 * step(.80, hash(q * .5)) * step(.65, clump);
-        shade += .13 * step(.69, hole) * step(.6, leaf);
-        if mat == 14 {
-            rgb *= vec3f(.97 + .21 * leaf, 1.02, .92 + .08 * clump);
-        } else if mode != 3. {
-            rgb *= vec3f(1. + .13 * leaf, 1.02, .95);
-        } else {
-            rgb += vec3f(.045, .027, .039) * vein;
-        }
-        return rgb * (1. + shade * (.31 + .69 * detail));
     } else if mat == 22 {
         let stripe = step(.5, fract(uv.x));
         let glints = step(.92, hash(floor(uv * 2.)));
@@ -464,7 +482,7 @@ fn lamp(v: Vertex) -> vec3f {
         let glow = 1. - length(vec2f(horizontal, local.z)) * .45;
         rgb *= vec3f(1., .811, .80) + glow * vec3f(.08, .29, .43);
     }
-    return mix(rgb, vec3f(.21, .135, .1), lattice) * (1. + .04 * sin(scene.clock.x * 3.4));
+    return mix(rgb, vec3f(.21, .135, .1), lattice) * scene.west.w;
 }
 
 @fragment
@@ -481,17 +499,15 @@ fn shade_foliage(v: Vertex) -> @location(0) vec4f {
 
 @fragment
 fn shade_particle(v: Vertex) -> @location(0) vec4f {
-    if v.material == 20 {
-        let g = max(0., 1. - 2. * length(v.uv - .5));
-        let glow = (1. - smoothstep(.25, .97, 1. - g)) * (1. - smoothstep(.57, .89, g));
-        return vec4f(v.color.rgb, .147 * glow * v.color.a);
-    }
     return v.color;
 }
 
 @fragment
 fn shade_opaque(v: Vertex) -> @location(0) vec4f {
     let mat = v.material;
+    if mat == -2 {
+        return v.color;
+    }
     let p = v.pos;
     let night = scene.clock.z;
     let detail = scene.effects.y;
@@ -550,39 +566,53 @@ fn shade_opaque(v: Vertex) -> @location(0) vec4f {
         }
         for (var i = 0; i < 2; i++) {
             let source = scene.cave_lights[i];
-            let cold = select(vec3f(.18,.69,1.), vec3f(.72,.27,1.), source.w < -1.);
-            let tint = select(cold, vec3f(1.,.45,.105), source.w > 0.);
             if source.w == 0. {
                 continue;
             }
             // The accent has a shorter reach so shadows survive between the two sources.
             let radius = select(.112, .077, i == 0);
-            let energy = select(.48, 1., i == 0);
-            let light = pow(falloff(p, source.xyz, radius), .76) * energy;
-            rgb += tint * light * (.33 + .34 * night) * (1. - saturate(rgb));
+            let raw = falloff(p, source.xyz, radius);
+            if raw > 0. {
+                let cold = select(vec3f(.18,.69,1.), vec3f(.72,.27,1.), source.w < -1.);
+                let tint = select(cold, vec3f(1.,.45,.105), source.w > 0.);
+                let energy = select(.48, 1., i == 0);
+                let light = pow(raw, .76) * energy;
+                rgb += tint * light * (.33 + .34 * night) * (1. - saturate(rgb));
+            }
         }
     }
-    var warmth = falloff(p, scene.west.xyz, .036) + falloff(p, scene.east.xyz, .036);
-    warmth += falloff(p, scene.porch.xyz, .033);
-    if mat == 2 || mat == 19 {
-        warmth *= .08;
+    var warmth = 0.;
+    if scene.west.z > -100. {
+        warmth += falloff(p, scene.west.xyz, .036);
     }
-    if mat == 16 {
-        warmth *= .24;
+    if scene.east.z > -100. {
+        warmth += falloff(p, scene.east.xyz, .036);
     }
-    if mat == 5 || mat == 10 {
-        warmth *= .49;
+    if scene.porch.z > -100. {
+        warmth += falloff(p, scene.porch.xyz, .033);
     }
-    let pulse = (.98 + .02 * sin(scene.clock.x * 4.));
-    rgb += vec3f(1., .51, .136) * warmth * (night * .779 + .024) * pulse;
+    if warmth > 0. {
+        if mat == 2 || mat == 19 {
+            warmth *= .08;
+        }
+        if mat == 16 {
+            warmth *= .24;
+        }
+        if mat == 5 || mat == 10 {
+            warmth *= .49;
+        }
+        rgb += vec3f(1., .51, .136) * warmth * scene.east.w;
+    }
     if scene.vent.z > 0. {
-        let heat = .91 + .08 * sin(scene.clock.x * 4.4) + .08 * sin(scene.clock.x * 7.2 + p.z);
-        rgb += vec3f(.93,.27,.032) * falloff(p,scene.vent.xyz,.027) * heat * (.52+night*.23);
+        let vent = falloff(p, scene.vent.xyz, .027);
+        if vent > 0. {
+            let heat = scene.chimney.w + .08 * sin(scene.clock.x * 7.2 + p.z);
+            rgb += vec3f(.93, .27, .032) * vent * heat * (.52 + night * .23);
+        }
     }
     if scene.effects.w == 4. || scene.effects.w == 6. {
-        let source = falloff(p, scene.porch.xyz, select(.065,.032,scene.effects.w == 4.));
-        let flicker = .84 + .09 * sin(scene.clock.x * 7.) + .07 * cos(scene.clock.x * 11.);
-        rgb += vec3f(1.,.36,.045) * source * flicker * (.37 + night * .24);
+        let source = falloff(p, scene.porch.xyz, select(.065, .032, scene.effects.w == 4.));
+        rgb += vec3f(1., .36, .045) * source * scene.porch.w;
     }
     return vec4f(rgb, 1.);
 }

@@ -6,12 +6,22 @@ edition = "2024"
 [lib]
 name = "bamboo_ui"
 
+[[example]]
+name = "gallery"
+required-features = ["gallery"]
+
+[features]
+gallery = ["bamboo-design/gallery"]
+dev-shell = ["bamboo-design/dev-shell"]
+
 [dependencies]
 anyhow = { workspace = true }
 async-channel = { workspace = true }
 bamboo-core = { path = "../core" }
 bamboo-design = { workspace = true }
+bamboo-gpui-effects = { workspace = true }
 bamboo-ui-accounts = { workspace = true }
+url = { workspace = true }
 bamboo-ui-assets = { workspace = true }
 bamboo-ui-badges = { workspace = true }
 bamboo-ui-create = { workspace = true }
@@ -21,7 +31,6 @@ bamboo-ui-instances = { workspace = true }
 bamboo-ui-java = { workspace = true }
 bamboo-ui-launch = { workspace = true }
 bamboo-ui-model = { workspace = true }
-bamboo-ui-multiplayer = { workspace = true }
 bamboo-ui-player = { workspace = true }
 bamboo-ui-resources = { workspace = true }
 bamboo-ui-settings = { workspace = true }
@@ -37,7 +46,6 @@ image = { workspace = true }
 log = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
-svgtypes = "0.16"
 tempfile = { workspace = true }
 uuid = { version = "1", features = ["serde"] }
 

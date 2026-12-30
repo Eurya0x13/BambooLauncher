@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn leaving_the_window_does_not_cancel_a_held_left_button() {
+    use gpui_kit::{MouseButton, MouseExitEvent, point, px};
+
+    let mut event = MouseExitEvent {
+        position: point(px(-300.), px(450.)),
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    };
+    assert!(!lost_mouse_press(&event));
+    event.pressed_button = None;
+    assert!(lost_mouse_press(&event));
+    event.pressed_button = Some(MouseButton::Right);
+    assert!(lost_mouse_press(&event));
+}
+
+#[test]
 fn repeated_state_keeps_timing_and_reversal_starts_at_visible_value() {
     let start = Instant::now();
     let opening = Transition::settled(0., start).retarget(1., start, MOTION_NORMAL, false);

@@ -2,15 +2,22 @@ use super::*;
 #[cfg(not(target_os = "android"))]
 use crate::design_system::ButtonState;
 use crate::design_system::{
-    IconName, StatusTone, TextareaState, disclosure_body, inline_icon, square_slider, status,
-    technical_field,
+    IconName, StatusTone, TextareaState,
+    chart::LinearGauge,
+    content::{
+        placement::linked_split,
+        text::{TextChange, selection_text},
+    },
+    palette, resize_content, square_slider, status, technical_field,
 };
 use crate::minecraft::settings::{MemoryInfo, MemoryMode, MemorySetting};
+use bamboo_ui_widgets::settings::Section;
 
 impl AppShell {
     pub(in crate::desktop::settings) fn performance_settings_rows(
         &self,
         width: f32,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<Groups> {
         let settings = &self.game_settings;
@@ -18,21 +25,17 @@ impl AppShell {
         let game = &form.game;
         let ui = game.ui.read(cx);
         let api = game.api.read(cx).selected_value().copied().flatten();
-        let graphics = self
-            .fold_settings(
-                ("graphics-fold", Group::Graphics),
-                tr!("图形设置"),
-                graphics_api_label(api.unwrap_or(settings.saved.game.api)),
-                ui.graphics_open,
-                game.ui.clone(),
-                |state| &mut state.graphics_open,
-                cx,
-            )
-            .child(disclosure_body(
-                "game-graphics-body",
-                ui.graphics_open
-                    .then(|| graphics_options(self, width, game, cx)),
-            ));
+        let graphics = self.fold_settings(
+            ("graphics-fold", Group::Graphics),
+            tr!("图形设置"),
+            graphics_api_label(api.unwrap_or(settings.saved.game.api)),
+            ui.graphics_open,
+            game.ui.clone(),
+            |state| &mut state.graphics_open,
+            cx,
+        );
+        let graphics = graphics_options(graphics, self, width, game, cx)
+            .disclosure("game-graphics-body", ui.graphics_open);
 
         let args = game.args.read(cx).value();
         let args_status = if args.trim().is_empty() {
@@ -52,26 +55,24 @@ impl AppShell {
                 |state| &mut state.args_open,
                 cx,
             )
-            .child(disclosure_body(
-                "game-args-body",
-                ui.args_open.then(|| {
-                    expanded()
-                        .child(self.setting_editor(
-                            "game-jvm-arguments",
-                            tr!("JVM 参数"),
-                            &game.args,
-                            cx,
-                        ))
-                        .children(
-                            jvm_arguments(&args)
-                                .err()
-                                .map(|error| status(error.to_string(), StatusTone::Danger, cx)),
-                        )
-                }),
-            ));
+            .child({
+                expanded()
+                    .child(self.setting_editor(
+                        "game-jvm-arguments",
+                        tr!("JVM 参数"),
+                        &game.args,
+                        cx,
+                    ))
+                    .children(
+                        jvm_arguments(&args)
+                            .err()
+                            .map(|error| status(error.to_string(), StatusTone::Danger, cx)),
+                    )
+            })
+            .disclosure("game-args-body", ui.args_open);
 
         Some(vec![
-            (Group::Memory, memory(self, game, cx)),
+            (Group::Memory, memory(self, game, width, window, cx)),
             (Group::Runtime, runtime(self, width, game, cx)),
             (Group::Graphics, graphics),
             (Group::Jvm, jvm),
@@ -81,7 +82,13 @@ impl AppShell {
     }
 }
 
-fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
+fn memory(
+    view: &AppShell,
+    game: &AdvancedForm,
+    width: f32,
+    window: &Window,
+    cx: &Context<AppShell>,
+) -> Div {
     let settings = &view.game_settings;
     let state = game.ui.clone();
     let slider = game.slider.clone();
@@ -117,47 +124,157 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
         }),
         cx,
     );
-    let amount = |label: &'static str, mib| {
-        column()
-            .gap_0()
-            .child(TEXT_CAPTION.apply(muted(label, cx)))
-            .child(
-                div()
-                    .text_size(ui_length(TEXT_H1.size))
-                    .line_height(ui_length(TEXT_H1.line_height))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(gib(mib)),
-            )
+    let change = TextChange::new(usize::from(manual));
+    let caption = || TEXT_CAPTION.apply(div().text_color(palette(cx).text_muted));
+    let amount = |id: &'static str, mib| {
+        div()
+            .whitespace_nowrap()
+            .text_size(ui_length(TEXT_H1.size))
+            .line_height(ui_length(TEXT_H1.line_height))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(gib_reading(id, mib).together(change))
     };
     let limit = MemoryInfo::allocation(host, value, false);
-    let top = line()
+    let top = SettingRow::line()
         .flex_wrap()
-        .child(heading(tr!("内存分配"), cx))
+        .child(SettingRow::label(tr!("内存分配"), cx))
         .child(picker);
-    let amounts = row()
-        .flex_wrap()
-        .gap(ui_length(SPACE_S8))
-        .child(amount(
-            if manual {
-                tr!("分配给游戏")
-            } else {
-                tr!("原版")
-            },
-            limit,
-        ))
-        .children(
-            (!manual).then(|| amount(tr!("模组实例"), MemoryInfo::allocation(host, value, true))),
-        )
-        .children(host.map(|info| amount(tr!("可用"), info.available_mib).ml_auto()));
-    let card = panel(cx)
+
+    let label = if manual {
+        tr!("分给游戏")
+    } else {
+        tr!("原版")
+    };
+    let primary_label = caption()
+        .child(selection_text("allocation-label", label, usize::from(manual)).together(change));
+    let primary = amount("allocation-value", limit);
+    // The outgoing automatic estimate stays visible during a mode change.
+    let automatic = MemorySetting {
+        mode: MemoryMode::Auto,
+        ..value
+    };
+    let modded_limit = MemoryInfo::allocation(host, automatic, true);
+    let modded = column()
+        .items_center()
+        .gap_0()
+        .child(caption().child(tr!("模组实例")))
+        .child(amount("allocation-modded", modded_limit));
+    let amounts = if let Some(info) = host {
+        // The host's available memory is independent of the slider position.
+        let available = amount("allocation-available", info.available_mib);
+        linked_split("allocation-readouts", 0.5, primary, available)
+            .captions(primary_label, caption().child(tr!("当前可用")))
+            .middle(!manual, modded)
+            .into_any_element()
+    } else {
+        row()
+            .flex_wrap()
+            .child(column().gap_0().child(primary_label).child(primary))
+            .children((!manual).then_some(modded))
+            .into_any_element()
+    };
+    let card = view
+        .settings_panel(cx)
         .gap(ui_length(SPACE_S2))
-        .child(view.setting_row(tr!("内存分配"), top))
-        .child(amounts);
+        .child(view.setting_row(tr!("内存分配"), top));
 
-    if !manual {
-        return card.child(TEXT_CAPTION.apply(muted(tr!("按启动时的可用内存自动调整。"), cx)));
-    }
+    let body = if manual {
+        let body = column().w_full().gap(ui_length(SPACE_S2)).child(amounts);
+        manual_memory(view, game, host, limit, body, cx)
+    } else {
+        let room = view.settings_layout().inner_width(width);
+        automatic_memory(amounts, host, [limit, modded_limit], room, window, cx)
+    };
+    card.child(resize_content("memory-layout", body))
+}
 
+fn automatic_memory(
+    amounts: AnyElement,
+    host: Option<MemoryInfo>,
+    [vanilla, modded]: [u32; 2],
+    room: f32,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let body = column().w_full().gap(ui_length(SPACE_S2));
+    let note = tr!("按启动时的可用内存自动调整。");
+    let Some(info) = host.filter(|info| info.total_mib > 0) else {
+        return body
+            .child(amounts)
+            .child(TEXT_CAPTION.apply(muted(note, cx)));
+    };
+
+    // These are alternative launch budgets, not parts of one allocation.
+    // Each gauge uses the same physical capacity as its upper bound.
+    let colors = palette(cx);
+    let readings = [
+        ("vanilla-budget", tr!("原版"), vanilla, colors.accent),
+        ("modded-budget", tr!("模组实例"), modded, colors.accent),
+        (
+            "available-memory",
+            tr!("当前可用"),
+            info.available_mib,
+            colors.text_muted,
+        ),
+    ];
+    // Keep a gauge with its label when the widest translation or value
+    // can no longer fit an equal share of the row.
+    let scale = f32::from(window.rem_size()) / 16.;
+    let mut style = window.text_style();
+    let mut measure = |text: &str, size, weight| {
+        style.font_weight = weight;
+        crate::desktop::staging::line_width(text, size * scale, &style, window).ceil() / scale
+    };
+    let stacked = readings.iter().any(|(_, label, mib, _)| {
+        let name = measure(label, TEXT_CAPTION.size, FontWeight::NORMAL);
+        let value = measure(&gib(*mib), TEXT_H1.size, FontWeight::SEMIBOLD);
+        name.max(value) * 3. + 2. * logical::SPACE_S2 > room
+    });
+    let cells = readings.into_iter().map(|(id, label, mib, color)| {
+        let gauge = LinearGauge::new(id, f64::from(mib))
+            .range(0.0..=f64::from(info.total_mib))
+            .accessibility_label(format!("{label} · {}", gib(mib)))
+            .color(color)
+            .track_color(colors.surface_pressed);
+        if stacked {
+            let line = row()
+                .w_full()
+                .flex_wrap()
+                .justify_between()
+                .child(TEXT_CAPTION.apply(muted(label, cx)))
+                .child(TEXT_ACTION.apply(
+                    div().child(gib_reading((gpui_kit::ElementId::from(id), "reading"), mib)),
+                ));
+            column().gap(ui_length(SPACE_S1)).child(line).child(gauge)
+        } else {
+            div().flex_1().min_w_0().child(gauge)
+        }
+    });
+    let body = if stacked {
+        body.children(cells)
+    } else {
+        body.child(amounts)
+            .child(row().w_full().gap(ui_length(SPACE_S2)).children(cells))
+    };
+    let details = SettingRow::line()
+        .min_h(SPACE_S0)
+        .flex_wrap()
+        .child(muted(note, cx))
+        .child(muted(
+            format!("{} {}", tr!("总计"), gib(info.total_mib)),
+            cx,
+        ));
+    body.child(TEXT_CAPTION.apply(details))
+}
+
+fn manual_memory(
+    view: &AppShell,
+    game: &AdvancedForm,
+    host: Option<MemoryInfo>,
+    limit: u32,
+    card: Div,
+    cx: &Context<AppShell>,
+) -> Div {
     let slider = square_slider(&game.slider, &game.slider_focus, tr!("最大游戏内存（MiB）"));
     let card = card.child(view.setting_row(tr!("最大游戏内存（MiB）"), slider));
     let Some(info) = host else {
@@ -167,7 +284,7 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
         )));
     };
     let used = info.total_mib.saturating_sub(info.available_mib);
-    let details = line()
+    let details = SettingRow::line()
         .min_h(SPACE_S0)
         .flex_wrap()
         .child(muted(format!("{} {}", tr!("已使用内存"), gib(used)), cx))
@@ -177,8 +294,9 @@ fn memory(view: &AppShell, game: &AdvancedForm, cx: &Context<AppShell>) -> Div {
         ));
     card.child(TEXT_CAPTION.apply(details))
         .children((limit > info.available_mib).then(|| {
-            status(
-                tr_format!("超出当前可用内存 {}", gib(limit - info.available_mib)),
+            memory_warning(
+                "allocation-excess",
+                limit - info.available_mib,
                 StatusTone::Warning,
                 cx,
             )
@@ -193,12 +311,15 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     )
     .variant(ButtonVariant::Ghost)
     .on_click(cx.listener(|view, _, window, cx| view.open_java_settings(window, cx)));
-    let card = panel(cx)
-        .gap(ui_length(SPACE_S2))
-        .child(
+    let card = view
+        .settings_section(cx)
+        .with_symbols()
+        .header(
             view.setting_row(
                 tr!("管理 Java"),
-                line()
+                row()
+                    .w_full()
+                    .justify_between()
                     .flex_wrap()
                     .child(heading(tr!("Java 与进程"), cx))
                     .child(manage),
@@ -206,6 +327,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
         )
         .child(view.game_choice_row(
             width,
+            Some(IconName::Coffee),
             "game-java-runtime",
             tr!("默认 Java"),
             "",
@@ -216,6 +338,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let card = card.child(view.game_choice_row(
         width,
+        Some(IconName::Gauge),
         "game-process-priority",
         tr!("进程优先级"),
         "",
@@ -226,6 +349,7 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
     #[cfg(any(windows, target_os = "linux"))]
     let card = card.child(view.game_choice_row(
         width,
+        Some(IconName::Cpu),
         "game-java-scheduling",
         tr!("Java 线程调度"),
         tr!("控制线程在处理器核心上的分配，下次启动时生效。"),
@@ -233,17 +357,24 @@ fn runtime(view: &AppShell, width: f32, game: &AdvancedForm, cx: &Context<AppShe
         game.java_scheduling.items(),
         cx,
     ));
-    card
+    card.build()
 }
 
-fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) -> Div {
+fn graphics_options(
+    fields: Section,
+    view: &AppShell,
+    width: f32,
+    game: &AdvancedForm,
+    cx: &App,
+) -> Section {
     let scanning = view
         .game_settings
         .platform
         .as_ref()
         .is_some_and(|host| host.vulkan_scanning);
-    let fields = expanded().child(view.game_choice_row(
+    let fields = fields.child(view.game_choice_row(
         width,
+        None,
         "graphics-api",
         tr!("图形 API 优先级"),
         if cfg!(target_os = "android") {
@@ -258,6 +389,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
     #[cfg(target_os = "linux")]
     let fields = fields.child(view.game_choice_row(
         width,
+        None,
         "preferred-gpu",
         tr!("首选显卡"),
         if scanning {
@@ -272,6 +404,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
     fields
         .child(view.game_choice_row(
             width,
+            None,
             "opengl-renderer",
             tr!("OpenGL 渲染器"),
             if cfg!(target_os = "android") {
@@ -285,6 +418,7 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
         ))
         .child(view.game_choice_row(
             width,
+            None,
             "vulkan-renderer",
             tr!("Vulkan 驱动"),
             if scanning {
@@ -303,9 +437,8 @@ fn graphics_options(view: &AppShell, width: f32, game: &AdvancedForm, cx: &App) 
 fn expanded() -> Div {
     column()
         .w_full()
-        .gap(ui_length(SPACE_COMPACT))
-        .pt(ui_length(SPACE_S2))
-        .pb(ui_length(SPACE_COMPACT))
+        .gap(ui_length(SPACE_S2))
+        .py(ui_length(SPACE_S3))
 }
 
 impl AppShell {
@@ -318,24 +451,12 @@ impl AppShell {
         state: Entity<T>,
         field: fn(&mut T) -> &mut bool,
         cx: &Context<AppShell>,
-    ) -> Div {
-        let arrow = if open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
+    ) -> Section {
         let action = if open { tr!("收起") } else { tr!("展开") };
-        let contents = line()
-            .gap(ui_length(SPACE_S2))
-            .child(heading(title, cx).flex_1())
-            .child(TEXT_LABEL.apply(muted(summary, cx)))
-            .child(inline_icon(arrow));
-        let trigger = Button::with_content(id, format!("{title} - {action}"), contents)
-            .full_width()
-            .tile()
-            .padding(SPACE_S2, SPACE_S0)
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(move |view, _, _, cx| {
+        // In a separate MochiListRow, a value without another subtitle goes below the title.
+        let contents = SettingRow::control(title, summary, SettingRow::arrow(id, open), cx);
+        let trigger = Button::with_content(id, format!("{title} - {action}"), contents).on_click(
+            cx.listener(move |view, _, _, cx| {
                 let opened = state.update(cx, |state, _| {
                     let open = field(state);
                     *open = !*open;
@@ -345,13 +466,12 @@ impl AppShell {
                     view.settings_nav.reveal(group);
                 }
                 cx.notify();
-            }));
+            }),
+        );
 
-        panel(cx).gap_0().py(ui_length(SPACE_TIGHT)).child(
-            div()
-                .mx(ui_length(-SPACE_S2))
-                .child(self.setting_row(title, trigger)),
-        )
+        let trigger = self.settings_layout().action_row(trigger, SPACE_S0);
+        self.settings_section(cx)
+            .child(self.setting_row(title, trigger))
     }
 
     fn setting_editor(
@@ -387,7 +507,7 @@ fn commands(view: &AppShell, form: &GlobalForm, cx: &Context<AppShell>) -> Div {
         |state| state,
         cx,
     )
-    .child(disclosure_body("game-automation-body", open.then(|| {
+    .child({
         let error = draft.validate().err();
         let save = Button::new("apply-launch-commands", tr!("应用更改"))
             .variant(ButtonVariant::Primary)
@@ -396,12 +516,29 @@ fn commands(view: &AppShell, form: &GlobalForm, cx: &Context<AppShell>) -> Div {
         let hint = |text: &'static str| TEXT_CAPTION.apply(muted(text, cx));
 
         expanded()
-            .child(hint(tr!("在游戏启动前或退出后运行本机程序。安全启动时跳过。")))
-            .child(hint(tr!("填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。")))
-            .child(view.setting_editor("game-command-before", tr!("启动前命令"), &commands.before, cx))
-            .child(view.setting_editor("game-command-after", tr!("退出后命令"), &commands.after, cx))
+            .child(hint(tr!(
+                "在游戏启动前或退出后运行本机程序。安全启动时跳过。"
+            )))
+            .child(hint(tr!(
+                "填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。"
+            )))
+            .child(view.setting_editor(
+                "game-command-before",
+                tr!("启动前命令"),
+                &commands.before,
+                cx,
+            ))
+            .child(view.setting_editor(
+                "game-command-after",
+                tr!("退出后命令"),
+                &commands.after,
+                cx,
+            ))
             .children(error.map(|e| status(format!("{e:#}"), StatusTone::Danger, cx)))
-            .child(hint(tr!("每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。")))
+            .child(hint(tr!(
+                "每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。"
+            )))
             .child(view.setting_row(tr!("应用更改"), row().justify_end().child(save)))
-    })))
+    })
+    .disclosure("game-automation-body", open)
 }

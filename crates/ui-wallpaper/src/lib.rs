@@ -1,7 +1,7 @@
 use bamboo_i18n::tr;
 use std::{
     fs::{self, File},
-    io::{self, BufReader, Cursor, Read, Write},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::UNIX_EPOCH,
@@ -16,26 +16,13 @@ use image::{
 
 mod preview;
 
-const BUILTIN: &[u8] = include_bytes!("../../../ui/docs/previews/appearance-bamboo-wallpaper.png");
-const BUILTIN_PREVIEW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wallpaper-preview.rgba"));
 const MAX_FILE_SIZE: u64 = 32 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 8192;
 const MAX_RENDER_DIMENSION: u32 = 1920;
 
-pub fn builtin() -> Result<RgbaImage> {
-    decode(ImageReader::with_format(
-        Cursor::new(BUILTIN),
-        ImageFormat::Png,
-    ))
-}
-
-pub fn first_frame(custom: Option<&Path>, blur: u8) -> Option<Arc<RenderImage>> {
-    let (small, scale) = if let Some(path) = custom {
-        let file = File::open(path).ok()?;
-        PreviewCache::for_source(path, &file)?.read()?
-    } else {
-        preview::decode(BUILTIN_PREVIEW)?
-    };
+pub fn first_frame(path: &Path, blur: u8) -> Option<Arc<RenderImage>> {
+    let file = File::open(path).ok()?;
+    let (small, scale) = PreviewCache::for_source(path, &file)?.read()?;
 
     Some(render(
         &small,

@@ -48,3 +48,41 @@ pub(super) fn invocation_arguments(java: &[String]) -> Result<Vec<Cow<'_, str>>>
 
     Ok(options)
 }
+
+// Match host/launch.c. The host appends 15 common options, two LWJGL 3 library
+// paths and a native Vulkan flag when needed. LWJGL 2 adds the framebuffer size.
+pub(super) fn launch_request(
+    fields: &[String; 12],
+    java: &[Cow<'_, str>],
+    game: &[String],
+    legacy: bool,
+    vulkan: bool,
+) -> Result<Vec<u8>> {
+    const LIMIT: usize = 1024 * 1024;
+    let host_options = 15 + if legacy { 0 } else { 2 } + usize::from(vulkan);
+    let size_args = if legacy { 4 } else { 0 };
+    ensure!(
+        java.len() <= 256 - host_options && game.len() <= 512 - size_args,
+        tr!("Android 启动参数过多，请减少 JVM 或游戏参数。")
+    );
+
+    let count = java.len().to_string();
+    let mut request = Vec::new();
+    for field in fields
+        .iter()
+        .map(String::as_str)
+        .chain([count.as_str()])
+        .chain(java.iter().map(|argument| argument.as_ref()))
+        .chain(game.iter().map(String::as_str))
+    {
+        ensure!(
+            field.len() < LIMIT - request.len(),
+            tr!("Android 启动请求超过 1 MiB，请缩短参数或类路径。")
+        );
+        ensure!(!field.contains('\0'), tr!("JVM 参数包含无效字符"));
+        request.extend_from_slice(field.as_bytes());
+        request.push(0);
+    }
+
+    Ok(request)
+}

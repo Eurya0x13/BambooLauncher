@@ -4,15 +4,20 @@ version.workspace = true
 edition = "2024"
 publish = false
 
+[features]
+gallery = ["dep:unicode-segmentation", "bamboo-gpui-effects/gallery"]
+dev-shell = ["dep:toml"]
+
 [dependencies]
 anyhow = { workspace = true }
+bamboo-gpui-effects = { workspace = true }
 bamboo-i18n = { workspace = true }
 gpui-kit = { workspace = true }
+usvg = { version = "0.46", default-features = false }
+unicode-segmentation = { version = "1", optional = true }
+toml = { workspace = true, optional = true }
 
 [dev-dependencies]
-mlua = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]

@@ -2,18 +2,13 @@
 //! Only the paper and ink inside that box move, including when opening upwards.
 use super::tasks::{Target, Task};
 use super::*;
-use crate::desktop::{launch::Overrides, settings::SettingsTab};
-use gpui_kit::{
-    Anchor, ElementId, WeakEntity,
-    base::{Popover, PopoverState},
-};
-use std::{cell::Cell, rc::Rc};
+use crate::desktop::launch::Overrides;
+use gpui_kit::{Anchor, ElementId, WeakEntity, base::PopoverState};
 
 #[derive(Clone, Copy)]
 pub(super) enum Menu {
     Launch(ItemId, f32),
     Instance(ItemId),
-    Account,
     Import,
     Tasks,
 }
@@ -26,8 +21,6 @@ enum Action {
     Edit(ItemId),
     Duplicate(ItemId),
     Remove(ItemId),
-    Account,
-    Appearance,
     Import(bool),
     Launch(ItemId),
     Download(ItemId),
@@ -36,12 +29,12 @@ enum Action {
 impl Action {
     fn run(self, view: &mut AppShell, window: &mut Window, cx: &mut Context<AppShell>) {
         match self {
-            Self::Start(id) if !view.launch_blocked(id) => {
-                view.launch_from(id, Route::Home, None, window, cx)
+            Self::Start(id) if !view.launch_state(id).1 => {
+                view.launch_from(id, view.route, None, window, cx)
             }
-            Self::Safe(id) if !view.launch_blocked(id) => view.launch_configured(
+            Self::Safe(id) if !view.launch_state(id).1 => view.launch_configured(
                 id,
-                Route::Home,
+                view.route,
                 Overrides {
                     exclusions: Some(Default::default()),
                     ..Default::default()
@@ -56,11 +49,6 @@ impl Action {
             }
             Self::Remove(id) if !view.instance_busy(id) => {
                 view.confirm_remove_instance(id, window, cx)
-            }
-            Self::Account => view.navigate(Route::Accounts, window, cx),
-            Self::Appearance => {
-                view.select_settings_tab(SettingsTab::Appearance, window, cx);
-                view.navigate(Route::Settings, window, cx);
             }
             Self::Launch(id) => view.navigate(Route::Launch(id), window, cx),
             Self::Download(id) => view.open_download(id, window, cx),
@@ -81,8 +69,6 @@ struct Entry {
 struct Panel {
     width: f32,
     entries: Vec<Entry>,
-    header: Option<Div>,
-    header_height: f32,
     owner: WeakEntity<AppShell>,
 }
 
@@ -112,12 +98,9 @@ impl Panel {
 
     fn build(kind: Menu, view: &AppShell, cx: &Context<AppShell>) -> Self {
         use Action::*;
-        let colors = palette(cx);
         let mut panel = Panel {
             width: menu::PANEL_WIDTH,
             entries: vec![],
-            header: None,
-            header_height: 0.,
             owner: cx.weak_entity(),
         };
 
@@ -126,7 +109,9 @@ impl Panel {
                 panel.width = width;
                 panel.add(tr!("正常启动"), IconName::Play, Start(id), false);
                 panel.add(tr!("安全启动"), IconName::ShieldCheck, Safe(id), false);
-                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), true);
+                if view.route != Route::Detail(id) {
+                    panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), true);
+                }
             }
             Menu::Instance(id) => {
                 if view.library.instance(id).is_none() {
@@ -143,37 +128,6 @@ impl Panel {
                     panel.add(tr!("移除实例"), IconName::Trash, Remove(id), true);
                 }
             }
-            Menu::Account => {
-                if let Some(account) = view.library.selected_account() {
-                    panel.header_height = 60.;
-                    panel.header = Some(
-                        column()
-                            .px(SPACE_S4)
-                            .pt(SPACE_S2)
-                            .h(HOME_RECENT_TILE_MIN_HEIGHT)
-                            .flex_none()
-                            .gap(SPACE_S1)
-                            .text_size(TEXT_ACTION.size)
-                            .line_height(TEXT_BODY.line_height)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(div().truncate().child(account.name.clone()))
-                            .child(
-                                div()
-                                    .text_size(TEXT_LABEL.size)
-                                    .text_color(colors.text_muted)
-                                    .font_weight(FontWeight::NORMAL)
-                                    .child(account.kind.label()),
-                            ),
-                    );
-                }
-                panel.add(
-                    tr!("切换账户"),
-                    IconName::Package,
-                    Account,
-                    panel.header.is_some(),
-                );
-                panel.add(tr!("外观与动效"), IconName::Settings, Appearance, false);
-            }
             Menu::Tasks => {
                 panel.width = 316.;
                 for task in view.tasks() {
@@ -189,13 +143,7 @@ impl Panel {
         panel
     }
 
-    fn render(
-        self,
-        state: WeakEntity<PopoverState>,
-        up: &Cell<bool>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Div {
+    fn actions(self, state: WeakEntity<PopoverState>, cx: &App) -> menu::Panel {
         let entries = self
             .entries
             .into_iter()
@@ -225,15 +173,23 @@ impl Panel {
 
         menu::Panel {
             width: self.width,
-            header: self.header,
-            header_height: self.header_height,
             entries,
         }
-        .render(&state, up.get(), window, cx)
     }
 }
 
 impl AppShell {
+    pub(super) fn home_more(&self, item: ItemId, cx: &Context<Self>) -> AnyElement {
+        let panel = Panel::build(Menu::Instance(item), self, cx);
+        menu::sized_icon_dropdown(
+            ("instance-more", item),
+            tr!("更多操作"),
+            IconName::Ellipsis,
+            BUTTON_SMALL,
+            move |state, cx| panel.actions(state, cx).entries,
+        )
+    }
+
     pub(super) fn dropdown(
         &self,
         id: impl Into<ElementId>,
@@ -242,19 +198,23 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> AnyElement {
         let panel = Panel::build(kind, self, cx);
-        let above = Rc::new(Cell::new(matches!(kind, Menu::Instance(_))));
-        let side = above.clone();
-        Popover::new(id)
-            .anchor(if above.get() {
-                Anchor::BottomRight
-            } else {
-                Anchor::TopRight
-            })
-            .offset(px(6.))
-            .on_position(move |pos, target| side.set(pos.bounds.origin.y < target.origin.y))
-            .trigger_with(move |open, _, _| trigger(open).into_any_element())
-            .content(move |_, window, cx| panel.render(cx.weak_entity(), &above, window, cx))
-            .into_any_element()
+        let opens_above = matches!(self.route, Route::Instances | Route::Detail(_))
+            && matches!(kind, Menu::Launch(..));
+        let anchor = if matches!(kind, Menu::Tasks) {
+            Anchor::BottomLeft
+        } else if opens_above {
+            Anchor::BottomRight
+        } else {
+            Anchor::TopRight
+        };
+
+        menu::anchored_panel(
+            id,
+            anchor,
+            move |open| trigger(open).into_any_element(),
+            None,
+            move |state, cx| panel.actions(state, cx),
+        )
     }
 
     pub(super) fn home_context(
@@ -264,11 +224,8 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> AnyElement {
         let panel = Panel::build(Menu::Instance(id), self, cx);
-        menu::pointer(("home-context", id), trigger, move |state, window, cx| {
-            let above = window.mouse_position().y > window.viewport_size().height * 0.5;
-            panel
-                .render(state, &Cell::new(above), window, cx)
-                .into_any_element()
+        menu::pointer(("home-context", id), trigger, move |state, cx| {
+            panel.actions(state, cx)
         })
     }
 }

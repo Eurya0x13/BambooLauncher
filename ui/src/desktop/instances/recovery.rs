@@ -1,12 +1,14 @@
 use super::*;
-use crate::{
-    design_system::loading_indicator,
-    desktop::store::restore::{self, Operation, Summary},
+use crate::desktop::store::restore::{self, Operation, Summary};
+use bamboo_ui_widgets::{
+    feedback::{EmptyLayout, EmptyState},
+    settings::Section,
 };
 use std::path::PathBuf;
 
 pub(super) enum Page {
     Working,
+    Refreshing(Vec<Summary>, Option<usize>),
     Loaded(Vec<Summary>, Option<usize>),
     Failed(String),
 }
@@ -28,10 +30,17 @@ impl AppShell {
     }
 
     pub(super) fn recovery_refresh(&self, id: ItemId, cx: &Context<Self>) -> Button {
-        let blocked = self.instance_busy(id) || matches!(self.detail.recovery, Some(Page::Working));
+        let working = matches!(
+            self.detail.recovery,
+            Some(Page::Working | Page::Refreshing(..))
+        );
         Button::icon_only("refresh-recovery", tr!("刷新"), IconName::RefreshCw)
             .variant(ButtonVariant::Ghost)
-            .state(ButtonState::disabled_if(blocked))
+            .state(if working {
+                ButtonState::Loading
+            } else {
+                ButtonState::disabled_if(self.instance_busy(id))
+            })
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.load_recovery(id, window, cx);
             }))
@@ -68,7 +77,14 @@ impl AppShell {
         });
         let reload = action.as_ref().is_some_and(|a| !a.delete);
 
-        self.detail.recovery = Some(Page::Working);
+        let mut selected = None;
+        self.detail.recovery = Some(match self.detail.recovery.take() {
+            Some(Page::Loaded(points, expanded)) if action.is_none() => {
+                selected = expanded.and_then(|i| points.get(i)).map(|p| p.id.clone());
+                Page::Refreshing(points, expanded)
+            }
+            _ => Page::Working,
+        });
         self.repairing.insert(content.clone());
         cx.notify();
         let dest = content.clone();
@@ -132,7 +148,11 @@ impl AppShell {
                         }
 
                         match points {
-                            Ok(list) => Page::Loaded(list, None),
+                            Ok(list) => {
+                                let expanded =
+                                    selected.and_then(|key| list.iter().position(|p| p.id == key));
+                                Page::Loaded(list, expanded)
+                            }
                             Err(e) => Page::Failed(format!("{e:#}")),
                         }
                     }
@@ -143,7 +163,10 @@ impl AppShell {
                 };
 
                 if view.detail.instance == Some(id)
-                    && matches!(view.detail.recovery, Some(Page::Working))
+                    && matches!(
+                        view.detail.recovery,
+                        Some(Page::Working | Page::Refreshing(..))
+                    )
                 {
                     view.detail.recovery = Some(state);
                 }
@@ -154,29 +177,30 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn recovery_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
+    pub(super) fn recovery_panel(&self, id: ItemId, cx: &Context<Self>) -> ToolPanel {
         let busy = self.instance_busy(id);
         let hint = tr!("更新模组、整合包或更换加载器前自动记录。回滚保留存档和新增文件。");
-        let panel = column()
-            .gap(SPACE_S2)
-            .child(TEXT_CAPTION.apply(muted(hint, cx)));
         let (points, expanded) = match &self.detail.recovery {
-            None => return panel.child(muted(tr!("此实例正在安装或运行。"), cx)),
-            Some(Page::Working) => {
-                return panel.child(loading_indicator(
-                    "restore-point-action",
-                    tr!("正在处理恢复点"),
-                    cx,
-                ));
+            None => return ToolPanel::new(muted(tr!("此实例正在安装或运行。"), cx)),
+            Some(Page::Working) => return ToolPanel::waiting(tr!("正在处理恢复点")),
+            Some(Page::Failed(e)) => {
+                return ToolPanel::new(status(e.clone(), StatusTone::Danger, cx));
             }
-            Some(Page::Failed(e)) => return panel.child(status(e.clone(), StatusTone::Danger, cx)),
-            Some(Page::Loaded(points, _)) if points.is_empty() => {
-                return panel.child(muted(tr!("暂无恢复点。"), cx));
+            Some(Page::Loaded(points, expanded) | Page::Refreshing(points, expanded)) => {
+                (points, expanded)
             }
-            Some(Page::Loaded(points, expanded)) => (points, expanded),
         };
-
-        panel.children(points.iter().enumerate().map(|(index, point)| {
+        if points.is_empty() {
+            let empty = EmptyState::new(IconName::ArchiveRestore, tr!("暂无恢复点。")).render(
+                EmptyLayout::Dense,
+                Some(hint),
+                None,
+                cx,
+            );
+            return ToolPanel::new(empty.flex_none());
+        }
+        let mut group = Section::on(palette(cx).inset_surface());
+        for (index, point) in points.iter().enumerate() {
             let label = match point.operation {
                 Operation::Loader => tr!("更换加载器"),
                 Operation::Pack => tr!("更新整合包"),
@@ -202,7 +226,8 @@ impl AppShell {
                     )
                     .tile()
                     .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Secondary)
+                    .state(ButtonState::disabled_if(busy))
                     .selected(active)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(Page::Loaded(_, selected)) = &mut view.detail.recovery {
@@ -244,7 +269,7 @@ impl AppShell {
                     .variant(if delete {
                         ButtonVariant::DangerOutline
                     } else {
-                        ButtonVariant::Outline
+                        ButtonVariant::Secondary
                     })
                     .state(ButtonState::disabled_if(busy))
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -286,21 +311,27 @@ impl AppShell {
                     }))
                 }));
 
-            column()
-                .border_t(STROKE_DIVIDER)
-                .border_color(palette(cx).border)
-                .pt(SPACE_S2)
-                .gap(SPACE_S2)
-                .child(TEXT_LABEL.apply(div().child(title)))
-                .child(controls)
-                .when(active, |panel| {
-                    panel.children(
-                        point
-                            .lines
-                            .iter()
-                            .map(|line| TEXT_CAPTION.apply(muted(line.clone(), cx))),
-                    )
+            let trigger = column()
+                .py(ui_length(SPACE_S3))
+                .gap(ui_length(SPACE_S2))
+                .child(TEXT_ACTION.label(div(), title))
+                .child(controls);
+            let details = point
+                .lines
+                .iter()
+                .map(|line| {
+                    TEXT_SETTINGS_SUPPORTING
+                        .apply(muted(line.clone(), cx))
+                        .py(ui_length(SPACE_S2))
+                        .into_any_element()
                 })
-        }))
+                .collect();
+            group = group.child_disclosure(("point-details", index), active, trigger, details);
+        }
+        ToolPanel::new(
+            column()
+                .child(TEXT_SETTINGS_SUPPORTING.apply(muted(hint, cx)))
+                .child(group.build()),
+        )
     }
 }

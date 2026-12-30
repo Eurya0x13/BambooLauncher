@@ -126,7 +126,22 @@ pub fn entries() -> Result<Vec<LocalCape>> {
     entries_in(&directory()?)
 }
 
-fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
+/// Read the list without decoding or re-encoding any user-provided pixels.
+/// The texture is verified against its ID when it is requested.
+pub fn catalog() -> Result<Vec<(Uuid, String)>> {
+    catalog_in(&directory()?)
+}
+
+pub fn local_texture(id: Uuid) -> Result<CapeTexture> {
+    Ok(read(&directory()?, id)?.texture)
+}
+
+fn catalog_in(dir: &Path) -> Result<Vec<(Uuid, String)>> {
+    #[derive(Deserialize)]
+    struct Label {
+        alias: String,
+    }
+
     let mut items = Vec::new();
     if dir.try_exists()? {
         for file in fs::read_dir(dir)? {
@@ -137,15 +152,28 @@ fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
                 && path.extension().is_some_and(|ext| ext == "json")
                 && let Some(id) = path.file_stem().and_then(|s| s.to_str()?.parse().ok())
                 && !is_builtin(id)
-                && let Ok(cape) = read(dir, id)
+                && let Ok(file) = fs::File::open(path)
+                && let Ok(label) =
+                    serde_json::from_reader::<_, Label>(std::io::BufReader::new(file.take(2 * MAX)))
             {
-                items.push(cape);
+                items.push((id, label.alias));
             }
         }
     }
 
-    items.sort_by(|a, b| a.alias.cmp(&b.alias));
-    Ok((0..ART.len()).map(builtin).chain(items).collect())
+    items.sort_by(|a, b| a.1.cmp(&b.1));
+    let builtin = BUILTINS
+        .iter()
+        .zip(labels())
+        .map(|(c, name)| (c.id, name.to_owned()));
+    Ok(builtin.chain(items).collect())
+}
+
+fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
+    Ok(catalog_in(dir)?
+        .into_iter()
+        .filter_map(|(id, _)| read(dir, id).ok())
+        .collect())
 }
 
 pub(super) fn pixels(id: Uuid) -> Result<Vec<u8>> {
@@ -180,6 +208,20 @@ pub fn remove(id: Uuid) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_defers_texture_validation_until_visible() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let id = Uuid::nil();
+        let path = dir.path().join(format!("{id}.json"));
+        fs::write(&path, r#"{"alias":"Visible","png":"invalid"}"#)?;
+
+        let entries = catalog_in(dir.path())?;
+        assert_eq!(entries.last().unwrap(), &(id, "Visible".to_owned()));
+        assert!(read(dir.path(), id).is_err());
+        assert_eq!(entries_in(dir.path())?.len(), ART.len());
+        Ok(())
+    }
 
     #[test]
     fn builtins_load_without_files_and_reimport_by_pixels() -> Result<()> {

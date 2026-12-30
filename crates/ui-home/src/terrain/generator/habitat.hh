@@ -6,7 +6,7 @@ enum Species {
     HARE,
     SHEEP,
     RED,
-    GULL,
+    OTTER,
     DUCK,
     FINCH,
     GOAT,
@@ -30,7 +30,7 @@ struct Habitat {
         return guest >= 0 && abs(gx - u) <= 10 && abs(gy - v) <= 9;
     }
     bool meadow(int u, int v) const {
-        return (species < GULL || species >= GOAT) && layout != FALLS && abs(x - u) <= roam + 10 &&
+        return (species < OTTER || species >= GOAT) && layout != FALLS && abs(x - u) <= roam + 10 &&
                abs(y - v) <= 11;
     }
     bool channel(int u, int v) const {
@@ -97,10 +97,11 @@ void locate(unsigned code) {
         guest(site.variant % 3 ? CHICK : PIG, 105, 39, 24);
         break;
     case CAPE:
-        site.species = GULL;
-        site.x = 37;
-        site.y = 44;
-        site.z = 73;
+        site.species = OTTER;
+        // The pup sits on the foredeck of the sailboat, away from the mast.
+        site.x = 72;
+        site.y = 24;
+        site.z = 18;
         guest(snow ? ARCTIC : TURTLE, 112, 42, 16);
         break;
     case LAKE:

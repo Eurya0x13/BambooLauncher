@@ -22,7 +22,3 @@ pub fn controls_file_path() -> Option<PathBuf> {
         )
     }
 }
-
-pub fn show_controls_tab() -> bool {
-    cfg!(target_os = "android") || std::env::var_os("BAMBOO_SHOW_TOUCH_SETTINGS").is_some()
-}

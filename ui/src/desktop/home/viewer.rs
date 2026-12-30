@@ -1,9 +1,10 @@
 use super::*;
+use crate::design_system::square_slider;
 use crate::design_system::tokens::TEXT_LABEL;
-use crate::design_system::{Continuous, Curve, square_slider};
 use bamboo_ui_home::motion::{MAX_ZOOM, MIN_ZOOM};
+use bamboo_ui_widgets::card;
+use bamboo_ui_widgets::navigation::viewer::Presets;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::{linear_color_stop, linear_gradient};
 
 pub(super) fn zoom_slider(cx: &mut Context<AppShell>) -> Entity<SliderState> {
     let zoom = cx.new(|_| {
@@ -116,85 +117,36 @@ impl AppShell {
         let c = self.home.lighting.frame.colors;
         let compact = m.pocket || m.stacked;
         let wide = m.width / m.scale;
+        let vertical = !full && (m.phone || compact);
         let size = if m.phone && !full {
-            (m.hero / 3.).min(42. * m.scale)
-        } else if compact || full {
-            38.
+            m.phone_camera_button() / m.scale
         } else {
-            34.
+            f32::from(BUTTON_MEDIUM)
         };
-        let orbit = tool(
-            self.home.lighting.frame,
-            "home-orbit",
-            tr!("自动旋转"),
-            IconName::Orbit,
-            size,
-            spin,
-        )
-        .state(ButtonState::disabled_if(paused || cx.reduce_motion()))
-        .on_click(cx.listener(|view, _, _, cx| view.camera(Command::Spin, cx)));
-        let reset = tool(
-            self.home.lighting.frame,
-            "home-reset",
-            tr!("重置视角"),
-            IconName::RotateCcw,
-            size,
-            false,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| view.camera(Command::View(shot), cx)));
-        let label = if full {
-            tr!("退出沉浸预览")
-        } else {
-            tr!("沉浸预览")
-        };
-        let toggle = Button::animated("viewer-expand", label, 400, move |f| {
-            let glyph = if full {
-                IconName::Shrink
-            } else {
-                IconName::Maximize
-            };
-            let opacity = if compact && !full && !m.phone {
-                1.
-            } else {
-                f.tint
-            };
-            let base = if compact && !full {
-                c.surface_selected
-            } else {
-                c.surface_hover
-            };
-            row()
-                .relative()
-                .top(px(f.icon_depth))
-                .justify_center()
-                .gap(if m.phone && !full {
-                    SPACE_S1 * m.scale
+        let scale = size / f32::from(BUTTON_MEDIUM);
+        let camera = |id, label, icon| {
+            Button::icon_only(id, label, icon)
+                .variant(if full {
+                    ButtonVariant::Tonal
                 } else {
-                    SPACE_S2
+                    ButtonVariant::Ghost
                 })
-                .h(px(size))
-                .min_w(px(size))
-                .text_color(c.text.blend(c.accent.opacity(opacity)))
-                .bg(base.opacity(opacity))
-                .g2(Curve::Control)
-                .child(effects::glyph(
-                    glyph,
-                    if full {
-                        20.
-                    } else if m.phone {
-                        14. * m.scale
-                    } else {
-                        17.
-                    },
-                    0.,
-                    (1. + f.icon_hover * 0.12) * f.icon_scale(),
-                ))
-                .when((!compact || m.phone && wide >= 700.) && !full, |el| {
-                    el.px(if m.phone { SPACE_S1 } else { SPACE_COMPACT })
-                        .text_size(TEXT_LABEL.size * m.scale)
-                        .child(label)
-                })
-        })
+                .layout_scale(scale)
+        };
+        let orbit = camera("home-orbit", tr!("自动旋转"), IconName::Orbit)
+            .selected(spin)
+            .state(ButtonState::disabled_if(paused || cx.reduce_motion()))
+            .on_click(cx.listener(|view, _, _, cx| view.camera(Command::Spin, cx)));
+        let reset = camera("home-reset", tr!("重置视角"), IconName::RotateCcw)
+            .on_click(cx.listener(move |view, _, _, cx| view.camera(Command::View(shot), cx)));
+        let toggle = if full {
+            camera("viewer-expand", tr!("退出沉浸预览"), IconName::Shrink)
+        } else if vertical {
+            camera("viewer-expand", tr!("沉浸预览"), IconName::Maximize)
+        } else {
+            Button::labeled_icon("viewer-expand", tr!("沉浸预览"), IconName::Maximize)
+                .variant(ButtonVariant::Ghost)
+        }
         .on_click(cx.listener(move |view, _, window, cx| {
             if !full {
                 view.camera(Command::View(Shot::Panorama), cx);
@@ -202,49 +154,31 @@ impl AppShell {
             view.expand_home(!full, window, cx);
         }));
         if !full {
-            let t = if cfg!(target_os = "android") && self.home.switched.is_some() {
+            let t = if self.appearance.compact && self.home.switched.is_some() {
                 progress(self.home.switched, 244., 420., window, cx)
             } else {
                 visibility
             };
-            if m.phone {
-                return column()
-                    .absolute()
-                    .top(px((m.hero - 3. * size).max(0.) * 0.8 + (1. - t) * 11.))
-                    .right(px(m.inset - 4. * m.scale))
-                    .gap_0()
-                    .items_end()
-                    .opacity(t)
-                    .child(orbit)
-                    .child(reset)
-                    .child(toggle);
-            }
-            if compact {
-                return column()
-                    .absolute()
-                    .top(px((m.stage.height - 130.) * 0.5 + (1. - t) * 11.))
-                    .right(px(m.inset - 6.))
-                    .gap(SPACE_S1)
+            let inset = logical::SPACE_S1;
+            let tools = if vertical {
+                let height = (3. * size + 2. * inset) * m.scale;
+                column()
                     .items_center()
-                    .opacity(t)
-                    .child(orbit)
-                    .child(reset)
-                    .child(
-                        div()
-                            .bg(c.surface_selected)
-                            .g2(Curve::Control)
-                            .child(toggle),
-                    );
-            }
-            return row()
+                    .top(px(m.stage.center()[1] - height * 0.5 + (1. - t) * 11.))
+            } else {
+                let height = (size + 2. * inset) * m.scale;
+                row().top(px(
+                    m.hero - height - logical::SPACE_S2 * m.scale + (1. - t) * 11.
+                ))
+            };
+            return card::surface(tools, c)
                 .absolute()
-                .top(px(m.hero - 52. + (1. - t) * 11.))
                 .right(px(m.inset))
+                .p(ui_length(SPACE_S1))
                 .gap_0()
                 .opacity(t)
                 .child(orbit)
                 .child(reset)
-                .child(divider(16., c.border).mx(SPACE_S1))
                 .child(toggle);
         }
 
@@ -253,7 +187,7 @@ impl AppShell {
                 .zoom
                 .update(cx, |slider, cx| slider.set_value(zoom.ln(), window, cx));
         }
-        let (name_in, shots_in, tools_in) = if cfg!(target_os = "android") {
+        let (name_in, shots_in, tools_in) = if self.appearance.compact {
             (
                 progress(self.home.switched, 50., 420., window, cx),
                 progress(self.home.switched, 80., 350., window, cx),
@@ -311,6 +245,12 @@ impl AppShell {
                 )
             })
             .child(next);
+        let buttons = Presets {
+            compact,
+            pocket: m.pocket,
+            width: m.width,
+            colors: c,
+        };
         let presets = row().gap(SPACE_MICRO).children(
             self.shot_labels(world, cx)
                 .into_iter()
@@ -319,50 +259,11 @@ impl AppShell {
                 .map(|(i, (label, target))| {
                     let active = shot == target;
                     let mark = selected[i];
-                    let pad = if compact {
-                        7.
-                    } else {
-                        (m.width * 0.01).clamp(8., 16.)
-                    };
-                    Button::animated(("home-shot", i), label, 290, move |f| {
-                        let center = 0.5 * (1. - mark);
-                        row()
-                            .relative()
-                            .justify_center()
-                            .h(if m.pocket {
-                                METRIC_LIST_DENSE
-                            } else {
-                                BUTTON_MEDIUM
-                            })
-                            .px(px(pad))
-                            .text_size(if compact {
-                                TEXT_LABEL.size
-                            } else {
-                                TEXT_BODY.size
-                            })
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c.text_muted.blend(c.accent.opacity(mark)))
-                            .bg(c.surface_hover.opacity(f.tint * (1. - mark)))
-                            .child(div().absolute().inset_0().bg(linear_gradient(
-                                180.,
-                                linear_color_stop(c.surface_selected.opacity(0.), 0.04),
-                                linear_color_stop(c.surface_selected.opacity(mark), 1.),
-                            )))
-                            .child(div().relative().top(px(f.depth)).child(label))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left(gpui_kit::relative(center))
-                                    .w(gpui_kit::relative(mark))
-                                    .h(STROKE_FOCUS)
-                                    .bg(c.accent),
-                            )
-                    })
-                    .selected_in_content(active)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.camera(Command::View(target), cx);
-                    }))
+                    buttons
+                        .button(("home-shot", i), label, active, mark)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.camera(Command::View(target), cx);
+                        }))
                 }),
         );
         let tools = row()

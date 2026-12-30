@@ -17,14 +17,70 @@ use super::Control;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::{
-    ANDROID_JAVA_VERSIONS, BundledRuntime, android_auto_java, android_runtimes,
-    clear_android_runtime,
+    BundledRuntime, android_runtime_health, android_runtimes, bundled_runtime,
+    clear_android_runtime, java8_library_dir, processor_java, processor_java_command,
 };
-#[cfg(target_os = "android")]
-pub use android::{
-    android_runtime_health, bundled_runtime, java8_library_dir, processor_java,
-    processor_java_command,
-};
+
+#[cfg(any(target_os = "android", test))]
+pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
+
+#[cfg(any(target_os = "android", test))]
+pub fn android_auto_java(required: u8) -> Option<u8> {
+    ANDROID_JAVA_VERSIONS
+        .into_iter()
+        .find(|major| *major >= required)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub fn android_java_major(
+    choice: &bamboo_instance::settings::JavaChoice,
+    required: u8,
+) -> Result<u8> {
+    use bamboo_instance::settings::JavaChoice;
+
+    let major = match choice {
+        JavaChoice::Auto => android_auto_java(required).with_context(|| {
+            tr_format!(
+                "此 Android 应用未内置满足 Java {required} 要求的运行时。",
+                required = required
+            )
+        })?,
+        JavaChoice::Major(major) => {
+            ensure!(
+                *major >= required,
+                tr_format!(
+                    "此实例需要 Java {required} 或更高版本。",
+                    required = required
+                )
+            );
+            ensure!(
+                ANDROID_JAVA_VERSIONS.contains(major),
+                tr_format!("此 Android 应用未内置 Java {major}。", major = major)
+            );
+            *major
+        }
+        JavaChoice::Runtime(_) => anyhow::bail!(tr!(
+            "Android 游戏使用应用内置的 Java。请选择自动或一个内置版本。"
+        )),
+    };
+
+    Ok(major)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn check_loader_java(
+    loader: bamboo_instance::Loader,
+    required: u8,
+    selected: u8,
+) -> Result<()> {
+    use bamboo_instance::Loader;
+
+    if required == 8 && matches!(loader, Loader::LiteLoader | Loader::OptiFine) {
+        ensure!(selected == 8, tr!("此独立加载器需要使用 Java 8"));
+    }
+
+    Ok(())
+}
 
 #[cfg(any(target_os = "android", test))]
 fn runtime_health(

@@ -13,9 +13,11 @@ use std::{fs, io::Read, path::Path};
 use uuid::Uuid;
 
 pub mod capes;
+mod layers;
 pub mod library;
 pub mod names;
 mod preview;
+pub use layers::has_hat;
 pub use preview::CapeTexture;
 
 pub(super) const MAX: u64 = 1024 * 1024;

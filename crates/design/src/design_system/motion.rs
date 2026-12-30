@@ -1,17 +1,118 @@
+mod preset;
+pub(super) mod response;
+mod velocity;
+pub use preset::{MotionPreset, MotionSpring};
+pub use velocity::VelocityTracker;
+mod thumb;
+pub(crate) use thumb::moving_thumb;
+
 use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
 
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled,
-    Window, div,
+    AnyElement, App, Bounds, Div, ElementId, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, Styled, TouchPhase, Window, div,
 };
 
-use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S1};
+use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S2, ui_length};
 use super::{Spring, spring::damped, spring_progress};
+
+fn needs_frame(
+    bounds: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+    visible: bool,
+    active: bool,
+    reduced: bool,
+) -> bool {
+    let area = bounds.intersect(&mask).size;
+    visible && active && !reduced && area.width > Pixels::ZERO && area.height > Pixels::ZERO
+}
+
+/// Call from paint after sampling motion, when the animation still needs a frame.
+pub(crate) fn repaint_visible(bounds: Bounds<Pixels>, window: &Window) {
+    schedule_frame(bounds, window, false)
+}
+
+fn schedule_frame(bounds: Bounds<Pixels>, window: &Window, reduced: bool) {
+    if needs_frame(
+        bounds,
+        window.content_mask().bounds,
+        window.is_visible(),
+        window.is_window_active(),
+        reduced,
+    ) {
+        window.request_animation_frame();
+    }
+}
+
+/// A layout-driven animation can start at zero width before its first visible frame.
+/// Keep its wake target one device pixel wide without affecting the layout or hit box.
+pub(crate) fn animation_frame() -> impl IntoElement {
+    gpui_kit::canvas(
+        |_, _, _| (),
+        |mut bounds, _, window, cx| {
+            if bounds.size.width == Pixels::ZERO {
+                bounds.size.width = gpui_kit::px(1. / window.scale_factor());
+            }
+            schedule_frame(bounds, window, cx.reduce_motion());
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+#[test]
+fn clipping_and_inactivity_stop_until_visible_again() {
+    use gpui_kit::{point, px, size};
+
+    let area = |x, y| Bounds::new(point(px(x), px(y)), size(px(20.), px(20.)));
+    let mask = area(0., 0.);
+    for bounds in [
+        area(20., 0.),
+        area(-40., 0.),
+        area(0., 20.),
+        Bounds::default(),
+    ] {
+        assert!(!needs_frame(bounds, mask, true, true, false));
+    }
+    let partial = area(19., 19.);
+    assert!(needs_frame(partial, mask, true, true, false));
+    assert!(!needs_frame(partial, mask, false, true, false));
+    assert!(!needs_frame(partial, mask, true, false, false));
+    assert!(!needs_frame(partial, mask, true, true, true));
+    assert!(needs_frame(partial, mask, true, true, false));
+}
+
+/// A window exit can still carry the held button. The active control keeps its
+/// gesture until up, cancellation, focus loss or a move without the button.
+pub fn lost_mouse_press(event: &gpui_kit::MouseExitEvent) -> bool {
+    event.pressed_button != Some(gpui_kit::MouseButton::Left)
+}
+
+/// A control that claimed a touch on down may discover a vertical pan later.
+/// Let the parent scroll at the original hit point, after the current dispatch.
+pub fn forward_pan(
+    start: Point<Pixels>,
+    touch_phase: TouchPhase,
+    dy: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, point};
+    let event = ScrollEvent {
+        position: start,
+        delta: ScrollDelta::Pixels(point(Pixels::ZERO, dy)),
+        touch_phase,
+        source: ScrollSource::Touch,
+        ..Default::default()
+    };
+    window.defer(cx, move |window, cx| {
+        window.dispatch_event(PlatformInput::Scroll(event), cx);
+    });
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Transition(Spring);
@@ -53,6 +154,49 @@ impl Transition {
     }
 }
 
+pub fn cubic_bezier(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
+    if t <= 0. || t >= 1. {
+        return t.clamp(0., 1.);
+    }
+    let cubic = |u: f32, a, b| 3. * u * (1. - u) * ((1. - u) * a + u * b) + u * u * u;
+    let (mut lo, mut hi) = (0., 1.);
+    for _ in 0..14 {
+        let mid = (lo + hi) * 0.5;
+        if cubic(mid, x1, x2) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    cubic((lo + hi) * 0.5, y1, y2)
+}
+
+/// Cubic interpolation with zero velocity at either end of the unit interval.
+pub(crate) fn smooth(value: f32) -> f32 {
+    let t = value.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+// Compose FastOutSlowIn (x2 = 0.2) and FastOutLinearIn (x2 = 1).
+pub(super) fn fade_easing(t: f32, x2: f32) -> f32 {
+    if t <= 0. || t >= 1. {
+        return t.clamp(0., 1.);
+    }
+    let (mut lo, mut hi) = (0., 1.);
+    for _ in 0..12 {
+        let u = (lo + hi) * 0.5;
+        let v = 1. - u;
+        let x = u * (3. * v * (v * 0.4 + u * x2) + u * u);
+        if x < t {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    let u = (lo + hi) * 0.5;
+    u * u * (3. - 2. * u)
+}
+
 // Signed translation may cross the baseline once. Alpha and progress never do.
 pub fn settle_offset(t: f32) -> f32 {
     let pulse = 4. * t * (1. - t);
@@ -73,7 +217,6 @@ pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f3
 #[derive(Clone, Copy)]
 pub struct Slide {
     started: Instant,
-    duration: Duration,
     from: Pixels,
     speed: f32,
     cue: Pixels,
@@ -81,46 +224,22 @@ pub struct Slide {
 
 impl Slide {
     pub fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
-        Self::timed(previous, offset, now, MOTION_NORMAL)
-    }
+        let (from, speed, cue) = match previous.and_then(|slide| slide.pose(now)) {
+            Some((from, speed)) => (from, speed, offset * 0.35),
+            None => (offset, 0., Pixels::ZERO),
+        };
 
-    pub(crate) fn timed(
-        previous: Option<Self>,
-        offset: Pixels,
-        now: Instant,
-        duration: Duration,
-    ) -> Self {
-        match previous.and_then(|s| s.pose(now)) {
-            Some((from, speed)) => Self::redirect(from, speed, offset, now, duration),
-            None => Self {
-                started: now,
-                duration,
-                from: offset,
-                speed: 0.,
-                cue: Pixels::ZERO,
-            },
+        Self {
+            started: now,
+            from,
+            speed,
+            cue,
         }
     }
 
     // Speed is the derivative with respect to normalized time.
-    pub(crate) fn redirect(
-        from: Pixels,
-        speed: f32,
-        offset: Pixels,
-        now: Instant,
-        duration: Duration,
-    ) -> Self {
-        Self {
-            started: now,
-            duration,
-            from,
-            speed,
-            cue: offset * 0.35,
-        }
-    }
-
     fn pose(self, now: Instant) -> Option<(Pixels, f32)> {
-        let t = now.duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32();
+        let t = now.duration_since(self.started).as_secs_f32() / MOTION_NORMAL.as_secs_f32();
         if t >= 1. {
             return None;
         }
@@ -159,70 +278,23 @@ pub fn selection_amount(id: ElementId, selected: bool, window: &mut Window, cx: 
     next.sample(now, window).0
 }
 
-pub fn disclosure_body(
-    id: impl Into<ElementId>,
-    content: Option<impl IntoElement>,
-) -> impl IntoElement {
-    DisclosureBody {
-        id: id.into(),
-        content: content.map(IntoElement::into_any_element),
-    }
-}
+mod disclosure;
+pub use disclosure::{disclosure_body, resize_content};
 
-#[derive(IntoElement)]
-struct DisclosureBody {
-    id: ElementId,
-    content: Option<AnyElement>,
-}
-
-struct DisclosureState {
-    transition: Cell<Transition>,
-    height: Cell<Pixels>,
-}
-
-impl RenderOnce for DisclosureBody {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = Instant::now();
-        let open = self.content.is_some();
-        let target = if open { 1. } else { 0. };
-
-        let state = window.use_keyed_state(self.id, cx, |_, _| DisclosureState {
-            transition: Cell::new(Transition::settled(target, now)),
-            height: Cell::new(Pixels::ZERO),
-        });
-        let value = state.read(cx);
-        let duration = if open { MOTION_NORMAL } else { MOTION_FAST };
-
-        let next = value
-            .transition
-            .get()
-            .retarget(target, now, duration, cx.reduce_motion());
-
-        value.transition.set(next);
-        let (amount, running) = next.sample(now, window);
-        let height = value.height.get() * amount;
-
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .when(running || !open, |clip| clip.h(height).overflow_hidden())
-            .children(self.content.map(|content| {
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .relative()
-                    .child(content)
-                    .on_prepaint(move |bounds, _, cx| state.read(cx).height.set(bounds.size.height))
-            }))
-    }
+// Copyright 2026 mochi-compose contributors
+// SPDX-License-Identifier: Apache-2.0
+// Adapt MochiMotion.contentAt to the notification's existing spring. The
+// panel moves as one unit and its opacity follows the actual displacement.
+fn popup_opacity(amount: f32) -> f32 {
+    let content_at = 0.15;
+    ((amount - content_at) / (1. - content_at)).clamp(0., 1.)
 }
 
 pub fn popup_entry<T: Styled>(panel: T, amount: f32) -> T {
     panel
         .relative()
-        .top(SPACE_S1 * (1. - amount))
-        .opacity(0.84 + 0.16 * amount)
+        .top(ui_length(SPACE_S2 * (1. - amount)))
+        .opacity(popup_opacity(amount))
 }
 
 pub fn state_feedback(started: Option<Instant>, element: Div) -> impl IntoElement {

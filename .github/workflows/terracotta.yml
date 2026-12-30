@@ -9,7 +9,6 @@ on:
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
-      - crates/ui-multiplayer/**
       - crates/multiplayer/Cargo.toml
       - Cargo.toml
       - .github/workflows/terracotta.yml
@@ -20,7 +19,6 @@ on:
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
-      - crates/ui-multiplayer/**
       - crates/multiplayer/Cargo.toml
       - Cargo.toml
       - .github/workflows/terracotta.yml
@@ -40,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/prepare-vendor
       - name: Download, start, close, and reopen a room
         run: >-
           cargo test --locked --profile fast -p bamboo-multiplayer --lib

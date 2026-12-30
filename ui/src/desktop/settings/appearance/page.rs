@@ -1,11 +1,11 @@
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, IntoElement, ParentElement as _, Styled as _,
-    Window, div, rgb,
+    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
 };
 
 use super::{AppShell, ColorDialog, InputState, PALETTES};
 use crate::design_system::{Button, ButtonVariant, FormDialog, text_field, tokens::*};
-use crate::desktop::widgets::{column, focus_text_on_desktop, row};
+use crate::desktop::widgets::{column, focus_text_or_container, row};
+use bamboo_ui_widgets::settings::color_chip;
 
 impl AppShell {
     pub(crate) fn appearance_dialog(
@@ -89,9 +89,7 @@ impl AppShell {
     pub(super) fn open_accent_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let seed = self.appearance.saved.accent.unwrap_or(PALETTES[0].0);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(format!("#{seed:06X}")));
-        let focus = cx.focus_handle();
-        #[cfg(not(target_os = "android"))]
-        let focus = focus.tab_stop(false);
+        let focus = cx.focus_handle().tab_stop(false);
 
         cx.subscribe_in(&input, window, |view, input, event, window, cx| {
             use crate::design_system::InputEvent;
@@ -116,9 +114,10 @@ impl AppShell {
         })
         .detach();
 
-        focus_text_on_desktop(&input, &focus, window, cx);
-        #[cfg(not(target_os = "android"))]
-        input.update(cx, |input, cx| input.select_all(window, cx));
+        focus_text_or_container(&input, &focus, window, cx);
+        if !window.last_input_was_touch() {
+            input.update(cx, |input, cx| input.select_all(window, cx));
+        }
 
         self.appearance.color_dialog = Some(ColorDialog {
             focus,
@@ -142,8 +141,7 @@ impl AppShell {
         let value = dialog.input.read(cx).value();
         let Some(seed) = parse_accent(&value) else {
             dialog.error = true;
-            #[cfg(not(target_os = "android"))]
-            focus_text_on_desktop(&dialog.input, &dialog.focus, window, cx);
+            focus_text_or_container(&dialog.input, &dialog.focus, window, cx);
             cx.notify();
             return;
         };
@@ -162,29 +160,4 @@ pub(super) fn parse_accent(value: &str) -> Option<u32> {
     }
 
     u32::from_str_radix(hex, 16).ok()
-}
-
-pub(super) fn color_chip(seed: u32) -> Div {
-    div()
-        .size(ui_length(METRIC_COLOR_SAMPLE))
-        .rounded_full()
-        .bg(rgb(seed))
-}
-
-pub(super) fn swatch_tick(seed: u32) -> gpui_kit::Rgba {
-    let fill = rgb(seed);
-    let linear = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-
-    let luminance = linear(fill.r) * 0.2126 + linear(fill.g) * 0.7152 + linear(fill.b) * 0.0722;
-    rgb(if luminance > 0.179 {
-        0x101612
-    } else {
-        0xffffff
-    })
 }

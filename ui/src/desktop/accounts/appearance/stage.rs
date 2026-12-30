@@ -1,11 +1,38 @@
-//! The character on a scene and the wardrobe beside it.
+//! Interactive character portrait and wardrobe.
 use super::*;
 use crate::desktop::staging::units;
 use bamboo_ui_accounts::head;
 use bamboo_ui_accounts::layout::Layout;
-use gpui_kit::{Div, FontWeight};
+use gpui_kit::Div;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Portrait {
+    Model,
+    Loading,
+    Avatar,
+}
+
+impl Portrait {
+    fn resolve(has_skin: bool, trying: bool, refreshing: bool) -> Self {
+        if has_skin || trying {
+            Self::Model
+        } else if refreshing {
+            Self::Loading
+        } else {
+            Self::Avatar
+        }
+    }
+}
 
 impl Form {
+    fn portrait(&self) -> Portrait {
+        Portrait::resolve(
+            self.current.is_some(),
+            self.pending.is_some(),
+            self.refreshing,
+        )
+    }
+
     fn changed(&self) -> bool {
         self.pending.is_some() || self.trying_cape.is_some()
     }
@@ -30,7 +57,7 @@ impl AppShell {
         self.library.selected_account()
     }
 
-    /// Keep the figure in step with the account that the scene presents.
+    /// Keep the portrait in sync while previewing another account.
     pub(in crate::desktop) fn sync_character(
         &mut self,
         window: &mut Window,
@@ -62,8 +89,10 @@ impl AppShell {
         let Some(form) = &self.accounts.appearance else {
             return Vec::new();
         };
-        if form.current.is_none() {
-            return Vec::new();
+        match form.portrait() {
+            Portrait::Loading => return Vec::new(),
+            Portrait::Avatar => return vec![tr!("暂时无法预览皮肤").to_owned()],
+            Portrait::Model => {}
         }
 
         let skin = match form.pending.and_then(|index| form.tiles.get(index)) {
@@ -87,6 +116,13 @@ impl AppShell {
         vec![skin, cape.unwrap_or_else(|| tr!("未使用披风").to_owned())]
     }
 
+    pub(in crate::desktop::accounts) fn can_reset_character(&self) -> bool {
+        self.accounts
+            .appearance
+            .as_ref()
+            .is_some_and(|form| form.portrait() == Portrait::Model)
+    }
+
     /// The figure is a square whose middle carries the body.
     pub(in crate::desktop::accounts) fn stage_character(
         &self,
@@ -99,7 +135,12 @@ impl AppShell {
             .flex()
             .items_center()
             .justify_center();
-        let Some(form) = &self.accounts.appearance else {
+        let Some(form) = self
+            .accounts
+            .appearance
+            .as_ref()
+            .filter(|form| form.portrait() != Portrait::Avatar)
+        else {
             let account = self.stage_account();
             return frame.children(account.map(|account| {
                 let size = units(side * 0.4).to_pixels(window.rem_size());
@@ -107,11 +148,8 @@ impl AppShell {
             }));
         };
 
-        if form.current.is_none() && form.pending.is_none() {
-            return frame.children(
-                form.refreshing
-                    .then(|| loading_spinner(ICON_MEDIUM, cx).into_any_element()),
-            );
+        if form.portrait() == Portrait::Loading {
+            return frame.child(loading_spinner(ICON_MEDIUM, cx));
         }
 
         form.player
@@ -126,25 +164,16 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let compact = metrics.compact;
-        let pad = if compact { SPACE_COMPACT } else { SPACE_S5 };
+        let pad = if compact { SPACE_S3 } else { SPACE_S5 };
         let gap = if compact { SPACE_S1 } else { SPACE_S3 };
-        let footer = if compact {
-            BUTTON_MEDIUM
-        } else {
-            METRIC_MENU_ROW
-        };
+        let footer = BUTTON_MEDIUM;
         let heading = |hint: &'static str| {
             row()
                 .justify_between()
                 .flex_none()
                 .gap(ui_length(SPACE_S2))
                 .h(ui_length(BUTTON_SMALL))
-                .child(
-                    div()
-                        .text_size(ui_length(TEXT_H2.size))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("衣柜")),
-                )
+                .child(TEXT_H2.apply_title(div().flex_none().child(tr!("衣柜"))))
                 .child(TEXT_CAPTION.apply(muted(hint, cx).min_w_0().truncate()))
         };
         let panel = panel
@@ -153,30 +182,30 @@ impl AppShell {
             .p(ui_length(pad))
             .gap(ui_length(gap));
         let Some(form) = &self.accounts.appearance else {
-            let message = if self.stage_account().is_some() {
-                tr!("外置账户的皮肤和披风由对应的皮肤站管理。")
-            } else {
-                tr!("暂无账户，点击「添加账户」选择登录方式。")
-            };
+            let message = tr!("外置账户的皮肤和披风由对应的皮肤站管理。");
             return panel.child(heading("")).child(muted(message, cx));
         };
         let failed = form.stale && !form.refreshing;
-        let error = form.error.clone().map(|error| {
-            row()
-                .gap(SPACE_S2)
-                .child(
-                    status(error, StatusTone::Danger, cx)
-                        .flex_1()
-                        .min_w_0()
-                        .line_clamp(2),
-                )
-                .children(failed.then(|| {
-                    Button::new("reload-skin", tr!("重试"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx)))
-                }))
-        });
+        let error = form
+            .error
+            .clone()
+            .or_else(|| failed.then(|| tr!("暂时无法预览皮肤").to_owned()))
+            .map(|error| {
+                row()
+                    .gap(ui_length(SPACE_S2))
+                    .child(
+                        status(error, StatusTone::Danger, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(2),
+                    )
+                    .children(failed.then(|| {
+                        Button::new("reload-skin", tr!("重试"))
+                            .tile()
+                            .size(ControlSize::Small)
+                            .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx)))
+                    }))
+            });
         let hint = if form.refreshing {
             tr!("正在同步外观…")
         } else if form.online {
@@ -191,7 +220,8 @@ impl AppShell {
         let width = metrics.panel - f32::from(pad * 2.);
         let room = metrics.panel_height - f32::from(used);
         let with_title = room - f32::from(BUTTON_SMALL + gap);
-        let inline = with_title < grid::minimum_pair_height();
+        // A phone gives the title's row to larger previews.
+        let inline = compact || with_title < grid::minimum_pair_height();
         let height = if inline { room } else { with_title };
         let libraries = self.libraries(form, width, height, inline.then_some(hint), cx);
 
@@ -203,13 +233,13 @@ impl AppShell {
                     .id("wardrobe-libraries")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(libraries),
+                    .child(libraries)
+                    .map(crate::design_system::elastic_viewport),
             )
-            .child(self.wardrobe_actions(form, footer, cx))
+            .child(self.wardrobe_actions(form, cx))
     }
 
-    fn wardrobe_actions(&self, form: &Form, height: Pixels, cx: &Context<Self>) -> Div {
+    fn wardrobe_actions(&self, form: &Form, cx: &Context<Self>) -> Div {
         let locked = form.write_locked() || form.loading_gallery;
         let changed = form.changed();
         let undo = if changed {
@@ -225,36 +255,44 @@ impl AppShell {
 
         row()
             .flex_shrink_0()
-            .gap(ui_length(SPACE_COMPACT))
+            .gap(ui_length(SPACE_S2))
             .children(undo.map(|(label, reset)| {
-                Button::new("undo-look", label)
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .fill_height(height)
-                    .state(ButtonState::disabled_if(reset && locked || form.busy))
+                let button = Button::new("undo-look", label)
+                    .full_width()
+                    .state(ButtonState::disabled_if(
+                        reset && locked || form.busy && !form.refreshing,
+                    ))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if reset {
                             view.load_appearance(Some(Change::Reset), cx);
                         } else {
                             view.undo_look(cx);
                         }
-                    }))
+                    }));
+
+                div().flex_1().min_w_0().child(button)
             }))
             .child(
-                div().flex_1().child(
+                div().flex_1().min_w_0().child(
                     Button::labeled_icon("save-look", save, IconName::Check)
-                        .tile()
+                        .loading_label(save)
                         .variant(ButtonVariant::Primary)
                         .full_width()
-                        .fill_height(height)
-                        .state(ButtonState::disabled_if(!changed || locked))
+                        .state(if changed && form.busy && !form.refreshing {
+                            ButtonState::Loading
+                        } else {
+                            ButtonState::disabled_if(!changed || locked)
+                        })
                         .on_click(cx.listener(|view, _, _, cx| view.save_look(cx))),
                 ),
             )
     }
 
     fn undo_look(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.skin_form().filter(|form| !form.busy) else {
+        let Some(form) = self
+            .skin_form()
+            .filter(|form| !form.busy || form.refreshing)
+        else {
             return;
         };
 
@@ -282,6 +320,21 @@ impl AppShell {
             self.load_appearance(Some(Change::Upload(skin)), cx);
         } else if let Some(id) = cape {
             self.toggle_cape(id, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod portrait_tests {
+    use super::Portrait;
+
+    #[test]
+    fn failed_sync_only_replaces_an_empty_portrait() {
+        assert_eq!(Portrait::resolve(false, false, false), Portrait::Avatar);
+        assert_eq!(Portrait::resolve(false, false, true), Portrait::Loading);
+        for refreshing in [true, false] {
+            assert_eq!(Portrait::resolve(true, false, refreshing), Portrait::Model);
+            assert_eq!(Portrait::resolve(false, true, refreshing), Portrait::Model);
         }
     }
 }

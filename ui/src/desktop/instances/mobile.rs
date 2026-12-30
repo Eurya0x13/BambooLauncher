@@ -100,6 +100,7 @@ impl AppShell {
         };
 
         self.repairing.insert(source.clone());
+        cx.notify();
         self.notify_message(tr!("迁移中，请勿退出启动器。"), cx);
         let from = source.clone();
         let work = cx
@@ -109,6 +110,7 @@ impl AppShell {
             let moved = work.await;
             let _ = view.update(cx, |v, cx| {
                 v.repairing.remove(&source);
+                cx.notify();
 
                 match moved {
                     Ok(path) => {
@@ -130,8 +132,6 @@ impl AppShell {
                     }
                     Err(e) => v.notify_error(e.to_string(), cx),
                 }
-
-                cx.notify();
             });
         })
         .detach();

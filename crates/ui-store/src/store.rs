@@ -37,7 +37,10 @@ use super::{
 pub use content::{install_content, installed_content, remove_content};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use mods::deduplicate;
-pub use mods::{commit_mod_repair, commit_mod_updates, install_mods, remove_mod, set_mod_enabled};
+pub use mods::{
+    commit_mod_repair, commit_mod_updates, install_mods, mod_updates_committed, remove_mod,
+    set_mod_enabled,
+};
 pub use pack_update::{commit_pack_update, pack_update_pending};
 pub use transfer::{CopyOptions, copy_instance, finish_migration};
 pub use worlds::{install_world, installed_worlds, rename_world};
@@ -217,14 +220,29 @@ impl Record {
 }
 
 pub fn load_library() -> Result<(Library, usize)> {
-    let mut library = Library::default();
-    restore::recover(&shared_directory()?)?;
     let private = minecraft::private_data_dir()?;
+    let data = minecraft::data_dir();
+    if let Err(error) = &data {
+        log::warn!("Game data directory: {error:#}");
+    }
+
+    load_library_from(&private, data.ok().as_deref())
+}
+
+fn load_library_from(private: &Path, data: Option<&Path>) -> Result<(Library, usize)> {
+    let mut library = Library::default();
     let home = private.join(HOME_INSTANCE_FILE);
-    #[cfg(target_os = "android")]
-    let roots = std::iter::once(private).chain(minecraft::data_dir());
-    #[cfg(not(target_os = "android"))]
-    let roots = std::iter::once(private);
+    let roots = std::iter::once(private).chain(data.filter(|root| *root != private));
+    let shared_ready = data.is_some_and(|root| {
+        let shared = root.join("shared-game");
+        let result = shared_game::recover(&shared).and_then(|()| restore::recover(&shared));
+        if let Err(error) = result {
+            log::warn!("Shared game recovery: {error:#}");
+            return false;
+        }
+
+        true
+    });
     let mut failed = 0;
     let mut saved = Vec::new();
 
@@ -293,6 +311,11 @@ pub fn load_library() -> Result<(Library, usize)> {
 
     for (_, path, record) in saved {
         let id = library.allocate_id();
+        if !shared_ready && record.game_location == GameLocation::Shared {
+            failed += 1;
+            continue;
+        }
+
         let mut instance = record.into_instance(id)?;
 
         if instance.launch_version.is_none() {
@@ -317,7 +340,7 @@ pub fn load_library() -> Result<(Library, usize)> {
         library.instances.push(instance);
     }
 
-    if let Ok(root) = minecraft::data_dir() {
+    if let Some(root) = data {
         library.local_game_versions = library
             .instances
             .iter()
@@ -325,7 +348,7 @@ pub fn load_library() -> Result<(Library, usize)> {
             .collect();
         library
             .local_game_versions
-            .retain(|version| minecraft::launch::has_local_game_version(&root, version));
+            .retain(|version| minecraft::launch::has_local_game_version(root, version));
     }
 
     library.home = home_instance(&library, &home);
@@ -427,12 +450,19 @@ pub fn reload_instance_contents(library: &mut Library, id: super::model::ItemId)
     failed
 }
 
+pub struct PackContents<'a> {
+    pub game: &'a Path,
+    pub mods: &'a [ModRecord],
+    pub shared_hashes: &'a HashMap<PathBuf, String>,
+}
+
 pub fn save_new_instance(
     instance: &Instance,
     version: &minecraft::InstalledVersion,
-    contents: Option<(&Path, &[ModRecord])>,
+    contents: Option<PackContents<'_>>,
     destination: &Path,
 ) -> Result<PathBuf> {
+    ensure!(!destination.try_exists()?, "目标实例目录已存在");
     let root = minecraft::data_dir()?.join("instances");
     fs::create_dir_all(&root).with_context(|| tr_format!("创建 {}", root.display()))?;
     let directory = tempfile::Builder::new()
@@ -442,6 +472,11 @@ pub fn save_new_instance(
     record.required_java = version.required_java;
     record.launch_version = Some(version.launch_version.clone());
     write(&directory.path().join(CONFIG_FILE), &record)?;
+
+    let publish = || {
+        ensure!(!destination.try_exists()?, "目标实例目录已存在");
+        fs::rename(directory.path(), destination).context(tr!("保存实例目录"))
+    };
 
     if let Some(shared) = &instance.shared_directory {
         let game = shared.join("game");
@@ -460,8 +495,21 @@ pub fn save_new_instance(
             }
         };
 
-        if let Some((source, records)) = contents {
-            shared_game::install_pack(shared, source, records)?;
+        if let Some(pack) = contents {
+            #[cfg(target_os = "android")]
+            if created {
+                minecraft::launch::seed_android_options(pack.game)?;
+            }
+
+            shared_game::install_pack(
+                shared,
+                pack.game,
+                pack.mods,
+                pack.shared_hashes,
+                destination,
+                publish,
+            )?;
+            return Ok(destination.to_owned());
         }
 
         #[cfg(target_os = "android")]
@@ -470,9 +518,9 @@ pub fn save_new_instance(
         }
     } else {
         let game = directory.path().join("game");
-        if let Some((source, records)) = contents {
-            fs::rename(source, &game).context(tr!("提交整合包的游戏目录"))?;
-            mods::write_manifest(directory.path(), records)?;
+        if let Some(pack) = contents {
+            fs::rename(pack.game, &game).context(tr!("提交整合包的游戏目录"))?;
+            mods::write_manifest(directory.path(), pack.mods)?;
         } else {
             fs::create_dir(&game)?;
         }
@@ -481,8 +529,7 @@ pub fn save_new_instance(
         minecraft::launch::seed_android_options(&game)?;
     }
 
-    ensure!(!destination.try_exists()?, "目标实例目录已存在");
-    fs::rename(directory.path(), destination).context(tr!("保存实例目录"))?;
+    publish()?;
 
     Ok(destination.to_owned())
 }
@@ -617,28 +664,54 @@ fn load_matching_config(file: &Path, instance: &SettingsTarget) -> Result<serde_
     Ok(config)
 }
 
-pub fn remove(instance: &Instance) -> Result<()> {
-    let directory = instance
-        .directory
-        .as_deref()
-        .context(tr!("实例还未安装完成"))?;
-    let content = instance
-        .content_directory()
-        .context(tr!("实例还未安装完成"))?;
-    let _instance_lock = minecraft::game_directory::lock(directory)?;
-    let _content_lock = (content != directory)
-        .then(|| minecraft::game_directory::lock(content))
-        .transpose()?;
-    let _active_game = minecraft::game_directory::lock_if_present(content)?;
+/// Capture only the two paths covered by the removal confirmation.
+#[derive(PartialEq, Eq)]
+pub struct RemovalTarget {
+    directory: PathBuf,
+    content: PathBuf,
+}
 
-    #[cfg(not(target_os = "android"))]
-    minecraft::game_directory::check_game_processes(content)?;
-    #[cfg(windows)]
-    drop(_active_game);
+impl RemovalTarget {
+    pub fn new(instance: &Instance) -> Result<Self> {
+        Ok(Self {
+            directory: instance
+                .directory
+                .clone()
+                .context(tr!("实例还未安装完成"))?,
+            content: instance
+                .content_directory()
+                .context(tr!("实例还未安装完成"))?
+                .to_owned(),
+        })
+    }
 
-    match fs::remove_dir_all(directory) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result.with_context(|| tr_format!("删除 {}", directory.display())),
+    pub fn content(&self) -> &Path {
+        &self.content
+    }
+
+    pub fn matches(&self, instance: &Instance) -> bool {
+        instance.directory.as_deref() == Some(self.directory.as_path())
+            && instance.content_directory() == Some(self.content())
+    }
+
+    pub fn remove(&self) -> Result<()> {
+        let directory = self.directory.as_path();
+        let content = self.content();
+        let _instance_lock = minecraft::game_directory::lock(directory)?;
+        let _content_lock = (content != directory)
+            .then(|| minecraft::game_directory::lock(content))
+            .transpose()?;
+        let _active_game = minecraft::game_directory::lock_if_present(content)?;
+
+        #[cfg(not(target_os = "android"))]
+        minecraft::game_directory::check_game_processes(content)?;
+        #[cfg(windows)]
+        drop(_active_game);
+
+        match fs::remove_dir_all(directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result.with_context(|| tr_format!("删除 {}", directory.display())),
+        }
     }
 }
 

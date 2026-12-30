@@ -1,23 +1,41 @@
 //! Search the names of settings, never the contents of editable fields or paths.
 use gpui_kit::{
-    App, Context, Div, Entity, Focusable as _, FontWeight, KeyDownEvent, ParentElement as _,
-    ScrollHandle, Styled as _, Window, base::GlobalState, div, prelude::FluentBuilder as _,
+    App, Context, Div, Entity, Focusable as _, KeyDownEvent, Modifiers, ParentElement as _,
+    ScrollHandle, Styled as _, Window, base::GlobalState, div,
 };
 
-use super::{SettingsTab, cards::Group, controls};
-use crate::design_system::{
-    Button, Continuous as _, Curve, IconName, InputEvent, InputState, palette, search_field_on,
-    sized_icon, tokens::*,
-};
+use super::{SettingsTab, cards::Group, controls::ControlTarget};
+use crate::design_system::{IconName, InputEvent, InputState, palette, sized_icon, tokens::*};
+#[cfg(not(target_os = "android"))]
+use crate::desktop::java_runtime::JavaButton;
 use crate::desktop::{
     app_shell::{AppShell, Route},
-    staging::search_shortcut,
-    widgets::{input, reset_scroll, row},
+    staging::ToolbarSearch,
+    widgets::{input, reset_scroll},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchTarget {
+    Section(Group),
+    Control(ControlTarget),
+    #[cfg(not(target_os = "android"))]
+    Java(JavaButton),
+}
+
+impl SearchTarget {
+    fn group(self) -> Group {
+        match self {
+            Self::Section(group) => group,
+            Self::Control(_) => Group::Controls,
+            #[cfg(not(target_os = "android"))]
+            Self::Java(_) => Group::Java,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Hit {
-    group: Group,
+    target: SearchTarget,
     title: &'static str,
 }
 
@@ -50,7 +68,7 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
     }
     let terms = term.split_whitespace().collect::<Vec<_>>();
     let mut matches = Vec::new();
-    for (group, label, aliases) in [
+    let settings = [
         (
             Language,
             "启动器语言",
@@ -84,15 +102,7 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
             "游戏目录与缓存",
             "storage folders cache cleanup 清理 空间 文件",
         ),
-        (
-            Controls,
-            "操作与布局",
-            "touch controls 触控 按键 灵敏度 手势",
-        ),
         (Java, "Java 运行时", "java runtime jdk jre"),
-        #[cfg(not(target_os = "android"))]
-        (Java, "添加自定义路径", "java path"),
-        (Java, "下载 JRE", "java download"),
         (
             Theme,
             "界面主题",
@@ -106,7 +116,6 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
         ),
         (Display, "界面缩放", "scale zoom dpi 字号"),
         (Display, "减弱动画", "motion animation 动效"),
-        #[cfg(target_os = "android")]
         (Display, "紧凑模式", "compact instances 行内间距"),
         #[cfg(not(target_os = "android"))]
         (
@@ -125,22 +134,75 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
             "整合包文件关联",
             "association mrpack 打开方式",
         ),
-    ] {
-        if group == Controls && !touch {
-            continue;
-        }
+    ]
+    .into_iter()
+    .map(|(group, label, aliases)| (SearchTarget::Section(group), label, aliases));
+    #[cfg(not(target_os = "android"))]
+    let settings = settings.chain([
+        (
+            SearchTarget::Java(JavaButton::AddPath),
+            "添加自定义路径",
+            "java path",
+        ),
+        (
+            SearchTarget::Java(JavaButton::Download),
+            "下载 JRE",
+            "java download",
+        ),
+    ]);
+    let controls = [
+        (ControlTarget::Mode, "操作模式", "control mode presets 预设"),
+        (
+            ControlTarget::Profiles,
+            "布局方案",
+            "layout profile profiles 方案管理",
+        ),
+        (ControlTarget::Sensitivity, "视角灵敏度", "look sensitivity"),
+        (
+            ControlTarget::Horizontal,
+            "水平灵敏度（X 轴）",
+            "horizontal sensitivity x",
+        ),
+        (
+            ControlTarget::Vertical,
+            "垂直灵敏度（Y 轴）",
+            "vertical sensitivity y",
+        ),
+        (
+            ControlTarget::Interaction,
+            "按键与交互",
+            "buttons interaction gestures 手势",
+        ),
+    ]
+    .into_iter()
+    .filter(|_| touch)
+    .map(|(target, label, aliases)| (SearchTarget::Control(target), label, aliases));
+    for (target, label, aliases) in settings.chain(controls) {
+        let group = target.group();
         let title = tr!(label);
         let name = title.to_lowercase();
         let category = group.tab().title().to_lowercase();
+        let touch_terms = if group == Controls {
+            "touch controls 触控 操作与布局"
+        } else {
+            ""
+        };
         let prefix = name.starts_with(&term) || label.starts_with(&term);
         let score = if name == term || label == term || (prefix && category == term) {
             0
         } else if prefix {
             1
-        } else if name.contains(&term) || label.contains(&term) {
+        } else if name.contains(&term)
+            || label.contains(&term)
+            || (group == Controls && aliases.split_whitespace().any(|word| word == term))
+        {
             2
         } else if terms.iter().all(|word| {
-            [label, &name, &category, aliases]
+            // The trailing "y" in "sensitivity" is not an axis name.
+            if group == Controls && matches!(*word, "x" | "y") {
+                return aliases.split_whitespace().any(|alias| alias == *word);
+            }
+            [label, &name, &category, aliases, touch_terms]
                 .iter()
                 .any(|text| text.contains(word))
         }) {
@@ -148,7 +210,7 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
         } else {
             continue;
         };
-        matches.push((score, Hit { group, title }));
+        matches.push((score, Hit { target, title }));
     }
     matches.sort_by_key(|(score, _)| *score);
 
@@ -167,7 +229,7 @@ impl Search {
         let query = input("搜索设置", window, cx, |view, cx| {
             let search = &mut view.settings_nav.search;
             let value = search.query.read(cx).value();
-            search.hits = matches_for(&value, controls::show_controls_tab());
+            search.hits = matches_for(&value, view.controls.available);
             search.cursor = 0;
             reset_scroll(&search.scroll);
         });
@@ -199,48 +261,12 @@ impl Search {
         !self.query.read(cx).value().trim().is_empty()
     }
 
-    pub(super) fn field(
-        &self,
-        window: &mut Window,
-        narrow: bool,
-        opacity: f32,
-        cx: &mut App,
-    ) -> Div {
-        let label = if narrow {
-            tr!("搜索")
-        } else {
-            tr!("搜索设置")
-        };
-        if self.query.read(cx).presentation().placeholder().as_ref() != label {
-            self.query
-                .update(cx, |input, cx| input.set_placeholder(label, window, cx));
-        }
-
-        let hint = !cfg!(target_os = "android")
-            && !narrow
-            && !self.query.focus_handle(cx).is_focused(window)
-            && self.query.read(cx).value().is_empty();
-        let colors = palette(cx);
-        let input = search_field_on(
-            "settings-query",
-            tr!("搜索设置"),
-            false,
-            &self.query,
-            colors.floating_surface().opacity(opacity),
-            cx,
-        );
-        div()
-            .relative()
-            .w_full()
-            .child(input)
-            .when(hint, |el| el.child(search_shortcut(colors)))
-    }
-
-    pub(super) fn results(&self, cx: &Context<AppShell>) -> Vec<Div> {
+    pub(super) fn results(&self, compact: bool, cx: &Context<AppShell>) -> Vec<Div> {
         let c = palette(cx);
         if self.hits.is_empty() {
             return vec![
-                super::cards::panel(cx)
+                bamboo_ui_widgets::settings::Panel::new(compact)
+                    .body(cx)
                     .items_center()
                     .py(ui_length(SPACE_S9))
                     .gap(ui_length(SPACE_COMPACT))
@@ -254,41 +280,13 @@ impl Search {
             .iter()
             .enumerate()
             .map(|(i, &hit)| {
-                let tab = hit.group.tab();
-                let label = tab.title();
-                let active = self.cursor == i;
-                let aria = format!("{} · {label}", hit.title);
-                let button = Button::animated(("setting-result", i), aria, 150, move |f| {
-                    let fill = if active {
-                        c.surface_selected
-                    } else {
-                        c.surface
-                    };
-                    let ink = if active { c.accent } else { c.text };
-                    row()
-                        .w_full()
-                        .h(ui_length(METRIC_MENU_ROW))
-                        .px(ui_length(SPACE_S4))
-                        .gap(ui_length(SPACE_S3))
-                        .bg(fill.blend(c.surface_hover.opacity(f.hover)))
-                        .g2(Curve::Control)
-                        .text_color(ink)
-                        .child(sized_icon(tab.icon(), ICON_SMALL))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(ui_length(TEXT_ACTION.size))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(hit.title),
-                        )
-                        .child(div().text_size(ui_length(TEXT_LABEL.size)).child(label))
-                        .child(sized_icon(IconName::ArrowRight, ICON_SMALL))
-                })
-                .full_width()
-                .selected_in_content(active)
-                .on_click(cx.listener(move |view, _, w, cx| view.visit_setting(hit, w, cx)));
+                let button = hit
+                    .target
+                    .group()
+                    .tab()
+                    .destination()
+                    .result(("setting-result", i), hit.title, self.cursor == i, c)
+                    .on_click(cx.listener(move |view, _, w, cx| view.visit_setting(hit, w, cx)));
 
                 div().w_full().child(button)
             })
@@ -296,7 +294,72 @@ impl Search {
     }
 }
 
+fn search_shortcut(key: &str, mods: Modifiers, editing: bool) -> bool {
+    match key {
+        "f" => (mods.control || mods.platform) && !mods.alt && !mods.shift,
+        "/" => mods == Modifiers::default() && !editing,
+        _ => false,
+    }
+}
+
 impl AppShell {
+    fn accepts_settings_keys(&self, cx: &App) -> bool {
+        #[cfg(not(target_os = "android"))]
+        if self.java_settings.has_dialog() {
+            return false;
+        }
+        self.route == Route::Settings
+            && self.overlay.is_none()
+            && !self.has_appearance_dialog()
+            && !GlobalState::is_in_deferred_context(cx)
+    }
+
+    // The slash belongs to a focused editor, including JVM and command paths.
+    fn editing_setting(&self, window: &Window, cx: &App) -> bool {
+        self.settings_nav
+            .search
+            .query
+            .focus_handle(cx)
+            .is_focused(window)
+            || self.game_settings.form.as_ref().is_some_and(|form| {
+                [
+                    &form.game.args,
+                    #[cfg(not(target_os = "android"))]
+                    &form.commands.before,
+                    #[cfg(not(target_os = "android"))]
+                    &form.commands.after,
+                ]
+                .iter()
+                .any(|input| input.focus_handle(cx).is_focused(window))
+            })
+    }
+
+    pub(super) fn settings_search_field(
+        &self,
+        window: &mut Window,
+        narrow: bool,
+        cx: &mut App,
+    ) -> Div {
+        let label = if narrow {
+            tr!("搜索")
+        } else {
+            tr!("搜索设置")
+        };
+        let shortcut = !narrow
+            && !cfg!(target_os = "android")
+            && self.accepts_settings_keys(cx)
+            && !self.editing_setting(window, cx);
+        ToolbarSearch::new(
+            "settings-query",
+            tr!("搜索设置"),
+            &self.settings_nav.search.query,
+        )
+        .placeholder(label, window, cx)
+        .render(shortcut)
+        .opacity(self.appearance.workspace_surface_opacity())
+        .w_full()
+    }
+
     pub(in crate::desktop) fn clear_settings_search(
         &mut self,
         window: &mut Window,
@@ -309,14 +372,27 @@ impl AppShell {
     }
 
     fn visit_setting(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = hit.group.tab();
+        let group = hit.target.group();
+        if group == Group::Controls && !self.controls.available {
+            return;
+        }
+        let tab = group.tab();
         self.clear_settings_search(window, cx);
         self.page_focus.focus(window, cx);
         if tab != self.settings_tab {
             self.select_settings_tab(tab, window, cx);
         }
+        match hit.target {
+            SearchTarget::Control(target) => self.visit_control(target, window, cx),
+            #[cfg(not(target_os = "android"))]
+            SearchTarget::Java(button) if window.last_input_was_keyboard() => {
+                // Hand off the next keystroke without opening the dialog on search.
+                self.java_settings.button_focus(button).focus(window, cx);
+            }
+            _ => {}
+        }
         if let Some(form) = &self.game_settings.form {
-            match hit.group {
+            match group {
                 Group::Graphics => form.game.ui.update(cx, |ui, _| ui.graphics_open = true),
                 Group::Jvm => form.game.ui.update(cx, |ui, _| ui.args_open = true),
                 #[cfg(not(target_os = "android"))]
@@ -324,7 +400,7 @@ impl AppShell {
                 _ => {}
             }
         }
-        self.settings_nav.reveal(hit.group);
+        self.settings_nav.reveal(group);
         self.settings_nav.field = Some(hit.title);
         cx.notify();
     }
@@ -335,39 +411,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.route != Route::Settings
-            || self.overlay.is_some()
-            || self.has_appearance_dialog()
-            || GlobalState::is_in_deferred_context(cx)
-        {
+        if window.default_prevented() || !self.accepts_settings_keys(cx) {
             return;
         }
-        #[cfg(not(target_os = "android"))]
-        if self.java_settings.has_dialog() {
-            return;
-        }
-        let search = &mut self.settings_nav.search;
-        let focused = search.query.focus_handle(cx).is_focused(window);
         let mods = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
-        let find = (mods.control || mods.platform) && !mods.alt && !mods.shift && key == "f";
-
-        if find || key == "/" && mods == Default::default() && !focused {
-            if !find && let Some(form) = &self.game_settings.form {
-                let inputs = [
-                    &form.game.args,
-                    #[cfg(not(target_os = "android"))]
-                    &form.commands.before,
-                    #[cfg(not(target_os = "android"))]
-                    &form.commands.after,
-                ];
-                if inputs
-                    .iter()
-                    .any(|input| input.focus_handle(cx).is_focused(window))
-                {
-                    return;
-                }
-            }
+        let editing = key == "/" && self.editing_setting(window, cx);
+        let search = &mut self.settings_nav.search;
+        let focused = search.query.focus_handle(cx).is_focused(window);
+        if search_shortcut(key, mods, editing) {
+            window.prevent_default();
             search.query.focus_handle(cx).focus(window, cx);
             search
                 .query
@@ -399,11 +452,108 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::settings::controls::ControlSubTab;
+
+    #[test]
+    fn touch_results_select_the_right_page_and_field_in_both_languages() {
+        use ControlSubTab as Tab;
+        use ControlTarget as Target;
+
+        for (query, target, tab, title) in [
+            ("操作模式", Target::Mode, Tab::Mode, "操作模式"),
+            ("control mode", Target::Mode, Tab::Mode, "操作模式"),
+            ("布局方案", Target::Profiles, Tab::Mode, "布局方案"),
+            ("Layout Profiles", Target::Profiles, Tab::Mode, "布局方案"),
+            (
+                "灵敏度",
+                Target::Sensitivity,
+                Tab::Sensitivity,
+                "视角灵敏度",
+            ),
+            (
+                "touch sensitivity",
+                Target::Sensitivity,
+                Tab::Sensitivity,
+                "视角灵敏度",
+            ),
+            (
+                "水平灵敏度",
+                Target::Horizontal,
+                Tab::Sensitivity,
+                "水平灵敏度（X 轴）",
+            ),
+            (
+                "sensitivity y",
+                Target::Vertical,
+                Tab::Sensitivity,
+                "垂直灵敏度（Y 轴）",
+            ),
+            ("按键", Target::Interaction, Tab::Interaction, "按键与交互"),
+            (
+                "interaction",
+                Target::Interaction,
+                Tab::Interaction,
+                "按键与交互",
+            ),
+        ] {
+            let hit = matches_for(query, true)[0];
+            assert_eq!(hit.target.group(), Group::Controls, "{query}");
+            assert_eq!(hit.title, tr!(title), "{query}");
+            assert_eq!(hit.target, SearchTarget::Control(target), "{query}");
+            assert_eq!(target.tab(), tab, "{query}");
+            assert!(
+                matches_for(query, false)
+                    .iter()
+                    .all(|hit| hit.target.group() != Group::Controls)
+            );
+        }
+    }
+
+    #[test]
+    fn java_actions_are_only_indexed_where_their_buttons_exist() {
+        for query in ["添加自定义路径", "下载 JRE"] {
+            let hits = matches_for(query, false);
+            assert_eq!(
+                hits.iter().any(|hit| hit.title == tr!(query)),
+                cfg!(not(target_os = "android")),
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn java_search_keeps_the_action_distinct_from_the_runtime_list() {
+        for (query, button) in [
+            ("java path", JavaButton::AddPath),
+            ("java download", JavaButton::Download),
+        ] {
+            let hit = matches_for(query, false)[0];
+            assert_eq!(hit.target, SearchTarget::Java(button));
+        }
+        assert_eq!(
+            matches_for("java", false)[0].target,
+            SearchTarget::Section(Group::Java)
+        );
+    }
+
+    #[test]
+    fn slash_never_steals_typed_paths_or_modified_keys() {
+        let plain = Modifiers::default();
+        let ctrl = Modifiers {
+            control: true,
+            ..plain
+        };
+        assert!(search_shortcut("/", plain, false));
+        assert!(!search_shortcut("/", plain, true));
+        assert!(!search_shortcut("/", ctrl, false));
+        assert!(!search_shortcut("f", plain, false));
+        assert!(search_shortcut("f", ctrl, true));
+    }
 
     #[test]
     fn distinct_hits_in_a_shared_panel_keep_their_destinations() {
         let hits = matches_for("  JAVA  ", false);
-        assert_eq!(hits[0].group, Group::Java);
+        assert_eq!(hits[0].target.group(), Group::Java);
         assert_eq!(hits[0].title, tr!("Java 运行时"));
         assert!(hits.iter().any(|hit| hit.title == tr!("默认 Java")));
 
@@ -418,10 +568,16 @@ mod tests {
     #[test]
     fn keyboard_search_obeys_aliases_and_visible_tabs() {
         assert!(matches_for("   ", false).is_empty());
-        assert_eq!(matches_for("RaM", false)[0].group, Group::Memory);
+        assert_eq!(matches_for("RaM", false)[0].target.group(), Group::Memory);
         #[cfg(not(target_os = "android"))]
-        assert_eq!(matches_for("命令", false)[0].group, Group::Commands);
+        assert_eq!(
+            matches_for("命令", false)[0].target.group(),
+            Group::Commands
+        );
         assert!(matches_for("touch", false).is_empty());
-        assert_eq!(matches_for("touch", true)[0].group, Group::Controls);
+        assert_eq!(
+            matches_for("touch", true)[0].target.group(),
+            Group::Controls
+        );
     }
 }

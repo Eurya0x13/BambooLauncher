@@ -5,6 +5,11 @@ use crate::{
     design_system::{loading_indicator, progress, text_field_on},
     minecraft::lan::{self, Profile, Progress, Scope},
 };
+use bamboo_ui_widgets::{
+    list::ListRow,
+    pagination::Pagination,
+    settings::{Section, Select, SettingRow},
+};
 use gpui_kit::{ClipboardItem, Image, ImageFormat, PathPromptOptions, img};
 use std::{net::Ipv4Addr, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
@@ -118,14 +123,14 @@ impl AppShell {
                             },
                             Err(e) => Phase::Error(format!("{e:#}")),
                         };
-                        view.detail.lan_scroll.scroll_to_bottom();
+                        reset_scroll(&view.detail.lan_scroll);
                         cx.notify();
                     }
                 });
             })
             .detach();
         } else {
-            self.detail.lan_scroll.scroll_to_bottom();
+            reset_scroll(&self.detail.lan_scroll);
         }
 
         cx.notify();
@@ -162,6 +167,7 @@ impl AppShell {
             Job::Review(_) => Phase::Busy(tr!("正在核对两端文件"), 0),
             Job::Receive(r) => Phase::Busy(tr!("正在接收并校验文件"), r.network),
         };
+        reset_scroll(&self.detail.lan_scroll);
         let path = root.clone();
         self.repairing.insert(root.clone());
         let task = cx
@@ -190,10 +196,7 @@ impl AppShell {
 
                 if let Some(panel) = view.detail.lan.as_mut().filter(|p| p.id == token) {
                     panel.phase = outcome.unwrap_or_else(|e| Phase::Error(format!("{e:#}")));
-
-                    if matches!(panel.phase, Phase::Sharing(..) | Phase::Review(..)) {
-                        view.detail.lan_scroll.scroll_to_bottom();
-                    }
+                    reset_scroll(&view.detail.lan_scroll);
                 } else if applying && let Ok(Phase::Done(message)) = outcome {
                     view.notify_success(message, cx);
                 }
@@ -311,39 +314,44 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn lan_panel(&self, instance: &Instance, compact: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn lan_panel(
+        &self,
+        instance: &Instance,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> ToolPanel {
         let id = instance.id;
         let busy = self.instance_busy(id);
-        let mut body = column().gap(SPACE_S2);
+        let mut body = column().gap(ui_length(SPACE_S2));
 
         let Some(panel) = self.detail.lan.as_ref() else {
-            return body
-                .child(
-                    dialog_item(
-                        "lan-send",
-                        IconName::Upload,
-                        tr!("发送"),
-                        tr!("选择要分享的内容并生成配对码"),
-                        cx,
-                    )
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(cx.listener(|v, _, w, cx| v.open_lan(true, w, cx))),
-                )
-                .child(
-                    dialog_item(
-                        "lan-get",
-                        IconName::Download,
-                        tr!("接收"),
-                        tr!("输入配对码或识别二维码，核对要接收的文件"),
-                        cx,
-                    )
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(cx.listener(|v, _, w, cx| v.open_lan(false, w, cx))),
-                )
-                .child(TEXT_CAPTION.apply(muted(
-                    tr!("在相同游戏和加载器版本的实例间传输内容，保留本机设置。"),
+            let rows = [
+                dialog_item(
+                    "lan-send",
+                    IconName::Upload,
+                    tr!("发送"),
+                    tr!("选择要分享的内容并生成配对码"),
                     cx,
-                )));
+                )
+                .state(ButtonState::disabled_if(busy))
+                .on_click(cx.listener(|v, _, w, cx| v.open_lan(true, w, cx))),
+                dialog_item(
+                    "lan-get",
+                    IconName::Download,
+                    tr!("接收"),
+                    tr!("输入配对码或识别二维码，核对要接收的文件"),
+                    cx,
+                )
+                .state(ButtonState::disabled_if(busy))
+                .on_click(cx.listener(|v, _, w, cx| v.open_lan(false, w, cx))),
+            ];
+            return ToolPanel::new(
+                body.child(ListRow::group(rows, cx).with_symbols().build())
+                    .child(TEXT_SETTINGS_SUPPORTING.apply(muted(
+                        tr!("在相同游戏和加载器版本的实例间传输内容，保留本机设置。"),
+                        cx,
+                    ))),
+            );
         };
 
         let active = matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..));
@@ -357,7 +365,11 @@ impl AppShell {
                 cx.notify();
             }));
 
-        body = body.child(row().justify_end().child(back));
+        let mut actions = row()
+            .flex_wrap()
+            .justify_end()
+            .gap(ui_length(SPACE_S2))
+            .child(back);
 
         if instance.shared_directory.is_some() {
             body = body.child(status(
@@ -367,7 +379,7 @@ impl AppShell {
             ));
         }
 
-        match &panel.phase {
+        let body = match &panel.phase {
             Phase::Setup {
                 content,
                 saves,
@@ -380,10 +392,8 @@ impl AppShell {
                     (false, true) => Scope::Worlds,
                     _ => Scope::Content,
                 };
-                let mut settings = row()
-                    .gap(SPACE_S2)
-                    .flex_wrap()
-                    .child(tool_option(
+                let settings = Section::on(palette(cx).inset_surface())
+                    .child(SettingRow::check(
                         "lan-content",
                         tr!("模组、资源包和光影"),
                         *content,
@@ -399,7 +409,7 @@ impl AppShell {
                             }
                         }),
                     ))
-                    .child(tool_option(
+                    .child(SettingRow::check(
                         "lan-worlds",
                         tr!("包含存档"),
                         *saves,
@@ -416,147 +426,167 @@ impl AppShell {
                         }),
                     ));
 
-                if addresses.len() > 1 {
-                    let switch = Button::new("lan-addr", tr!("切换网卡"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(|v, _, _, cx| {
+                let address = if addresses.len() > 1 {
+                    let choices = addresses
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .map(|(n, address)| Choice::new(n, address.to_string()))
+                        .collect::<Vec<_>>();
+                    let panel_id = panel.id;
+                    Select::picker(
+                        None,
+                        "lan-addr",
+                        tr!("切换网卡"),
+                        ip.to_string().into(),
+                        choices,
+                        *index,
+                        cx.listener(move |v, selected: &usize, _, cx| {
                             if let Some(Panel {
+                                id,
                                 phase:
                                     Phase::Setup {
                                         index, addresses, ..
                                     },
                                 ..
                             }) = &mut v.detail.lan
+                                && *id == panel_id
+                                && addresses.get(*selected).is_some()
                             {
-                                *index = (*index + 1) % addresses.len();
+                                *index = *selected;
                                 cx.notify();
                             }
-                        }));
-                    settings = settings.child(switch);
-                }
-
-                body.child(settings)
-                    .child(field_row(tr!("发送地址"), ip.to_string(), cx))
-                    .child(TEXT_CAPTION.apply(muted(
+                        }),
+                    )
+                    .into_any_element()
+                } else {
+                    SettingRow::value(ip.to_string(), cx).into_any_element()
+                };
+                let body = body
+                    .child(
+                        settings
+                            .child(SettingRow::control(tr!("发送地址"), "", address, cx))
+                            .build(),
+                    )
+                    .child(TEXT_SETTINGS_SUPPORTING.apply(muted(
                         tr!(
                             "只分享模组 JAR、资源包和光影 ZIP 及选中的世界，不含启动器账户与配置。"
                         ),
                         cx,
-                    )))
-                    .child(
-                        Button::new("lan-share", tr!("生成配对码"))
-                            .tile()
-                            .variant(ButtonVariant::Primary)
-                            .state(ButtonState::disabled_if(busy || !(*saves || *content)))
-                            .on_click(cx.listener(move |v, _, window, cx| {
-                                v.lan_job(id, Job::Host(scope, ip), window, cx)
-                            })),
-                    )
+                    )));
+                actions = actions.child(
+                    Button::new("lan-share", tr!("生成配对码"))
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(busy || !(*saves || *content)))
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            v.lan_job(id, Job::Host(scope, ip), window, cx)
+                        })),
+                );
+                body
             }
             Phase::Sharing(s, image) => {
                 let code = s.invitation.clone();
-
+                actions = actions.child(
+                    Button::new("lan-copy", tr!("复制配对码"))
+                        .tile()
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                            view.notify_success(tr!("已复制"), cx);
+                        })),
+                );
+                let summary = tr_format!("{} 个文件，共 {}", s.files, size(s.bytes));
+                let sent = tr_format!("已发送 {}", size(s.progress.bytes()));
+                let hint = tr!("配对码有效期 10 分钟，只发给可信设备。离开页面会停止分享。");
+                let details = column()
+                    .gap(ui_length(SPACE_S2))
+                    .flex_1()
+                    .child(ListRow::label_group(
+                        Some(SettingRow::label(summary, cx)),
+                        Some(TEXT_SETTINGS_SUPPORTING.apply(muted(sent, cx))),
+                    ))
+                    .child(TEXT_SETTINGS_SUPPORTING.apply(muted(hint, cx)));
                 body.child(
                     row()
-                        .gap(SPACE_S3)
                         .flex_wrap()
                         .when(!compact, |row| {
-                            row.child(img(image.clone()).size(METRIC_LAN_CODE).flex_shrink_0())
+                            row.child(
+                                img(image.clone())
+                                    .size(ui_length(METRIC_LAN_CODE))
+                                    .flex_none(),
+                            )
                         })
-                        .child(
-                            column()
-                                .gap(SPACE_S2)
-                                .flex_1()
-                                .min_w_0()
-                                .child(TEXT_BODY.apply(div().child(tr_format!(
-                                    "{} 个文件，共 {}",
-                                    s.files,
-                                    size(s.bytes)
-                                ))))
-                                .child(muted(tr_format!("已发送 {}", size(s.progress.bytes())), cx))
-                                .child(TEXT_CAPTION.apply(muted(
-                                    tr!(
-                                        "配对码有效期 10 分钟，只发给可信设备。离开页面会停止分享。"
-                                    ),
-                                    cx,
-                                )))
-                                .child(
-                                    Button::new("lan-copy", tr!("复制配对码"))
-                                        .tile()
-                                        .variant(ButtonVariant::Outline)
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                code.clone(),
-                                            ));
-                                            view.notify_success(tr!("已复制"), cx);
-                                        })),
-                                ),
-                        ),
+                        .child(details),
                 )
             }
-            Phase::Code => body
-                .child(text_field_on(
+            Phase::Code => {
+                let body = body.child(text_field_on(
                     "lan-code",
                     tr!("配对码"),
                     &panel.input,
                     None,
-                    if cfg!(target_os = "android") {
+                    if self.appearance.compact {
                         self.appearance.workspace_surface(cx)
                     } else {
                         palette(cx).canvas
                     },
                     cx,
-                ))
-                .child(
-                    row()
-                        .gap(SPACE_S2)
-                        .flex_wrap()
-                        .child(
-                            Button::new("lan-image", tr!("识别二维码图片"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(|v, _, w, cx| v.lan_read_image(w, cx))),
-                        )
-                        .child(
-                            Button::new("lan-review", tr!("核对文件"))
-                                .tile()
-                                .variant(ButtonVariant::Primary)
-                                .state(ButtonState::disabled_if(
-                                    busy || panel.input.read(cx).value().trim().is_empty(),
-                                ))
-                                .on_click(cx.listener(move |v, _, window, cx| {
-                                    if let Some(p) = &v.detail.lan {
-                                        let code = p.input.read(cx).value().trim().to_owned();
-                                        v.lan_job(id, Job::Review(code), window, cx);
-                                    }
-                                })),
-                        ),
-                ),
+                ));
+                actions = actions
+                    .child(
+                        Button::new("lan-image", tr!("识别二维码图片"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(|v, _, w, cx| v.lan_read_image(w, cx))),
+                    )
+                    .child(
+                        Button::new("lan-review", tr!("核对文件"))
+                            .tile()
+                            .variant(ButtonVariant::Primary)
+                            .state(ButtonState::disabled_if(
+                                busy || panel.input.read(cx).value().trim().is_empty(),
+                            ))
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                if let Some(p) = &v.detail.lan {
+                                    let code = p.input.read(cx).value().trim().to_owned();
+                                    v.lan_job(id, Job::Review(code), window, cx);
+                                }
+                            })),
+                    );
+                body
+            }
             Phase::Busy(text, total) => {
                 body = body.child(loading_indicator("lan-wait", *text, cx));
-
                 if *total > 0 {
-                    body = body
-                        .child(field_row(
+                    let received = panel.activity.bytes();
+                    let label = format!("{} / {}", size(received), size(*total));
+                    let transfer = Section::on(palette(cx).inset_surface())
+                        .child(SettingRow::control(
                             tr!("已接收"),
-                            format!("{} / {}", size(panel.activity.bytes()), size(*total)),
+                            "",
+                            SettingRow::value(label, cx),
                             cx,
                         ))
-                        .child(progress(
-                            "lan-progress",
-                            tr!("传输进度"),
-                            (panel.activity.bytes() as f32 / *total as f32).min(1.),
-                            cx,
-                        ));
+                        .build();
+                    body = body.child(transfer).child(progress(
+                        "lan-progress",
+                        tr!("传输进度"),
+                        (received as f32 / *total as f32).min(1.),
+                        cx,
+                    ));
                 }
-
                 body
             }
             Phase::Error(e) => body.child(status(e.clone(), StatusTone::Danger, cx)),
             Phase::Done(message) => body.child(status(message.clone(), StatusTone::Success, cx)),
-            Phase::Review(r, page) => self.lan_review(body, id, busy, r, *page, cx),
-        }
+            Phase::Review(r, page) => {
+                let (review, confirm) = self.lan_review(body, id, busy, r, *page, cx);
+                actions = actions.child(confirm);
+                review
+            }
+        };
+        ToolPanel::new(body).footer(actions)
     }
 }
 
@@ -569,11 +599,28 @@ impl AppShell {
         r: &lan::Review,
         page: usize,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> (Div, Button) {
+        body = body.child(TEXT_SETTINGS_SUPPORTING.apply(muted(
+            tr!("模组可以运行代码。仅接收来自可信设备的文件。"),
+            cx,
+        )));
+        let summary = Section::on(palette(cx).inset_surface())
+            .child(SettingRow::control(
+                tr!("需要传输"),
+                "",
+                SettingRow::value(size(r.network), cx),
+                cx,
+            ))
+            .child(SettingRow::control(
+                tr!("断点复用"),
+                "",
+                SettingRow::value(size(r.resumed), cx),
+                cx,
+            ))
+            .build();
         body = body
-            .child(field_row(tr!("需要传输"), size(r.network), cx))
-            .child(field_row(tr!("断点复用"), size(r.resumed), cx))
-            .child(TEXT_CAPTION.apply(muted(
+            .child(summary)
+            .child(TEXT_SETTINGS_SUPPORTING.apply(muted(
                 tr_format!(
                     "接收 {} 项，跳过相同文件 {} 项，保留本地 {} 项。",
                     r.files.len(),
@@ -585,6 +632,7 @@ impl AppShell {
         let count = r.files.len() + r.skipped.len() + r.copies.len() + r.updates.len();
         let pages = count.div_ceil(PAGE).max(1);
 
+        let mut files = Section::on(palette(cx).inset_surface());
         for (action, name) in r
             .updates
             .iter()
@@ -595,77 +643,52 @@ impl AppShell {
             .skip(page * PAGE)
             .take(PAGE)
         {
-            body = body.child(TEXT_CAPTION.apply(div().child(format!("{action} - {name}"))));
+            files = files.child(SettingRow::entry(action, name, cx));
         }
 
+        if !files.is_empty() {
+            body = body.child(files.build());
+        }
         if pages > 1 {
+            let pager = Pagination::new(page, pages);
             body = body.child(
-                row()
-                    .gap(SPACE_S2)
-                    .child(
-                        Button::new("lan-prev", tr!("上一页"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(page == 0))
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                if let Some(Panel {
-                                    phase: Phase::Review(_, p),
-                                    ..
-                                }) = &mut v.detail.lan
-                                {
-                                    *p = p.saturating_sub(1);
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(muted(format!("{} / {pages}", page + 1), cx))
-                    .child(
-                        Button::new("lan-next", tr!("下一页"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(page + 1 >= pages))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                if let Some(Panel {
-                                    phase: Phase::Review(_, p),
-                                    ..
-                                }) = &mut v.detail.lan
-                                {
-                                    *p = (*p + 1).min(pages - 1);
-                                    cx.notify();
-                                }
-                            })),
-                    ),
+                pager.simple("lan-review-pages", false, cx, |view, next, _, cx| {
+                    if let Some(Panel {
+                        phase: Phase::Review(_, page),
+                        ..
+                    }) = &mut view.detail.lan
+                    {
+                        *page = next;
+                        reset_scroll(&view.detail.lan_scroll);
+                        cx.notify();
+                    }
+                }),
             );
         }
 
-        body.child(TEXT_CAPTION.apply(muted(
-            tr!("模组可以运行代码。仅接收来自可信设备的文件。"),
-            cx,
-        )))
-        .child(
-            Button::new(
-                "lan-confirm",
-                if r.files.is_empty() {
-                    tr!("完成核对")
-                } else {
-                    tr!("确认接收")
-                },
-            )
-            .tile()
-            .variant(ButtonVariant::Primary)
-            .state(ButtonState::disabled_if(busy))
-            .on_click(cx.listener(move |v, _, window, cx| {
-                if v.instance_busy(id) {
-                    return;
-                }
-
-                if let Some(p) = &mut v.detail.lan
-                    && matches!(p.phase, Phase::Review(..))
-                    && let Phase::Review(r, _) = std::mem::replace(&mut p.phase, Phase::Code)
-                {
-                    v.lan_job(id, Job::Receive(r), window, cx);
-                }
-            })),
+        let confirm = Button::new(
+            "lan-confirm",
+            if r.files.is_empty() {
+                tr!("完成核对")
+            } else {
+                tr!("确认接收")
+            },
         )
+        .tile()
+        .variant(ButtonVariant::Primary)
+        .state(ButtonState::disabled_if(busy))
+        .on_click(cx.listener(move |v, _, window, cx| {
+            if v.instance_busy(id) {
+                return;
+            }
+
+            if let Some(p) = &mut v.detail.lan
+                && matches!(p.phase, Phase::Review(..))
+                && let Phase::Review(r, _) = std::mem::replace(&mut p.phase, Phase::Code)
+            {
+                v.lan_job(id, Job::Receive(r), window, cx);
+            }
+        }));
+        (body, confirm)
     }
 }

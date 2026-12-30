@@ -1,12 +1,44 @@
+use crate::design_system::tokens::MOTION_FADE_OUT;
 use bamboo_storage::storage::{self, Report};
 use bamboo_ui_storage::{Copies, DownloadCache};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 #[derive(Default)]
 pub struct State {
     pub working: bool,
     pub result: Option<Summary>,
     pub expanded: BTreeMap<PathBuf, usize>,
+    fading: BTreeMap<PathBuf, (usize, Instant)>,
+}
+
+impl State {
+    /// Retain just the departing page while the disclosure fades. Closed
+    /// folders otherwise do no file lookup or per-row layout work.
+    pub fn visible_page(&self, path: &Path, now: Instant) -> Option<usize> {
+        self.expanded.get(path).copied().or_else(|| {
+            let (page, end) = self.fading.get(path)?;
+            (now < *end).then_some(*page)
+        })
+    }
+
+    pub fn toggle(&mut self, path: &Path, now: Instant, reduce_motion: bool) {
+        self.fading
+            .retain(|_, (_, end)| now < *end && !reduce_motion);
+        if let Some(page) = self.expanded.remove(path) {
+            if !reduce_motion {
+                self.fading
+                    .insert(path.to_owned(), (page, now + MOTION_FADE_OUT));
+            }
+        } else {
+            let page = self.fading.remove(path).map_or(0, |(page, _)| page);
+            self.expanded.insert(path.to_owned(), page);
+        }
+    }
 }
 
 pub enum Location {
@@ -22,7 +54,6 @@ impl Location {
         }
     }
 
-    #[cfg(target_os = "android")]
     pub fn title(&self) -> &'static str {
         match self {
             Self::External => tr!("外部存储"),
@@ -94,5 +125,27 @@ impl Summary {
 
         summary.errors.dedup();
         summary
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_and_reversing_a_folder_keeps_the_departing_page() {
+        let mut state = State::default();
+        let now = Instant::now();
+        let path = Path::new("instances");
+        state.expanded.insert(path.into(), 2);
+        state.toggle(path, now, false);
+        assert!(!state.expanded.contains_key(path));
+        assert_eq!(state.visible_page(path, now), Some(2));
+        assert_eq!(state.visible_page(path, now + MOTION_FADE_OUT), None);
+
+        state.toggle(path, now + MOTION_FADE_OUT / 2, false);
+        assert_eq!(state.expanded.get(path), Some(&2));
+        state.toggle(path, now + MOTION_FADE_OUT, true);
+        assert_eq!(state.visible_page(path, now + MOTION_FADE_OUT), None);
     }
 }

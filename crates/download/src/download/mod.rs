@@ -40,9 +40,15 @@ use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 mod control;
 pub use admission::Priority;
 pub use control::Control;
-pub const WORKERS: usize = 12;
+pub const WORKERS: usize = 128;
+pub const SMALL_FILE_THRESHOLD: u64 = 1024 * 1024;
 
 const BUFFER: usize = 128 * 1024;
+const SMALL_TIMEOUT: Duration = Duration::from_secs(8);
+const SMALL_HEDGE_DELAY: Duration = Duration::from_millis(1800);
+const MEDIUM_HEDGE_DELAY: Duration = Duration::from_millis(3200);
+const SLOW_STREAM_GRACE: Duration = Duration::from_millis(2500);
+const SLOW_STREAM_MIN_BPS: u64 = 160 * 1024;
 pub const BASE_CACHE_LIMIT: usize = 8;
 // Small hosts keep the existing I/O overlap. Larger hosts can verify more files
 // in parallel while leaving CPU capacity for running games and network transfers.
@@ -54,11 +60,14 @@ pub static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
 // Cached-file hashing and transfer writes can make progress together. Both
 // budgets are shared across installations.
 static CACHE_CHECKS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(*CACHE_CHECK_LIMIT));
-static DISK: Semaphore = Semaphore::const_new(8);
+static DISK: Semaphore = Semaphore::const_new(48);
 static SYNC: Semaphore = Semaphore::const_new(WORKERS);
 static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
+    let threads = std::thread::available_parallelism()
+        .map(|cores| cores.get().clamp(4, 8))
+        .unwrap_or(4);
     tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(threads)
         .thread_name("bamboo-transfer")
         .enable_all()
         .build()
@@ -263,13 +272,12 @@ impl Verified {
     }
 }
 
-pub fn archive(path: &Path, size: Option<u64>, multi: bool) -> bool {
+pub fn archive(path: &Path, size: Option<u64>, _multi: bool) -> bool {
     size.is_some_and(|size| size >= segments::THRESHOLD)
-        && path.extension().is_some_and(|ext| {
-            (multi && ext.eq_ignore_ascii_case("jar"))
-                || ["zip", "mrpack", "gz", "xz", "tar", "7z"]
-                    .iter()
-                    .any(|format| ext.eq_ignore_ascii_case(format))
+        && path.extension().is_none_or(|ext| {
+            ["jar", "zip", "mrpack", "gz", "xz", "tar", "7z", "ogg"]
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
         })
 }
 
@@ -343,6 +351,20 @@ impl Object<'_> {
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
     ) -> Result<Verified> {
+        self.fetch_verified_with_guard(endpoint, peer, path, control, progress, verifying, false)
+            .await
+    }
+
+    pub async fn fetch_verified_with_guard(
+        &self,
+        endpoint: &Endpoint<'_>,
+        peer: Option<&Endpoint<'_>>,
+        path: &Path,
+        control: &Control,
+        progress: &dyn Fn(u64, Option<u64>),
+        verifying: &dyn Fn(),
+        slow_guard: bool,
+    ) -> Result<Verified> {
         let mut io = trace::Io::default();
         let result = self
             .transfer(
@@ -355,10 +377,122 @@ impl Object<'_> {
                 progress,
                 verifying,
                 &mut io,
+                slow_guard,
             )
             .await;
         io.finish(endpoint.sample.file);
         result
+    }
+
+    /// Fast path for small files (`<= SMALL_FILE_THRESHOLD`): buffer and verify
+    /// entirely in memory so Android FUSE / flash avoids `.lock` + `.part` churn.
+    /// When `slow_guard` is enabled, fires a speculative hedged request after
+    /// `SMALL_HEDGE_DELAY` so p99.9 slow mirror nodes cannot stall the 99% tail.
+    pub async fn fetch_in_memory(
+        &self,
+        endpoint: &Endpoint<'_>,
+        control: &Control,
+        progress: &dyn Fn(u64, Option<u64>),
+        verifying: &dyn Fn(),
+        slow_guard: bool,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            self.size.is_none_or(|n| n <= self.limit),
+            "下载文件超过大小限制"
+        );
+        progress(0, self.size);
+
+        let fetch_once = async |report: bool| -> Result<Vec<u8>> {
+            let mut body = endpoint.get(None, None, control).await?;
+            let status = body.response.status();
+            ensure!(
+                status == StatusCode::OK && identity(&body),
+                "无效的完整下载响应 {status}"
+            );
+            let length = body.response.content_length();
+            ensure!(
+                length.is_none_or(|n| n <= self.limit && self.size.is_none_or(|size| n == size)),
+                "下载长度与清单不一致"
+            );
+
+            let total = self.size.or(length);
+            let limit = total.unwrap_or(self.limit);
+            let mut buffer =
+                Vec::with_capacity(total.unwrap_or(16 * 1024).min(SMALL_FILE_THRESHOLD) as usize);
+            let mut hash = self.digest.start();
+
+            while let Some(chunk) = body.chunk(&endpoint.sample, control).await? {
+                ensure!(
+                    (buffer.len() as u64).saturating_add(chunk.len() as u64) <= limit,
+                    "响应超出下载文件大小"
+                );
+                hash.update(&chunk);
+                buffer.extend_from_slice(&chunk);
+
+                if report {
+                    progress(buffer.len() as u64, total);
+                }
+            }
+
+            drop(body);
+
+            if total.is_some_and(|n| buffer.len() as u64 != n) {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "下载文件不完整").into());
+            }
+
+            verifying();
+            ensure!(self.digest.matches(hash), "文件长度或哈希校验失败");
+            control.check_cancelled()?;
+
+            if !report {
+                progress(buffer.len() as u64, total);
+            }
+
+            Ok(buffer)
+        };
+
+        if !slow_guard {
+            return fetch_once(true).await;
+        }
+
+        let hedge_delay = if self.size.is_some_and(|n| n > 256 * 1024) {
+            MEDIUM_HEDGE_DELAY
+        } else {
+            SMALL_HEDGE_DELAY
+        };
+
+        let hedged = async {
+            let primary = fetch_once(true);
+            tokio::pin!(primary);
+
+            tokio::select! {
+                biased;
+                result = &mut primary => return result,
+                _ = tokio::time::sleep(hedge_delay) => (),
+            }
+
+            control.ready().await?;
+            let backup = fetch_once(false);
+            tokio::pin!(backup);
+
+            tokio::select! {
+                biased;
+                result = &mut primary => match result {
+                    Ok(bytes) => Ok(bytes),
+                    Err(e) if e.is::<Paused>() => Err(e),
+                    Err(_) => backup.await,
+                },
+                result = &mut backup => match result {
+                    Ok(bytes) => Ok(bytes),
+                    Err(e) if e.is::<Paused>() => Err(e),
+                    Err(_) => primary.await,
+                },
+            }
+        };
+
+        tokio::time::timeout(SMALL_TIMEOUT, hedged)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "镜像节点响应过慢"))?
     }
 
     async fn transfer(
@@ -369,6 +503,7 @@ impl Object<'_> {
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
         io: &mut trace::Io,
+        slow_guard: bool,
     ) -> Result<Verified> {
         ensure!(
             self.size.is_none_or(|n| n <= self.limit),
@@ -490,8 +625,10 @@ impl Object<'_> {
             };
 
             let mut file = open_output(path, offset).await?;
-            let mut output = tokio::io::BufWriter::with_capacity(BUFFER, &mut file);
+            let mut staging = Vec::with_capacity(BUFFER);
             let mut bytes = offset;
+            let mut window_start = std::time::Instant::now();
+            let mut window_bytes = 0u64;
 
             progress(bytes, total);
 
@@ -499,28 +636,68 @@ impl Object<'_> {
                 let chunk = match body.chunk(&endpoint.sample, control).await {
                     Ok(Some(chunk)) => chunk,
                     tail => {
+                        if !staging.is_empty() {
+                            let waited = clock();
+                            let _slot = DISK.acquire().await?;
+                            io.disk_wait += trace::elapsed(waited);
+                            let writing = clock();
+                            file.write_all(&staging).await?;
+                            staging.clear();
+                            io.writing += trace::elapsed(writing);
+                        }
+
                         let started = clock();
-                        output.flush().await?;
+                        file.flush().await?;
                         io.writing += trace::elapsed(started);
                         tail?;
                         break;
                     }
                 };
                 bytes += chunk.len() as u64;
+                window_bytes += chunk.len() as u64;
                 ensure!(bytes <= total.unwrap_or(self.limit), "响应超出下载文件大小");
-                let waited = clock();
-                let _slot = DISK.acquire().await?;
-                io.disk_wait += trace::elapsed(waited);
-                let writing = clock();
-                output.write_all(&chunk).await?;
-                io.writing += trace::elapsed(writing);
                 let verifying = clock();
                 hash.update(&chunk);
                 io.verification += trace::elapsed(verifying);
+                staging.extend_from_slice(&chunk);
+
+                if staging.len() >= BUFFER {
+                    let waited = clock();
+                    let _slot = DISK.acquire().await?;
+                    io.disk_wait += trace::elapsed(waited);
+                    let writing = clock();
+                    file.write_all(&staging).await?;
+                    staging.clear();
+                    io.writing += trace::elapsed(writing);
+                }
+
                 progress(bytes, total);
+
+                if slow_guard {
+                    let elapsed = window_start.elapsed();
+                    if elapsed >= SLOW_STREAM_GRACE {
+                        let bps = (window_bytes as f64 / elapsed.as_secs_f64()) as u64;
+                        if bps < SLOW_STREAM_MIN_BPS {
+                            if !staging.is_empty() {
+                                let _slot = DISK.acquire().await?;
+                                file.write_all(&staging).await?;
+                                staging.clear();
+                            }
+
+                            file.flush().await?;
+                            return Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "镜像节点速度过慢",
+                            )
+                            .into());
+                        }
+
+                        window_start = std::time::Instant::now();
+                        window_bytes = 0;
+                    }
+                }
             }
 
-            drop(output);
             drop(body);
 
             if total.is_some_and(|n| bytes != n) {
@@ -590,11 +767,15 @@ pub async fn lock(
     control: &Control,
     candidate: Option<&Candidate>,
 ) -> Result<fs::File> {
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_extension("lock"))?;
+    let lock_path = path.with_extension("lock");
+    let lock = disk(move || {
+        Ok(fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)?)
+    })
+    .await?;
 
     loop {
         match lock.try_lock() {

@@ -16,6 +16,15 @@ fn released(build: &LoaderBuild) -> bool {
 }
 
 impl LoaderOptions {
+    /// An installed build can disappear from the catalog. Its replacement still needs a choice.
+    pub(super) fn can_choose(builds: &[LoaderBuild], selected: Option<&str>) -> bool {
+        match builds {
+            [] => false,
+            [only] => selected != Some(only.version.as_str()),
+            _ => true,
+        }
+    }
+
     pub fn new(builds: Arc<[LoaderBuild]>, selected: Option<&str>) -> Self {
         let cursor = builds
             .iter()
@@ -125,6 +134,20 @@ mod tests {
         });
 
         LoaderOptions::new(builds.into(), Some("0.9"))
+    }
+
+    #[test]
+    fn loader_build_choice_keeps_unselected_and_delisted_versions_actionable() {
+        let options = fixture();
+        let only = &options.builds[..1];
+        assert!(!LoaderOptions::can_choose(&[], None));
+        assert!(!LoaderOptions::can_choose(only, Some("1.10-beta")));
+        assert!(LoaderOptions::can_choose(only, None));
+        assert!(LoaderOptions::can_choose(only, Some("obsolete")));
+        assert!(LoaderOptions::can_choose(
+            &options.builds,
+            Some("1.10-beta")
+        ));
     }
 
     #[test]

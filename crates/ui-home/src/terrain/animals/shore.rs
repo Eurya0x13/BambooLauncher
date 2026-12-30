@@ -7,69 +7,61 @@ impl Joint {
 }
 
 impl Rig<'_> {
-    pub(super) fn seabird(&mut self, a: &Habitat, t: f32, n: f32) -> V3 {
-        self.actor = if n == 0. { Actor::Lead } else { Actor::Finch };
-        let cycle = self.clock(t - a.phase) * 0.52 + a.phase * 0.52 + n * 0.93;
-        let rise = f32::sin(2. * cycle + 0.4);
-        let x = 42. + 28. * f32::sin(cycle);
-        let y = 39. - 17. * f32::cos(cycle);
-        let z = 71. + 8. * rise + n * 7. + a.lift(cycle);
-        let focus = a.point(x, y, z);
+    /// The deck is the parent joint. Camera tracking, picking and the pup all
+    /// inherit the same roll, pitch and mirrored heading as the sail.
+    pub(super) fn otter(&mut self, boat: Joint, t: f32) -> V3 {
+        let seat = boat.child(v(5.9, -2.57, 3.19), -1.15, 0., 0.);
+        let focus = seat.point(v(0., 0., 4.));
         if self.quads.is_none() {
             return focus;
         }
 
-        let turn = f32::atan2(17. * f32::sin(cycle), 28. * f32::cos(cycle));
-        let bank = 0.24 + 0.19 * f32::sin(cycle);
-        let beat = t * 9.43 + n;
-        let energy = 0.25 + 0.75 * (0.5 + 0.5 * f32::sin(t * 1.64 + n)).powi(2);
-        let body = a.root.child(
-            v(x, y, z + 0.37 * energy * f32::sin(beat)),
-            turn,
-            0.09 * rise,
-            bank,
+        let e = self.express(seat, 0., 0., false, 6.);
+        self.otter_pose(seat, e, t);
+        focus
+    }
+
+    pub(super) fn otter_pose(&mut self, seat: Joint, e: Expression, t: f32) -> Joint {
+        const COAT: u32 = 0x995e3c;
+        const BIB: u32 = 0xffddaf;
+        const PAW: u32 = 0x60382c;
+        let h = across(4.2, 2.05, e.rest);
+        let body = seat.torso(e, 0.);
+        self.rounded_box(body, v(0., 0., h * 0.5), v(3.2, 4., h), COAT, 0.17);
+        self.block(body, v(1.44, 0., h * 0.53), v(0.45, 2.69, h * 0.78), BIB);
+        let head = body.child(
+            v(0.27 + e.rest * 0.54, 0., h + 1.36 + 0.31 * e.happy),
+            e.yaw * 0.58,
+            e.pitch * 0.45 + 0.12 - 0.46 * e.rest + 0.28 * e.yawn,
+            e.roll - 0.15 * e.happy,
         );
-
-        let e = self.express(body, 0., 1., false, 4.);
-        let body = body.torso(e, -1.38);
-        self.rounded_box(body, [0.; 3], v(5.82, 3.66, 3.11), MILK, 0.21);
-        self.block(body, v(-2.83, 0., 0.22), v(2.56, 2.62, 0.91), 0xdce7ed);
-        self.block(body, v(-3.84, 0., 0.23), v(1.26, 3.28, 0.66), 0xbecedb);
-
-        let head = body.child(v(2.18, 0., 1.21), e.yaw, e.pitch, e.roll);
-        self.rounded_box(head, [0.; 3], v(3.46, 3.91, 3.36), MILK, 0.2);
+        self.rounded_box(head, [0.; 3], v(4.03, 5.64, 4.08), COAT, 0.19);
+        self.block(head, v(1.91, 0., -0.1), v(0.41, 4.84, 2.93), BIB);
         self.cute_eyes(
             head,
-            1.73,
-            1.,
-            -0.15,
-            0.78,
-            e.eyes(blink(t + n)),
+            2.13,
+            1.36,
+            0.16,
+            0.82,
+            e.eyes(blink(t)),
             e.happy,
             e.rest,
         );
-        self.block(head, v(2.05, 0., -0.54), v(1.08, 1.23, 0.59), 0xffb14f);
-        self.block(head, v(2.51, 0., -0.61), v(0.69, 0.85, 0.5), 0xf39745);
-
-        for s in SIDES {
-            let flap = 0.19 + (energy + 0.56 * e.flutter) * f32::sin(beat);
-            let arm = body.child(v(-0.2, s * 1.21, 0.76), s * 0.13, 0., s * flap);
-
-            self.block(arm, v(0.03, s * 2.39, 0.), v(3.67, 5.12, 0.91), 0xd6e0e7);
-
-            let tip = arm.child(
-                v(-0.55, 4.75 * s, 0.),
-                s * 0.35,
-                0.,
-                s * (-0.48 + 0.63 * energy * f32::sin(beat - 1.05)),
-            );
-
-            self.block(tip, v(0., s * 1.93, 0.), v(2.9, 4.15, 0.63), 0xe4e8ed);
-            self.block(tip, v(-0.16, s * 4.76, 0.), v(2.13, 1.88, 0.55), 0x526478);
-            self.block(tip, v(0.4, s * 5.7, 0.), v(0.93, 1.12, 0.43), 0x425566);
+        for side in SIDES {
+            self.block(head, v(-0.24, 2.45 * side, 1.37), v(1.23, 1.13, 1.26), PAW);
+            self.block(head, v(2.29, side * 0.57, -0.84), v(0.72, 1.15, 0.96), MILK);
+            self.block(body, v(1.21, side * 1.42, 0.42), v(1.86, 1.08, 0.84), PAW);
         }
+        self.block(head, v(2.59, 0., -0.49), v(0.55, 0.83, 0.54), 0x34222a);
 
-        focus
+        let shell = body.child(v(1.94, 0., 0.48 * h + 0.36 * e.happy), 0., 0.15, 0.);
+        for side in SIDES {
+            self.block(shell, v(-0.61, side * 1.6, 0.), v(1.89, 0.94, 1.16), PAW);
+            let ridge = shell.child(v(0., side * 0.73, 0.), 0., 0., -0.34 * side);
+            self.block(ridge, [0.; 3], v(0.67, 0.78, 1.33), 0xf18a78);
+        }
+        self.block(shell, [0.; 3], v(0.84, 0.93, 1.68), 0xffbd8e);
+        head
     }
 
     pub(super) fn duckling(&mut self, a: &Habitat, t: f32, n: f32) -> V3 {

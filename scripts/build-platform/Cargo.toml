@@ -3,3 +3,13 @@ name = "bamboo-platform-build"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+# This tool must run before Cargo can resolve the launcher's local patch paths.
+[workspace]
+
+[profile.fast]
+inherits = "release"
+opt-level = 1
+debug = 2
+strip = "none"
+incremental = true

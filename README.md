@@ -54,24 +54,21 @@
 
 | 偏好 | 设置位置 |
 | --- | --- |
-| 界面语言 | 在「设置 → 游戏管理 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
-| 游戏语言 | 在「设置 → 游戏管理」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
+| 界面语言 | 在「设置 → 常规 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
+| 游戏语言 | 在「设置 → 常规」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
 | 外观 | 在「设置 → 外观」切换深色、浅色或跟随系统，也可以更换主题色和壁纸。 |
 
 [查看默认外观设置](ui/docs/previews/launcher-theme.png)
 
 ## 管理实例
 
-| 查看当前配置 | 查找游戏资源 |
-| --- | --- |
-| [![实例概览，查看加载器、Java、内存和游戏内容](ui/docs/previews/launcher-overview.png)](ui/docs/previews/launcher-overview.png) | [![资源页，按版本和加载器筛选并查看项目详情](ui/docs/previews/launcher-resources.png)](ui/docs/previews/launcher-resources.png) |
-| 在「概览」核对运行环境，点击右侧条目管理模组、材质包和世界存档。 | 在「资源」选定分类和版本。安装模组前，先确认目标实例与加载器。 |
+在实例详情中，直接打开「模组」「材质包」或「世界存档」管理内容。要添加模组，在[资源页](ui/docs/previews/launcher-resources.png)筛选游戏版本和加载器，安装前确认目标实例。
 
-**准备更新整合包？** 先在「工具 → 实例恢复点」创建快照。只想备份一个世界时，打开「概览 → 世界存档 → 备份管理」。
+**准备更新整合包？** 先在「工具 → 实例恢复点」创建快照。只想备份一个世界时，打开「世界存档 → 备份管理」。
 
 **启动失败？** 先运行「工具 → 实例健康检查」。怀疑模组冲突时，用「安全启动」临时停用模组。在「日志」选择对应的启动时间，查看检查结果、游戏输出和退出原因。
 
-**磁盘快满了？** 在「设置 → 游戏目录」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
+**磁盘快满了？** 在「设置 → 存储」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
 
 ## 多人联机
 
@@ -94,7 +91,7 @@ Android 普通实例可加载模组 JAR 中的 Linux ARM64 glibc JNI 库。Fabri
 
 ## 从源码构建
 
-桌面端需要 Rust 稳定版和 Python 3。Linux 用户请先安装下方依赖。
+桌面端需要 Rust 稳定版、Git 和 Python 3.11 或更高版本。Linux 用户请先安装下方依赖。
 
 <details>
 <summary><strong>Linux 构建依赖</strong></summary>
@@ -113,13 +110,15 @@ Void Linux 对应的基础包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fo
 
 在仓库根目录运行以下命令。日常开发使用继承 Release 的 `fast` 配置，保留调试信息。构建缓存和产物放在仓库的 `target/` 下。
 
+平台构建会自动[准备补丁依赖](docs/README.md#上游依赖补丁)。首次检出、清空 `target/` 或更改补丁后，若要直接使用 Cargo 或 rust-analyzer，请先运行 `cargo build-platform prepare`。
+
 ```sh
-cargo build --profile fast -p bamboo-launcher
+cargo build-platform desktop --profile fast --locked
 cargo run --profile fast -p bamboo-launcher
 cargo test --profile fast --workspace --locked
 ```
 
-桌面正式构建使用 `cargo build --release --locked -p bamboo-launcher`。按[工作区约定](AGENTS.md)设置 `CARGO_PROFILE_RELEASE_DEBUG=2` 和 `CARGO_PROFILE_RELEASE_STRIP=none`，可执行文件位于 `target/release/`。
+桌面正式构建使用 `cargo build-platform desktop --release --locked`，产物和调试符号保留在 `target/release/`。
 
 Android 的工具链、验证目录和签名配置见 [构建验证 APK](android/docs/README.md#构建验证-apk)。
 

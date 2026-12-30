@@ -1,0 +1,18 @@
+diff --git a/src/android/window.rs b/src/android/window.rs
+index b602f37..6110999 100644
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -1339,3 +1339,3 @@ impl AndroidWindow {
+     ) -> std::result::Result<WgpuRenderer, FreshRendererError> {
+-        let context = Self::create_context(raw, backends).map_err(|error| FreshRendererError {
++        let context = Self::create_context(raw, backends, &config).map_err(|error| FreshRendererError {
+             backend: wgpu::Backend::Noop,
+@@ -1385,2 +1385,3 @@ impl AndroidWindow {
+         backends: wgpu::Backends,
++        config: &WgpuSurfaceConfig,
+     ) -> Result<gpui_wgpu::WgpuContext> {
+@@ -1404,3 +1405,3 @@ impl AndroidWindow {
+             .context("failed to create a probe surface")?;
+-        gpui_wgpu::WgpuContext::new(instance, &surface, None)
++        gpui_wgpu::WgpuContext::new(instance, &surface, config, None)
+     }

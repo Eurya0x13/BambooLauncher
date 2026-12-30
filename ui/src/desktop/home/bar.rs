@@ -1,9 +1,9 @@
 use super::*;
-use crate::design_system::{Continuous, Curve};
-use crate::{
-    design_system::{motion_zone, scaled_bamboo_mark, status},
-    desktop::{accounts::account_head, settings::ThemePreference},
-};
+use crate::design_system::status;
+use crate::desktop::page_scaffold::PageTurn;
+use bamboo_ui_widgets::action::primary;
+use gpui_kit::{Decorations, WindowControls};
+use std::cell::Cell;
 
 /// The display face in the prototype tracks Latin glyphs at −0.048 em. Keep
 /// shaped clusters intact and never mutate a layout held by GPUI's text cache.
@@ -26,14 +26,8 @@ fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl Into
     let cjk = title.chars().any(|c| matches!(c, '\u{3040}'..='\u{9fff}'));
     let base = m.headline() * if cjk && !m.phone { 0.84 } else { 1. };
     let limit = (m.summary_width() - 6.).max(1.);
-    let mut style = window.text_style();
-    style.font_weight = if m.phone {
-        FontWeight::MEDIUM
-    } else {
-        FontWeight::SEMIBOLD
-    };
+    let mut style = title_text_style(window, FontWeight::NORMAL);
     style.color = color;
-    style.font_family = "Google Sans".into();
     let measured = crate::desktop::staging::line_width(&title, px(base), &style, window);
     let tracked = !m.phone && title.is_ascii() && base >= 30.;
     let track = if tracked { base * 0.048 } else { 0. };
@@ -49,7 +43,7 @@ fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl Into
         .truncate()
         .line_height(px(m.headline() * 1.15))
         .text_size(px(size))
-        .font_weight(style.font_weight);
+        .font(style.font());
 
     if !tracked || advance * fit > limit + 0.1 {
         return label.child(title);
@@ -128,396 +122,126 @@ fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl Into
     )
 }
 
-/// Pages listed here give their heading or back action to the phone bar.
-/// Others keep both in the body.
-pub(super) fn bar_title(route: Route) -> Option<&'static str> {
-    match route {
-        Route::Instances
-        | Route::Detail(_)
-        | Route::Create
-        | Route::Resources
-        | Route::Multiplayer
-        | Route::Settings
-        | Route::Accounts => Some(route.title()),
-        _ => None,
-    }
+/// Server decorations already include any controls the host wants to expose.
+/// GPUI defaults to all capabilities even for windows with no client title bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WindowButtons {
+    minimize: bool,
+    fullscreen: bool,
 }
 
-/// Fixed side lanes hold the navigation still when the label or a running task changes.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PhoneBar {
-    brand: f32,
-    tools: f32,
-    label: f32,
-}
-
-impl PhoneBar {
-    // Four 42 px cells, three 2 px gaps and the tray padding.
-    const NAVIGATION: f32 = MEASURE_NAVIGATION;
-    // Tasks, theme and settings at 34 px, the account at 32 px, and three 2 px gaps.
-    // Always reserve the task button, so starting a download moves nothing.
-    const TOOLS: f32 = 3. * 34. + 32. + 3. * 2.;
-    const LOGO: f32 = 32. * 1.13;
-    const GAP: f32 = logical::SPACE_S2;
-
-    fn applies(m: Layout) -> bool {
-        m.phone && m.width < 1140. * m.scale
+impl WindowButtons {
+    fn for_window(window: &Window) -> Option<Self> {
+        Self::resolve(
+            window.window_decorations(),
+            window.window_controls(),
+            window.is_minimizable(),
+            window.is_resizable(),
+        )
     }
 
-    /// Returns `None` when the page must show its own heading.
-    pub(super) fn new(m: Layout) -> Option<Self> {
-        if !Self::applies(m) {
-            return None;
-        }
-
-        let free = m.width - 2. * m.inset - Self::NAVIGATION - Self::GAP;
-        let tools = Self::TOOLS.max(free * 0.5);
-        let brand = free - tools;
-        let label = (brand - Self::LOGO - Self::GAP * 1.5).min(160. * m.scale);
-
-        (label >= 96. * m.scale).then_some(Self {
-            brand,
-            tools,
-            label,
+    fn resolve(
+        decorations: Decorations,
+        controls: WindowControls,
+        minimizable: bool,
+        resizable: bool,
+    ) -> Option<Self> {
+        matches!(decorations, Decorations::Client { .. }).then_some(Self {
+            minimize: controls.minimize && minimizable,
+            fullscreen: controls.fullscreen && resizable,
         })
     }
+
+    fn render(
+        self,
+        window: &Window,
+        cx: &Context<AppShell>,
+        icon: impl Fn(&'static str, &'static str, IconName) -> Button,
+    ) -> [Option<Button>; 3] {
+        let minimize = self.minimize.then(|| {
+            icon("window-minimize", tr!("最小化"), IconName::Minus).on_click(|_, window, cx| {
+                cx.stop_propagation();
+                window.minimize_window();
+            })
+        });
+        let fullscreen = self.fullscreen.then(|| {
+            let (label, glyph) = if window.is_fullscreen() {
+                (tr!("退出全屏"), IconName::Minimize)
+            } else {
+                (tr!("全屏"), IconName::Maximize)
+            };
+            icon("window-fullscreen", label, glyph).on_click(|_, window, cx| {
+                cx.stop_propagation();
+                window.toggle_fullscreen();
+            })
+        });
+        let close = icon("window-close", tr!("关闭"), IconName::Close).on_click(cx.listener(
+            |view, _, window, cx| {
+                cx.stop_propagation();
+                if view.can_close_window(window, cx) {
+                    window.remove_window();
+                }
+            },
+        ));
+        [minimize, fullscreen, Some(close)]
+    }
 }
+
+pub(in crate::desktop) use bamboo_ui_widgets::action::primary::LaunchSize;
 
 impl AppShell {
-    /// Text needs a surface when the wallpaper runs behind the bar.
-    fn bar_plate(&self) -> bool {
-        self.appearance.has_backdrop() && !self.appearance.staged
-    }
-
-    /// The arrow and its label share one target that fills the height of the bar.
-    fn bar_back(
+    /// Window controls stand on the shell above the sheet, on hosts that draw no title bar.
+    pub(in crate::desktop) fn window_strip(
         &self,
-        id: &'static str,
-        name: String,
-        title: &'static str,
-        bar: PhoneBar,
-        m: Layout,
-    ) -> Button {
-        let colors = self.home.lighting.frame.colors;
-        let plate = self.bar_plate();
-        let scale = m.scale;
-
-        Button::animated(id, name, 180, move |f| {
-            let press = colors
-                .surface_hover
-                .opacity(f.hover.max(f.depth).clamp(0., 1.));
-            let fill = if plate {
-                colors.surface.blend(press)
-            } else {
-                press
-            };
-
-            row()
-                .h(px(m.header))
-                .min_w(CONTROL_ANDROID_MIN_TARGET_DP * scale)
-                .max_w(px(bar.label))
-                .child(
-                    row()
-                        .relative()
-                        .top(px(f.depth))
-                        .min_w_0()
-                        .h(BUTTON_MEDIUM * scale)
-                        .px(SPACE_TIGHT * scale)
-                        .gap(SPACE_S1 * scale)
-                        .bg(fill)
-                        .g2(Curve::Control)
-                        .text_size(TEXT_H3.size * scale)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.text)
-                        .child(
-                            div()
-                                .flex_none()
-                                .child(scaled_icon(IconName::ArrowLeft, 1.)),
-                        )
-                        .child(div().min_w_0().truncate().child(title)),
-                )
-        })
-        .focus_inside(Curve::Control)
-    }
-
-    /// Names the page beside the logo, or the launcher while the body keeps its heading.
-    fn phone_label(
-        &self,
-        bar: PhoneBar,
-        m: Layout,
         window: &Window,
         cx: &Context<Self>,
-    ) -> AnyElement {
-        match self.route {
-            Route::Detail(_) => {
-                // The body shows the full instance name. The bar names the way out.
-                let parent = self.detail_parent();
-                return self
-                    .bar_back("back-from-instance", parent.to_owned(), parent, bar, m)
-                    .track_focus(&self.detail.back_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)))
-                    .into_any_element();
-            }
-            Route::Create => {
-                // Changing a loader has its own heading and back action in the body.
-                if let Some(parent) = self.create_parent() {
-                    let name = tr_format!("返回{}", parent);
-                    return self
-                        .bar_back("create-back", name, self.route.title(), bar, m)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.step_back_create(window, cx)),
-                        )
-                        .into_any_element();
-                }
-            }
-            _ => {}
-        }
-
-        let colors = self.home.lighting.frame.colors;
-        let size = TEXT_H3.size * m.scale;
-        let small = TEXT_LABEL.size * m.scale;
-        let gap = 8. * m.scale;
-        let plate = self.bar_plate();
-        let pad = if plate { 8. } else { 0. };
-        let mut style = window.text_style();
-        style.font_weight = FontWeight::MEDIUM;
-        let measure = |text: &str, size: Pixels| {
-            crate::desktop::staging::line_width(text, size, &style, window).ceil()
+    ) -> Option<Div> {
+        let buttons = WindowButtons::for_window(window)?;
+        let icon = |id, label, glyph| {
+            let side = logical::METRIC_TOPBAR_WINDOW_COMPACT;
+            tool(self.home.lighting.frame, id, label, glyph, side, false)
         };
-        let room = bar.label - pad * 2.;
-        let named = self.bar_names_page() && self.route != Route::Create;
-        let page = bar_title(self.route).filter(|_| named);
-        let title = page.unwrap_or_else(|| {
-            let name = "Bamboo Launcher";
-            if measure(name, size) <= room {
-                name
-            } else {
-                "Bamboo"
-            }
-        });
-        let count = (self.route == Route::Instances).then(|| self.instance_count_label(cx));
-        let both = count
-            .as_ref()
-            .is_none_or(|count| measure(title, size) + gap + measure(count, small) <= room);
-        // A selection count matters more than the heading. A plain total gives way to it.
-        let selecting = self.has_instance_multi_select();
-        let show_title = both || !selecting;
-        let count = count.filter(|_| both || selecting);
 
-        row()
-            .min_w_0()
-            .max_w(px(bar.label))
-            .gap(px(gap))
-            .px(px(pad))
-            .line_height(TEXT_H2.line_height * m.scale)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors.text)
-            .when(plate, |el| el.bg(colors.surface).g2(Curve::Control))
-            .children(show_title.then(|| {
-                div()
-                    .id("page-label")
-                    .when(page.is_some(), |el| {
-                        el.role(Role::Heading).aria_level(1).aria_label(title)
-                    })
-                    .min_w_0()
-                    .truncate()
-                    .text_size(size)
-                    .child(title)
-            }))
-            .children(count.map(|count| {
-                div()
-                    .id("instance-result-count")
-                    .role(Role::Status)
-                    .min_w_0()
-                    .truncate()
-                    .text_size(small)
-                    .text_color(colors.text_muted)
-                    .child(count)
-            }))
-            .into_any_element()
+        Some(
+            row()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(METRIC_WINDOW_STRIP)
+                .pr(METRIC_SHEET_GAP)
+                .gap(SPACE_S1)
+                .justify_end()
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+                    window.start_window_move();
+                })
+                .children(buttons.render(window, cx, icon).into_iter().flatten()),
+        )
     }
 
-    pub(in crate::desktop) fn home_bar(
-        &mut self,
-        m: Layout,
+    /// Names and versions arrive together on both pages. Instance IDs have no spatial order.
+    pub(in crate::desktop) fn instance_caption_pose(
+        key: &'static str,
+        selected: Option<ItemId>,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let colors = self.home.lighting.frame.colors;
-        let compact = m.width < 1140. * m.scale;
-        // The label names the page, so wide phones use the same icon strip.
-        let icons = PhoneBar::applies(m) || m.width < 900. * m.scale;
-        let tight = m.width < 500. * m.scale;
-        let phone_bar = PhoneBar::new(m);
-        let (logo, sensor) = motion_zone("home-logo", 600, window, cx);
-        let logo_size = if compact { 1.13 } else { 1.48 };
-        let brand = row()
-            .relative()
-            .gap(SPACE_S2)
-            .child(
-                row()
-                    .size(METRIC_BRAND * logo_size)
-                    .justify_center()
-                    .relative()
-                    .top(px(-3. * logo.hover))
-                    .child(scaled_bamboo_mark(
-                        cx,
-                        logo_size * (1. - 0.045 * logo.hover),
-                    )),
-            )
-            .child(sensor)
-            .children(phone_bar.map(|bar| self.phone_label(bar, m, window, cx)))
-            .when(!icons, |el| {
-                el.child(
-                    div()
-                        .text_size((if compact { TEXT_H3.size } else { TEXT_H2.size }) * m.scale)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Bamboo Launcher"),
-                )
-            });
+        cx: &mut App,
+    ) -> (f32, f32) {
+        let state = window.use_keyed_state(key, cx, |_, _| Cell::new((selected, None::<PageTurn>)));
+        let state = state.read(cx);
+        let (previous, mut turn) = state.get();
+        let now = Instant::now();
+        if cx.reduce_motion() {
+            turn = None;
+        } else if previous != selected {
+            turn = Some(PageTurn::start(turn, 1., now, MOTION_FAST));
+        }
 
-        let (nav, nav_width) = self.navigation_strip(m, icons, compact, window, cx);
-        let (mode, label, glyph) = if self.appearance.night(window) {
-            (ThemePreference::Light, tr!("切换至浅色主题"), IconName::Sun)
-        } else {
-            (ThemePreference::Dark, tr!("切换至深色主题"), IconName::Moon)
-        };
-        let face = self.library.selected_account();
-        let name = face
-            .map_or(tr!("账户管理"), |user| user.name.as_str())
-            .to_owned();
-        let account =
-            row()
-                .gap(SPACE_COMPACT)
-                .px(SPACE_S1)
-                .h(BUTTON_MEDIUM)
-                .children(face.map(|user| {
-                    account_head(user, px(if compact { 24. } else { 28. }), window, cx)
-                }))
-                .when(face.is_none(), |el| {
-                    el.child(scaled_icon(IconName::UserRound, 1.))
-                })
-                .when(!compact, |el| {
-                    el.child(
-                        div()
-                            .max_w(METRIC_ACCOUNT_NAME)
-                            .truncate()
-                            .text_size(TEXT_ACTION.size)
-                            .child(name.clone()),
-                    )
-                });
-        let account_open = self.current_navigation() == Route::Accounts;
-        let account_menu = self.dropdown(
-            "profile-picker",
-            popup::Menu::Account,
-            move |open| {
-                Button::animated("manage-accounts", name, 280, move |f| {
-                    let fill = if open { 1. } else { f.hover.max(f.depth) };
-                    div()
-                        .relative()
-                        .top(px(f.depth))
-                        .bg(if account_open {
-                            colors.surface_selected
-                        } else {
-                            colors.surface_hover.opacity(fill)
-                        })
-                        .when(account_open, |el| el.text_color(colors.accent))
-                        .g2(Curve::Control)
-                        .child(account.when(!compact, |el| {
-                            el.child(menu::Arrow {
-                                id: "user-arrow",
-                                open,
-                                size: ICON_MEDIUM,
-                                scale: 1. - 0.14 * f.depth,
-                            })
-                        }))
-                })
-            },
-            cx,
-        );
-        let side = if compact { 34. } else { 36. };
-        let tasks = self.task_button(side, cx);
-        let busy = tasks.is_some();
-        let tools = row()
-            .gap(if tight { SPACE_S0 } else { SPACE_MICRO })
-            .when(
-                !cfg!(target_os = "android") && self.route != Route::Home,
-                |el| el.child(self.header_filters(cx)),
-            )
-            .children(tasks)
-            .when(!tight, |el| {
-                el.child(
-                    tool(
-                        self.home.lighting.frame,
-                        "home-mode",
-                        label,
-                        glyph,
-                        side,
-                        false,
-                    )
-                    .on_click(
-                        cx.listener(move |view, _, window, cx| view.set_theme(mode, window, cx)),
-                    ),
-                )
-            })
-            .child(
-                tool(
-                    self.home.lighting.frame,
-                    "home-settings",
-                    tr!("设置"),
-                    IconName::Settings,
-                    side,
-                    self.route == Route::Settings,
-                )
-                .on_click(
-                    cx.listener(|view, _, window, cx| view.navigate(Route::Settings, window, cx)),
-                ),
-            )
-            .when(!compact, |el| {
-                el.child(divider(20., colors.border).mx(SPACE_S3))
-            })
-            .child(account_menu);
-        #[cfg(not(target_os = "android"))]
-        let tools = tools.when(!tight, |el| {
-            let icon = |id, label, glyph| {
-                let side = if compact { 30. } else { 36. };
-                tool(self.home.lighting.frame, id, label, glyph, side, false)
-            };
-            el.child(divider(20., colors.border).mx(if compact {
-                SPACE_MICRO
-            } else {
-                SPACE_COMPACT
-            }))
-            .children(Self::window_controls(window, cx, icon))
-        });
-
-        // Balance the two wings while there is room. Let them use intrinsic
-        // widths first on narrow screens, especially with a filter or a job.
-        let pad = if tight { 5. } else { m.inset };
-        let room = (m.width - 2. * pad - nav_width - 8.) * 0.5;
-        let min_side = if compact { 228. } else { 370. };
-        let actions = f32::from(busy) * (side + 2.);
-        let center = !tight && room >= (min_side + actions).max(210. * m.scale);
-        let lanes = match phone_bar {
-            Some(bar) => Some((bar.brand, bar.tools)),
-            None => center.then_some((room, room)),
-        };
-        let brand = brand.when_some(lanes, |el, (width, _)| el.w(px(width)));
-        let tools = tools.when_some(lanes, |el, (_, width)| el.w(px(width)).justify_end());
-
-        row()
-            .h(px(m.header))
-            .w_full()
-            .flex_none()
-            // Do not let the scene capture a touch before it becomes a navigation click.
-            .occlude()
-            .pl(px(pad))
-            .pr(px(pad))
-            .gap(SPACE_S1)
-            .justify_between()
-            .child(brand)
-            .child(nav)
-            .child(tools)
+        state.set((selected, turn));
+        if let Some((lift, fade)) = turn.and_then(|turn| turn.pose(now)) {
+            window.request_animation_frame();
+            return (lift, 1. - 0.24 * fade);
+        }
+        (0., 1.)
     }
 
     pub(super) fn home_summary(
@@ -537,7 +261,7 @@ impl AppShell {
         let narrow = m.summary_width() < 324. * m.scale;
         let active = current.is_some_and(|item| self.launch_blocked(item.id));
         // The button below already says what to do.
-        let welcome = if cfg!(target_os = "android") {
+        let welcome = if self.appearance.compact {
             tr!("新建实例")
         } else {
             tr!("开始你的冒险")
@@ -545,18 +269,19 @@ impl AppShell {
         let title = current
             .map_or(welcome, |i| i.name.as_str())
             .replace(['\n', '\r'], " ");
-        let started = Some(self.home.identity);
-        let (duration, delay) = if cfg!(target_os = "android") {
-            (420., 58.)
-        } else {
-            (180., 30.)
+        let (lift, opacity) =
+            Self::instance_caption_pose("home-caption", current.map(|item| item.id), window, cx);
+        let caption_line = || {
+            div()
+                .relative()
+                .top(SPACE_S1 * m.scale * lift)
+                .opacity(opacity)
+                .w_full()
         };
-        let name = progress(started, 0., duration, window, cx);
-        let meta = progress(started, delay, duration, window, cx);
         let caption = if small { TEXT_CAPTION } else { TEXT_BODY };
         let eyebrow = row()
             .gap(if small { SPACE_S2 } else { SPACE_S3 })
-            .text_color(colors.accent)
+            .text_color(colors.text)
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(caption.size * m.scale)
             .line_height(caption.line_height * m.scale)
@@ -585,7 +310,7 @@ impl AppShell {
                                 1.
                             }))
                             .when(m.phone, |el| el.rounded(px(m.scale)))
-                            .bg(colors.accent)
+                            .bg(colors.accent_ink)
                     })),
             )
             .child(if active {
@@ -655,8 +380,7 @@ impl AppShell {
             })
             .when(!tiny && current.is_some(), |el| el.child(eyebrow))
             .child(
-                lift(name)
-                    .w_full()
+                caption_line()
                     .mt(px(if m.phone && !tiny {
                         3. * m.scale
                     } else if tiny {
@@ -669,8 +393,7 @@ impl AppShell {
                     .child(headline(title, m, window, colors.text)),
             )
             .child(
-                lift(meta)
-                    .w_full()
+                caption_line()
                     .mt(if m.phone {
                         SPACE_MICRO
                     } else if tiny {
@@ -704,217 +427,82 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = item.id;
-        let small = m.pocket || m.stacked;
-        let s = m.scale;
-        let room = m.summary_width();
-        let narrow = room < 320. * s;
-        let tall = if m.phone {
-            48. * s
-        } else if small {
-            (m.height * 0.113).clamp(42., 50.)
-        } else {
-            54. * s
-        };
-        let side = if m.phone {
-            40. * s
-        } else if small {
-            44.
-        } else {
-            48. * s
-        };
-        let main = if m.phone {
-            138. * s
-        } else if small {
-            (m.width * 0.16).clamp(112., 152.)
-        } else {
-            166. * s
-        };
-        let colors = self.home.lighting.frame.colors;
-        let label = tr!("启动游戏");
-        let busy = self.launch_blocked(id);
-        let (group, sensor) = motion_zone("launch-group", 320, window, cx);
-        let top = effects::offset(group);
-        let ink = self.home.lighting.frame.ink;
-        let start = Button::animated("home-launch", label, 420, move |f| {
-            let cover = f.hover;
-            row()
-                .relative()
-                .top(px(top))
-                .overflow_hidden()
-                .justify_center()
-                .gap(if small { SPACE_S2 } else { SPACE_S3 })
-                .when(m.phone, |el| el.gap(SPACE_COMPACT * s).pr(SPACE_S3 * s))
-                .w(px(main))
-                .h(px(tall))
-                .text_size(
-                    if small {
-                        TEXT_ACTION.size
-                    } else {
-                        TEXT_H3.size
-                    } * s,
-                )
-                .font_weight(if m.phone {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::SEMIBOLD
-                })
-                .text_color(colors.on_accent)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .h_full()
-                        .w(px(main * (1.02 * cover - 0.02).max(0.)))
-                        .bg(colors.accent_pressed.opacity(0.58))
-                        .g2(Curve::Left),
-                )
-                .child(effects::play(f, colors.accent, m.phone.then_some(s)))
-                .when_else(
-                    !label.is_ascii() && label.chars().count() < 8,
-                    |el| {
-                        el.child(
-                            row()
-                                .gap((if m.phone { SPACE_S0 } else { SPACE_MICRO }) * s)
-                                .children(label.chars().map(|c| div().child(c.to_string()))),
-                        )
-                    },
-                    |el| el.child(label),
-                )
-                .when_some(f.entered.filter(|ms| *ms < 730.), |el, ms| {
-                    el.child(effects::shine(ms))
-                })
-        })
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.launch_from(id, Route::Home, None, window, cx);
-        }));
-        let menu = self.dropdown(
-            "launch-modes",
-            popup::Menu::Launch(id, main + side),
-            move |open| {
-                Button::animated("home-options", tr!("启动选项"), 320, move |f| {
-                    let fill = if open { 1. } else { f.hover.max(f.depth) };
-                    let tint = ink
-                        .split
-                        .opacity(if m.phone { 0. } else { 0.098 * (1. - fill) });
-                    row()
-                        .justify_center()
-                        .relative()
-                        .top(px(top))
-                        .bg(tint)
-                        .g2(Curve::Right)
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(colors.accent_pressed.opacity(fill))
-                                .g2(Curve::Right),
-                        )
-                        .text_color(colors.on_accent)
-                        .w(px(side))
-                        .h(px(tall))
-                        .child(
-                            divider(
-                                if m.phone { 20. * s } else { 21. },
-                                colors.on_accent.opacity(0.34),
-                            )
-                            .absolute()
-                            .left_0(),
-                        )
-                        .child(menu::Arrow {
-                            id: "launch-arrow",
-                            open,
-                            size: ICON_MEDIUM,
-                            scale: 1. - 0.14 * f.depth,
-                        })
-                })
-            },
-            cx,
-        );
-        let face = if m.phone {
-            use crate::design_system::tokens::RADIUS_CONTROL;
-            use gpui_kit::{linear_color_stop, linear_gradient};
+        let mut size = LaunchSize::standard(m.phone, m.scale);
+        if !m.phone && (m.pocket || m.stacked) {
+            size.small = true;
+            size.tall = (m.height * 0.113).clamp(42., 50.);
+            size.side = 44.;
+            size.main = (m.width * 0.16).clamp(112., 152.);
+            size.gap = logical::SPACE_S3;
+        }
 
-            let edge = (1.5 - group.depth) * s;
-            div()
-                .relative()
-                .top(px(top))
-                .bg(linear_gradient(
-                    ink.angle,
-                    linear_color_stop(ink.start, 0.),
-                    linear_color_stop(ink.end, 1.),
-                ))
-                .g2(Curve::Control)
-                .rounded(RADIUS_CONTROL)
-                .shadow(vec![
-                    shadow(ink.edge, edge, 0.5, 0.),
-                    shadow(ink.shadow.opacity(0.12), 6. * s, 0.5, -2. * s),
-                ])
-        } else {
-            effects::primary(group, self.home.lighting.frame)
-        };
-        let start = row()
-            .gap_0()
-            .relative()
-            .flex_none()
-            .h(px(tall))
-            .child(face.absolute().left_0().w(px(main + side)).h(px(tall)))
-            .child(sensor)
-            .child(start)
-            .child(menu);
+        self.launch_row(size, m.summary_width(), item.id, window, cx)
+    }
 
-        let detail = Button::animated(
-            "home-instance-detail",
-            tr!("实例详情"),
-            effects::LINK_MS,
-            move |f| {
-                let label = (!narrow).then(|| tr!("实例详情").into());
-
-                let pad = if narrow {
-                    4.
-                } else if m.phone {
-                    8. * s
-                } else {
-                    11.
-                };
-
-                div().flex().px(px(pad)).child(
-                    effects::link_face(f, colors, label, m.phone.then_some(s), px(8.))
-                        .h(px(if m.phone {
-                            tall
-                        } else if small {
-                            40.
-                        } else {
-                            48.
-                        }))
-                        .text_size(
-                            if small {
-                                TEXT_BODY.size
-                            } else {
-                                TEXT_ACTION.size
-                            } * s,
-                        ),
-                )
-            },
-        )
-        .track_focus(&self.home_details_focus)
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.open_home_detail(id, window, cx);
-        }));
+    fn launch_row(
+        &self,
+        size: LaunchSize,
+        width: f32,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::MEDIUM;
+        let label = tr!("实例详情");
+        let measured =
+            crate::desktop::staging::line_width(label, size.detail_size(), &style, window);
+        let size = size.fit(width, measured);
+        let detail = size
+            .detail(
+                "home-instance-detail",
+                label,
+                self.home.lighting.frame.colors,
+            )
+            .track_focus(&self.home_details_focus)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.open_home_detail(id, window, cx);
+            }));
 
         row()
-            .gap(if small { SPACE_S3 } else { SPACE_S5 })
-            .when_else(
-                busy,
-                |line| {
-                    line.child(
-                        self.launch_button("home-busy", id, cx)
-                            .padding(SPACE_S3, SPACE_COMPACT),
-                    )
-                },
-                |line| line.child(start),
-            )
+            .gap(px(size.gap))
+            .child(self.launch_control(size, id, cx))
             .child(detail)
+    }
+
+    /// The home summary and library strip share the entire launch control and its hit areas.
+    pub(in crate::desktop) fn launch_control(
+        &self,
+        size: LaunchSize,
+        id: ItemId,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if self.launch_state(id).1 {
+            return row().flex_none().child(
+                self.launch_button("home-busy", id, cx)
+                    .padding(SPACE_S3, SPACE_COMPACT),
+            );
+        }
+
+        let frame = self.home.lighting.frame;
+        let launch = primary::SplitButton {
+            size,
+            colors: frame.colors,
+            ink: frame.ink,
+        };
+        let start = cx.listener(move |view, _, window, cx| {
+            view.launch_from(id, view.route, None, window, cx);
+        });
+        row().flex_none().child(self.dropdown(
+            "launch-modes",
+            popup::Menu::Launch(id, size.main + size.side),
+            move |open| {
+                launch
+                    .button("home-launch", tr!("启动游戏"), None, open)
+                    .on_click(start)
+            },
+            cx,
+        ))
     }
 }
 
@@ -923,35 +511,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn phone_label_never_displaces_the_navigation_or_the_tools() {
-        for scale in [0.9, 1., 1.25] {
-            for width in [560., 640., 773., 890., 1000.] {
-                let m = Layout::new(width * scale, 360. * scale, scale, true);
-                let bar = PhoneBar::new(m).expect("landscape phones have room for a label");
-                let used = bar.brand + bar.tools + PhoneBar::NAVIGATION + PhoneBar::GAP;
+    fn server_titlebars_do_not_duplicate_gpui_default_controls() {
+        let all = WindowControls::default();
+        assert!(WindowButtons::resolve(Decorations::Server, all, true, true).is_none());
+    }
 
-                assert!((used + m.inset * 2. - m.width).abs() < 0.01);
-                assert!(bar.tools >= PhoneBar::TOOLS);
-                assert!(bar.label + PhoneBar::LOGO + PhoneBar::GAP <= bar.brand);
-                assert!(bar.label <= 160. * scale + 0.01);
-            }
+    #[test]
+    fn client_titlebar_offers_only_supported_actions() {
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        let all = WindowControls::default();
+        let controls = WindowButtons::resolve(client, all, true, true).unwrap();
+        assert!(controls.minimize && controls.fullscreen);
+        let fixed = WindowButtons::resolve(client, all, false, false).unwrap();
+        assert!(!fixed.minimize && !fixed.fullscreen);
+
+        for (minimize, fullscreen) in [(true, false), (false, true)] {
+            let limited = WindowControls {
+                minimize,
+                fullscreen,
+                ..all
+            };
+            let buttons = WindowButtons::resolve(client, limited, true, true).unwrap();
+            assert_eq!(buttons.minimize, minimize);
+            assert_eq!(buttons.fullscreen, fullscreen);
         }
-    }
-
-    #[test]
-    fn a_cramped_phone_drops_the_label_but_keeps_every_control() {
-        // At 80% the controls keep their size while the window has only 448 px.
-        let m = Layout::new(448., 288., 0.8, true);
-        let used = PhoneBar::LOGO + PhoneBar::NAVIGATION + PhoneBar::TOOLS + PhoneBar::GAP;
-
-        assert!(PhoneBar::applies(m));
-        assert!(PhoneBar::new(m).is_none());
-        assert!(used + m.inset * 2. <= m.width);
-    }
-
-    #[test]
-    fn desktop_and_portrait_keep_their_page_headings() {
-        assert!(PhoneBar::new(Layout::new(1280., 720., 1., false)).is_none());
-        assert!(PhoneBar::new(Layout::new(360., 774., 1., true)).is_none());
     }
 }

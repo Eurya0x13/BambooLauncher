@@ -1,0 +1,14 @@
+[cosmic-text]
+version = "0.19.0"
+sha256 = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
+patch = "cosmic-text.patch"
+
+[gpui_renderer_d3d11]
+version = "0.3.0"
+sha256 = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
+patch = "gpui_renderer_d3d11.patch"
+
+[gpui_renderer_wgpu]
+version = "0.3.0"
+sha256 = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
+patch = "gpui_renderer_wgpu.patch"

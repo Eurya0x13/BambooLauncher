@@ -222,7 +222,14 @@ pub async fn retry<'a, T>(
 
         let mut delay = deferred.map_or(Duration::ZERO, |d| d.cooldown.remaining(now));
         if delay.is_zero() {
-            delay = Duration::from_millis(250 * (source.attempts - source.remaining) as u64);
+            let failures = source.attempts - source.remaining;
+            // First transient retry runs immediately so mirror dispatchers can
+            // hand out a fresh healthy edge node without artificial sleep.
+            delay = if failures <= 1 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(150 * (failures - 1) as u64)
+            };
         }
 
         if delay <= wait_budget {
@@ -231,12 +238,19 @@ pub async fn retry<'a, T>(
             source.remaining = 0;
         }
 
-        let Some((next, source)) = sources
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.remaining > 0)
-            .min_by_key(|(_, source)| source.ready_at)
-        else {
+        // Only switch away immediately when the server requested a cooldown or
+        // this source has no attempts left. Transient edge-node drops should
+        // retry the preferred source before falling back to a slower origin.
+        let keep_current = deferred.is_none() && sources[index].remaining > 0;
+        let Some((next, source)) = (if keep_current {
+            Some((index, &sources[index]))
+        } else {
+            sources
+                .iter()
+                .enumerate()
+                .filter(|(_, source)| source.remaining > 0)
+                .min_by_key(|(_, source)| source.ready_at)
+        }) else {
             return Err(error);
         };
 

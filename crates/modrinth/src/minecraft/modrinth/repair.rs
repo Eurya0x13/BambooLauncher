@@ -1,6 +1,13 @@
 //! Stage a proposed fix outside game/mods. A Modrinth project or a release name
 //! is a discovery hint. Only the loader declarations inside the JAR decide compatibility.
-use super::*;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use tempfile::TempDir;
+
+use super::{install::plan_install, *};
 use crate::minecraft::diagnostics::{self, RepairTarget};
 
 // Bound speculative downloads for projects with many releases or required dependencies.

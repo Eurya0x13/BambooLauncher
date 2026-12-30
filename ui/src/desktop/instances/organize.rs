@@ -1,6 +1,7 @@
 use super::*;
-use crate::design_system::text_field_on;
+use crate::design_system::text_field;
 pub(super) use bamboo_ui_instances::organize::*;
+use bamboo_ui_widgets::settings::{Section, SettingRow};
 
 pub(super) fn new_organizer(
     instances: &[Instance],
@@ -8,7 +9,7 @@ pub(super) fn new_organizer(
     cx: &mut Context<AppShell>,
 ) -> Organizer {
     let entries = instances.iter().map(|i| (i.id, load(i))).collect();
-    let groups = choices(&entries);
+    let (groups, group_counts) = choices(&entries);
     let filter = select(groups.clone(), Filter::All, window, cx, |view, _, cx| {
         view.instance_filter_changed(cx)
     });
@@ -17,6 +18,7 @@ pub(super) fn new_organizer(
     Organizer {
         entries,
         groups: groups.into(),
+        group_counts,
         filter,
         group,
         draft: Default::default(),
@@ -99,7 +101,7 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn organization_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
+    pub(super) fn organization_panel(&self, id: ItemId, cx: &Context<Self>) -> ToolPanel {
         let org = &self.instance_list.organizer;
         let pending = org.saving.is_some();
         let mut draft = org.draft.clone();
@@ -107,55 +109,43 @@ impl AppShell {
         draft.group = org.group.read(cx).value().trim().to_owned();
         let unchanged = org.entries.get(&id).is_none_or(|e| e.tags == draft);
 
-        column()
-            .gap(SPACE_S2)
-            .child(
-                row()
-                    .gap(SPACE_S3)
-                    .flex_wrap()
-                    .child(tool_option(
-                        "favorite-instance",
-                        tr!("收藏"),
-                        draft.favorite,
-                        pending,
-                        cx.listener(|view, val, _, cx| {
-                            view.instance_list.organizer.draft.favorite = *val;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(tool_option(
-                        "pin-instance",
-                        tr!("置顶"),
-                        draft.pinned,
-                        pending,
-                        cx.listener(|view, val, _, cx| {
-                            view.instance_list.organizer.draft.pinned = *val;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(text_field_on(
-                "instance-group",
-                tr!("自定义分组"),
-                &org.group,
-                None,
-                if cfg!(target_os = "android") {
-                    palette(cx).surface
-                } else {
-                    palette(cx).canvas
-                },
-                cx,
+        let flags = Section::on(palette(cx).inset_surface())
+            .child(SettingRow::check(
+                "favorite-instance",
+                tr!("收藏"),
+                draft.favorite,
+                pending,
+                cx.listener(|view, val, _, cx| {
+                    view.instance_list.organizer.draft.favorite = *val;
+                    cx.notify();
+                }),
             ))
-            .child(
-                row().justify_end().child(
-                    Button::new("save-organization", tr!("保存"))
-                        .tile()
-                        .variant(ButtonVariant::Primary)
-                        .state(ButtonState::disabled_if(pending || unchanged))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.save_organization(id, window, cx)
-                        })),
+            .child(SettingRow::check(
+                "pin-instance",
+                tr!("置顶"),
+                draft.pinned,
+                pending,
+                cx.listener(|view, val, _, cx| {
+                    view.instance_list.organizer.draft.pinned = *val;
+                    cx.notify();
+                }),
+            ))
+            .build();
+        let body = column().child(flags).child(text_field(
+            "instance-group",
+            tr!("自定义分组"),
+            &org.group,
+            None,
+            cx,
+        ));
+        ToolPanel::new(body).action(
+            Button::new("save-organization", tr!("保存"))
+                .tile()
+                .variant(ButtonVariant::Primary)
+                .state(ButtonState::disabled_if(pending || unchanged))
+                .on_click(
+                    cx.listener(move |view, _, window, cx| view.save_organization(id, window, cx)),
                 ),
-            )
+        )
     }
 }

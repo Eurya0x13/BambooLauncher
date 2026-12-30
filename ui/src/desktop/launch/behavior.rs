@@ -2,7 +2,9 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
+use crate::desktop::x11::xid;
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,15 +24,6 @@ impl Action {
         } else {
             self
         }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn xid(window: &Window) -> Option<u32> {
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Xcb(h) => Some(h.window.get()),
-        RawWindowHandle::Xlib(h) => h.window.try_into().ok(),
-        _ => None,
     }
 }
 

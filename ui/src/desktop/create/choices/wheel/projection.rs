@@ -16,9 +16,16 @@ pub struct Band {
 
 impl Projection {
     pub fn new(height: f32) -> Self {
+        // A short wheel leaves more rows below the current version.
+        let anchor = if height < crate::design_system::tokens::BREAKPOINT_LANDSCAPE_HEIGHT {
+            0.31
+        } else {
+            0.405
+        };
+
         Self {
             height,
-            center: (height * 0.405).max(32.),
+            center: (height * anchor).max(32.),
             pitch: (height * 0.174).clamp(36., 69.),
         }
     }

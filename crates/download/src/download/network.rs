@@ -12,7 +12,7 @@ use std::{
 use tokio::sync::oneshot;
 use url::Origin;
 
-const LIMIT: usize = 32;
+const LIMIT: usize = 192;
 pub(super) static NETWORK: LazyLock<Network> = LazyLock::new(Network::default);
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]

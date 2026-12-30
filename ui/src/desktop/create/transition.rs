@@ -1,7 +1,7 @@
 //! Position and editing depth are independent, so a reversal keeps the current pose.
 use crate::design_system::{Spring, tokens::*};
 use crate::desktop::page_scaffold::PageTurn;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub(super) struct Transition {
@@ -14,6 +14,7 @@ pub(super) struct Transition {
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
     pub position: f32,
+    pub step_elapsed: Option<Duration>,
     pub x: f32,
     pub y: f32,
     pub remaining: f32,
@@ -53,12 +54,14 @@ impl Transition {
         let (x, x_fade) = horizontal.unwrap_or_default();
         let (y, y_fade) = vertical.unwrap_or_default();
 
+        let step_elapsed = self.step.moving(now).then(|| self.step.elapsed(now));
         Frame {
             position: self.step.position(now).clamp(0., 2.),
+            step_elapsed,
             x,
             y,
             remaining: x_fade.max(y_fade),
-            moving: self.step.moving(now) || horizontal.is_some() || vertical.is_some(),
+            moving: step_elapsed.is_some() || horizontal.is_some() || vertical.is_some(),
         }
     }
 }
@@ -66,7 +69,6 @@ impl Transition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn step_reversal_starts_at_the_visible_marker_and_returns_to_rest() {

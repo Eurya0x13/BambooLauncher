@@ -1,7 +1,7 @@
 use super::*;
 use bamboo_ui_store::store;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs::File, io::ErrorKind, path::Path};
+use std::{collections::BTreeMap, fs::File, io::ErrorKind, path::Path, rc::Rc};
 
 const FILE: &str = "organization.json";
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,28 +71,32 @@ impl Filter {
     }
 }
 
-pub fn choices(entries: &HashMap<ItemId, Entry>) -> Vec<Choice<Filter>> {
-    let groups = entries
-        .values()
-        .map(|e| e.tags.group.as_str())
-        .filter(|g| !g.is_empty())
-        .collect::<BTreeSet<_>>();
+/// Count each instance once when the library changes, outside the render loop.
+/// Counts and choices use the same order, including the two built-in rows.
+pub fn choices(entries: &HashMap<ItemId, Entry>) -> (Vec<Choice<Filter>>, Rc<[usize]>) {
+    let mut groups = BTreeMap::new();
+    for entry in entries.values() {
+        *groups.entry(entry.tags.group.as_str()).or_default() += 1;
+    }
+
     let mut items = vec![
         Choice::localized(Filter::All, "全部分组"),
         Choice::localized(Filter::Ungrouped, "未分组"),
     ];
-    items.extend(
-        groups
-            .into_iter()
-            .map(|g| Choice::new(Filter::Group(g.to_owned()), tr_format!("分组 - {}", g))),
-    );
-    items
+    let mut counts = vec![entries.len(), groups.remove("").unwrap_or_default()];
+    for (name, total) in groups {
+        items.push(Choice::new(Filter::Group(name.to_owned()), name.to_owned()));
+        counts.push(total);
+    }
+
+    (items, counts.into())
 }
 
 pub struct Organizer {
     pub entries: HashMap<ItemId, Entry>,
     pub filter: Entity<SelectFieldState<Filter>>,
-    pub groups: std::rc::Rc<[Choice<Filter>]>,
+    pub groups: Rc<[Choice<Filter>]>,
+    pub group_counts: Rc<[usize]>,
     pub group: Entity<InputState>,
     pub draft: Tags,
     pub saving: Option<ItemId>,
@@ -125,8 +129,9 @@ impl Organizer {
     }
 
     pub fn refresh_choices(&mut self, window: &mut Window, cx: &mut App) {
-        let items = choices(&self.entries);
+        let (items, counts) = choices(&self.entries);
         self.groups = items.clone().into();
+        self.group_counts = counts;
 
         let value = self
             .filter

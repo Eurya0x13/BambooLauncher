@@ -42,9 +42,10 @@ def read_palettes(theme):
         raise ValueError("dark and light themes must define the same roles")
 
     palettes = {name: theme[name] for name in ("dark", "light")}
+    alpha_roles = {"scrim", "shadow", "secondary_label", "tertiary_fill"}
     for name, palette in palettes.items():
         for role, color in palette.items():
-            digits = 8 if role in {"scrim", "shadow"} else 6
+            digits = 8 if role in alpha_roles else 6
             if not re.fullmatch(rf"#[0-9A-Fa-f]{{{digits}}}", color):
                 raise ValueError(f"{name}.{role} must have {digits} hex digits")
 
@@ -68,6 +69,11 @@ def contrast_groups(rules):
         for foreground in rules["non_text_on_active_surfaces"]
         for background in surfaces
     ]
+    non_text_pairs.extend(
+        (pair["fg"], background)
+        for pair in rules.get("non_text_pairs", [])
+        for background in pair["bg"]
+    )
 
     return {
         "text": (rules["text_min"], text_pairs),

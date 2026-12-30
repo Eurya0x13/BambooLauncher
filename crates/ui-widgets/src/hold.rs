@@ -7,10 +7,11 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-type Action = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+type Action = Rc<dyn Fn(TouchPhase, Point<Pixels>, &mut Window, &mut App)>;
 
 struct Pending {
     start: Point<Pixels>,
+    dragging: bool,
     _timer: Task<()>,
 }
 
@@ -18,6 +19,7 @@ struct Pending {
 struct Observer {
     id: ElementId,
     action: Action,
+    continuous: bool,
 }
 
 /// Add as an absolute child of the button's relative container, below any secondary actions.
@@ -27,7 +29,25 @@ pub fn on_hold(
 ) -> impl IntoElement {
     Observer {
         id: id.into(),
+        action: Rc::new(move |phase, point, window, cx| {
+            if phase == TouchPhase::Started {
+                action(point, window, cx);
+            }
+        }),
+        continuous: false,
+    }
+}
+
+/// Once the hold is recognized its originating surface owns the rest of the stroke.
+/// Keep the observer mounted with the same ID until the release or cancellation.
+pub fn on_hold_drag(
+    id: impl Into<ElementId>,
+    action: impl Fn(TouchPhase, Point<Pixels>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    Observer {
+        id: id.into(),
         action: Rc::new(action),
+        continuous: true,
     }
 }
 
@@ -35,6 +55,7 @@ impl RenderOnce for Observer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id, cx, |_, _| None::<Pending>);
         let action = self.action;
+        let continuous = self.continuous;
 
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -54,9 +75,11 @@ impl RenderOnce for Observer {
                         window.capture_long_press(&capture);
                         #[cfg(target_os = "android")]
                         bamboo_design::android::long_press_feedback(cx);
-                        touch(event.start_position, window, cx);
+                        touch(event.phase, event.start_position, window, cx);
                     } else if !window.has_long_press_capture(&capture) {
                         return;
+                    } else if continuous {
+                        touch(event.phase, event.position, window, cx);
                     }
 
                     window.prevent_default();
@@ -66,44 +89,72 @@ impl RenderOnce for Observer {
                 // A mouse has no gesture recognizer. Keep a single cancellable deadline
                 // only while its primary button is down on this particular surface.
                 let active = state.clone();
-                let cancel = move |cx: &mut App| {
+                let finish = action.clone();
+                let end = move |phase, at, window: &mut Window, cx: &mut App| {
                     if active.read(cx).is_some() {
-                        active.update(cx, |pending, _| *pending = None);
+                        let press = active.update(cx, |pending, _| pending.take());
+                        if press.is_some_and(|press| press.dragging) {
+                            finish(phase, at, window, cx);
+                        }
                     }
                 };
-                if !window.is_window_active() || !hit.is_hovered(window) {
-                    cancel(cx);
+                let dragging = |press: &Option<Pending>| press.as_ref().is_some_and(|p| p.dragging);
+                if !window.is_window_active()
+                    || (!hit.is_hovered(window) && !dragging(state.read(cx)))
+                {
+                    end(TouchPhase::Cancelled, window.mouse_position(), window, cx);
                 }
 
-                let clear = cancel.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                let clear = end.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase.capture() && event.button == MouseButton::Left {
-                        clear(cx);
+                        clear(TouchPhase::Ended, event.position, window, cx);
                     }
                 });
-                let clear = cancel.clone();
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                    if phase.capture() {
-                        clear(cx);
+                let clear = end.clone();
+                let exit = state.clone();
+                window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+                    if phase.capture()
+                        && (event.pressed_button != Some(MouseButton::Left)
+                            || !dragging(exit.read(cx)))
+                    {
+                        clear(TouchPhase::Cancelled, event.position, window, cx);
                     }
                 });
-                let clear = cancel.clone();
-                window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                let clear = end.clone();
+                let wheel = state.clone();
+                window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
                     if phase.capture() {
-                        clear(cx);
+                        if dragging(wheel.read(cx)) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        } else {
+                            clear(TouchPhase::Cancelled, window.mouse_position(), window, cx);
+                        }
                     }
                 });
 
                 let movement = state.clone();
                 let bounds = hit.clone();
+                let step = action.clone();
+                let clear = end.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.capture()
-                        && let Some(press) = movement.read(cx)
-                        && (event.pressed_button != Some(MouseButton::Left)
-                            || !bounds.is_hovered(window)
-                            || dragged(press.start, event.position))
+                    let Some(press) = movement.read(cx) else {
+                        return;
+                    };
+                    if !phase.capture() {
+                        return;
+                    }
+                    if event.pressed_button != Some(MouseButton::Left) || !window.is_window_active()
                     {
-                        cancel(cx);
+                        clear(TouchPhase::Cancelled, event.position, window, cx);
+                    } else if press.dragging {
+                        // The viewport may still be watching the initial mouse down.
+                        // A vertical sweep must not start an elastic pull underneath it.
+                        window.prevent_default();
+                        step(TouchPhase::Moved, event.position, window, cx);
+                    } else if !bounds.is_hovered(window) || dragged(press.start, event.position) {
+                        clear(TouchPhase::Cancelled, event.position, window, cx);
                     }
                 });
 
@@ -113,7 +164,7 @@ impl RenderOnce for Observer {
                         return;
                     }
                     if event.button != MouseButton::Left {
-                        state.update(cx, |pending, _| *pending = None);
+                        end(TouchPhase::Cancelled, event.position, window, cx);
                         return;
                     }
 
@@ -123,16 +174,19 @@ impl RenderOnce for Observer {
                         let timer = cx.spawn_in(window, async move |weak, cx| {
                             let delay = GestureTuning::default().long_press_duration;
                             cx.background_executor().timer(delay).await;
-                            let _ = weak.update_in(cx, |_, window, cx| {
+                            let _ = weak.update_in(cx, |pending, window, cx| {
                                 if window.is_window_active()
                                     && !dragged(start, window.mouse_position())
+                                    && let Some(press) = pending
                                 {
-                                    action(start, window, cx);
+                                    press.dragging = continuous;
+                                    action(TouchPhase::Started, start, window, cx);
                                 }
                             });
                         });
                         *pending = Some(Pending {
                             start,
+                            dragging: false,
                             _timer: timer,
                         });
                     });

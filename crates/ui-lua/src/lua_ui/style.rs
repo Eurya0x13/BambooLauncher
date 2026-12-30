@@ -1,7 +1,9 @@
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{FontWeight, Hsla, Styled, px, rgba};
+use gpui_kit::{FontWeight, Hsla, Pixels, Styled, px, rgba};
 use mlua::{Lua, LuaSerdeExt, Result, Value};
 use serde::Deserialize;
+
+use crate::design_system::Curve;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -37,6 +39,31 @@ impl Style {
         } else {
             lua.from_value(value)
         }
+    }
+
+    /// Keep padding and type on the editable area. Its frame owns the layout,
+    /// background and border so the focus ring can follow the same G2 path.
+    pub(super) fn input_parts(&self) -> (Style, Style, Curve, Pixels) {
+        let mut frame = self.clone();
+        let editor = Style {
+            padding: frame.padding.take(),
+            padding_x: frame.padding_x.take(),
+            padding_y: frame.padding_y.take(),
+            foreground: frame.foreground.take(),
+            font_size: frame.font_size.take(),
+            line_height: frame.line_height.take(),
+            font_weight: frame.font_weight.take(),
+            ..Self::default()
+        };
+        let curve = frame
+            .radius
+            .take()
+            .map_or(Curve::Control, |r| Curve::Uniform(px(r.0)));
+        let stroke = frame.border_width.map_or(Pixels::ZERO, |width| px(width.0));
+        if stroke == Pixels::ZERO {
+            frame.border_color = None;
+        }
+        (frame, editor, curve, stroke)
     }
 
     pub(super) fn apply<T: Styled + FluentBuilder>(&self, element: T) -> T {

@@ -1,7 +1,8 @@
 //! Search and commit one loader build without leaving the current step.
 use super::*;
-use crate::design_system::{FormDialog, InputEvent, PickerBar, inline_icon, motion_progress};
+use crate::design_system::{FormDialog, InputEvent, PickerBar, motion_progress};
 use crate::desktop::{catalog::loader_icon, widgets::picture};
+use bamboo_ui_widgets::list::ListRow;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::{Div, Focusable as _, KeyDownEvent, Pixels, SharedString, WeakEntity, px};
 use std::time::Instant;
@@ -11,6 +12,9 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+        if !wizard.can_choose_build() {
+            return;
+        }
         let Some(LoaderVersionState::Ready(builds)) = wizard.loader_versions.get(&wizard.loader)
         else {
             return;
@@ -265,46 +269,28 @@ fn build_list(
                     let selected = chosen.as_deref() == Some(build.version.as_str());
                     let version = SharedString::from(build.version.clone());
                     let active = i == options.cursor();
-                    let label = version.clone();
-                    let tag = loader_build_tag(build, cx);
+                    let text = TEXT_ACTION
+                        .apply(div().min_w_0().flex_1().truncate().child(version.clone()));
+                    let status = row().flex_none().child(loader_build_tag(build, cx)).child(
+                        div().w(ui_length(ICON_INLINE)).children(
+                            selected.then(|| crate::design_system::inline_icon(IconName::Check)),
+                        ),
+                    );
                     let owner = owner.clone();
-                    let button =
-                        Button::animated(version.clone(), version.clone(), 150, move |f| {
-                            let bg = if active {
-                                colors.surface_selected
-                            } else {
-                                colors.surface_hover.opacity(f.hover)
-                            };
-                            TEXT_ACTION
-                                .apply(row())
-                                .w_full()
-                                .h(ui_length(BUTTON_MEDIUM))
-                                .px(ui_length(SPACE_S3))
-                                .bg(bg.blend(colors.surface_pressed.opacity(f.depth.max(0.))))
-                                .g2(Curve::Control)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(label),
-                                )
-                                .child(tag)
-                                .child(
-                                    div()
-                                        .w(ICON_INLINE)
-                                        .text_color(colors.accent)
-                                        .children(selected.then(|| inline_icon(IconName::Check))),
-                                )
+                    let button = ListRow::picker(
+                        version.clone(),
+                        version.clone(),
+                        active,
+                        text,
+                        status,
+                        colors,
+                    )
+                    .selected_in_content(selected)
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            view.pick_loader_build(version.to_string(), window, cx);
                         });
-                    let button = PickerBar::item(button)
-                        .selected_in_content(selected)
-                        .on_click(move |_, window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.pick_loader_build(version.to_string(), window, cx);
-                            });
-                        });
+                    });
                     Some(div().pr(track).h(height).child(button))
                 })
                 .collect()

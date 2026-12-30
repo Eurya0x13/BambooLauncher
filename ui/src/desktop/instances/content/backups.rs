@@ -1,11 +1,7 @@
 use super::*;
-use crate::design_system::{Continuous as _, Curve};
 use crate::design_system::{StatusTone, loading_indicator, status};
-use crate::desktop::{
-    staging::{field_face, setting_face},
-    widgets::menu,
-};
 use crate::minecraft::world::backup::{self, Action, Catalog, Kind};
+use bamboo_ui_widgets::settings::{Section, Select, SettingRow};
 use gpui_kit::prelude::FluentBuilder as _;
 
 pub(super) enum Page {
@@ -38,9 +34,6 @@ impl AppShell {
             let result = save.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
-
-                // Health inspection needs the same game directory lock as backup.
-                view.refresh_launch_health(id, cx);
 
                 match result {
                     Ok(0) => (),
@@ -145,11 +138,11 @@ impl AppShell {
     ) -> PageScaffold {
         let id = instance.id;
         let busy = self.instance_busy(id);
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
+        let stage = self.appearance.compact;
         if stage {
             let back =
                 Button::icon_only("close-world-backups", tr!("世界存档"), IconName::ArrowLeft)
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::Tonal)
                     .on_click(cx.listener(|view, _, window, cx| {
                         view.dismiss_world_backups(window, cx);
                     }));
@@ -190,7 +183,7 @@ impl AppShell {
         };
         let retention = |count: usize| {
             if count == 0 {
-                if cfg!(target_os = "android") {
+                if self.appearance.compact {
                     tr!("关闭").to_owned()
                 } else {
                     tr!("未启用").to_owned()
@@ -204,57 +197,26 @@ impl AppShell {
         let counts = [0usize, 3, 5, 10, 20];
         let settings = {
             let selected = catalog.automatic;
-            let field = field_face("backup-limit", retention(selected), false, false, cx);
-            let setting = setting_face("backup-limit", retention(selected), false, cx);
-            let face = move |open| if stage { setting(open) } else { field(open) };
-            let options = counts.map(|n| Choice::new(n, retention(n)));
-            let select = menu::attach_choices(
-                "backup-limit-menu",
-                move |open| face(open).state(ButtonState::disabled_if(busy)),
+            let select = Select::picker(
+                None,
+                "backup-limit",
                 title,
-                options,
+                retention(selected).into(),
+                counts.map(|n| Choice::new(n, retention(n))),
                 selected,
                 cx.listener(move |view, n, window, cx| {
                     if *n != selected {
                         view.set_retention(id, *n, window, cx);
                     }
                 }),
-            );
-            if self.appearance.staged && !stage {
-                page = page.title_companion(Some(
-                    TEXT_DETAIL.apply(muted(tr_format!("{} 个", catalog.backups.len()), cx)),
-                ));
+            )
+            .disabled(busy);
+            if !stage {
+                page = page.title_count(catalog.backups.len());
             }
-            column()
-                .gap(SPACE_S2)
-                .pb(SPACE_S2)
-                .child(
-                    row()
-                        .justify_between()
-                        .child(TEXT_ACTION.apply(div().flex_1().child(title)).when(
-                            stage,
-                            |title| {
-                                title
-                                    .min_w_0()
-                                    .text_size(ui_length(TEXT_LABEL.size))
-                                    .line_height(ui_length(TEXT_CAPTION.line_height))
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .w(ui_length(if stage {
-                                    METRIC_BACKUP_ACTION
-                                } else {
-                                    METRIC_BACKUP_ACTION_WIDE
-                                }))
-                                .child(select),
-                        ),
-                )
-                .child(TEXT_DETAIL.apply(muted(hint, cx)).when(stage, |hint| {
-                    hint.text_size(ui_length(TEXT_CAPTION.size))
-                        .line_height(ui_length(TEXT_MICRO.line_height))
-                }))
+            Section::on(palette(cx).inset_surface())
+                .child(SettingRow::control(title, hint, select, cx))
+                .build()
         };
         let rows = catalog
             .backups
@@ -292,13 +254,13 @@ impl AppShell {
                     let button = match key {
                         "delete-backup" => Button::icon_only((key, i), label, IconName::Trash),
                         "replace-world" => Button::icon_only((key, i), label, IconName::RotateCcw)
-                            .variant(ButtonVariant::Ghost),
+                            .variant(ButtonVariant::Tonal),
                         "export-world" if stage => {
                             Button::icon_only((key, i), label, IconName::Download)
-                                .variant(ButtonVariant::Ghost)
+                                .variant(ButtonVariant::Tonal)
                         }
                         "export-world" => Button::labeled_icon((key, i), label, IconName::Download)
-                            .variant(ButtonVariant::Ghost),
+                            .variant(ButtonVariant::Tonal),
                         // The label alone leaves room for the other actions on one line.
                         _ if stage => Button::new((key, i), label)
                             .tile()
@@ -312,155 +274,121 @@ impl AppShell {
                     tr_format!("共 {} 个文件", backup.files),
                     bamboo_ui_storage::size(backup.bytes)
                 );
-                let record =
-                    if stage {
-                        let c = palette(cx);
-                        column()
-                            .gap(ui_length(SPACE_MICRO))
-                            .pt(ui_length(SPACE_S2))
-                            .border_t(STROKE_DIVIDER)
-                            .border_color(c.divider())
+                // Keep the record readable and let its actions wrap as one group.
+                let info = column()
+                    .gap(ui_length(SPACE_S1))
+                    .flex_grow(1.)
+                    .w(gpui_kit::relative(0.5))
+                    .child(
+                        row()
+                            .min_w_0()
+                            .gap(ui_length(SPACE_S2))
                             .child(
-                                row()
-                                    .gap(SPACE_S2)
-                                    .text_size(ui_length(TEXT_LABEL.size))
-                                    .line_height(ui_length(TEXT_COMPACT.line_height))
-                                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(ui_length(TEXT_CAPTION.size))
-                                            .text_color(c.accent)
-                                            .child(kind),
-                                    ),
+                                TEXT_SETTINGS_BODY
+                                    .apply(div().min_w_0().truncate().child(name.clone())),
                             )
                             .child(
-                                muted(details, cx)
-                                    .text_size(ui_length(TEXT_CAPTION.size))
-                                    .line_height(ui_length(TEXT_MICRO.line_height)),
-                            )
-                    } else {
-                        let c = palette(cx);
-                        column()
-                            .p(SPACE_S3)
-                            .gap(SPACE_S2)
-                            .bg(if cfg!(target_os = "android") {
-                                c.control_surface()
+                                bamboo_ui_widgets::staging::chip(cx)
+                                    .flex_none()
+                                    .text_color(palette(cx).text_muted)
+                                    .child(kind),
+                            ),
+                    )
+                    .child(TEXT_SETTINGS_SUPPORTING.apply(muted(details, cx)));
+                let actions = row()
+                    .max_w_full()
+                    .flex_none()
+                    .flex_wrap()
+                    .gap(ui_length(SPACE_S2))
+                    .child(
+                        button("restore-copy", tr!("恢复为副本"))
+                            .variant(if stage {
+                                ButtonVariant::Outline
                             } else {
-                                c.floating_surface()
+                                ButtonVariant::Primary
                             })
-                            .g2(Curve::Panel)
-                            .child(
-                                row()
-                                    .gap(SPACE_S2)
-                                    .child(TEXT_ACTION.apply(
-                                        div().flex_1().min_w_0().truncate().child(name.clone()),
-                                    ))
-                                    .child(
-                                        TEXT_CAPTION.apply(
-                                            div()
-                                                .px(SPACE_S2)
-                                                .py(SPACE_S1)
-                                                .bg(c.control_surface())
-                                                .g2(Curve::Chip)
-                                                .text_color(c.accent)
-                                                .child(kind),
-                                        ),
-                                    ),
-                            )
-                            .child(TEXT_DETAIL.apply(muted(details, cx)))
-                    };
-                record.child(
-                    row()
-                        .flex_wrap()
-                        .gap(SPACE_S2)
-                        .when(stage, |actions| actions.gap(ui_length(SPACE_MICRO)))
-                        .child(
-                            button("restore-copy", tr!("恢复为副本"))
-                                .variant(if stage {
-                                    ButtonVariant::Outline
-                                } else {
-                                    ButtonVariant::Primary
-                                })
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.run_backup(
-                                        id,
-                                        Action::Restore {
-                                            id: restore.clone(),
-                                            replace: false,
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                })),
-                        )
-                        .child(
-                            button("export-world", tr!("导出 ZIP"))
-                                .state(ButtonState::disabled_if(busy || self.archive_exporting))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    let Some(path) = content.clone() else { return };
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.run_backup(
+                                    id,
+                                    Action::Restore {
+                                        id: restore.clone(),
+                                        replace: false,
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        button("export-world", tr!("导出 ZIP"))
+                            .state(ButtonState::disabled_if(busy || self.archive_exporting))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let Some(path) = content.clone() else { return };
 
-                                    let key = export.clone();
-                                    view.export_archive(window, cx, move |folder| {
-                                        backup::export(&path, &key, folder)
-                                    });
-                                })),
-                        )
-                        .children(current.is_some().then(|| {
-                            button("replace-world", tr!("覆盖原存档")).on_click(cx.listener(
-                                move |view, _, window, cx| {
-                                    let key = replace.clone();
-                                    view.confirm(
-                                        tr!("覆盖原存档"),
-                                        tr_format!(
-                                            "先备份当前存档「{}」，再用所选备份替换。",
-                                            name
-                                        ),
-                                        Vec::new(),
-                                        tr!("确认覆盖"),
-                                        ButtonVariant::Warning,
-                                        window,
-                                        cx,
-                                        move |view, window, cx| {
-                                            view.run_backup(
-                                                id,
-                                                Action::Restore {
-                                                    id: key,
-                                                    replace: true,
-                                                },
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    );
-                                },
-                            ))
-                        }))
-                        .child(
-                            button("delete-backup", tr!("删除备份"))
-                                .variant(ButtonVariant::DangerOutline)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    let key = delete.clone();
-                                    view.confirm(
-                                        tr!("删除备份"),
-                                        tr_format!("永久删除备份「{}」？原存档不会被删除。", title),
-                                        Vec::new(),
-                                        tr!("删除备份"),
-                                        ButtonVariant::Danger,
-                                        window,
-                                        cx,
-                                        move |view, window, cx| {
-                                            view.run_backup(id, Action::Delete(key), window, cx)
-                                        },
-                                    );
-                                })),
-                        ),
-                )
+                                let key = export.clone();
+                                view.export_archive(window, cx, move |folder| {
+                                    backup::export(&path, &key, folder)
+                                });
+                            })),
+                    )
+                    .children(current.is_some().then(|| {
+                        button("replace-world", tr!("覆盖原存档")).on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                let key = replace.clone();
+                                view.confirm(
+                                    tr!("覆盖原存档"),
+                                    tr_format!("先备份当前存档「{}」，再用所选备份替换。", name),
+                                    Vec::new(),
+                                    tr!("确认覆盖"),
+                                    ButtonVariant::Warning,
+                                    window,
+                                    cx,
+                                    move |view, window, cx| {
+                                        view.run_backup(
+                                            id,
+                                            Action::Restore {
+                                                id: key,
+                                                replace: true,
+                                            },
+                                            window,
+                                            cx,
+                                        )
+                                    },
+                                );
+                            },
+                        ))
+                    }))
+                    .child(
+                        button("delete-backup", tr!("删除备份"))
+                            .variant(ButtonVariant::DangerOutline)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let key = delete.clone();
+                                view.confirm_hold(
+                                    tr!("删除备份"),
+                                    tr_format!("永久删除备份「{}」？原存档不会被删除。", title),
+                                    tr!("按住删除备份"),
+                                    window,
+                                    cx,
+                                    move |view, window, cx| {
+                                        view.run_backup(id, Action::Delete(key), window, cx)
+                                    },
+                                );
+                            })),
+                    );
+
+                row()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(ui_length(SPACE_S2))
+                    .py(ui_length(SPACE_S3))
+                    .child(info)
+                    .child(actions)
             });
 
         page.body(
             column()
-                .gap(SPACE_S3)
+                .gap(ui_length(SPACE_S3))
                 .child(settings)
                 .children(
                     catalog
@@ -468,7 +396,13 @@ impl AppShell {
                         .is_empty()
                         .then(|| empty(tr!("暂无存档备份。"), cx)),
                 )
-                .children(rows)
+                .when(!catalog.backups.is_empty(), |body| {
+                    body.child(
+                        Section::on(palette(cx).inset_surface())
+                            .children(rows)
+                            .build(),
+                    )
+                })
                 .children((catalog.backups.len() > visible).then(|| {
                     Button::new("more-backups", tr!("加载更多"))
                         .tile()

@@ -4,6 +4,7 @@
 Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执行和测试。
 
 实现分布在 [工作区内部库](../../crates/)，`core/src/lib.rs` 保留对外路径。
+首次检出或清理缓存后先[准备上游依赖](../../docs/README.md#上游依赖补丁)。
 修改单个模块时可直接测试对应包，例如 `cargo test --profile fast -p bamboo-loaders`。
 运行 `bash scripts/core/test.sh --locked` 可覆盖核心库及各业务包。
 

@@ -6,6 +6,9 @@ publish = false
 
 [dependencies]
 bamboo-design = { workspace = true }
+bamboo-download = { workspace = true }
+bamboo-install = { workspace = true }
+url = { workspace = true }
 bamboo-images = { workspace = true }
 bamboo-mod-icon = { workspace = true }
 bamboo-modrinth = { workspace = true }

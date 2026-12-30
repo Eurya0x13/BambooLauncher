@@ -237,13 +237,13 @@ fn mirror_tolerates_single_node_failures_and_retries_before_fallback() {
         None,
         &Control::with_source(GameDownloadSource::Bmclapi),
     );
-    assert_eq!(manual[0].2, 3);
+    assert_eq!(manual[0].2, 5);
     assert_eq!(manual[1].2, 2);
 
     let auto = choices(url, None, &Control::with_source(GameDownloadSource::Auto));
     assert!(
         auto.iter()
-            .any(|(u, _, attempts, _)| u.starts_with(BMCLAPI) && *attempts == 2)
+            .any(|(u, _, attempts, _)| u.starts_with(BMCLAPI) && *attempts == 4)
     );
 }
 

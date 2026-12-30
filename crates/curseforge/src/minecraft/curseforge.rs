@@ -8,11 +8,13 @@ use reqwest::header::HeaderValue;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::{Host, Url};
 
+use bamboo_install::valid_filename;
+use bamboo_modpack::resources::{ContentKind, valid_zip_name};
+
 pub use super::Resource;
 use super::{
     Control, Loader,
     files::{self, CurseForgeAccess},
-    modrinth::{ContentKind, valid_filename, valid_zip_name},
     transfer,
 };
 pub use pack::PackRequest;
@@ -159,6 +161,11 @@ impl Client {
 
     fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
         self.request(url, None)
+    }
+
+    pub fn description(&self, id: u32) -> Result<String> {
+        let url = self.url(&format!("mods/{id}/description"))?;
+        Ok(self.get::<Envelope<String>>(url)?.data)
     }
 
     pub fn categories(&self, kind: ProjectType) -> Result<Vec<Category>> {

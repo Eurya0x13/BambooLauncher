@@ -1,9 +1,14 @@
 //! The installation view follows the wizard. Keep task control and the live step together.
+mod progress;
+pub use progress::task_progress;
+
 use super::*;
 use bamboo_design::{
     design_system::{
         Button, ButtonState, ButtonVariant, Continuous as _, ControlSize, Curve, IconName,
-        loading_spinner, palette, progress, sized_icon, state_feedback, status_text, tokens::*,
+        content::text::{InlineText, blur_text_in_place, marquee_text},
+        elastic_scroll, palette, selection_amount, sized_icon, state_feedback,
+        tokens::*,
     },
     page_scaffold::PageScaffold,
 };
@@ -12,7 +17,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, InteractiveElement as _, ParentElement as _, Role, ScrollHandle, Size,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 
 #[derive(Clone, Copy)]
@@ -51,7 +56,7 @@ impl DownloadPage<'_> {
         let pad = if layout.short {
             SPACE_S4
         } else {
-            DESKTOP_MAIN_PADDING
+            REGULAR_PAGE_PADDING
         };
         let back = Button::back("back-from-download", self.parent.title())
             .on_click(self.actions.click(Action::Back));
@@ -64,7 +69,7 @@ impl DownloadPage<'_> {
 
         let (title, configuration) = self.description(job);
         let mut page = PageScaffold::new(("download-page", id), title, pad)
-            .frame_width(ui_length(INSTALL_DESKTOP_MAX_WIDTH).to_pixels(window.rem_size()));
+            .frame_width(ui_length(INSTALL_MAX_WIDTH).to_pixels(window.rem_size()));
         page.place_back(back);
         if layout.short {
             page = page.header_padding(SPACE_S1, SPACE_S2);
@@ -149,7 +154,10 @@ impl DownloadPage<'_> {
         let mut steps = job.kind.stages(&job.progress);
         let current = job.kind.queue_stage(job.progress.stage);
         let position = locate_step(&mut steps, current);
-        let counter = format!("{} / {}", position + 1, steps.len());
+        let counter = InlineText::new(("install-step-count", job.id))
+            .number("current", (position + 1).to_string(), (position + 1) as u64)
+            .fixed(" / ")
+            .number("total", steps.len().to_string(), steps.len() as u64);
         let pad = if layout.short { SPACE_S3 } else { SPACE_S5 };
         let gap = if layout.short { SPACE_S2 } else { SPACE_S4 };
         let inset = ui_length(SPACE_S3);
@@ -158,14 +166,14 @@ impl DownloadPage<'_> {
             .px(inset)
             .justify_between()
             .child(TEXT_H3.apply(div().child(tr!("安装任务"))))
-            .child(TEXT_LABEL.apply(muted(counter, cx)));
+            .child(TEXT_LABEL.apply(div().text_color(palette(cx).text_muted).child(counter)));
         let items = steps
             .into_iter()
             .enumerate()
             .map(|(index, stage)| {
                 let caption = job.kind.queue_label(stage);
                 if stage == current {
-                    self.live_step(job, index, caption, layout, cx)
+                    self.live_step(job, caption, layout, window, cx)
                 } else {
                     step(index, caption, stage < current, layout, cx)
                 }
@@ -198,7 +206,7 @@ impl DownloadPage<'_> {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(viewport)
+                .child(elastic_scroll(&scroll, viewport))
                 .child(Scrollbar::vertical(&scroll).id("install-scrollbar"));
         } else {
             list = list.children(items);
@@ -217,16 +225,15 @@ impl DownloadPage<'_> {
     fn live_step(
         &self,
         job: &Download,
-        index: usize,
         caption: &'static str,
         layout: Layout,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Div {
         let colors = palette(cx);
         let tone = job.tone();
         let active = matches!(tone, StatusTone::Active);
         let color = tone.color(colors);
-        let fraction = job.fraction().filter(|_| job.in_progress());
         let label = match job.state {
             DownloadState::Running {
                 cancelling: true, ..
@@ -240,75 +247,101 @@ impl DownloadPage<'_> {
             StatusTone::Danger => IconName::TriangleAlert,
             _ => IconName::Download,
         };
-        let spinner = active && fraction.is_none() && !cx.reduce_motion();
         let mark = row()
             .size(ui_length(ICON_LARGE))
             .justify_center()
             .flex_none()
             .text_color(color)
-            .when_else(
-                spinner,
-                |el| el.child(loading_spinner(ICON_INLINE, cx)),
-                |el| el.child(sized_icon(icon, ICON_INLINE)),
-            );
+            .child(sized_icon(icon, ICON_INLINE));
 
+        let status = TEXT_LABEL
+            .apply(div().flex_none().text_color(color))
+            .when(active, |el| el.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+            .child(blur_text_in_place(("transfer-status", job.id), label));
         let heading = row()
             .id("install-current")
             .role(Role::Status)
             .gap(ui_length(SPACE_S2))
             .child(state_feedback(job.pause_changed_at, mark))
             .child(TEXT_ACTION.apply(div().flex_1().min_w_0().child(caption)))
-            .child(status_text(label, tone, cx).flex_none());
+            .child(TEXT_LABEL.label_group(status, label));
 
-        let background = if active {
-            colors.surface_selected
-        } else {
-            self.surface.blend(color.opacity(0.09))
+        let (background, pulse) = match job.state {
+            DownloadState::Running {
+                cancelling: false,
+                paused,
+                ..
+            } => {
+                let key = ("download-paused", job.id).into();
+                let amount = selection_amount(key, paused, window, cx);
+                let paused_fill = self.surface.blend(colors.warning.opacity(0.09));
+                let fill = colors.surface_selected.blend(paused_fill.opacity(amount));
+                (fill, pause_pulse(amount))
+            }
+            _ => (self.surface.blend(color.opacity(0.09)), 0.),
         };
         let file = job.progress.file.as_deref().filter(|file| !file.is_empty());
-        let subtitles = transfer_labels(&job.progress, job.rate.current().filter(|_| active));
+        // Byte and file totals can change every sample. Only transition the slower rate readouts.
+        let totals = transfer_totals(&job.progress);
+        let rate = job
+            .rate
+            .current()
+            .filter(|rate| active && rate.is_finite() && *rate > 0.);
         let pad = if layout.short { SPACE_S2 } else { SPACE_S3 };
+        // The meter moves with the job. Keying it by row would recreate its
+        // wave and counter on the very first frame of a stage change.
         let mut live = column()
-            .id(("install-task", index))
+            .id(("install-live-task", job.id))
             .role(Role::ListItem)
+            .relative()
             .flex_none()
             .py(ui_length(pad))
             .px(ui_length(SPACE_S3))
             .gap(ui_length(SPACE_S2))
             .bg(background)
             .g2(Curve::Control)
+            .when(pulse > 0., |row| {
+                let inset = relative(0.5 - 0.2 * pulse);
+                row.child(
+                    div()
+                        .absolute()
+                        .left(ui_length(STROKE_SELECTION))
+                        .top(inset)
+                        .bottom(inset)
+                        .w(ui_length(STROKE_SELECTION))
+                        .bg(if active { colors.accent } else { color }.opacity(pulse))
+                        .g2(Curve::Pill),
+                )
+            })
             .child(heading)
             .children(file.map(|name| TEXT_LABEL.apply(muted(name.to_owned(), cx).truncate())));
-        if let Some(value) = fraction {
-            let progress_label = if job.progress.stage == Stage::PackArchive {
-                tr!("整合包下载进度")
-            } else if job.kind.is_java_extract() {
-                tr!("解包进度")
-            } else {
-                tr!("文件进度")
-            };
-            live = live.child(progress("download-progress", progress_label, value, cx));
-        }
-        if !subtitles.is_empty() || fraction.is_some() {
+        if !totals.is_empty() || rate.is_some() {
             live = live.child(
                 row()
-                    .gap(ui_length(SPACE_S2))
-                    .items_baseline()
-                    .child(
-                        row()
-                            .flex_1()
-                            .min_w_0()
-                            .flex_wrap()
-                            .gap_x(ui_length(SPACE_S3))
-                            .gap_y(ui_length(SPACE_MICRO))
-                            .children(
-                                subtitles
-                                    .into_iter()
-                                    .map(|text| TEXT_CAPTION.apply(muted(text, cx))),
-                            ),
+                    .id(("transfer-totals", job.id))
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_x(ui_length(SPACE_S3))
+                    .gap_y(ui_length(SPACE_MICRO))
+                    .text_color(colors.text_muted)
+                    .children(
+                        totals
+                            .into_iter()
+                            .map(|text| TEXT_CAPTION.label(div(), text)),
                     )
-                    .children(fraction.map(|_| TEXT_H3.apply(div().child(job.percent())))),
+                    .children(rate.map(|rate| {
+                        let speed = InlineText::new(("transfer-rate", job.progress.stage as usize))
+                            .quantity("speed", speed_label(rate), rate.round() as u64);
+                        TEXT_CAPTION.apply(div().child(speed))
+                    }))
+                    .children(
+                        remaining_seconds(&job.progress, rate)
+                            .map(|secs| remaining_label(job.progress.stage, secs)),
+                    ),
             );
+        }
+        if job.in_progress() {
+            live = live.child(progress::download_progress(job, active, window, cx));
         }
         if let DownloadState::Failed(message) = &job.state {
             let phase = job.kind.stage_label(job.progress.stage);
@@ -347,6 +380,11 @@ impl DownloadPage<'_> {
     }
 }
 
+/// The task edge is visible only between running and paused, in either direction.
+fn pause_pulse(amount: f32) -> f32 {
+    4. * amount * (1. - amount)
+}
+
 fn locate_step(steps: &mut Vec<Stage>, current: Stage) -> usize {
     // The running job can discover a requirement absent from the original plan.
     steps.binary_search(&current).unwrap_or_else(|index| {
@@ -371,7 +409,7 @@ fn step(index: usize, caption: &'static str, done: bool, layout: Layout, cx: &Ap
             done,
             |el| {
                 el.bg(colors.surface_selected)
-                    .text_color(colors.accent)
+                    .text_color(colors.accent_ink)
                     .child(sized_icon(IconName::Check, ICON_SMALL))
             },
             |el| {
@@ -422,7 +460,16 @@ fn identity(job: &Download, description: String, island: Div, layout: Layout, cx
         .w_full()
         .gap(ui_length(SPACE_S1))
         .when(layout.split, |el| el.items_center().text_center())
-        .child(title.apply(div().w_full().truncate().child(job.title.clone())))
+        .child(
+            title
+                .apply(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(marquee_text(("task-title", job.id), job.title.clone())),
+                )
+                .font(title_font(gpui_kit::FontWeight::NORMAL)),
+        )
         .when(!details.is_empty() && details != job.title, |el| {
             el.child(TEXT_BODY.apply(muted(details.to_owned(), cx).w_full().truncate()))
         })
@@ -441,7 +488,7 @@ fn identity(job: &Download, description: String, island: Div, layout: Layout, cx
 }
 
 /// Byte totals and rates are stage-local. Never extrapolate a whole installation from one file.
-fn transfer_labels(progress: &Progress, rate: Option<f64>) -> Vec<String> {
+fn transfer_totals(progress: &Progress) -> Vec<String> {
     let mut labels = Vec::new();
     if progress.total_bytes > 0 || progress.bytes > 0 {
         let transferred = progress.bytes as f64 / 1048576.;
@@ -466,21 +513,45 @@ fn transfer_labels(progress: &Progress, rate: Option<f64>) -> Vec<String> {
             progress.total_files
         ));
     }
-    if let Some(rate) = rate.filter(|rate| rate.is_finite() && *rate > 0.) {
-        labels.push(speed_label(rate));
-        if progress.total_bytes > progress.bytes {
-            let remaining = progress.total_bytes - progress.bytes;
-            let secs = (remaining as f64 / rate).ceil() as u64;
-            let time = format!("{}:{:02}", secs / 60, secs % 60);
-            labels.push(tr_format!("剩余约 {time}", time = time));
-        }
-    }
     labels
+}
+
+fn remaining_seconds(progress: &Progress, rate: Option<f64>) -> Option<u64> {
+    let rate = rate.filter(|r| r.is_finite() && *r > 0.)?;
+    let bytes = progress.total_bytes.saturating_sub(progress.bytes);
+    (bytes > 0).then(|| (bytes as f64 / rate).ceil() as u64)
+}
+
+fn remaining_label(stage: Stage, secs: u64) -> Div {
+    let minutes = (secs / 60).to_string();
+    let seconds = format!("{:02}", secs % 60);
+    let time = format!("{minutes}:{seconds}");
+    let label = tr_format!("剩余约 {time}", time = time);
+    let Some((prefix, suffix)) = label.split_once(&time) else {
+        return TEXT_CAPTION.label(div(), label);
+    };
+    // At 1:00 → 0:59 the seconds also move backwards. Keep the localized
+    // words on either side of the clock and leave the separator stationary.
+    let clock = InlineText::new(("transfer-eta", stage as usize))
+        .fixed(prefix.to_owned())
+        .number("minutes", minutes, secs)
+        .fixed(":")
+        .number("seconds", seconds, secs)
+        .fixed(suffix.to_owned());
+    TEXT_CAPTION.apply(TEXT_CAPTION.label_group(div(), &label).child(clock))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_feedback_is_local_to_the_transition() {
+        assert_eq!(pause_pulse(0.), 0.);
+        assert_eq!(pause_pulse(1.), 0.);
+        assert_eq!(pause_pulse(0.5), 1.);
+        assert_eq!(pause_pulse(0.25), pause_pulse(0.75));
+    }
 
     #[test]
     fn only_split_when_the_remaining_viewport_can_hold_the_actions() {
@@ -512,8 +583,10 @@ mod tests {
             ..Progress::default()
         };
         let rate = Some(1048576.);
-        assert_eq!(transfer_labels(&p, rate).len(), 2);
+        assert_eq!(transfer_totals(&p).len(), 1);
+        assert_eq!(remaining_seconds(&p, rate), None);
         p.total_bytes = 91 * 1048576;
+        assert_eq!(transfer_totals(&p), ["1.0 / 91.0 MiB"]);
         for invalid in [
             None,
             Some(0.),
@@ -521,12 +594,19 @@ mod tests {
             Some(f64::NAN),
             Some(f64::INFINITY),
         ] {
-            assert_eq!(transfer_labels(&p, invalid), ["1.0 / 91.0 MiB"]);
+            assert_eq!(remaining_seconds(&p, invalid), None);
         }
-        let labels = transfer_labels(&p, rate);
-        assert_eq!(labels[1], "1.0 MiB/s");
-        assert!(labels[2].contains("1:30"));
+        assert_eq!(remaining_seconds(&p, rate), Some(90));
+        p.bytes = p.total_bytes - 1;
+        assert_eq!(remaining_seconds(&p, rate), Some(1));
         p.bytes = p.total_bytes;
-        assert_eq!(transfer_labels(&p, rate).len(), 2);
+        assert_eq!(remaining_seconds(&p, rate), None);
+    }
+
+    #[test]
+    fn transfer_rate_uses_the_sampled_unit_boundary() {
+        assert_eq!(speed_label(512. * 1024.), "512 KiB/s");
+        assert_eq!(speed_label(1048576.), "1.0 MiB/s");
+        assert_eq!(speed_label(1572864.), "1.5 MiB/s");
     }
 }

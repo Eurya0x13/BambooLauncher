@@ -1,23 +1,17 @@
 ---
 name: bamboo-launcher-ui
-description: Design, implement or review BambooLauncher desktop and Android UI with Rust and GPUI. Use before editing launcher pages, shared widgets, typography, spacing, layout, themes or motion. Validate tokens and inspect real screenshots for alignment, hierarchy, whitespace and mobile fit.
+description: 设计、实现或审查 BambooLauncher 桌面与 Android 的 GPUI 界面，核对设计令牌、交互和实拍效果。
 ---
 
 # BambooLauncher 界面设计与验收
 
-## 改动前
+以 [DESIGN.md](../../../DESIGN.md) 为准。从受影响的[桌面](../../../ui/src/main.rs)或
+[Android](../../../ui/src/android.rs) 入口经 [AppShell](../../../ui/src/desktop/app_shell.rs)
+定位实际路由。共用改动覆盖两端。按需查阅[组件与流程契约](../../../ui/docs/DESIGN_SYSTEM.md)。
+比较布局时保留现有页面基线，记录视口、安全区、缩放、语言、主题与数据量。
 
-1. 先完整读取仓库根目录 [DESIGN.md](../../../DESIGN.md)。从实际入口复现需求，记下窗口
-   与安全区、缩放、语言、主题、数据量、目标动作。改现有页面先截基线。仅讨论或只读评审时
-   保持只读，明确区分已有截图和本次实拍。
-2. 以 [AppShell](../../../ui/src/desktop/app_shell.rs) 跟到真正渲染的页面。
-   从 [桌面](../../../ui/src/main.rs) 和 [Android](../../../ui/src/android.rs) 两端追同一路由。
-   检查短窗、场景和降级路径，不能只看同名入口。按下表读取
-   [组件与流程文档](../../../ui/docs/DESIGN_SYSTEM.md) 的对应章节。
-3. 先复用 [组件](../../../crates/design/src/design_system/)、
-   [页面容器](../../../crates/design/src/page_scaffold.rs) 和
-   [令牌](../../../ui/assets/design/tokens.toml)。把差异放在可用空间、输入方式和平台能力上。
-   统一筛选、排序、列表、菜单、滚动、焦点、确认和任务状态。不要复制桌面控件到手机分支。
+优先复用[组件](../../../crates/design/src/design_system/)、[页面容器](../../../crates/design/src/page_scaffold.rs)
+和[令牌](../../../ui/assets/design/tokens.toml)，按可用空间、输入方式和平台能力适配。
 
 | 任务 | 核对路径与容易遗漏的状态 |
 | --- | --- |
@@ -43,14 +37,12 @@ description: Design, implement or review BambooLauncher desktop and Android UI w
 
 ## 实际渲染与修正
 
-从仓库根运行下列命令。构建按受影响平台选择，修改共用组件或令牌时两端都要覆盖。
+按[工作区约定](../../../AGENTS.md)构建受影响平台的 fast 版本。从仓库根运行设计检查和相关测试。
 
 ```sh
 python3 -B scripts/ui/check_design.py
 python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
-cargo build --profile fast -p bamboo-launcher
 cargo test --profile fast -p bamboo-design -p bamboo-launcher --lib
-cargo build-platform android target/android-validation
 ```
 
 1. 在独立测试目录运行 `target/fast/bamboo-launcher`，从正常路由进入目标页。Linux 将测试

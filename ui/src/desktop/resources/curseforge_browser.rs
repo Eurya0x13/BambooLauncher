@@ -3,27 +3,28 @@ use std::{sync::Arc, time::Instant};
 use gpui_kit::{App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div};
 
 use crate::{
-    design_system::{Button, ButtonVariant, StatusTone, status, tokens::*},
+    design_system::{Button, ButtonVariant, tokens::*},
     minecraft::{
         curseforge::{
             self, Client, PAGE_SIZE, Project, ProjectType, Release, ResourceTarget, Search,
         },
-        modrinth::{ContentKind, InstalledMod, shader_loader_name},
+        modrinth::{InstalledMod, shader_loader_name},
         pack_games,
     },
 };
 
 use super::{
     super::widgets::{column, empty, muted},
-    AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE,
+    Instance, Loader, ResourceKind, ResourceRow, ResourceSource, ResourcesView, SEARCH_DEBOUNCE,
     SearchAction, Sort, WorldSave,
     install::{InstallIssue, cached_data_pack},
 };
 
 use bamboo_ui_resources::curseforge_browser::*;
 use bamboo_ui_resources::modrinth_browser::Remote;
+use bamboo_ui_widgets::feedback::failure;
 
-impl AppShell {
+impl ResourcesView {
     fn load_curseforge_pack_games(
         &mut self,
         client: Client,
@@ -172,7 +173,7 @@ impl AppShell {
                 Some(Sort::Updated) => Some(3),
                 _ => None,
             },
-            offset: state.offset,
+            offset: browser.offset,
         };
         if search.kind == ProjectType::Pack {
             self.load_curseforge_pack_games(client.clone(), window, cx);
@@ -182,8 +183,9 @@ impl AppShell {
             cx.notify();
             return;
         }
+        self.dismiss_detail();
         self.load_curseforge_categories(search.kind, client.clone(), window, cx);
-        self.resources.picker.release = None;
+        self.resources.release = None;
         let state = &mut self.resources.curseforge;
         self.resources.results_shown = None;
         state.key = Some(search.clone());
@@ -207,11 +209,6 @@ impl AppShell {
                     return;
                 }
                 let state = &mut view.resources.curseforge;
-                let first = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|page| page.data.first())
-                    .map(|project| project.id);
                 state.results = match result {
                     Ok(page) => {
                         let observed = state.record_games(search.kind, &page);
@@ -224,14 +221,8 @@ impl AppShell {
                     Remote::Ready(page) => page.data.len(),
                     _ => 0,
                 };
-                view.resources.reset_result_rows(count);
+                view.resources.show_results(count, action);
                 view.resources.refresh_options(&view.library, window, cx);
-                view.resources.results_shown = first.map(|_| Instant::now());
-                if !view.compact_resources(window)
-                    && let Some(project) = first
-                {
-                    view.select_curseforge_project(project, false, window, cx);
-                }
                 cx.notify();
             });
         }));
@@ -242,25 +233,17 @@ impl AppShell {
     pub(super) fn select_curseforge_project(
         &mut self,
         id: u32,
-        retry: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.resources.curseforge;
-        if !retry && state.project == Some(id) {
-            state.project = None;
-            state.versions_task = None;
-            self.resources.wheel.set(None);
-            cx.notify();
-            return;
-        }
         let (Ok(Some(client)), Some(search)) = (&state.client, state.key.clone()) else {
             return;
         };
         let client = client.clone();
         state.project = Some(id);
         state.versions = Remote::Loading;
-        self.resources.picker = Default::default();
+        self.resources.release = None;
         state.versions_task = Some(cx.spawn_in(window, async move |view, cx| {
             let requested = search.clone();
             let result = cx
@@ -274,7 +257,7 @@ impl AppShell {
                     )
                 })
                 .await;
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = view.update_in(cx, |view, _, cx| {
                 if view.resources.source() != ResourceSource::CurseForge
                     || project_type(view.resources.kind) != search.kind
                 {
@@ -296,12 +279,11 @@ impl AppShell {
                             .iter()
                             .find(|file| file.usable())
                             .or(versions.first());
-                        view.resources.picker.release = preferred.map(|file| file.id.to_string());
+                        view.resources.release = preferred.map(|file| file.id.to_string());
                         Remote::Ready(versions)
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
-                view.finish_quick_install(window, cx);
                 cx.notify();
             });
         }));
@@ -316,50 +298,52 @@ impl AppShell {
         let state = &self.resources.curseforge;
         let label = self.resources.kind.label();
         let list = column().gap(SPACE_S2);
-        let page = match &state.results {
-            Remote::Idle | Remote::Loading => {
-                return (
-                    None,
-                    super::skeleton::results(tr!("正在搜索 CurseForge…"), cx),
-                );
-            }
-            Remote::Failed(error) => {
-                let list = list
-                    .items_start()
-                    .child(status(tr!("CurseForge 搜索不可用"), StatusTone::Danger, cx))
-                    .child(TEXT_CAPTION.apply(muted(error.clone(), cx)))
-                    .children(matches!(state.client, Ok(Some(_))).then(|| {
-                        Button::new("retry-curseforge-search", tr!("重试"))
-                            .tile()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.refresh_curseforge_search(SearchAction::Retry, window, cx)
-                            }))
-                    }))
-                    .children((self.resources.kind == ResourceKind::World).then(|| {
-                        Button::new("world-browse", tr!("在 CurseForge 浏览地图"))
-                            .tile()
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(|_, _, cx| {
-                                cx.open_url("https://www.curseforge.com/minecraft/worlds")
-                            })
-                    }));
-                return (None, list);
-            }
-            Remote::Ready(page) => page,
-        };
-        let total = page.total();
         let needs_game = state
             .key
             .as_ref()
             .is_some_and(|search| search.loader.is_some() && search.game.is_none());
-        let header = super::ResourcePager {
+        let header = |total| super::ResourcePager {
             total,
-            offset: state.offset,
             page_size: PAGE_SIZE,
             hint: needs_game.then(|| {
                 TEXT_CAPTION.apply(muted(tr!("选择游戏版本后应用 CurseForge 加载器筛选。"), cx))
             }),
         };
+        let page = match &state.results {
+            Remote::Idle | Remote::Loading => {
+                return (
+                    Some(header(0)),
+                    layout.loading(tr!("正在搜索 CurseForge…"), PAGE_SIZE, cx),
+                );
+            }
+            Remote::Failed(error) => {
+                let notice = failure(
+                    "curseforge-search-error",
+                    tr!("CurseForge 搜索不可用"),
+                    error,
+                    self.compact,
+                    cx,
+                )
+                .children(matches!(state.client, Ok(Some(_))).then(|| {
+                    Button::new("retry-curseforge-search", tr!("重试"))
+                        .tile()
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.refresh_curseforge_search(SearchAction::Retry, window, cx)
+                        }))
+                }))
+                .children((self.resources.kind == ResourceKind::World).then(|| {
+                    Button::new("world-browse", tr!("在 CurseForge 浏览地图"))
+                        .tile()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(|_, _, cx| {
+                            cx.open_url("https://www.curseforge.com/minecraft/worlds")
+                        })
+                }));
+                return (None, notice);
+            }
+            Remote::Ready(page) => page,
+        };
+        let header = header(page.total());
         if page.data.is_empty() {
             return (
                 Some(header),
@@ -403,7 +387,7 @@ impl AppShell {
                                 .any(|version| Some(version) == game.as_deref())
                         })
                     });
-                    let selected = state.project == Some(id);
+
                     Some(super::stage::result_row(
                         ResourceRow {
                             id: &id.to_string(),
@@ -412,13 +396,11 @@ impl AppShell {
                             source: state.label(),
                             icon: None,
                             remote_icon: None,
-                            selected,
                         },
                         view.stage_row_state(
                             layout,
                             &state.record_id(id),
                             project.download_count,
-                            selected,
                             (game, loader.map(Loader::label)),
                             cx,
                         ),
@@ -462,24 +444,20 @@ impl AppShell {
             })
     }
 
-    pub(super) fn install_curseforge_selection(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn install_curseforge_selection(&mut self, cx: &mut Context<Self>) {
         if self.resources.kind == ResourceKind::Pack {
-            self.confirm_curseforge_pack(window, cx);
+            self.submit_curseforge_pack(cx);
         } else {
-            self.confirm_curseforge_resource(window, cx);
+            self.submit_curseforge_resource(cx);
         }
     }
 
     pub(super) fn curseforge_release(&self) -> Option<&Arc<Release>> {
-        let id = self.resources.picker.release.as_deref()?;
+        let id = self.resources.release.as_deref()?;
         self.resources.curseforge.release(id)
     }
 
-    fn confirm_curseforge_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_curseforge_pack(&mut self, cx: &mut Context<Self>) {
         let state = &self.resources.curseforge;
         let (Ok(Some(client)), Some(project), Some(search), Some(file)) = (
             &state.client,
@@ -489,31 +467,14 @@ impl AppShell {
         ) else {
             return;
         };
-        if let Some(id) = self.curseforge_pack_download(file.id) {
-            self.open_download(id, window, cx);
-            return;
-        }
         if !project.downloadable() || !file.usable() {
             return;
         }
         let title = project.name.clone();
-        let description = tr_format!("将「{title}」安装为新实例", title = title);
-        let mut lines = vec![
-            format!("{} - {}", file.name, file.filename),
-            tr!("按 ZIP 清单安装游戏、加载器和必需文件。").into(),
-            tr!("可选文件默认跳过。").into(),
-        ];
-        if client.preview() {
-            lines.push(tr!("本地预览样例。").into());
-        }
-        #[cfg(target_os = "android")]
-        lines.extend(crate::minecraft::diagnostics::android_pack::preview([file
-            .filename
-            .as_str()]));
         let request = curseforge::PackRequest {
-            isolation: self.game_settings.saved.isolation,
+            isolation: self.isolation,
             #[cfg(not(target_os = "android"))]
-            java: self.game_settings.saved.game.java.clone(),
+            java: self.java.clone(),
             client: client.clone(),
             project: project.id,
             title,
@@ -521,16 +482,9 @@ impl AppShell {
             game: search.game.clone(),
             loader: search.loader.filter(|_| search.game.is_some()),
         };
-        self.confirm(
-            tr!("安装 CurseForge 整合包"),
-            description,
-            lines,
-            tr!("开始安装"),
-            ButtonVariant::Primary,
-            window,
-            cx,
-            move |view, window, cx| view.install_curseforge_pack(request, window, cx),
-        );
+        cx.emit(super::ResourcesEvent::Install(Box::new(
+            super::Install::CurseForgePack(request),
+        )));
     }
 
     fn curseforge_install_target(
@@ -569,21 +523,13 @@ impl AppShell {
             return Ok((target, None));
         };
         let world = self.resource_install_world(kind, target, cx)?;
-        if target.assets.iter().any(|item| {
-            item.record.kind == kind
-                && item.record.world.as_deref() == world.map(|world| world.record.folder.as_str())
-                && item
-                    .record
-                    .release
-                    .as_ref()
-                    .is_some_and(|release| release.project_id == project)
-        }) {
+        if super::install::installed_content(target, kind, &project, world) {
             return Err(InstallIssue::ProjectInstalled);
         }
         Ok((target, world))
     }
 
-    fn confirm_curseforge_resource(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_curseforge_resource(&mut self, cx: &mut Context<Self>) {
         let state = &self.resources.curseforge;
         let (Ok(Some(client)), Some(project), Some(file)) =
             (&state.client, state.project(), self.curseforge_release())
@@ -602,37 +548,19 @@ impl AppShell {
         let target_id = target.id;
         let origin = self.resource_return_route(target_id);
         let kind = self.resources.kind;
-        let mut lines = vec![
-            format!("Minecraft {}", target.version),
-            format!("{} - {}", file.name, file.filename),
-        ];
         let destination = match project_type(kind) {
-            ProjectType::Mod => {
-                lines.push(tr_format!("Mod 加载器 - {}", target.loader.label()));
-                if file.has_required_dependencies() {
-                    lines.push(tr!("安装时同时解析并下载必需依赖。").into());
-                }
-                ResourceTarget::Mod {
-                    loader: target.loader,
-                    installed: target
-                        .mods
-                        .iter()
-                        .map(|item| InstalledMod {
-                            record: item.record.clone(),
-                            enabled: item.enabled,
-                        })
-                        .collect(),
-                }
-            }
+            ProjectType::Mod => ResourceTarget::Mod {
+                loader: target.loader,
+                installed: target
+                    .mods
+                    .iter()
+                    .map(|item| InstalledMod {
+                        record: item.record.clone(),
+                        enabled: item.enabled,
+                    })
+                    .collect(),
+            },
             ProjectType::Content(kind) => {
-                if let Some(world) = world {
-                    lines.push(tr_format!("目标存档 - {}", world.record.name));
-                } else if kind == ContentKind::DataPack {
-                    lines.push(tr!("下载后可在游戏中手动导入。").into());
-                }
-                if kind == ContentKind::Shader {
-                    lines.push(tr_format!("所需光影加载器 - {}", shader_requirement(file)));
-                }
                 let cached_file = if world.is_some() {
                     cached_data_pack(
                         target,
@@ -652,7 +580,6 @@ impl AppShell {
             ProjectType::World => ResourceTarget::World,
             ProjectType::Pack => return,
         };
-        let download_only = kind == ResourceKind::Data && world.is_none();
         let request = curseforge::ResourceRequest {
             client: client.clone(),
             target: destination,
@@ -662,24 +589,9 @@ impl AppShell {
             game: target.version.clone(),
             release: file.clone(),
         };
-        let description = tr_format!("将「{}」添加到「{}」", project.name, target.name);
-        let (title, action) = match kind {
-            ResourceKind::World => (tr!("导入世界存档"), tr!("导入")),
-            _ if download_only => (tr!("下载到实例"), tr!("下载")),
-            _ => (kind.install_action(), tr!("安装")),
-        };
-        self.confirm(
-            title,
-            description,
-            lines,
-            action,
-            ButtonVariant::Primary,
-            window,
-            cx,
-            move |view, window, cx| {
-                view.install_curseforge_resource(target_id, request, origin, window, cx)
-            },
-        );
+        cx.emit(super::ResourcesEvent::Install(Box::new(
+            super::Install::CurseForgeResource(target_id, request, origin),
+        )));
     }
 }
 

@@ -1,3 +1,6 @@
+mod policy;
+mod verify;
+
 use std::{
     fs::{self, File},
     io::{self, Read, Seek as _, Write},
@@ -6,13 +9,20 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+#[cfg(test)]
 use reqwest::header::HeaderValue;
+#[cfg(test)]
 use sha1::{Digest as _, Sha1};
+#[cfg(test)]
 use sha2::Sha512;
 use tempfile::NamedTempFile;
 use url::Url;
 
 use super::{Control, Stage, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
+
+pub use policy::*;
+pub use verify::*;
+use verify::{copy_and_hash, publish_download};
 
 pub const BUFFER_SIZE: usize = 64 * 1024;
 pub const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
@@ -37,228 +47,6 @@ impl Transfer<'_> {
             Self::Worker(worker) => control.received(worker, bytes),
             Self::Observed(report) => report(TransferEvent::Bytes(bytes)),
         }
-    }
-}
-
-const PACK_HOSTS: &[&str] = &[
-    "cdn.modrinth.com",
-    "github.com",
-    "raw.githubusercontent.com",
-    "gitlab.com",
-];
-const PACK_REDIRECT_HOSTS: &[&str] = &[
-    "release-assets.githubusercontent.com",
-    "objects.githubusercontent.com",
-    "media.githubusercontent.com",
-];
-
-pub fn valid_path_component(name: &str) -> bool {
-    let device = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || device
-            .strip_prefix("COM")
-            .or_else(|| device.strip_prefix("LPT"))
-            .is_some_and(|unit| {
-                matches!(
-                    unit,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-
-    !name.is_empty()
-        && !name.ends_with(['.', ' '])
-        && !name
-            .chars()
-            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
-        && !reserved
-}
-
-pub fn archive_path(raw: &str) -> Result<PathBuf> {
-    let mut path = PathBuf::new();
-    for part in raw.split('/') {
-        ensure!(valid_path_component(part), "归档包含无效的路径 {raw:?}");
-        path.push(part);
-    }
-
-    Ok(path)
-}
-
-pub fn official_url(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|parsed| {
-        secure_url(&parsed)
-            && matches!(
-                parsed.host_str(),
-                Some(
-                    "piston-meta.mojang.com"
-                        | "piston-data.mojang.com"
-                        | "launchermeta.mojang.com"
-                        | "launcher.mojang.com"
-                        | "libraries.minecraft.net"
-                        | "resources.download.minecraft.net"
-                        | "meta.fabricmc.net"
-                        | "maven.fabricmc.net"
-                        | "meta.quiltmc.org"
-                        | "maven.quiltmc.org"
-                        | "files.minecraftforge.net"
-                        | "maven.minecraftforge.net"
-                        | "maven.neoforged.net"
-                        | "repo1.maven.org"
-                        | "repo.maven.apache.org"
-                        | "optifine.net"
-                        | "dl.liteloader.com"
-                        | "repo.mumfrey.com"
-                        | "api.modrinth.com"
-                        | "cdn.modrinth.com"
-                )
-            )
-    })
-}
-
-pub fn secure_url(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && url.fragment().is_none()
-}
-
-#[derive(Clone)]
-pub enum CurseForgeAccess {
-    Official(HeaderValue),
-    Preview(Url),
-}
-
-impl CurseForgeAccess {
-    pub fn allows_download(&self, url: &Url) -> bool {
-        match self {
-            Self::Official(_) => {
-                secure_url(url)
-                    && matches!(
-                        url.host_str(),
-                        Some(
-                            "edge.forgecdn.net" | "mediafilez.forgecdn.net" | "media.forgecdn.net"
-                        )
-                    )
-            }
-            Self::Preview(origin) => {
-                url.origin() == origin.origin()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none()
-            }
-        }
-    }
-
-    pub fn key(&self) -> Option<&HeaderValue> {
-        match self {
-            Self::Official(key) => Some(key),
-            Self::Preview(_) => None,
-        }
-    }
-}
-
-pub fn modrinth_cdn(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| secure_url(&url) && url.host_str() == Some("cdn.modrinth.com"))
-}
-
-pub fn pack_host(url: &Url, redirect: bool) -> bool {
-    secure_url(url)
-        && url.host_str().is_some_and(|host| {
-            PACK_HOSTS.contains(&host) || (redirect && PACK_REDIRECT_HOSTS.contains(&host))
-        })
-}
-
-#[cfg(not(target_os = "android"))]
-pub fn fetch_metadata(control: &Control, url: &str) -> Result<Vec<u8>> {
-    transfer::run(official_metadata(url, control, None))
-}
-
-pub async fn official_metadata(
-    url: &str,
-    control: &Control,
-    activity: Option<&transfer::MetadataActivity>,
-) -> Result<Vec<u8>> {
-    transfer::tracked_metadata(
-        url,
-        transfer::Policy::Source(&Repository::Official),
-        METADATA_LIMIT,
-        false,
-        control,
-        activity,
-    )
-    .await
-}
-
-pub fn game_metadata<T>(
-    url: &str,
-    control: &Control,
-    decode: impl Fn(Vec<u8>) -> Result<T>,
-) -> Result<T> {
-    transfer::run(mirror::download(
-        url,
-        control,
-        METADATA_LIMIT,
-        &decode,
-        async |activity| decode(official_metadata(url, control, activity).await?),
-    ))
-}
-
-pub fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
-    transfer::run(transfer::metadata(
-        url,
-        transfer::Policy::Source(&Repository::Official),
-        limit,
-        false,
-        &Control::default(),
-    ))
-}
-
-pub enum Repository {
-    Official,
-    Mirror,
-    Pack,
-    #[cfg(not(target_os = "android"))]
-    Java,
-}
-impl transfer::SourcePolicy for Repository {
-    fn allows(&self, url: &Url, redirected: bool) -> bool {
-        match self {
-            Self::Official => !redirected && official_url(url.as_str()),
-            Self::Pack => pack_host(url, redirected),
-            Self::Mirror => mirror::secure_node(url),
-            #[cfg(not(target_os = "android"))]
-            Self::Java => {
-                secure_url(url)
-                    && (!redirected
-                        || matches!(
-                            url.host_str(),
-                            Some(
-                                "release-assets.githubusercontent.com"
-                                    | "objects.githubusercontent.com"
-                            )
-                        ))
-            }
-        }
-    }
-
-    fn probe_ranges(&self, url: &str) -> bool {
-        // The direct Mojang binary CDN has an expensive first response.
-        !(matches!(self, Self::Official) && url.starts_with("https://piston-data.mojang.com/"))
-    }
-}
-
-impl transfer::SourcePolicy for CurseForgeAccess {
-    fn allows(&self, url: &Url, _: bool) -> bool {
-        self.allows_download(url)
-    }
-
-    fn local(&self) -> bool {
-        matches!(self, Self::Preview(_))
     }
 }
 
@@ -637,9 +425,6 @@ impl FileSpec {
 
         transfer::trace::phase("file.object_lock", file_trace, lock_wait, None);
 
-        // A cooling download can keep the content lock. Another copy waits for
-        // that lock before taking a slot, so it cannot block the owner's retry.
-        tokio::fs::create_dir_all(parent).await?;
         let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
 
         // Shared runtime files are already verified in their final location.
@@ -648,6 +433,17 @@ impl FileSpec {
                 .runtime_cache
                 .as_ref()
                 .is_some_and(|root| path.starts_with(root));
+        let in_memory = consume
+            && self
+                .size
+                .is_some_and(|n| n > 0 && n <= transfer::SMALL_FILE_THRESHOLD);
+
+        if !in_memory {
+            // A cooling download can keep the content lock. Another copy waits for
+            // that lock before taking a slot, so it cannot block the owner's retry.
+            tokio::fs::create_dir_all(parent).await?;
+        }
+
         let object_path = control
             .objects
             .as_ref()
@@ -660,6 +456,10 @@ impl FileSpec {
             || object_path.is_some()
             || sources.is_some_and(|s| !s.candidates(self.size).is_empty())
         {
+            if in_memory {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+
             let spec = self.clone();
             let target = path.to_owned();
             let local = Control {
@@ -702,12 +502,102 @@ impl FileSpec {
             .await?;
 
             if let Some(n) = reused {
-                *published = Some(File::open(path)?);
+                if Arc::strong_count(&flight.published) > 1 {
+                    *published = Some(tokio::fs::File::open(path).await?.into_std().await);
+                }
+
                 return Ok(n);
             }
         }
 
         control.check_cancelled()?;
+
+        if in_memory {
+            let queued = transfer::trace::now();
+            let mut admission =
+                transfer::FileAdmission::acquire(control, stage.into(), self.size, candidate)
+                    .await?;
+            transfer::trace::phase("file.admission", file_trace, queued, self.size);
+            let endpoints = self.endpoints(control);
+            let mut per_source: Vec<usize> = endpoints.iter().map(|e| e.2).collect();
+            let object = transfer::Object {
+                size: self.size,
+                limit: ARTIFACT_LIMIT,
+                digest,
+                split: false,
+            };
+            let progress = |n, _| transfer.received(n, control);
+            let verifying = || {
+                if let Transfer::Observed(f) = transfer {
+                    f(TransferEvent::Verifying);
+                }
+            };
+
+            let bytes = transfer::retry(
+                control,
+                endpoints.iter().map(|e| e.2),
+                Some(&mut admission),
+                async |index| {
+                    let left = per_source[index];
+                    per_source[index] = left.saturating_sub(1);
+                    let slow_guard = left > 1;
+                    let (url, policy, _, route) = &endpoints[index];
+                    let endpoint = transfer::Endpoint {
+                        url,
+                        policy: *policy,
+                        sample: transfer::Sample {
+                            file: file_trace,
+                            ..Default::default()
+                        },
+                    };
+                    let result = object
+                        .fetch_in_memory(&endpoint, control, &progress, &verifying, slow_guard)
+                        .await;
+
+                    if let Some(route) = route
+                        && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
+                        && control.check_cancelled().is_ok()
+                    {
+                        route.record(&endpoint.sample, result.as_ref().map(|_| ()));
+                    }
+
+                    result
+                },
+            )
+            .await?;
+
+            let size = bytes.len() as u64;
+            let publishing = transfer::trace::now();
+            let target = path.to_owned();
+            let parent_dir = parent.to_owned();
+            let need_handle = Arc::strong_count(&flight.published) > 1;
+            let handle = transfer::disk(move || {
+                let mut staged = match NamedTempFile::new_in(&parent_dir) {
+                    Ok(file) => file,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        fs::create_dir_all(&parent_dir)?;
+                        NamedTempFile::new_in(&parent_dir)?
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                staged.write_all(&bytes)?;
+                staged.persist(&target)?;
+                Ok(if need_handle {
+                    Some(File::open(&target)?)
+                } else {
+                    None
+                })
+            })
+            .await?;
+
+            transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
+
+            if let Some(file) = handle {
+                *published = Some(file);
+            }
+
+            return Ok(size);
+        }
 
         // Ticket caches survive a restart. Downloads without a ticket stage beside their
         // destination.
@@ -736,6 +626,7 @@ impl FileSpec {
             transfer::FileAdmission::acquire(control, stage.into(), self.size, candidate).await?;
         transfer::trace::phase("file.admission", file_trace, queued, self.size);
         let endpoints = self.endpoints(control);
+        let mut per_source: Vec<usize> = endpoints.iter().map(|e| e.2).collect();
         let peer = if transfer::archive(&self.path, self.size, true) {
             range_peer(&endpoints, control)
         } else {
@@ -762,6 +653,9 @@ impl FileSpec {
             endpoints.iter().map(|e| e.2),
             Some(&mut admission),
             async |index| {
+                let left = per_source[index];
+                per_source[index] = left.saturating_sub(1);
+                let slow_guard = left > 1;
                 let (url, policy, _, route) = &endpoints[index];
                 let endpoint = transfer::Endpoint {
                     url,
@@ -780,13 +674,14 @@ impl FileSpec {
                     },
                 });
                 let result = object
-                    .fetch_verified(
+                    .fetch_verified_with_guard(
                         &endpoint,
                         alternate.as_ref(),
                         &partial,
                         control,
                         &progress,
                         &verifying,
+                        slow_guard,
                     )
                     .await;
 
@@ -807,14 +702,21 @@ impl FileSpec {
         let _publication = control.download_cache.is_some().then_some(admission);
         let size = verified.bytes;
 
-        if control.download_cache.is_some() {
+        // Syncing thousands of tiny assets individually stalls flash storage.
+        // Persist large downloads with fsync; small files rely on atomic rename + SHA-1.
+        const SYNC_THRESHOLD: u64 = 4 * 1024 * 1024;
+        if control.download_cache.is_some() && size >= SYNC_THRESHOLD {
             verified.sync(&partial, control, file_trace).await?;
         } else {
             drop(verified);
         }
 
         control.check_cancelled()?;
-        let file = File::open(&partial)?;
+        let file = if Arc::strong_count(&flight.published) > 1 {
+            Some(tokio::fs::File::open(&partial).await?.into_std().await)
+        } else {
+            None
+        };
         let publishing = transfer::trace::now();
         publish_download(&partial, path, size, consume, control).await?;
 
@@ -823,7 +725,10 @@ impl FileSpec {
         }
 
         transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
-        *published = Some(file);
+
+        if let Some(file) = file {
+            *published = Some(file);
+        }
 
         Ok(size)
     }
@@ -961,197 +866,6 @@ impl FileSpec {
                     .is_some_and(|hash| hash.eq_ignore_ascii_case(expected))
             })
     }
-}
-
-pub fn valid_hash(hash: &str) -> bool {
-    hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit())
-}
-
-pub fn file_sha1(file: &mut File, size: u64, control: &Control) -> Result<String> {
-    let copied = copy_and_hash(
-        file,
-        &mut io::sink(),
-        size,
-        control,
-        Transfer::Silent,
-        false,
-        &mut [0; BUFFER_SIZE],
-    )?;
-    ensure!(copied.size == size, "文件大小已变化");
-    Ok(copied.sha1)
-}
-
-pub fn valid_sha512(hash: &str) -> bool {
-    hash.len() == 128 && hash.bytes().all(|c| c.is_ascii_hexdigit())
-}
-
-pub fn verify(path: &Path, sha1: &str, size: Option<u64>, control: &Control) -> Result<()> {
-    let file = copy_and_hash(
-        &mut File::open(path).with_context(|| format!("打开 {}", path.display()))?,
-        &mut io::sink(),
-        size.unwrap_or(ARTIFACT_LIMIT),
-        control,
-        Transfer::Silent,
-        false,
-        &mut [0; BUFFER_SIZE],
-    )?;
-    ensure!(
-        file.sha1.eq_ignore_ascii_case(sha1) && size.is_none_or(|expected| expected == file.size),
-        "{} 的处理器产物校验失败",
-        path.display()
-    );
-    Ok(())
-}
-
-pub fn publish(
-    path: &Path,
-    input: &mut impl Read,
-    sha1: Option<&str>,
-    size: Option<u64>,
-    control: &Control,
-) -> Result<()> {
-    publish_file(path, input, sha1, size, control, false).map(|_| ())
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct FileDigest {
-    pub sha1: String,
-    pub size: u64,
-}
-
-pub fn publish_if_damaged(
-    path: &Path,
-    input: &mut impl Read,
-    sha1: Option<&str>,
-    size: Option<u64>,
-    control: &Control,
-) -> Result<FileDigest> {
-    publish_file(path, input, sha1, size, control, true)
-}
-
-fn publish_file(
-    path: &Path,
-    input: &mut impl Read,
-    sha1: Option<&str>,
-    size: Option<u64>,
-    control: &Control,
-    reuse_target: bool,
-) -> Result<FileDigest> {
-    let parent = path.parent().context("目标目录无效")?;
-    fs::create_dir_all(parent)?;
-    let mut temporary = NamedTempFile::new_in(parent)?;
-    let limit = size.unwrap_or(ARTIFACT_LIMIT);
-    let file = copy_and_hash(
-        input,
-        &mut temporary,
-        limit,
-        control,
-        Transfer::Silent,
-        false,
-        &mut [0; BUFFER_SIZE],
-    )?;
-
-    ensure!(
-        sha1.is_none_or(|hash| file.sha1.eq_ignore_ascii_case(hash))
-            && size.is_none_or(|size| size == file.size),
-        "{} 的文件长度或校验值不匹配",
-        path.display()
-    );
-    control.check_cancelled()?;
-
-    if !reuse_target || verify(path, &file.sha1, Some(file.size), control).is_err() {
-        control.check_cancelled()?;
-        temporary.flush()?;
-        temporary.persist(path)?;
-    }
-
-    Ok(FileDigest {
-        sha1: file.sha1,
-        size: file.size,
-    })
-}
-
-struct CopiedFile {
-    size: u64,
-    sha1: String,
-    sha512: Option<String>,
-}
-
-fn copy_and_hash(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-    limit: u64,
-    control: &Control,
-    transfer: Transfer<'_>,
-    check_sha512: bool,
-    buffer: &mut [u8; BUFFER_SIZE],
-) -> Result<CopiedFile> {
-    let mut hash = Sha1::new();
-    let mut sha512 = check_sha512.then(Sha512::new);
-    let mut size = 0;
-
-    loop {
-        control.check_cancelled()?;
-        let length = reader.read(buffer).context("读取文件数据")?;
-        if length == 0 {
-            break;
-        }
-
-        size += length as u64;
-        ensure!(size <= limit, "文件超过官方目录中的大小限制");
-        let bytes = &buffer[..length];
-        writer.write_all(bytes)?;
-        hash.update(bytes);
-
-        if let Some(sha512) = &mut sha512 {
-            sha512.update(bytes);
-        }
-
-        transfer.received(size, control);
-    }
-
-    Ok(CopiedFile {
-        size,
-        sha1: hex::encode(hash.finalize()),
-        sha512: sha512.map(|hash| hex::encode(hash.finalize())),
-    })
-}
-
-async fn publish_download(
-    part: &Path,
-    path: &Path,
-    size: u64,
-    consume: bool,
-    control: &Control,
-) -> Result<()> {
-    if consume {
-        match tokio::fs::rename(part, path).await {
-            Ok(()) => return Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-
-    let source = part.to_owned();
-    let target = path.to_owned();
-    let staged = transfer::disk(move || {
-        let mut staged = NamedTempFile::new_in(target.parent().context("下载目录无效")?)?;
-        ensure!(
-            io::copy(&mut File::open(source)?, &mut staged)? == size,
-            "下载缓存长度已变化"
-        );
-        Ok(staged)
-    })
-    .await?;
-
-    control.check_cancelled()?;
-    staged.persist(path)?;
-
-    if consume {
-        tokio::fs::remove_file(part).await?;
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

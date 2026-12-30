@@ -2,6 +2,8 @@
 
 **设计系统 1.8 · 2026-12-15**　[组件和页面规范](../DESIGN_SYSTEM.md) · [布局与动效参数](../../assets/design/tokens.toml)
 
+以下截图记录了拍摄时的界面。当前实例详情和设置入口见[设计规范](../DESIGN_SYSTEM.md#独立实例详情)。
+
 ## 默认深色主题
 
 桌面端使用纯色背景和 100% 界面缩放。点击页面名称查看原图。
@@ -59,7 +61,7 @@
 
 ## 实例详情
 
-| [原概览 · 1280 × 480](instance-overview-before.png) | [当前概览 · 1280 × 480](instance-overview.png) |
+| [原概览 · 1280 × 480](instance-overview-before.png) | [修改后概览 · 1280 × 480](instance-overview.png) |
 | --- | --- |
 | ![原概览只显示部分配置，内容入口在首屏下方](instance-overview-before.png) | ![四行配置、模组和四个内容分类同时可见](instance-overview.png) |
 

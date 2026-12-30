@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
-    io::Read,
+    fs::File,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,10 +14,13 @@ use crate::minecraft::{
     Control, Loader, LoaderSelection, Stage,
     files::{self, FileSpec},
     manifest::safe_name,
-    modrinth::{ModRecord, valid_filename},
-    pack::{Overrides, PackRecord, PackTarget, StagedPack, stage_game, staging_dir},
+    pack::{
+        Overrides, PackRecord, PackTarget, StagedPack, loader_selection, read_manifest,
+        scan_installed_mods, shared_hashes, stage_game, staging_dir,
+    },
 };
-use bamboo_modpack::{PackPreview, local_pack_target};
+use bamboo_install::valid_filename;
+use bamboo_modpack::{ModRecord, PackPreview, local_pack_target};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct PackRequest {
@@ -73,21 +75,14 @@ struct RequiredFile {
 
 impl Manifest {
     fn read(archive: &mut ZipArchive<File>) -> Result<Self> {
-        let file = archive
-            .by_name("manifest.json")
-            .context("整合包缺少 manifest.json")?;
-        ensure!(
-            file.is_file() && file.size() <= files::METADATA_LIMIT,
-            "CurseForge 清单无效或过大"
-        );
-        let mut data = Vec::new();
-        file.take(files::METADATA_LIMIT + 1)
-            .read_to_end(&mut data)?;
-        ensure!(
-            data.len() as u64 <= files::METADATA_LIMIT,
-            "CurseForge 清单过大"
-        );
-        let manifest: Self = serde_json::from_slice(&data).context("解析 CurseForge 清单")?;
+        let manifest: Self = read_manifest(
+            archive,
+            "manifest.json",
+            files::METADATA_LIMIT,
+            "整合包缺少 manifest.json",
+            "CurseForge 清单无效或过大",
+            "解析 CurseForge 清单",
+        )?;
         ensure!(
             manifest.manifest_type == "minecraftModpack" && manifest.manifest_version == 1,
             "该 ZIP 不是受支持的 CurseForge Java 整合包"
@@ -126,20 +121,7 @@ impl Manifest {
             _ => anyhow::bail!("暂不支持 CurseForge 加载器 {label}"),
         };
 
-        let build = if loader == Loader::Forge || (loader == Loader::NeoForge && game == "1.20.1") {
-            build.strip_prefix(&format!("{game}-")).unwrap_or(build)
-        } else {
-            build
-        };
-
-        Ok((
-            game,
-            Some(LoaderSelection {
-                loader,
-                build: safe_name(build)?.to_owned(),
-                java: None,
-            }),
-        ))
+        Ok((game, Some(loader_selection(loader, game, build)?)))
     }
 
     fn client_files(
@@ -372,7 +354,7 @@ fn stage_archive(
         .collect();
 
     control.stage(Stage::PackOverrides, None);
-    overrides.apply(&mut archive, &game_dir, &mut installed_hashes, control)?;
+    let hashes = overrides.apply(&mut archive, &game_dir, &mut installed_hashes, control)?;
     known_mods.retain(|path, _| installed_hashes.contains_key(path));
     let mods = installed_mods(&game_dir, known_mods)?;
     control.checkpoint()?;
@@ -386,40 +368,15 @@ fn stage_archive(
         loader,
         runtime,
         location: target.location,
+        shared_hashes: shared_hashes(target.location, &files, hashes),
         mods,
     })
 }
 
 fn installed_mods(game: &Path, mut known: HashMap<PathBuf, ModRecord>) -> Result<Vec<ModRecord>> {
-    let path = game.join("mods");
-    let files = match fs::read_dir(&path) {
-        Ok(files) => files,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).context("读取整合包模组"),
-    };
-    let mut mods = Vec::new();
-
-    for file in files {
-        let file = file?;
-        let filename = file.file_name().into_string().unwrap_or_default();
-
-        if !file.file_type()?.is_file() || !valid_filename(&filename) {
-            continue;
-        }
-
-        let relative = Path::new("mods").join(&filename);
-        mods.push(known.remove(&relative).unwrap_or_else(|| ModRecord {
-            project_id: format!("local:{filename}"),
-            version_id: String::new(),
-            name: filename[..filename.len() - 4].to_owned(),
-            version: "整合包随附".into(),
-            filename,
-        }));
-    }
-
-    mods.sort_by(|a, b| a.name.cmp(&b.name));
-
-    Ok(mods)
+    scan_installed_mods(game, valid_filename, |relative, _, _| {
+        known.remove(relative)
+    })
 }
 
 #[cfg(test)]

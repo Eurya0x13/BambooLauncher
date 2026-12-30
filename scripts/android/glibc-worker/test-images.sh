@@ -29,5 +29,6 @@ if [[ $# == 3 ]]; then
     export BAMBOO_CODEC_FIXTURES="$root/target/android-validation/game-assets"
     bash "$root/scripts/android/glibc-worker/test-codecs.sh" "$BAMBOO_CODEC_FIXTURES"
     cd "$root"
+    cargo build-platform prepare
     cargo test --profile fast -p bamboo-launch --lib minecraft::launch::guest -- --include-ignored
 fi

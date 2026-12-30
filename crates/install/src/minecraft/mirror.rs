@@ -14,8 +14,8 @@ const BMCLAPI: &str = "https://bmclapi2.bangbang93.com";
 const METADATA_STALL: Duration = Duration::from_millis(1200);
 const LARGE_FILE_BYTES: u64 = 1024 * 1024;
 const SMALL_SCORE_FLOOR_BYTES: u64 = 4 * 1024;
-const RESAMPLE_EVERY: usize = 48;
-const FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
+const RESAMPLE_EVERY: usize = 128;
+const FAILURE_COOLDOWN: Duration = Duration::from_secs(30);
 const MIRROR_FAILURE_THRESHOLD: u8 = 3;
 const GLOBAL_SPEED_RATIO: f64 = 2.0;
 const SAMPLE_LIFETIME: Duration = Duration::from_secs(5 * 60);
@@ -544,7 +544,7 @@ pub fn choices(
                 Source::Bmclapi => (
                     url.to_string(),
                     Policy::Source(&files::Repository::Mirror),
-                    if !mirror.auto { 3 } else { 2 },
+                    if !mirror.auto { 5 } else { 4 },
                 ),
             };
 

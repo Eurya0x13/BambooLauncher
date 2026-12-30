@@ -146,12 +146,8 @@ impl Accounts {
 
     fn ensure_active(&mut self) {
         if !self.active.is_some_and(|active| self.contains(active)) {
-            self.active = self
-                .profiles
-                .first()
-                .map(|profile| profile.uuid)
-                .or_else(|| self.microsoft.first().map(|profile| profile.uuid))
-                .or_else(|| self.external.first().map(external::Account::key));
+            let first = self.keys().next();
+            self.active = first;
         }
     }
 

@@ -2,14 +2,14 @@ use super::*;
 use crate::desktop::widgets::menu;
 use gpui_kit::{ClipboardItem, MouseButton, WeakEntity};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Project {
     Modrinth(String),
     CurseForge(u32),
 }
 
 impl Project {
-    fn url(&self, kind: ResourceKind) -> Option<String> {
+    pub(super) fn url(&self, kind: ResourceKind) -> Option<String> {
         match self {
             Self::CurseForge(id) if *id != 0 => {
                 Some(format!("https://www.curseforge.com/projects/{id}"))
@@ -31,48 +31,28 @@ impl Project {
         }
     }
 
-    /// Install the best version. Read the versions first when they are unknown.
-    pub(super) fn install(
+    pub(super) fn select(
         &self,
-        view: &mut AppShell,
+        view: &mut ResourcesView,
         window: &mut Window,
-        cx: &mut Context<AppShell>,
+        cx: &mut Context<ResourcesView>,
     ) {
-        self.select(view, false, window, cx);
-        view.resources.quick = true;
-        view.finish_quick_install(window, cx);
-    }
-
-    fn select(
-        &self,
-        view: &mut AppShell,
-        refresh: bool,
-        window: &mut Window,
-        cx: &mut Context<AppShell>,
-    ) {
-        view.resources.quick = false;
-
-        match self {
-            Self::Modrinth(id) => view.select_modrinth_project(id.clone(), refresh, window, cx),
-            Self::CurseForge(id) => view.select_curseforge_project(*id, refresh, window, cx),
+        if !view.active || view.detail.is_some() {
+            return;
         }
-    }
-
-    // Only offer installation for the exact version shown in the expanded row.
-    fn installable(&self, view: &AppShell, cx: &App) -> bool {
         match self {
-            Self::Modrinth(id) => view.can_install_modrinth(id, cx),
-            Self::CurseForge(id) => view.can_install_curseforge(*id, cx),
+            Self::Modrinth(id) => view.select_modrinth_project(id.clone(), window, cx),
+            Self::CurseForge(id) => view.select_curseforge_project(*id, window, cx),
         }
+        view.open_detail(self.clone(), window, cx);
     }
 
     pub(super) fn wrap(
         self,
-        owner: WeakEntity<AppShell>,
+        owner: WeakEntity<ResourcesView>,
         item: &ResourceRow<'_>,
         row: impl IntoElement + 'static,
     ) -> AnyElement {
-        let selected = item.selected;
         let name = item.title.to_owned();
         let click_owner = owner.clone();
         let project = self.clone();
@@ -80,11 +60,9 @@ impl Project {
             .tile()
             .full_width()
             .variant(ButtonVariant::Ghost)
-            .surface_opacity(if selected { 0. } else { 1. })
-            .when(selected, |button| button.selected_in_content(true))
             .padding(SPACE_S0, SPACE_S0)
             .on_click(move |_, window, cx| {
-                let _ = click_owner.update(cx, |view, cx| project.select(view, false, window, cx));
+                let _ = click_owner.update(cx, |view, cx| project.select(view, window, cx));
             });
         menu::attach(
             format!("resource-menu-{}-{}", item.source, item.id),
@@ -98,43 +76,7 @@ impl Project {
                 let view = shell.read(cx);
                 let kind = view.resources.kind;
                 let mut entries = Vec::new();
-                if selected && self.installable(view, cx) {
-                    let label =
-                        if kind == ResourceKind::Data && view.resources.world_id(cx).is_none() {
-                            tr!("下载到实例")
-                        } else {
-                            kind.install_action()
-                        };
-                    let project = self.clone();
-                    let owner = owner.clone();
-                    entries.push(menu::entry(
-                        0,
-                        label,
-                        IconName::Download,
-                        false,
-                        popup.clone(),
-                        cx,
-                        move |window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                if view.resources.kind == kind && project.installable(view, cx) {
-                                    match project {
-                                        Project::Modrinth(_) => {
-                                            view.install_modrinth_selection(window, cx)
-                                        }
-                                        Project::CurseForge(_) => {
-                                            view.install_curseforge_selection(window, cx)
-                                        }
-                                    }
-                                }
-                            });
-                        },
-                    ));
-                }
-                let (label, icon) = if selected {
-                    (tr!("刷新版本"), IconName::RefreshCw)
-                } else {
-                    (tr!("查看详情"), IconName::Info)
-                };
+                let (label, icon) = (tr!("查看详情"), IconName::Info);
                 let url = self.url(kind);
                 let select_owner = owner.clone();
                 entries.push(menu::entry(
@@ -145,8 +87,7 @@ impl Project {
                     popup.clone(),
                     cx,
                     move |window, cx| {
-                        let _ = select_owner
-                            .update(cx, |view, cx| self.select(view, selected, window, cx));
+                        let _ = select_owner.update(cx, |view, cx| self.select(view, window, cx));
                     },
                 ));
                 if let Some(link) = url.clone() {

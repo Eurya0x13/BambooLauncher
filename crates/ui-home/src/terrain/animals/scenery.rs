@@ -69,7 +69,7 @@ impl Rig<'_> {
         }
     }
 
-    pub(super) fn skiff(&mut self, a: &Habitat, t: f32) -> V3 {
+    pub(super) fn skiff(&mut self, a: &Habitat, t: f32) -> Joint {
         let body = a.root.child(
             v(
                 66. + 1.98 * f32::sin(0.71 * t),
@@ -81,9 +81,8 @@ impl Rig<'_> {
             0.071 * f32::cos(t * 1.66),
         );
         self.illuminate(body.pos);
-        let focus = body.point(v(0., 0., 1.));
         if self.quads.is_none() {
-            return focus;
+            return body;
         }
 
         for i in 0..3 {
@@ -117,7 +116,7 @@ impl Rig<'_> {
 
         self.breeze(body, t, v(0., 0., 26.));
 
-        focus
+        body
     }
 
     pub(super) fn wheel(&mut self, a: &Habitat, t: f32) {

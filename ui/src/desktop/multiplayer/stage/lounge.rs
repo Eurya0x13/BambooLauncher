@@ -101,15 +101,20 @@ impl Character {
 
 /// The front of the head with its outer layer, enlarged with hard edges.
 fn face(atlas: &image::RgbaImage) -> image::RgbaImage {
+    let hat = skin::has_hat(atlas);
+
     image::RgbaImage::from_fn(64, 64, |x, y| {
         let (x, y) = (x / 8, y / 8);
-        let hat = *atlas.get_pixel(40 + x, 8 + y);
-        let mut pixel = if hat[3] > 127 {
-            hat
-        } else {
-            *atlas.get_pixel(8 + x, 8 + y)
-        };
+        let mut pixel = *atlas.get_pixel(8 + x, 8 + y);
         pixel[3] = 255;
+
+        if hat {
+            let overlay = atlas[(40 + x, 8 + y)].0;
+            let a = overlay[3] as u32;
+            for (c, top) in pixel.0[..3].iter_mut().zip(overlay) {
+                *c = ((top as u32 * a + *c as u32 * (255 - a) + 127) / 255) as u8;
+            }
+        }
 
         // GPUI uploads BGRA pixels.
         pixel.0.swap(0, 2);
@@ -175,6 +180,10 @@ impl Lounge {
     }
 
     pub(in crate::desktop) fn leave(&mut self, window: &mut Window, cx: &mut App) {
+        // The window may have lost its scene layout since we loaded the characters.
+        if !self.populated && self.people.is_empty() {
+            return;
+        }
         for (_, person) in self.people.drain() {
             person.release(window, cx);
         }
@@ -345,9 +354,18 @@ impl AppShell {
             .relative()
             .flex_shrink_0()
             .w(px(slot.width))
-            .h(px(slot.height))
-            .child(landscape.clone());
-        let Some((portrait, reveal)) = landscape.read(cx).portrait() else {
+            .h(px(slot.height));
+        let (field, portrait) = if self.route == Route::Multiplayer {
+            (
+                field.child(landscape.clone()),
+                landscape.read(cx).portrait(),
+            )
+        } else if let Some(still) = self.relay.still(Route::Multiplayer) {
+            (field.child(still.paint()), still.portrait())
+        } else {
+            return field;
+        };
+        let Some((portrait, reveal)) = portrait else {
             return field;
         };
         if reveal < 1. {
@@ -384,7 +402,7 @@ impl AppShell {
                     player.origin.clone(),
                     head,
                     images.face.clone(),
-                    palette(cx).accent,
+                    palette(cx).accent_ink,
                     i,
                 ));
             }
@@ -508,9 +526,10 @@ impl AppShell {
         field.child(scene.children(front).children(flights))
     }
 
-    pub(super) fn pose_button(&self, width: f32, cx: &Context<Self>) -> Button {
+    pub(super) fn pose_button(&self, width: f32, window: &Window, cx: &Context<Self>) -> Button {
+        let icon_only = width < 330.;
         let pose = |id: &'static str, label: &'static str| {
-            if TOUCH && width < 330. {
+            if icon_only {
                 Button::icon_only(id, label, IconName::UserRound)
             } else {
                 Button::labeled_icon(id, label, IconName::UserRound)
@@ -523,13 +542,26 @@ impl AppShell {
                     view.navigate(Route::Accounts, window, cx);
                 }));
         };
-        let label = if self.lounge.seated {
-            tr!("站起来")
-        } else {
-            tr!("坐下")
-        };
+        let sit = tr!("坐下");
+        let stand = tr!("站起来");
+        let label = if self.lounge.seated { stand } else { sit };
 
-        pose("lobby-pose", label)
+        let mut button = pose("lobby-pose", label);
+        if !icon_only {
+            // Keep the adjacent instance selector still when the pose changes.
+            let scale = f32::from(window.rem_size()) / 16.;
+            let mut style = window.text_style();
+            style.font_weight = FontWeight::MEDIUM;
+            let measure = |label| {
+                crate::desktop::staging::line_width(label, TEXT_ACTION.size * scale, &style, window)
+            };
+            let longest = (measure(sit).max(measure(stand)) / scale).ceil();
+            button = button
+                .roll_label(self.lounge.seated, px(longest))
+                .min_width(px(longest) + ICON_INLINE + SPACE_S2 + BUTTON_PADDING * 2.);
+        }
+
+        button
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.lounge.seated = !view.lounge.seated;
@@ -541,6 +573,20 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_ignores_legacy_filler_and_blends_the_modern_hat() {
+        let mut old = image::RgbaImage::from_pixel(64, 32, image::Rgba([0, 0, 0, 255]));
+        old[(8, 8)] = image::Rgba([200, 50, 20, 255]);
+        assert_eq!(face(&old)[(0, 0)].0, [20, 50, 200, 255]);
+
+        let mut modern = image::RgbaImage::new(64, 64);
+        modern[(8, 8)] = image::Rgba([0, 0, 200, 255]);
+        for a in [127, 128] {
+            modern[(40, 8)] = image::Rgba([200, 0, 0, a]);
+            assert_eq!(face(&modern)[(0, 0)].0, [100, 0, 100, 255]);
+        }
+    }
 
     #[test]
     fn viewing_another_guest_preserves_the_local_seat_and_survives_refresh() {

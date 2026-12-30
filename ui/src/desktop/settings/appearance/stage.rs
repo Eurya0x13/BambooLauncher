@@ -1,82 +1,88 @@
 //! The appearance page previews the same scene stills and wallpaper as the launcher.
 use gpui_kit::{
-    App, Context, Div, FontWeight, IntoElement, ObjectFit, ParentElement as _, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative, rgb,
+    App, Context, Div, IntoElement, ObjectFit, ParentElement as _, Styled as _, StyledImage as _,
+    Window, div, img, prelude::FluentBuilder as _, relative,
 };
 
-use super::super::{cards, menus};
-use super::page::{color_chip, swatch_tick};
-use super::{AppShell, Background, PALETTES, RangeControl, ThemePreference};
+use super::super::cards;
+use super::{AppShell, Background, PALETTES, RangeControl, ThemePreference, theme_palette};
 use crate::design_system::{
     Appearance, Button, ButtonMotion, ButtonState, ButtonVariant, Continuous as _, Curve, IconName,
-    action_glyph, loading_spinner, palette, square_slider, toggle, tokens::*,
+    loading_spinner, palette, segmented, square_slider, toggle, tokens::*,
 };
 use crate::desktop::{
-    home::stage_palette,
-    staging::{category_tabs, field_face, units},
-    widgets::{column, menu, row},
+    staging::units,
+    widgets::{column, row},
 };
+use bamboo_ui_widgets::settings::{Select, SettingRow, custom_color, preview_choice, swatch};
 
 impl AppShell {
     pub(in crate::desktop::settings) fn appearance_stage_body(
         &self,
         width: f32,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &Context<Self>,
     ) -> cards::Groups {
-        let inner = width - 2. * cards::PANEL_INSET;
+        let inner = self.settings_layout().inner_width(width);
+        let scale_width = SettingRow::content_width(inner, Some(IconName::Maximize));
         let theme = self.theme_controls(inner, cx);
-        let display = cards::panel(cx)
-            .gap(ui_length(SPACE_S3))
-            .child(self.setting_row(tr!("界面缩放"), self.scale_row(inner, cx)))
-            .child(self.setting_row(
-                tr!("减弱动画"),
-                stage_row(
+        let display = self
+            .settings_group(tr!("显示与动效"), cx)
+            .with_symbols()
+            .child(
+                self.setting_row(tr!("界面缩放"), self.scale_row(scale_width, cx))
+                    .icon(IconName::Maximize),
+            )
+            .child(
+                self.setting_row(
                     tr!("减弱动画"),
-                    tr!("即时切换页面和控件，保留进度提示"),
-                    toggle(
-                        "stage-reduce-motion",
+                    SettingRow::control(
                         tr!("减弱动画"),
-                        cx.reduce_motion(),
+                        tr!("即时切换页面和控件，保留进度提示"),
+                        toggle(
+                            "stage-reduce-motion",
+                            tr!("减弱动画"),
+                            cx.reduce_motion(),
+                            false,
+                            cx.listener(|view, checked, _, cx| {
+                                view.appearance.saved.reduce_motion = Some(*checked);
+                                view.appearance.saved.apply_motion(cx);
+                                view.save_appearance(cx);
+                            }),
+                        ),
+                        cx,
+                    ),
+                )
+                .icon(IconName::Feather),
+            );
+        #[cfg(not(target_os = "android"))]
+        let display = self.after_launch_stage_rows(display, inner, _window, cx);
+        let display = display.child(
+            self.setting_row(
+                tr!("紧凑模式"),
+                SettingRow::control(
+                    tr!("紧凑模式"),
+                    tr!("缩小实例图标和行内间距。"),
+                    toggle(
+                        "compact-instances",
+                        tr!("紧凑模式"),
+                        self.appearance.saved.compact,
                         false,
                         cx.listener(|view, checked, _, cx| {
-                            view.appearance.saved.reduce_motion = Some(*checked);
-                            view.appearance.saved.apply_motion(cx);
+                            view.appearance.saved.compact = *checked;
                             view.save_appearance(cx);
                         }),
                     ),
                     cx,
                 ),
-            ));
-        #[cfg(not(target_os = "android"))]
-        let display = display.child(self.after_launch_stage_rows(window, cx));
-        #[cfg(target_os = "android")]
-        let display = display.child(self.setting_row(
-            tr!("紧凑模式"),
-            stage_row(
-                tr!("紧凑模式"),
-                tr!("缩小实例图标和行内间距。"),
-                toggle(
-                    "compact-instances",
-                    tr!("紧凑模式"),
-                    self.appearance.saved.compact,
-                    false,
-                    cx.listener(|view, checked, _, cx| {
-                        view.appearance.saved.compact = *checked;
-                        view.save_appearance(cx);
-                    }),
-                ),
-                cx,
-            ),
-        ));
+            )
+            .icon(IconName::LayoutGrid),
+        );
 
         vec![
             (cards::Group::Theme, theme),
-            (
-                cards::Group::Wallpaper,
-                self.wallpaper_controls(inner, window, cx),
-            ),
-            (cards::Group::Display, display),
+            (cards::Group::Wallpaper, self.wallpaper_controls(inner, cx)),
+            (cards::Group::Display, display.build()),
         ]
     }
 
@@ -99,56 +105,22 @@ impl AppShell {
                     .enumerate()
                     .map(|(index, (mode, label, glyph))| {
                         let selected = saved.mode == mode;
-                        let button =
-                            Button::animated(("stage-theme-mode", index), label, 220, move |f| {
-                                let (fill, ink) = if selected {
-                                    (c.text, c.canvas)
-                                } else {
-                                    (c.state_layer(c.surface_raised, f.hover, f.depth), c.text)
-                                };
-                                let symbol = if selected { IconName::Check } else { glyph };
-                                let preview =
-                                    launcher_sample(mode, saved.accent, world, width < 468., f);
-
-                                column()
-                                    .relative()
-                                    .top(px(f.icon_depth))
-                                    .w_full()
-                                    .gap_0()
-                                    .p(ui_length(SPACE_S1))
-                                    .pb_0()
-                                    .bg(fill)
-                                    .g2(Curve::Control)
-                                    .child(preview)
-                                    .child(
-                                        row()
-                                            .w_full()
-                                            .justify_center()
-                                            .h(ui_length(TOOLBAR_FIELD_HEIGHT))
-                                            .gap(ui_length(SPACE_TIGHT))
-                                            .text_size(ui_length(TEXT_BODY.size))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(ink)
-                                            .when(width >= 354. || selected, |row| {
-                                                row.child(action_glyph(
-                                                    symbol,
-                                                    ui_length(ICON_INLINE),
-                                                    f,
-                                                ))
-                                            })
-                                            .child(label),
-                                    )
-                            })
-                            .full_width()
-                            .focus_curve(Curve::Control)
-                            .selected_in_content(selected)
-                            .on_click(cx.listener(
-                                move |view, _, window, cx| {
-                                    if view.appearance.saved.mode != mode {
-                                        view.set_theme(mode, window, cx);
-                                    }
-                                },
-                            ));
+                        let button = preview_choice(
+                            ("stage-theme-mode", index),
+                            label,
+                            glyph,
+                            selected,
+                            width,
+                            c,
+                            move |f| launcher_sample(mode, saved.accent, world, width < 468., f),
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                if view.appearance.saved.mode != mode {
+                                    view.set_theme(mode, window, cx);
+                                }
+                            },
+                        ));
 
                         div().flex_1().min_w_0().child(button)
                     }),
@@ -164,42 +136,14 @@ impl AppShell {
                 .enumerate()
                 .map(|(index, (seed, name))| {
                     let selected = accent.unwrap_or(PALETTES[0].0) == seed;
-                    Button::animated(("stage-swatch", index), tr!(name), 180, move |f| {
-                        let size = 24. + 4. * f.icon_hover - 3. * f.icon_depth;
-                        let chip = row()
-                            .relative()
-                            .size(units(if selected {
-                                logical::METRIC_COLOR_SAMPLE
-                            } else {
-                                size
-                            }))
-                            .rounded_full()
-                            .justify_center()
-                            .bg(rgb(seed))
-                            .text_color(swatch_tick(seed))
-                            .when(selected, |row| {
-                                row.child(action_glyph(IconName::Check, ui_length(ICON_COMPACT), f))
-                            });
-
-                        row()
-                            .w(ui_length(METRIC_SHORTCUT_WIDTH))
-                            .h(ui_length(TOOLBAR_FIELD_HEIGHT))
-                            .justify_center()
-                            .child(
-                                row()
-                                    .size(ui_length(METRIC_COLOR_PREVIEW))
-                                    .rounded_full()
-                                    .justify_center()
-                                    .when(selected, |ring| {
-                                        ring.border(ui_length(STROKE_FOCUS)).border_color(c.accent)
-                                    })
-                                    .child(chip),
-                            )
-                    })
-                    .selected_in_content(selected)
-                    .when(cfg!(target_os = "android"), |button| {
-                        button.fill_height(CONTROL_ANDROID_MIN_TARGET_DP)
-                    })
+                    swatch(
+                        ("stage-swatch", index),
+                        tr!(name),
+                        seed,
+                        selected,
+                        self.appearance.compact,
+                        c,
+                    )
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if !selected {
                             view.appearance.saved.accent = (index != 0).then_some(seed);
@@ -215,40 +159,14 @@ impl AppShell {
         let c = palette(cx);
         let accent = self.appearance.saved.accent;
         let custom = accent.filter(|seed| !PALETTES.iter().any(|(color, _)| color == seed));
-        let custom_button = Button::animated(
+        let custom_button = custom_color(
             "stage-custom-accent",
             tr!("自定义颜色"),
-            180,
-            move |f| {
-                let (fill, ink) = if custom.is_some() {
-                    (c.text, c.canvas)
-                } else {
-                    (c.state_layer(c.surface_raised, f.hover, f.depth), c.text)
-                };
-
-                row()
-                    .relative()
-                    .top(px(f.icon_depth))
-                    .h(ui_length(TOOLBAR_FIELD_HEIGHT))
-                    .px(ui_length(BUTTON_DESKTOP_PADDING))
-                    .gap(ui_length(SPACE_S2))
-                    .bg(fill)
-                    .g2(Curve::Control)
-                    .text_size(ui_length(TEXT_ACTION.size))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ink)
-                    .when_some(custom, |row, seed| {
-                        row.child(color_chip(seed).size(ui_length(METRIC_COLOR_SAMPLE_SMALL)))
-                    })
-                    .when(custom.is_none(), |row| {
-                        row.child(action_glyph(IconName::Plus, ui_length(ICON_SMALL), f))
-                    })
-                    .child(tr!("自定义"))
-            },
+            tr!("自定义"),
+            custom,
+            c,
         )
-        .focus_curve(Curve::Control)
         .track_focus(&self.appearance.color_trigger)
-        .selected_in_content(custom.is_some())
         .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
 
         let heading = cards::heading(tr!("界面主题"), cx);
@@ -262,51 +180,46 @@ impl AppShell {
                 .justify_between()
                 .gap(ui_length(SPACE_S3))
                 .when(width > 555., |r| {
-                    r.child(label(tr!("主题配色"), cx).flex_1())
+                    r.child(SettingRow::label(tr!("主题配色"), cx).flex_1())
                 })
                 .child(swatches)
                 .child(custom_button);
             (heading, colors)
         };
 
-        cards::panel(cx)
+        let choices = column()
+            .py(ui_length(SPACE_S4))
             .gap(ui_length(SPACE_S4))
-            .child(title)
             .child(self.setting_row(tr!("界面主题"), self.theme_samples(width, cx)))
-            .child(self.setting_row(tr!("主题配色"), colors))
+            .child(self.setting_row(tr!("主题配色"), colors));
+        self.settings_section(cx)
+            .header(title)
+            .child(choices)
+            .build()
     }
 
-    fn wallpaper_controls(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
+    fn wallpaper_controls(&self, width: f32, cx: &Context<Self>) -> Div {
         let state = &self.appearance;
         let saved = state.saved;
         let c = palette(cx);
         let active = saved.background != Background::Solid;
-        let wide = width >= 548.;
+        let wide = width >= BREAKPOINT_WALLPAPER_TABS;
         let options = if wide {
-            let items = [
-                (Background::Solid, tr!("纯色").into(), IconName::Palette),
-                (Background::Builtin, tr!("内置壁纸").into(), IconName::Image),
-                (
-                    Background::Custom,
-                    tr!("自定义图片").into(),
-                    IconName::Folder,
-                ),
-            ];
-
-            category_tabs(
-                &state.background_marker,
+            let labels = Background::OPTIONS.map(|(_, key)| (None, tr!(key)));
+            let selected = Background::OPTIONS
+                .iter()
+                .position(|(value, _)| *value == saved.background)
+                .unwrap_or_default();
+            segmented(
                 "stage-background",
-                items,
-                saved.background,
-                c,
-                [14., 10., 6.],
-                window,
+                tr!("背景来源"),
+                &labels,
+                selected,
+                cx.listener(|view, index: &usize, window, cx| {
+                    let source = Background::OPTIONS[*index].0;
+                    view.set_background(source, window, cx);
+                }),
                 cx,
-                |source, button| {
-                    button.on_click(cx.listener(move |view, _, window, cx| {
-                        view.set_background(source, window, cx);
-                    }))
-                },
             )
             .into_any_element()
         } else {
@@ -314,136 +227,115 @@ impl AppShell {
                 .into_iter()
                 .find(|(value, _)| *value == saved.background)
                 .unwrap_or(Background::OPTIONS[0]);
-            let title = tr!(caption);
-            let options = menu::attach_choices(
-                "stage-background-menu",
-                field_face("stage-background-type", title, false, false, cx),
+            Select::picker(
+                width,
+                "stage-background-type",
                 tr!("背景来源"),
+                tr!(caption).into(),
                 Background::OPTIONS.map(|(value, key)| super::Choice::localized(value, key)),
                 source,
                 cx.listener(|view, source, window, cx| view.set_background(*source, window, cx)),
-            );
-            menus::frame(title.into(), options)
+            )
+            .into_any_element()
         };
 
-        let title = row()
-            .w_full()
-            .justify_between()
-            .child(cards::heading(tr!("背景"), cx))
+        let title = SettingRow::line()
+            .child(SettingRow::label(tr!("背景"), cx))
             .child(options);
-        let slider =
-            |title, control: &RangeControl, value: String| {
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(ui_length(SPACE_S4))
-                    .min_h(ui_length(BUTTON_MEDIUM))
-                    .child(
-                        label(title, cx)
-                            .w(ui_length(METRIC_SETTING_LABEL))
-                            .flex_shrink_0(),
-                    )
-                    .child(div().flex_1().min_w_0().child(
-                        square_slider(&control.state, &control.focus, title).disabled(!active),
-                    ))
-                    .child(
-                        label_value(value, cx)
-                            .w(ui_length(METRIC_SLIDER_READOUT))
-                            .text_right(),
-                    )
-            };
-        let ranges = column()
-            .gap(ui_length(SPACE_S3))
-            .when(wide && !active, |ranges| {
-                ranges.flex_row().gap(ui_length(SPACE_S7))
-            })
-            .when(wide && active, |ranges| ranges.flex_1())
-            .child(slider(
+        let slider = |title, control: &RangeControl, value: String| {
+            SettingRow::slider(
+                title,
+                "",
+                value,
+                square_slider(&control.state, &control.focus, title).disabled(!active),
+                cx,
+            )
+        };
+        let ranges = [
+            slider(
                 tr!("不透明度"),
                 &state.opacity,
                 format!("{}%", saved.opacity),
-            ))
-            .child(slider(
-                tr!("模糊"),
-                &state.blur,
-                format!("{} px", saved.blur),
-            ));
-
-        let controls = column()
-            .gap(ui_length(SPACE_S5))
-            .when(wide && active, |row| row.flex_row().items_center())
-            .when(active, |row| {
-                let preview = div()
-                    .relative()
-                    .w_full()
-                    .when(wide, |frame| frame.w(units((width * 0.34).min(280.))))
-                    .h(ui_length(METRIC_WALLPAPER_PREVIEW))
-                    .overflow_hidden()
-                    .bg(c.canvas)
-                    .g2(Curve::Control)
-                    .when_some(state.backdrop(), |frame, (image, opacity)| {
-                        frame.child(
-                            img(image)
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .w_full()
-                                .h(ui_length(METRIC_WALLPAPER_PREVIEW))
-                                .rounded(RADIUS_CONTROL)
-                                .object_fit(ObjectFit::Cover)
-                                .opacity(opacity),
-                        )
-                    })
-                    .when(
-                        state.wallpaper_task.is_some() || state.pick_in_progress,
-                        |frame| {
-                            frame.child(
-                                div()
-                                    .absolute()
-                                    .top(units(8.))
-                                    .right(units(8.))
-                                    .p(ui_length(SPACE_TIGHT))
-                                    .bg(c.surface)
-                                    .rounded_full()
-                                    .child(loading_spinner(ICON_INLINE, cx)),
-                            )
-                        },
-                    );
-                row.child(preview)
-            })
-            .child(ranges);
-
-        cards::panel(cx)
-            .gap(ui_length(SPACE_S3))
-            .child(self.setting_row(tr!("背景与壁纸"), title))
-            .child(self.setting_row(tr!("不透明度"), controls))
-            .when(saved.background == Background::Custom, |panel| {
-                panel.child(
-                    row().justify_end().child(
-                        Button::labeled_icon(
-                            "stage-choose-wallpaper",
-                            tr!("更换图片"),
-                            IconName::Image,
-                        )
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(state.pick_in_progress))
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.choose_wallpaper(window, cx)),
-                        ),
-                    ),
+            ),
+            slider(tr!("模糊"), &state.blur, format!("{} px", saved.blur)),
+        ];
+        // The page switches to solid immediately. Only the outgoing preview uses the cache.
+        let image = state.backdrop().or_else(|| {
+            let (_, image) = state.wallpaper.as_ref()?.rendered.as_ref()?;
+            Some((image.clone(), f32::from(saved.opacity) / 100.))
+        });
+        let preview = div()
+            .relative()
+            .w_full()
+            .h(ui_length(METRIC_WALLPAPER_PREVIEW))
+            .overflow_hidden()
+            .bg(c.canvas)
+            .g2(Curve::Control)
+            .when_some(image, |frame, (image, opacity)| {
+                frame.child(
+                    img(image)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(ui_length(METRIC_WALLPAPER_PREVIEW))
+                        .rounded(RADIUS_CONTROL)
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(opacity),
                 )
             })
+            .when(
+                state.wallpaper_task.is_some() || state.pick_in_progress,
+                |frame| {
+                    frame.child(
+                        div()
+                            .absolute()
+                            .top(ui_length(SPACE_S2))
+                            .right(ui_length(SPACE_S2))
+                            .p(ui_length(SPACE_TIGHT))
+                            .bg(c.surface)
+                            .rounded_full()
+                            .child(loading_spinner(ICON_INLINE, cx)),
+                    )
+                },
+            );
+        let controls = WallpaperControls {
+            width,
+            active,
+            preview,
+            ranges,
+        };
+        let choose = active.then(|| {
+            row().pt(ui_length(SPACE_S3)).justify_end().child(
+                Button::labeled_icon("stage-choose-wallpaper", tr!("更换图片"), IconName::Image)
+                    .tile()
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(state.pick_in_progress))
+                    .on_click(cx.listener(|view, _, window, cx| view.choose_wallpaper(window, cx))),
+            )
+        });
+
+        let body = column()
+            .gap_0()
+            .child(controls)
+            .child(crate::design_system::disclosure_body(
+                "wallpaper-choose",
+                choose,
+            ));
+        self.settings_panel(cx)
+            .gap(ui_length(SPACE_S3))
+            .child(self.setting_row(tr!("背景与壁纸"), title))
+            .child(self.setting_row(tr!("不透明度"), body))
     }
 
     fn scale_row(&self, width: f32, cx: &Context<Self>) -> Div {
         let state = &self.appearance.scale;
         let current = state.state.read(cx).value().end().round() as u8;
-        let trigger = field_face("stage-ui-scale", format!("{current}%"), false, false, cx);
-        let options = menu::attach_choices(
-            "stage-ui-scale-menu",
-            trigger,
+        let options = Select::picker(
+            width,
+            "stage-ui-scale",
             tr!("界面缩放"),
+            format!("{current}%").into(),
             (80..=150)
                 .step_by(5)
                 .map(|value| super::Choice::new(value, format!("{value}%")))
@@ -451,129 +343,142 @@ impl AppShell {
             current,
             cx.listener(|view, value, window, cx| view.set_scale(*value, window, cx)),
         );
-        let slider = square_slider(&state.state, &state.focus, tr!("界面缩放"));
-        let compact = width < 356.;
-
-        column()
-            .gap(ui_length(SPACE_S2))
-            .child(
-                row()
-                    .w_full()
-                    .gap(ui_length(SPACE_S5))
-                    .justify_between()
-                    .child(label(tr!("界面缩放"), cx))
-                    .when(!compact, |row| {
-                        row.child(div().flex_1().min_w_0().child(slider))
-                    })
-                    .child(
-                        div()
-                            .w(ui_length(METRIC_SCALE_PICKER))
-                            .flex_none()
-                            .child(options),
-                    ),
-            )
-            .when(compact, |row| {
-                row.child(square_slider(&state.state, &state.focus, tr!("界面缩放")))
-            })
+        SettingRow::slider_with_control(
+            tr!("界面缩放"),
+            "",
+            options,
+            square_slider(&state.state, &state.focus, tr!("界面缩放"))
+                .commit_on_release(f32::from(self.appearance.saved.scale)),
+            cx,
+        )
     }
 
     #[cfg(not(target_os = "android"))]
-    fn after_launch_stage_rows(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn after_launch_stage_rows(
+        &self,
+        rows: bamboo_ui_widgets::settings::Section,
+        inner: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> bamboo_ui_widgets::settings::Section {
         use super::LaunchAction;
 
         let state = &self.appearance;
         let saved = state.saved;
         let current = saved.after_launch.supported(window);
-        let dropdown = menus::selection(
-            "stage-after-launch",
-            tr!("启动游戏后"),
-            &state.after_launch,
-            state.launch_choices.clone(),
-            cx,
-        );
         let detail = match current {
             LaunchAction::Exit => tr!("联机、下载或自动备份运行期间仍会保持打开"),
             LaunchAction::Hide => tr!("隐藏到最后一个游戏退出后自动恢复"),
             _ => "",
         };
 
-        column()
-            .w_full()
-            .gap(ui_length(SPACE_S3))
-            .child(self.setting_row(
-                tr!("启动游戏后"),
-                stage_row(tr!("启动游戏后"), detail, dropdown, cx),
-            ))
-            .when(current == LaunchAction::Minimize, |rows| {
-                rows.child(
-                    self.setting_row(
+        let title = tr!("启动游戏后");
+        let option = Select::row(
+            SettingRow::content_width(inner, Some(IconName::Play)),
+            "stage-after-launch",
+            title,
+            detail,
+            &state.after_launch,
+            state.launch_choices.clone(),
+            cx,
+        );
+        let restore = self
+            .setting_row(
+                tr!("游戏结束后恢复窗口"),
+                SettingRow::control(
+                    tr!("游戏结束后恢复窗口"),
+                    tr!("最后一个游戏结束时请求系统恢复启动器"),
+                    toggle(
+                        "stage-restore-after-game",
                         tr!("游戏结束后恢复窗口"),
-                        stage_row(
-                            tr!("游戏结束后恢复窗口"),
-                            tr!("最后一个游戏结束时请求系统恢复启动器"),
-                            toggle(
-                                "stage-restore-after-game",
-                                tr!("游戏结束后恢复窗口"),
-                                saved.restore_window,
-                                false,
-                                cx.listener(|view, checked, _, cx| {
-                                    view.appearance.saved.restore_window = *checked;
-                                    view.save_appearance(cx);
-                                }),
-                            )
-                            .into_any_element(),
-                            cx,
-                        ),
-                    ),
-                )
-            })
+                        saved.restore_window,
+                        false,
+                        cx.listener(|view, checked, _, cx| {
+                            view.appearance.saved.restore_window = *checked;
+                            view.save_appearance(cx);
+                        }),
+                    )
+                    .into_any_element(),
+                    cx,
+                ),
+            )
+            .icon(IconName::ArchiveRestore);
+        rows.child_disclosure(
+            "stage-restore-row",
+            current == LaunchAction::Minimize,
+            self.setting_row(title, option).icon(IconName::Play),
+            vec![restore.into_any_element()],
+        )
     }
 }
 
-fn label(title: &'static str, cx: &App) -> Div {
-    div()
-        .text_size(ui_length(TEXT_ACTION.size))
-        .line_height(ui_length(TEXT_BODY.line_height))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette(cx).text)
-        .child(title)
+#[derive(IntoElement)]
+struct WallpaperControls {
+    width: f32,
+    active: bool,
+    preview: Div,
+    ranges: [Div; 2],
 }
 
-fn label_value(value: String, cx: &App) -> Div {
-    div()
-        .text_size(ui_length(TEXT_BODY.size))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette(cx).text_muted)
-        .child(value)
-}
-
-fn stage_row(
-    title: &'static str,
-    detail: &'static str,
-    control: impl IntoElement,
-    cx: &App,
-) -> Div {
-    row()
-        .w_full()
-        .min_h(ui_length(BUTTON_MEDIUM))
-        .justify_between()
-        .gap(ui_length(SPACE_S4))
-        .child(
-            column()
-                .flex_1()
-                .gap(ui_length(SPACE_MICRO))
-                .child(label(title, cx))
-                .when(!detail.is_empty(), |col| {
-                    col.child(
+impl gpui_kit::RenderOnce for WallpaperControls {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = crate::design_system::selection_amount(
+            "wallpaper-preview".into(),
+            self.active,
+            window,
+            cx,
+        );
+        let wide = self.width >= BREAKPOINT_WALLPAPER_TABS;
+        let [opacity, blur] = self.ranges;
+        if !wide {
+            return column()
+                .gap_0()
+                .w_full()
+                .when(t > 0., |body| {
+                    body.child(
                         div()
-                            .text_size(ui_length(TEXT_LABEL.size))
-                            .line_height(ui_length(TEXT_COMPACT.line_height))
-                            .text_color(palette(cx).text_muted)
-                            .child(detail),
+                            .h(ui_length((METRIC_WALLPAPER_PREVIEW + SPACE_S5) * t))
+                            .overflow_hidden()
+                            .opacity(t)
+                            .child(self.preview),
                     )
-                }),
-        )
-        .child(control)
+                })
+                .child(column().gap_0().child(opacity).child(blur));
+        }
+
+        // Unstack only after the preview leaves, so neither slider crosses the other.
+        let stack = (t * 2.).min(1.);
+        let reveal = (t * 2. - 1.).max(0.);
+        let rem = window.rem_size();
+        let height = SettingRow::slider_height(window);
+        let preview_height = ui_length(METRIC_WALLPAPER_PREVIEW).to_pixels(rem);
+        let extra = (preview_height - height * 2.).max(gpui_kit::Pixels::ZERO);
+        let side = (self.width + logical::SPACE_S7) * 0.5 * (1. - reveal);
+        let preview = (self.width * 0.34).min(280.);
+        let inset = (preview + logical::SPACE_S5) * reveal;
+        let ranges = column()
+            .gap_0()
+            .ml(units(inset))
+            .child(opacity.flex_none().mr(units(side)))
+            .child(blur.flex_none().ml(units(side)).mt(height * (stack - 1.)));
+        row()
+            .relative()
+            .gap_0()
+            .py(extra * (0.5 * reveal))
+            .when(reveal > 0., |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(units(preview * reveal))
+                        .h(preview_height)
+                        .overflow_hidden()
+                        .opacity(reveal)
+                        .child(self.preview.w(units(preview))),
+                )
+            })
+            .child(ranges.flex_1())
+    }
 }
 
 fn launcher_sample(
@@ -590,10 +495,10 @@ fn launcher_sample(
     } else {
         Appearance::Light
     };
-    let colors = stage_palette(left, accent);
+    let colors = theme_palette(left, accent);
     let island = bamboo_ui_home::stage::still(world, night, true);
     let lift = f.icon_hover * 4. - f.icon_depth * 3.;
-    let bar = |w, h, color: gpui_kit::Hsla| div().w(units(w)).h(units(h)).bg(color).rounded_full();
+    let bar = |w, h, color: gpui_kit::Hsla| div().w(units(w)).h(units(h)).bg(color).g2(Curve::Pill);
     let muted = colors.text.opacity(0.38);
 
     div()
@@ -612,7 +517,7 @@ fn launcher_sample(
                     .absolute()
                     .inset_0()
                     .left(relative(0.5))
-                    .bg(stage_palette(Appearance::Dark, accent).canvas)
+                    .bg(theme_palette(Appearance::Dark, accent).canvas)
                     .g2(Curve::Right),
             )
         })
@@ -693,7 +598,7 @@ impl AppShell {
                         true,
                         ButtonMotion::default(),
                     ))
-                    .child(label(text, cx))
+                    .child(SettingRow::label(text, cx))
             }))
     }
 }

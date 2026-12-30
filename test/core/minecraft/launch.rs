@@ -151,6 +151,47 @@ fn normalizes_java_module_options_for_the_invocation_api() -> Result<()> {
 }
 
 #[test]
+fn android_request_reserves_native_host_arguments() {
+    let fields = std::array::from_fn(|_| String::new());
+    for (legacy, vulkan, java_limit, game_limit) in [
+        (true, false, 241, 508),
+        (false, false, 239, 512),
+        (false, true, 238, 512),
+    ] {
+        let mut java = vec!["-Xint".into(); java_limit];
+        let mut game = vec![String::new(); game_limit];
+        assert!(jvm::launch_request(&fields, &java, &game, legacy, vulkan).is_ok());
+        java.push("-Xint".into());
+        assert!(jvm::launch_request(&fields, &java, &game, legacy, vulkan).is_err());
+        java.pop();
+        game.push(String::new());
+        assert!(jvm::launch_request(&fields, &java, &game, legacy, vulkan).is_err());
+    }
+}
+
+#[test]
+fn android_request_preserves_fields_and_counts_terminators() -> Result<()> {
+    let mut fields = std::array::from_fn(|i| i.to_string());
+    let java = ["-Xint".into()];
+    let game = ["中文".to_owned(), String::new()];
+    let encode = |fields: &[String; 12]| jvm::launch_request(fields, &java, &game, false, false);
+    let bytes = encode(&fields)?;
+    let split: Vec<_> = std::str::from_utf8(&bytes)?
+        .split_terminator('\0')
+        .collect();
+    assert_eq!(&split[..12], fields);
+    assert_eq!(&split[12..], ["1", "-Xint", "中文", ""]);
+
+    fields[5].push_str(&"a".repeat(1024 * 1024 - bytes.len()));
+    assert_eq!(encode(&fields)?.len(), 1024 * 1024);
+    fields[5].push('a');
+    assert!(encode(&fields).is_err());
+    fields[5] = "bad\0field".into();
+    assert!(encode(&fields).is_err());
+    Ok(())
+}
+
+#[test]
 fn cancellation_and_process_handoff_are_mutually_exclusive() -> Result<()> {
     let cancelled = LaunchControl::default();
     assert!(cancelled.cancel());
@@ -338,23 +379,37 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         };
 
         if !valid {
+            // The read-only tool must work while a launch owns the directory, but
+            // the explicit repair must still respect the same exclusive lock.
+            let in_use = game_directory::lock(&instance)?;
             let mut completed = Vec::new();
-            let result = health::inspect_with_progress(&req, |check| {
-                completed.push(match check {
-                    health::Check::Java(_) => "java",
-                    health::Check::Files(_) => "files",
-                    health::Check::Assets(_) => "assets",
-                    health::Check::Graphics(_) => "graphics",
-                });
-            })?;
-            assert_eq!(completed, ["java", "files", "assets", "graphics"]);
+            let (result, inspected) = health::inspect_batch(
+                &mut req,
+                false,
+                |check| {
+                    completed.push(match check {
+                        health::Check::Java(_) => "java",
+                        health::Check::Files(_) => "files",
+                        health::Check::Assets(_) => "assets",
+                        health::Check::Graphics(_) => "graphics",
+                    });
+                },
+                |req| req.instance.clone(),
+            )?;
+            assert_eq!(inspected, instance);
+            let position = |step| completed.iter().position(|name| *name == step).unwrap();
+            assert!(position("java") < position("graphics"));
+            completed.sort_unstable();
+            assert_eq!(completed, ["assets", "files", "graphics", "java"]);
             assert!(result.java.is_ok());
             assert!(result.files.is_err() && result.assets.is_err());
+            assert!(health::inspect_batch(&mut req, true, |_| {}, |_| unreachable!()).is_err());
+            drop(in_use);
             assert_eq!(fs::read(&virtual_asset)?, vec![0; asset.len()]);
             assert!(!log_path(&instance).exists());
         } else if language.is_some() {
             let saved = fs::read(log_path(&instance))?;
-            let result = health::repair(&mut req)?;
+            let (result, ()) = health::inspect_batch(&mut req, true, |_| {}, |_| ())?;
             assert_eq!(result.assets?, 3);
             assert_eq!(result.files?, 2);
             assert_eq!(fs::read(log_path(&instance))?, saved);

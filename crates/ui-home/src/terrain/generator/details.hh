@@ -239,8 +239,9 @@ void landmark(int X, int Y, int Z, int kind) {
 #include "boundaries.hh"
 #include "cutaway.hh"
 #include "porch.hh"
+#include "market.hh"
 
-void decorate() {
+void decorate(const int (*shop)[8], int count) {
     int x = plan.cabin, y = plan.yard;
     int z = platform;
     int kind = plan.landmark;
@@ -363,4 +364,5 @@ void decorate() {
     localities();
     prune();
     porch::build();
+    market::build(shop, count);
 }

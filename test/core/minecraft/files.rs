@@ -383,14 +383,14 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
 }
 
 #[test]
-fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
+fn mojang_client_and_mirrors_can_probe_parallel_ranges() {
     use bamboo_download::{Endpoint, Policy};
 
     for (url, policy, probe) in [
         (
             "https://piston-data.mojang.com/v1/objects/digest/client.jar",
             Policy::Source(&Repository::Official),
-            false,
+            true,
         ),
         (
             "https://bmclapi2.bangbang93.com/v1/objects/digest/client.jar",
@@ -418,16 +418,26 @@ fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
 #[test]
 fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()> {
     use crate::minecraft::settings::GameDownloadSource;
-    let size = Some(64 * 1024 * 1024);
+    let client_size = Some(28 * 1024 * 1024);
     let file = FileSpec::new(
-        "large.jar".into(),
-        "test".into(),
-        "https://libraries.minecraft.net/test/large.jar".into(),
+        "26.4.1.jar".into(),
+        "26.4.1.jar".into(),
+        "https://piston-data.mojang.com/v1/objects/digest/client.jar".into(),
         "1".repeat(40),
-        size,
+        client_size,
     );
-    assert!(transfer::archive(&file.path, size, true));
-    assert!(!transfer::archive(&file.path, size, false));
+    assert!(transfer::archive(&file.path, client_size, true));
+    assert!(transfer::archive(&file.path, client_size, false));
+    assert!(transfer::archive(
+        Path::new("assets/objects/ab/abcdef0123456789"),
+        Some(8 * 1024 * 1024),
+        false,
+    ));
+    assert!(!transfer::archive(
+        Path::new("versions/1.21/1.21.json"),
+        Some(8 * 1024 * 1024),
+        false,
+    ));
     assert!(!transfer::archive(&file.path, Some(1024), true));
 
     for mode in [
@@ -456,12 +466,6 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
             1,
             None,
         ),
-        (
-            "https://piston-data.mojang.com/object".to_owned(),
-            transfer::Policy::Source(&Repository::Official),
-            1,
-            None,
-        ),
     ];
     assert!(range_peer(&urls, &control).is_none());
     urls.push((
@@ -473,6 +477,58 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
     assert_eq!(
         range_peer(&urls, &control).unwrap().0,
         "https://github.com/data"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn asset_files_interleaves_large_and_small_with_a_small_only_tail() -> Result<()> {
+    let mut objects = serde_json::Map::new();
+    for i in 0..12 {
+        objects.insert(
+            format!("music/{i:02}.ogg"),
+            serde_json::json!({
+                "hash": format!("{:040x}", i + 1),
+                "size": 1024 * 1024 + i as u64 * 100_000,
+            }),
+        );
+    }
+
+    for i in 0..100 {
+        objects.insert(
+            format!("sound/{i:03}.ogg"),
+            serde_json::json!({
+                "hash": format!("{:040x}", 1000 + i),
+                "size": 8192 + i as u64,
+            }),
+        );
+    }
+
+    let index: crate::minecraft::manifest::AssetIndex =
+        serde_json::from_value(serde_json::json!({ "objects": objects }))?;
+    let ordered = crate::minecraft::asset_files(&index)?;
+    assert_eq!(ordered.len(), 112);
+
+    // First 4 entries are the largest files to saturate bandwidth at T=0.
+    assert!(ordered[..4].iter().all(|s| s.size.unwrap() >= 1024 * 1024));
+
+    // Remaining large files are interleaved across the body, not bunched at front or end.
+    let large_positions: Vec<usize> = ordered
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.size.unwrap() >= 256 * 1024)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(large_positions.len(), 12);
+    assert!(large_positions[4] > 4);
+    assert!(*large_positions.last().unwrap() < ordered.len() - 8);
+
+    // Final tail is strictly small files so no big asset stalls at 99%.
+    assert!(
+        ordered[ordered.len() - 8..]
+            .iter()
+            .all(|s| s.size.unwrap() < 256 * 1024)
     );
 
     Ok(())

@@ -1,17 +1,15 @@
 //! Updates come first, without spending virtual list rows on group headings.
 use super::super::management::Target;
 use super::*;
-use crate::design_system::{
-    Continuous as _, Curve, NavigationMarker, action_glyph, checkbox, loading_spinner,
-    search_field, sized_icon, toggle,
-};
+use crate::design_system::{Continuous as _, Curve, checkbox, loading_spinner, sized_icon, toggle};
 use crate::desktop::{
     assets::installed_mod_mark,
     catalog::ResourceKind,
-    home::Wings,
-    page_scaffold::PageActivity,
-    staging::{line_width, units},
+    page_scaffold::{PageActivity, PageTransition},
+    staging::{TabViewport, ToolbarSearch, counted_tabs, filter_picker, units},
 };
+use bamboo_ui_widgets::feedback::{EmptyLayout, EmptyState, summary as status_summary};
+use bamboo_ui_widgets::list::ListRow;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement, RenderOnce, Role,
@@ -42,30 +40,23 @@ fn mod_counts(instance: &Instance) -> [usize; 4] {
 struct ModSearch {
     query: Entity<InputState>,
     compact: bool,
-    panel_width: Option<f32>,
-    stage: bool,
+    panel_width: f32,
 }
 
 impl RenderOnce for ModSearch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = tr!("搜索模组");
-        let width = self.panel_width.unwrap_or_else(|| {
-            f32::from(window.viewport_size().width) * 16. / f32::from(window.rem_size()) - 660.
-        });
-        let placeholder = if self.compact || width < 240. {
+        let width = self.panel_width;
+        let placeholder = if self.compact || width < BREAKPOINT_MOD_SEARCH_SHORT {
             tr!("搜索")
-        } else if width < 340. {
+        } else if width < BREAKPOINT_MOD_SEARCH_FULL {
             label
         } else {
             tr!("搜索模组名称、版本或文件名")
         };
-        if self.query.read(cx).presentation().placeholder().as_ref() != placeholder {
-            self.query.update(cx, |input, cx| {
-                input.set_placeholder(placeholder, window, cx)
-            });
-        }
-
-        AppShell::installed_search("mod-search", label, &self.query, self.stage, cx)
+        ToolbarSearch::new("mod-search", label, &self.query)
+            .placeholder(placeholder, window, cx)
+            .render(false)
     }
 }
 
@@ -80,109 +71,33 @@ struct ModFilters {
 
 impl RenderOnce for ModFilters {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut c = palette(cx);
-        c.text_muted = c.text;
-        let marker =
-            window.use_keyed_state("mod-filter-marker", cx, |_, _| NavigationMarker::default());
-        let mut style = window.text_style();
-        style.font_weight = FontWeight::MEDIUM;
-        let scale = f32::from(window.rem_size()) / 16.;
-        let labels = ModFilter::ALL.map(|(_, key)| tr!(key));
-        let mut labels =
-            std::array::from_fn::<_, 4, _>(|i| format!("{} {}", labels[i], self.counts[i]));
-        let measure =
-            |text: &str| (line_width(text, px(14. * scale), &style, window) / scale).ceil();
-        let mut widths = labels.each_ref().map(|s| measure(s));
-        // Keep every filter reachable even with four-digit counts in English.
-        if widths.iter().sum::<f32>() + 54. > self.width {
-            for i in [1, 2, 0] {
-                labels[i] = tr!(ModFilter::ALL[i].1).to_owned();
-                widths[i] = measure(&labels[i]);
-            }
-        }
-        let pad = ((self.width - widths.iter().sum::<f32>() - 6.) / 8.).clamp(4., 16.);
-        let mut end = 0.;
-        let slots = widths.map(|width| {
-            let slot = [end, width + pad * 2.];
-            end += slot[1] + 2.;
-            slot
+        let marker = window.use_keyed_state("mod-filter-marker", cx, |_, _| TabViewport::default());
+        let items = ModFilter::ALL.map(|(filter, key)| {
+            (
+                filter,
+                tr!(key),
+                self.counts[filter as usize],
+                filter == ModFilter::Updates,
+            )
         });
-        let mut frame =
-            marker
-                .read(cx)
-                .frame(Some(slots[self.selected as usize]), px(0.), window, cx);
-        frame.curve = Curve::Control;
-        let marker = div()
-            .absolute()
-            .top_0()
-            .left(units(frame.left))
-            .w(units(frame.width))
-            .h(ui_length(BUTTON_MEDIUM))
-            .bg(c.text)
-            .g2(frame.curve);
         let id = self.instance;
-        row()
-            .relative()
-            .gap(ui_length(SPACE_MICRO))
-            .h(ui_length(BUTTON_MEDIUM))
-            .child(marker)
-            .children(labels.into_iter().enumerate().map(|(i, label)| {
-                let owner = self.owner.clone();
-                let filter = ModFilter::ALL[i].0;
-                let selected = self.selected == filter;
-                let slot = slots[i];
-                frame
-                    .button(
-                        ("mod-filter", i),
-                        label.clone(),
-                        slot,
-                        selected,
-                        c,
-                        move |f| {
-                            row()
-                                .relative()
-                                .top(px(f.depth))
-                                .justify_center()
-                                .w(units(slot[1]))
-                                .h(ui_length(BUTTON_MEDIUM))
-                                .whitespace_nowrap()
-                                .text_size(ui_length(TEXT_BODY.size))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(label)
-                        },
-                    )
-                    .on_click(move |_, _, cx| {
-                        if !selected {
-                            let _ = owner.update(cx, |view, cx| view.filter_mods(id, filter, cx));
-                        }
-                    })
-            }))
+        counted_tabs(
+            marker.read(cx),
+            "mod-filter",
+            items,
+            self.selected,
+            self.width,
+            window,
+            cx,
+            move |filter, _, cx| {
+                if self.selected != *filter {
+                    let _ = self
+                        .owner
+                        .update(cx, |view, cx| view.filter_mods(id, *filter, cx));
+                }
+            },
+        )
     }
-}
-
-pub(super) fn check_button(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    glyph: IconName,
-    disabled: bool,
-    cx: &App,
-) -> Button {
-    let c = palette(cx);
-    Button::animated(id, label, 200, move |motion| {
-        row()
-            .h(ui_length(BUTTON_MEDIUM))
-            .gap(ui_length(SPACE_S2))
-            .px(ui_length(SPACE_S2))
-            .bg(c.surface_hover.opacity(motion.hover))
-            .g2(Curve::Control)
-            .text_color(if disabled { c.text_disabled } else { c.text })
-            .whitespace_nowrap()
-            .text_size(ui_length(TEXT_BODY.size))
-            .font_weight(FontWeight::MEDIUM)
-            .child(action_glyph(glyph, ui_length(ICON_SMALL), motion))
-            .child(label)
-    })
-    .state(ButtonState::disabled_if(disabled))
 }
 
 /// Release names often repeat the game version and the loader around the number.
@@ -247,22 +162,6 @@ fn group_findings(audit: &Audit) -> Vec<Vec<(usize, &diagnostics::Finding)>> {
 }
 
 impl AppShell {
-    pub(in crate::desktop::instances) fn installed_search(
-        id: &'static str,
-        label: &'static str,
-        query: &Entity<InputState>,
-        stage: bool,
-        cx: &App,
-    ) -> AnyElement {
-        if stage {
-            let fill = palette(cx).control_surface();
-            crate::design_system::search_field_on(id, label, false, query, fill, cx)
-                .into_any_element()
-        } else {
-            search_field(id, label, false, query, cx).into_any_element()
-        }
-    }
-
     /// Align the gutter, dividers and scrollbar across all five virtual lists.
     pub(in crate::desktop::instances) fn installed_slot(
         index: usize,
@@ -280,8 +179,8 @@ impl AppShell {
                 |line| line.pr(ui_length(SPACE_TIGHT)),
                 |line| line.pr(Scrollbar::width()),
             )
-            .children((!stage || index > 0).then(|| {
-                crate::desktop::instances::panel::panel_rule(cx)
+            .children((index > 0).then(|| {
+                bamboo_ui_widgets::list::panel_rule(cx)
                     .absolute()
                     .top_0()
                     .left(units(6.))
@@ -340,72 +239,25 @@ impl AppShell {
         compact: bool,
         cx: &App,
     ) -> Div {
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
-        let c = palette(cx);
-        let mods = self.detail.tab == super::super::DetailTab::Mods;
-        let layout = if compact && !stage && !mods {
-            row().flex_wrap()
+        let dense = compact && self.detail.tab == super::super::DetailTab::Mods;
+        let layout = if compact {
+            EmptyLayout::Staged { dense }
         } else {
-            column()
+            EmptyLayout::Centered
         };
-        layout
-            .w_full()
-            .items_center()
-            .gap(if compact && mods { SPACE_S1 } else { SPACE_S2 })
-            .when_else(
-                stage,
-                |el| el.pt(ui_length(SPACE_S4)),
-                |el| {
-                    el.flex_1()
-                        .min_h_0()
-                        .justify_center()
-                        .when(compact && mods && note.is_none(), |el| el.flex_row())
-                },
-            )
-            .children((!compact || stage).then(|| {
-                div()
-                    .size(ui_length(if stage {
-                        METRIC_CONTROL_ART
-                    } else {
-                        METRIC_MOD_ART
-                    }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(c.control_surface())
-                    .g2(Curve::Panel)
-                    .text_color(c.accent)
-                    .child(sized_icon(
-                        glyph,
-                        if stage {
-                            ICON_MEDIUM
-                        } else {
-                            METRIC_MOD_ART * 0.5
-                        },
-                    ))
-            }))
-            .child(
-                div()
-                    .id("detail-empty")
-                    .role(Role::Status)
-                    .text_center()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(if stage {
-                        ui_length(TEXT_LABEL.size)
-                    } else {
-                        ui_length(TEXT_H3.size)
-                    })
-                    .child(message),
-            )
-            .children(note.map(|note| {
-                let text = muted(note, cx);
-                if stage {
-                    TEXT_CAPTION.apply(text.text_center())
-                } else {
-                    TEXT_DETAIL.apply(text)
-                }
-            }))
-            .children(clear)
+
+        let blank = EmptyState::new(glyph, message).render(layout, note, clear, cx);
+        if !compact {
+            return blank;
+        }
+
+        // Center in the space below the tools, but keep wrapped text and recovery
+        // actions scrollable when the keyboard leaves less than their natural height.
+        let content = blank.min_h(gpui_kit::relative(1.));
+        column().flex_1().min_h_0().child(
+            crate::design_system::scrollable("installed-empty", &self.detail.scroll, content)
+                .flex_1(),
+        )
     }
 
     pub(super) fn mod_findings(
@@ -415,7 +267,7 @@ impl AppShell {
         busy: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
+        let stage = self.appearance.compact;
         let c = palette(cx);
         let instance = self.library.instance(id);
         let directory = instance
@@ -428,7 +280,7 @@ impl AppShell {
             .map(|m| (m.record.filename.as_str(), m))
             .collect();
 
-        let mut body = column().gap(SPACE_S3);
+        let mut body = column().gap(ui_length(SPACE_S3));
         for group in group_findings(audit) {
             let first = group[0].1;
             let (glyph, color) = match first.problem {
@@ -439,7 +291,7 @@ impl AppShell {
             };
             let loader = first.problem == Problem::Loader;
             let heading = row()
-                .gap(SPACE_S2)
+                .gap(ui_length(SPACE_S2))
                 .min_h(ui_length(if stage {
                     METRIC_SECTION_LABEL
                 } else {
@@ -483,7 +335,7 @@ impl AppShell {
                     details = details
                         .child(
                             row()
-                                .gap(SPACE_S2)
+                                .gap(ui_length(SPACE_S2))
                                 .flex_wrap()
                                 .child(TEXT_LABEL.apply(div().child(name.to_owned())))
                                 .children(
@@ -507,14 +359,14 @@ impl AppShell {
                         .is_some_and(|(i, _)| *i == index)
                     {
                         return row()
-                            .gap(SPACE_S2)
+                            .gap(ui_length(SPACE_S2))
                             .h(ui_length(BUTTON_MEDIUM))
                             .child(loading_spinner(ICON_INLINE, cx))
                             .child(TEXT_LABEL.apply(muted(tr!("查找修复"), cx)))
                             .into_any_element();
                     }
 
-                    check_button(
+                    bamboo_ui_widgets::navigation::toolbar_action(
                         ("find-mod-repair", index),
                         tr!("查找修复"),
                         IconName::Wrench,
@@ -560,7 +412,7 @@ impl AppShell {
                 } else {
                     row()
                         .w_full()
-                        .gap(SPACE_S2)
+                        .gap(ui_length(SPACE_S2))
                         .py(ui_length(SPACE_TIGHT))
                         .child(details.flex_1())
                         .children(repair)
@@ -577,21 +429,11 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
-        wings: Wings,
-        cx: &Context<Self>,
+        panel_width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> PageScaffold {
-        let width = wings.right / wings.scale - 2. * super::super::panel::PANEL_INSET;
-        self.mod_workspace(page, instance, Some(width), cfg!(target_os = "android"), cx)
-    }
-
-    pub(in crate::desktop::instances) fn mod_workspace(
-        &self,
-        page: PageScaffold,
-        instance: &Instance,
-        panel_width: Option<f32>,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
+        let compact = self.appearance.compact;
         let state = &self.detail.mods;
         let id = instance.id;
 
@@ -600,11 +442,11 @@ impl AppShell {
         }
 
         let mut page = page;
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
+        let stage = compact;
         let busy = self.instance_busy(id);
         let updates = &instance.mod_updates;
         let empty = instance.mods.is_empty();
-        let wide = !compact && panel_width.is_none_or(|width| width >= 530.);
+        let wide = !compact && panel_width >= 530.;
         let visible = state.visible_indexed(instance, cx);
         let count = visible.len();
 
@@ -615,7 +457,6 @@ impl AppShell {
             ));
         }
 
-        #[cfg(target_os = "android")]
         if matches!(updates.state, ModCheckState::Checking(_)) {
             let done = updates.results.len();
             let total = instance.mods.len();
@@ -633,7 +474,7 @@ impl AppShell {
         } else if state.picking {
             let selected = state.selected.len();
             let mut summary = tr_format!("已选 {marked} 项", marked = selected);
-            if selected != 0 && panel_width.is_some() {
+            if selected != 0 {
                 let enabled = visible
                     .iter()
                     .filter(|(_, item)| item.enabled && state.selected.contains(&item.id))
@@ -673,15 +514,17 @@ impl AppShell {
             .into_iter()
             .partition(|(_, item)| updates.available(item).is_some());
         let pending_count = pending.len();
-        let footer = batch.unwrap_or_else(|| {
-            self.mod_panel_footer(instance, count, busy, compact, pending_count, cx)
+        let footer = batch.or_else(|| {
+            (!empty)
+                .then(|| self.mod_panel_footer(instance, count, busy, compact, pending_count, cx))
         });
         let mods_dir = instance
             .content_directory()
             .map(|dir| dir.join("game/mods"));
         let is_empty = count == 0;
         let body = if is_empty {
-            self.mod_empty(instance, compact, cx).into_any_element()
+            self.mod_empty(instance, compact, cx)
+                .id("installed-mods-empty")
         } else {
             let slots: Vec<_> = pending
                 .into_iter()
@@ -726,74 +569,38 @@ impl AppShell {
                 .when(stage, |list| {
                     list.ml(ui_length(-SPACE_TIGHT)).mr(ui_length(-SPACE_S3))
                 })
-                .into_any_element()
         };
 
-        if compact {
-            let buttons = row()
-                .gap(ui_length(SPACE_MICRO))
-                .when(stage && state.picking, |bar| bar.w_full())
-                .when(empty, |bar| bar.justify_between())
-                .child(actions)
-                .child(footer);
-            let split = stage
-                && (state.picking
-                    || panel_width
-                        .is_some_and(|w| w < if pending_count > 0 { 410. } else { 362. }));
-            let bar = if empty && !state.picking {
-                buttons
-            } else if split {
-                let filters = self.mod_filter_bar(instance, panel_width, None, true, cx);
-                let buttons = buttons.when(!state.picking, |buttons| {
-                    let scope = tr!(ModFilter::ALL[state.filter as usize].1);
-                    let summary = format!("{scope} · {count}");
-                    row()
-                        .gap(SPACE_S1)
-                        .child(TEXT_LABEL.apply(muted(summary, cx).flex_1().min_w_0().truncate()))
-                        .child(buttons)
-                });
-                column()
-                    .gap(ui_length(SPACE_S1))
-                    .child(filters)
-                    .child(buttons)
-            } else {
+        // Keep the filter transition above the empty and populated scroll views.
+        let transition = window.with_element_namespace(("mod-results", id), |window| {
+            PageTransition::section("mod-scope", state.filter as usize, window, cx)
+        });
+        let body = transition.content(body);
+
+        let page = page
+            .title_count(instance.mods.len())
+            .actions(actions)
+            .fixed_body()
+            .when(compact && is_empty, |page| page.body_bottom(SPACE_S2));
+        let show_filters = !empty || state.picking;
+        if compact && !state.picking {
+            let header = show_filters.then(|| {
                 self.mod_filter_bar(
                     instance,
                     panel_width,
-                    Some(buttons.into_any_element()),
+                    footer.map(IntoElement::into_any_element),
                     true,
                     cx,
                 )
-            };
-            let page = if stage { page.headerless() } else { page };
-            let page = page.body_header(Some(bar.when(stage, |bar| bar.pt(ui_length(SPACE_S1)))));
-            return if stage && is_empty {
-                page.body(body)
-            } else {
-                page.fixed_body().body(body)
-            };
+            });
+            return page.body_header(header).body(body);
         }
 
-        let actions = if panel_width.is_some() {
-            page = page
-                .title_companion(Some(
-                    TEXT_DETAIL.apply(muted(tr_format!("{} 个", instance.mods.len()), cx)),
-                ))
-                .actions(actions);
-            None
-        } else {
-            Some(actions)
-        };
-
-        let header = if empty && !state.picking {
-            actions.map(|actions| row().child(actions))
-        } else {
-            Some(self.mod_filter_bar(instance, panel_width, actions, false, cx))
-        };
-        page.fixed_body()
-            .body_header(header)
+        let header =
+            show_filters.then(|| self.mod_filter_bar(instance, panel_width, None, compact, cx));
+        page.body_header(header)
             .body(body)
-            .body(footer.flex_shrink_0())
+            .when_some(footer, |page, footer| page.body(footer.flex_shrink_0()))
     }
 
     /// The reason for an empty list, and whether clearing the filters can help.
@@ -902,7 +709,7 @@ impl AppShell {
         let blocked = busy || instance.directory.is_none();
         row()
             .flex_shrink_0()
-            .gap(SPACE_S2)
+            .gap(ui_length(SPACE_S2))
             .child(self.mod_import_button(id, blocked, compact, cx))
             .child(self.mod_add_button(id, busy, compact, cx))
     }
@@ -931,19 +738,14 @@ impl AppShell {
             let label = format!("{} {}", tr!(key), counts[filter as usize]);
             crate::design_system::Choice::new(filter, label)
         });
-        crate::desktop::widgets::menu::attach_choices(
+        filter_picker(
             "mod-filter-picker",
-            move |open| {
-                Button::icon_only("mod-filter-button", tr!("展开筛选"), IconName::Funnel)
-                    .variant(ButtonVariant::Ghost)
-                    .selected(open || active != ModFilter::All)
-            },
-            tr!("展开筛选"),
+            "mod-filter-button",
             choices,
             active,
+            active != ModFilter::All,
             cx.listener(move |view, filter: &ModFilter, _, cx| view.filter_mods(id, *filter, cx)),
         )
-        .into_any_element()
     }
 
     fn mod_pick_button(&self, compact: bool, cx: &Context<Self>) -> Button {
@@ -977,19 +779,17 @@ impl AppShell {
     fn mod_filter_bar(
         &self,
         instance: &Instance,
-        panel_width: Option<f32>,
+        panel_width: f32,
         actions: Option<AnyElement>,
         compact: bool,
         cx: &Context<Self>,
     ) -> Div {
         let state = &self.detail.mods;
-        let stage = cfg!(target_os = "android") && self.appearance.staged;
-        let inline = actions.is_some() || panel_width.is_some_and(|width| width >= 588.);
+        let inline = actions.is_some() || panel_width >= BREAKPOINT_MOD_FILTER_INLINE;
         let search = div().flex_1().min_w_0().child(ModSearch {
             query: state.query.clone(),
             compact,
-            panel_width: panel_width.map(|width| width - if inline { 450. } else { 104. }),
-            stage,
+            panel_width: panel_width - if inline { 450. } else { 104. },
         });
         if compact {
             let bar = row()
@@ -1005,13 +805,9 @@ impl AppShell {
             instance: instance.id,
             selected: state.filter,
             counts: mod_counts(instance),
-            width: if inline {
-                340.
-            } else {
-                panel_width.unwrap_or(340.)
-            },
+            width: if inline { 340. } else { panel_width },
         };
-        let bar = row().gap(SPACE_S2).child(search);
+        let bar = row().gap(ui_length(SPACE_S2)).child(search);
         if inline {
             bar.child(filters).child(pick).children(actions)
         } else {
@@ -1040,17 +836,14 @@ impl AppShell {
             .collect();
         let all = !chosen.is_empty() && chosen.len() == visible.len();
         // The four actions leave room for three-digit totals only without the spaces.
-        let tally = if cfg!(target_os = "android") && self.appearance.staged {
+        let tally = if self.appearance.compact {
             format!("{}/{}", chosen.len(), visible.len())
         } else {
             format!("{} / {}", chosen.len(), visible.len())
         };
 
         row()
-            .when(
-                compact && cfg!(target_os = "android") && self.appearance.staged,
-                |bar| bar.flex_1().min_w_0(),
-            )
+            .when(compact, |bar| bar.flex_1().min_w_0())
             .gap(ui_length(SPACE_S1))
             .h(ui_length(BUTTON_MEDIUM))
             .child(checkbox(
@@ -1176,7 +969,7 @@ impl AppShell {
             .into_any_element()
         };
         let tone = if available.is_some() {
-            c.accent
+            c.accent_ink
         } else if failure.is_some() {
             c.danger
         } else {
@@ -1280,25 +1073,16 @@ impl AppShell {
         } else {
             tr_format!("打开 {} 的项目页", item.record.name)
         };
-        let open = Button::animated(("open-mod-project", mod_id), label, 160, move |motion| {
-            row()
-                .w_full()
-                .min_w_0()
-                .gap(ui_length(SPACE_COMPACT))
-                .h(units(metrics.height - 4.))
-                .child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .top(px(motion.icon_depth) - px(2. * motion.icon_hover))
-                        .opacity(if enabled { 1. } else { 0.55 })
-                        .child(mark),
-                )
-                .child(details.when(!enabled, |text| text.text_color(c.text_muted)))
-                .children(note)
-        })
-        .full_width()
-        .focus_inside(Curve::Control)
+        let open = ListRow::artwork_link(
+            ("open-mod-project", mod_id),
+            label,
+            mark,
+            details,
+            note,
+            metrics.height,
+            enabled,
+            c,
+        )
         .state(ButtonState::disabled_if(picking && busy))
         .on_click(cx.listener(move |view, _, _, cx| {
             if picking {
@@ -1350,7 +1134,6 @@ impl AppShell {
         });
         let mut lead = Some(div().flex_shrink_0().child(lead));
         let line = row()
-            .w_full()
             .gap(ui_length(if stage { SPACE_MICRO } else { SPACE_TIGHT }))
             .h(units(metrics.height - 4.))
             .px(ui_length(SPACE_TIGHT))
@@ -1374,9 +1157,8 @@ impl AppShell {
             .children(if picking { lead.take() } else { None })
             .child(div().flex_1().min_w_0().child(open))
             .children(actions)
-            .children(lead)
-            .id(("installed-mod", mod_id))
-            .role(Role::ListItem)
+            .children(lead);
+        let line = ListRow::item(("installed-mod", mod_id), line)
             .aria_description(tooltip.clone())
             .tooltip(move |window, cx| {
                 Tooltip::new(tooltip.clone())
@@ -1429,12 +1211,12 @@ impl AppShell {
         let can_check = self.can_check_mods(instance);
         let dependencies = !busy && instance.directory.is_some();
         let button = |id: &'static str, label: &'static str, glyph, enabled: bool| {
-            if compact && (!instance.mods.is_empty() || self.appearance.staged) {
+            if compact {
                 Button::icon_only(id, label, glyph)
                     .variant(ButtonVariant::Ghost)
                     .state(ButtonState::disabled_if(!enabled))
             } else {
-                check_button(id, label, glyph, !enabled, cx)
+                bamboo_ui_widgets::navigation::toolbar_action(id, label, glyph, !enabled, cx)
             }
         };
         let audit = button(
@@ -1471,7 +1253,7 @@ impl AppShell {
                 .gap(ui_length(SPACE_MICRO))
                 .children(update_all)
                 .child(audit)
-                .when(!instance.mods.is_empty(), |line| line.child(scan));
+                .child(scan);
         }
 
         let total = instance.mods.len();
@@ -1492,18 +1274,11 @@ impl AppShell {
             summary = stage.to_owned();
         }
         row()
-            .gap(SPACE_S2)
+            .gap(ui_length(SPACE_S2))
             .h(ui_length(BUTTON_MEDIUM))
             .child(
                 TEXT_CAPTION.apply(
-                    row()
-                        .id("mod-check-summary")
-                        .role(Role::Status)
-                        .gap(SPACE_S2)
-                        .flex_1()
-                        .min_w_0()
-                        .children(checking.then(|| loading_spinner(ICON_INLINE, cx)))
-                        .child(muted(summary.clone(), cx).truncate())
+                    status_summary("mod-check-summary", summary.clone(), checking, cx)
                         .when(checking || failed + missing > 0, |row| {
                             row.tooltip(move |w, cx| Tooltip::new(summary.clone()).build(w, cx))
                         }),

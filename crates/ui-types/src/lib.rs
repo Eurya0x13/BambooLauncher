@@ -89,23 +89,9 @@ impl Route {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum DetailTab {
     #[default]
-    Overview,
+    Settings,
     Mods,
     Content,
-    Settings,
     Tools,
     Logs,
-}
-
-impl DetailTab {
-    pub const ALL: [Self; 6] = [
-        Self::Overview,
-        Self::Mods,
-        Self::Content,
-        Self::Settings,
-        Self::Tools,
-        Self::Logs,
-    ];
-    pub const LABELS: [&'static str; 6] =
-        ["概览", "模组管理", "内容管理", "实例设置", "工具", "日志"];
 }

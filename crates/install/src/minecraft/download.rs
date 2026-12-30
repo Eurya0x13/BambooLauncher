@@ -31,7 +31,7 @@ fn batches<'a>(
     mut specs: &[FileSpec],
 ) -> impl Iterator<Item = Batch<'a>> {
     const MAX_FILES: usize = 64;
-    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
     std::iter::from_fn(move || {
         let mut bytes = 0;

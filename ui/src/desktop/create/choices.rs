@@ -1,13 +1,28 @@
 mod wheel;
 
 use super::*;
-use crate::design_system::{Choice, inline_icon, loading_spinner, selection_amount, sized_icon};
+use crate::design_system::{Choice, selection_amount, settle_offset, sized_icon};
 use crate::desktop::{
     catalog::loader_icon,
-    staging::{fit_title, line_width, units},
+    staging::{FilterPlacement, ToolbarSearch, fit_title, line_width, units},
     widgets::{menu, picture},
 };
+use bamboo_ui_widgets::card::choice::{OptionTile, Selection};
 use gpui_kit::{Div, Pixels, px};
+use std::time::Duration;
+
+/// Vanilla spans the first row. A right tile and the next row's left tile
+/// move together. The last diagonal settles with the step.
+fn loader_offset(elapsed: Option<Duration>, index: usize, count: usize) -> Pixels {
+    let Some(elapsed) = elapsed else {
+        return Pixels::ZERO;
+    };
+    let diagonal = if index == 0 { 0 } else { 1 + index / 2 };
+    let stagger = MOTION_NORMAL.saturating_sub(MOTION_PAGE);
+    let delay = stagger * diagonal as u32 / count.div_ceil(2) as u32;
+    let t = elapsed.saturating_sub(delay).as_secs_f32() / MOTION_PAGE.as_secs_f32();
+    SPACE_TIGHT * settle_offset(t.min(1.))
+}
 
 impl AppShell {
     pub(super) fn create_choices(
@@ -15,6 +30,7 @@ impl AppShell {
         wizard: &Wizard,
         height: Pixels,
         width: f32,
+        elapsed: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -28,7 +44,8 @@ impl AppShell {
         } else {
             tr!("想装模组吗？")
         };
-        let heading = (room * 0.11).clamp(if room < 220. { 28. } else { 36. }, 56.);
+        let phone = self.appearance.compact;
+        let heading = (room * 0.11).clamp(if phone || room < 220. { 28. } else { 36. }, 56.);
         let page = column().size_full().min_h_0().gap_0().child(
             div()
                 .flex_shrink_0()
@@ -36,9 +53,9 @@ impl AppShell {
         );
 
         let page = if wizard.step == Step::Game {
-            page.child(self.create_versions(wizard, room - heading, width, cx))
+            page.child(self.create_versions(wizard, room - heading, width, window, cx))
         } else {
-            page.child(self.create_loaders(wizard, room - heading, width, window, cx))
+            page.child(self.create_loaders(wizard, room - heading, width, elapsed, window, cx))
         };
         if available >= room {
             return page;
@@ -48,14 +65,25 @@ impl AppShell {
             div()
                 .id("wizard-small-viewport")
                 .size_full()
-                .overflow_y_scroll()
-                .child(page.h(units(room))),
+                .child(page.h(units(room)))
+                .map(crate::design_system::elastic_viewport),
         )
     }
 
-    fn create_versions(&self, wizard: &Wizard, room: f32, width: f32, cx: &Context<Self>) -> Div {
+    fn create_versions(
+        &self,
+        wizard: &Wizard,
+        room: f32,
+        width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let picker = self.version_picker(cx);
-        let top = (room * 0.04).min(16.);
+        let top = if self.appearance.compact {
+            0.
+        } else {
+            (room * 0.04).min(16.)
+        };
         let gap = (room * 0.05).min(24.);
         let height = (room - top - gap - f32::from(BUTTON_MEDIUM)).clamp(64., 396.);
         let page = column().flex_1().min_h_0().gap_0().pt(units(top));
@@ -64,7 +92,7 @@ impl AppShell {
             VersionCatalog::Failed(error) => {
                 return page
                     .items_start()
-                    .gap(SPACE_S3)
+                    .gap(ui_length(SPACE_S3))
                     .child(empty(
                         tr_format!("获取官方版本目录失败：{error}", error = error),
                         cx,
@@ -88,7 +116,7 @@ impl AppShell {
         let no_results = {
             let empty_state = column()
                 .items_start()
-                .gap(SPACE_S2)
+                .gap(ui_length(SPACE_S2))
                 .child(empty(tr!("没有匹配的游戏版本，请调整搜索或筛选。"), cx))
                 .child(
                     row()
@@ -107,38 +135,48 @@ impl AppShell {
                 div()
                     .id("wizard-no-results")
                     .size_full()
-                    .overflow_y_scroll()
-                    .child(empty_state),
+                    .child(empty_state)
+                    .map(crate::design_system::elastic_viewport),
             )
         };
         let filters = std::iter::once(Choice::new(None, tr!("全部")))
             .chain(VersionKind::ALL.map(|kind| Choice::new(Some(kind), kind.label())))
             .collect::<Vec<_>>();
+        // The picker lifts its trigger while opening. Reserve the longest translated
+        // choice so both the search field and the trigger keep their original bounds.
+        let place = FilterPlacement::Toolbar;
+        let span = filters
+            .iter()
+            .map(|item| place.width(&item.text(), window))
+            .fold(0., f32::max);
         let label = wizard.kind.map_or(tr!("全部"), VersionKind::label);
+        let face = place.face("wizard-version-kind", label, false, false, cx);
+        let index = filters
+            .iter()
+            .position(|item| item.value == wizard.kind)
+            .unwrap_or_default();
         let filter = menu::attach_choices(
             "wizard-version-filter",
-            move |open| dropdown("wizard-version-kind", label).selected(open),
+            move |open| face(open, index),
             tr!("类型"),
             filters,
             wizard.kind,
             picker.actions.change(|kind| PickerAction::Filter(*kind)),
         );
+        let search = ToolbarSearch::new("wizard-version-query", tr!("搜索版本号"), &wizard.query);
         let controls = row()
+            .w_full()
             .flex_shrink_0()
+            .gap(ui_length(SPACE_S2))
             .mt(units(gap))
             .child(
-                div()
-                    .w(ui_length(METRIC_VERSION_SEARCH))
+                search
+                    .render(false)
                     .min_w_0()
-                    .child(search_field(
-                        "wizard-version-query",
-                        tr!("搜索版本号"),
-                        false,
-                        &wizard.query,
-                        cx,
-                    )),
+                    .flex_1()
+                    .max_w(ui_length(METRIC_VERSION_SEARCH)),
             )
-            .child(filter);
+            .child(div().flex_none().w(units(span)).child(filter));
         page.child(wheel::Wheel {
             source: wheel::Source {
                 owner: cx.weak_entity(),
@@ -167,13 +205,14 @@ impl AppShell {
         wizard: &Wizard,
         room: f32,
         width: f32,
+        elapsed: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let picker = self.version_picker(cx);
         let compact = width < 490.;
         let gap = (room * 0.025).clamp(6., 10.);
-        let height = if cfg!(target_os = "android") {
+        let height = if self.appearance.compact {
             ((room - 64. - 2. * gap) / 3.).clamp(44., 64.)
         } else {
             ((room - 110.) * 0.25).clamp(56., 74.)
@@ -184,12 +223,12 @@ impl AppShell {
             ICON_LOADER
         })
         .to_pixels(window.rem_size());
-        let colors = palette(cx);
         let changing = wizard.loader_change.is_some();
         let vanilla = wizard
             .loader_game()
             .map_or(VersionKind::Release, |(_, kind)| kind);
-        let mut tile = |loader: Loader| {
+        let count = Loader::installable().count();
+        let mut tile = |index: usize, loader: Loader| {
             let selected = wizard.loader_chosen && wizard.loader == loader;
             let amount = selection_amount(
                 ("create-loader-fill", loader as u32).into(),
@@ -219,82 +258,19 @@ impl AppShell {
                 )
                 .into_any_element(),
             };
-            let show_status = !loading && (!available || changing);
-            let status = || {
-                TEXT_CAPTION
-                    .apply(muted(state.clone(), cx))
-                    .min_w_0()
-                    .truncate()
-            };
-            let body = row()
-                .w_full()
-                .h(units(height))
-                .gap(ui_length(if compact { SPACE_S2 } else { SPACE_S4 }))
-                .px(ui_length(if compact { SPACE_COMPACT } else { SPACE_S4 }))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .when(!available, |el| el.opacity(0.45))
-                        .child(mark),
-                )
-                .child(
-                    column()
-                        .gap_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(ui_length(if compact {
-                                    TEXT_BODY.size
-                                } else {
-                                    TEXT_H3.size
-                                }))
-                                .line_height(ui_length(TEXT_H3.line_height))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label),
-                        )
-                        .children((show_status && compact).then(status)),
-                )
-                .children((show_status && !compact).then(status))
-                .children(loading.then(|| loading_spinner(ICON_SMALL, cx)))
-                .children((amount > 0. && available).then(|| {
-                    div()
-                        .opacity(amount)
-                        .relative()
-                        .left(units(4. * (1. - amount)))
-                        .child(inline_icon(IconName::Check))
-                }));
-            let surface = if changing {
-                colors.floating_surface()
-            } else {
-                colors.surface.opacity(0.66)
-            };
-            let button = Button::animated(
-                ("loader", loader as u32),
-                format!("{label} · {state}"),
-                180,
-                move |f| {
-                    let base = preview::selection_fill(surface, colors.surface_selected, amount);
-                    let ink = if available {
-                        colors.text
-                    } else if changing {
-                        colors.text_muted
-                    } else {
-                        colors.text_disabled
-                    }
-                    .blend(colors.on_selected.opacity(amount));
-                    div()
-                        .w_full()
-                        .bg(base.blend(colors.surface_hover.opacity(f.tint)))
-                        .g2(Curve::Panel)
-                        .text_color(ink)
-                        .child(body)
+            let button = OptionTile {
+                selection: Selection {
+                    active: selected,
+                    amount,
                 },
-            )
-            .full_width()
-            .focus_inside(Curve::Panel)
-            .selected_in_content(selected)
-            .state(ButtonState::disabled_if(!available))
+                compact,
+                height,
+                content_offset: loader_offset(elapsed, index, count),
+                available,
+                loading,
+                on_panel: changing,
+            }
+            .button(("loader", loader as u32), label, state, mark, cx)
             .on_click(picker.actions.click(PickerAction::Loader(loader)));
             div().min_w_0().child(if selected {
                 button.track_focus(&wizard.loader_focus)
@@ -302,11 +278,12 @@ impl AppShell {
                 button
             })
         };
-        let vanilla = tile(Loader::Vanilla);
+        let vanilla = tile(0, Loader::Vanilla);
         let grid = div().grid().w_full().grid_cols(2).gap(units(gap)).children(
             Loader::installable()
                 .filter(|&l| l != Loader::Vanilla)
-                .map(tile),
+                .enumerate()
+                .map(|(index, loader)| tile(index + 1, loader)),
         );
         if changing {
             // The detail page already owns its scroll viewport. Keep the build picker
@@ -318,54 +295,56 @@ impl AppShell {
                 .children(picker.loader_build_entry(wizard, cx))
                 .children(picker.loader_retry(wizard, cx));
         }
-        let build = wizard.selected_build().map(|build| {
-            row()
-                .mt(ui_length(SPACE_S3))
-                .gap(ui_length(SPACE_S4))
-                .child(TEXT_LABEL.apply(muted(tr_format!("{} 版本", wizard.loader.label()), cx)))
-                .child(
-                    TEXT_LABEL.apply(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(build.version.clone()),
-                    ),
-                )
-                .child(
-                    dropdown("open-loader-picker", tr!("更换"))
-                        .track_focus(&wizard.build_focus)
-                        .on_click(picker.actions.click(PickerAction::Build)),
-                )
-        });
         column().flex_1().min_h_0().child(
             div()
                 .id("wizard-loader-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
                 .child(
                     column()
                         .pt(units((room * 0.05).min(22.)))
                         .gap(units(gap))
                         .child(vanilla)
                         .child(grid)
-                        .children(build)
+                        .children(picker.loader_build_entry(wizard, cx))
                         .children(picker.loader_retry(wizard, cx)),
-                ),
+                )
+                .map(crate::design_system::elastic_viewport),
         )
     }
 }
 
-fn dropdown(id: &'static str, label: &'static str) -> Button {
-    Button::with_content(
-        id,
-        label,
-        row()
-            .gap(SPACE_S2)
-            .child(label)
-            .child(inline_icon(IconName::ChevronDown)),
-    )
-    .tile()
-    .variant(ButtonVariant::AccentGhost)
-    .padding(SPACE_S2, SPACE_S0)
+#[cfg(test)]
+mod tests {
+    use super::super::transition::Transition;
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn loader_tiles_follow_the_step_clock_and_never_restart_after_reduced_motion() {
+        let start = Instant::now();
+        let mut step = Transition::new(0., false, start);
+        let first = step.update(1., false, start, false);
+        assert_eq!(first.step_elapsed, Some(Duration::ZERO));
+        let now = start + MOTION_PAGE / 4;
+        let elapsed = step.update(1., false, now, false).step_elapsed;
+
+        for count in [5, 7] {
+            let offset = |index| loader_offset(elapsed, index, count);
+            assert!(offset(0) < offset(1));
+            assert!(offset(1) < offset(2));
+            assert_eq!(offset(2), offset(3));
+            assert!(offset(3) < offset(4));
+            assert!(loader_offset(Some(MOTION_PAGE / 2), 0, count) < Pixels::ZERO);
+            assert_eq!(
+                loader_offset(Some(MOTION_NORMAL), count - 1, count),
+                Pixels::ZERO
+            );
+        }
+
+        assert_eq!(step.update(1., false, now, false).step_elapsed, elapsed);
+        assert!(step.update(1., false, now, true).step_elapsed.is_none());
+        let resumed = step.update(1., false, now, false);
+        assert_eq!(loader_offset(resumed.step_elapsed, 4, 5), Pixels::ZERO);
+    }
 }

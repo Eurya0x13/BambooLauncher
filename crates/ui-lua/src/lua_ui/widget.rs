@@ -6,16 +6,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, BoxShadow, Context, Entity, Focusable, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, px, transparent_black,
 };
 use mlua::{AnyUserData, Function, Lua, LuaSerdeExt, Result, Table, UserData, Value};
 
 use crate::design_system::tokens::{
-    BUTTON_MEDIUM, ICON_MEDIUM, LINEAR_TRACK_HEIGHT, RADIUS_CONTROL, SPACE_S1, SPACE_S3,
-    STROKE_CONTROL, TEXT_BODY, TEXT_LABEL,
+    BUTTON_MEDIUM, ICON_MEDIUM, LINEAR_TRACK_HEIGHT, RADIUS_NONE, SPACE_S1, SPACE_S3,
+    STROKE_CONTROL, STROKE_FOCUS, TEXT_BODY, TEXT_LABEL,
 };
 use crate::design_system::{
-    InputEvent, InputState, checkbox, loading_spinner, palette, progress_fill, toggle,
+    Continuous as _, InputEvent, InputState, checkbox, elastic_viewport, loading_spinner, palette,
+    progress_fill, toggle,
 };
 
 use super::LuaView;
@@ -199,17 +200,21 @@ impl Node {
                     Layout::Box => box_element,
                     Layout::Scroll => box_element
                         .min_h_0()
-                        .overflow_y_scroll()
                         .bg(colors.surface)
                         .border_color(colors.border),
                     Layout::Row => box_element.flex().flex_row(),
                     Layout::Column => box_element.flex().flex_col(),
                 };
 
-                self.style
+                let element = self
+                    .style
                     .apply(element)
-                    .children(children.iter().map(|child| child.render(window, cx)))
-                    .into_any_element()
+                    .children(children.iter().map(|child| child.render(window, cx)));
+                if matches!(layout, Layout::Scroll) {
+                    elastic_viewport(element).into_any_element()
+                } else {
+                    element.into_any_element()
+                }
             }
             Kind::Text { text } => self
                 .style
@@ -432,21 +437,38 @@ impl Editor {
         } else {
             colors.surface_raised
         };
+        let (frame, editor, curve, stroke) = style.input_parts();
         let input = Input::new(entity)
             .id(id)
             .aria_label(self.label.clone())
             .appearance(false)
             .readonly(self.readonly)
-            .w_full()
-            .min_h(BUTTON_MEDIUM)
+            .size_full()
             .px(SPACE_S3)
-            .bg(bg)
+            .bg(transparent_black())
             .border_0()
-            .rounded(RADIUS_CONTROL);
-        let input = style.apply(TEXT_BODY.apply(input));
+            .rounded(RADIUS_NONE);
+        let body = div()
+            .relative()
+            .w_full()
+            .h(BUTTON_MEDIUM)
+            .min_h(BUTTON_MEDIUM)
+            .bg(bg);
 
-        input
-            .when(focused, |input| focus_ring(input, colors.accent))
+        frame
+            .apply(body)
+            .g2_stroke(curve, stroke)
+            .child(editor.apply(TEXT_BODY.apply(input)))
+            .when(focused, |body| {
+                body.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border(STROKE_FOCUS)
+                        .border_color(colors.focus_ring)
+                        .g2_stroke(curve, STROKE_FOCUS),
+                )
+            })
             .into_any_element()
     }
 }

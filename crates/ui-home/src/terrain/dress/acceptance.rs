@@ -203,3 +203,32 @@ fn anchor_micro_props_stay_outside_animal_corridor() {
     }
     assert!(blocks > 40);
 }
+
+#[test]
+fn preset_markets_keep_their_decks_clear_and_touch_ground() {
+    for world in World::ALL {
+        let mut mesh = baked(world);
+        let field = LightField::from_quads(&mesh);
+        furnish(world, &field, &mut mesh, None);
+        crate::terrain::lodge::presets::refit(world, &mut mesh, &field);
+        let first = mesh.len();
+        crate::terrain::market::island::preset(world, &field, &mut mesh);
+
+        let deck = mesh[first + 5];
+        let floor = deck[2] - 1.;
+        let mut highest = 0.0_f32;
+        for q in &mesh[..first] {
+            if q[3] as usize % 8 == 5
+                && q[0] < deck[0] + deck[4]
+                && q[0] + q[4] > deck[0]
+                && q[1] < deck[1] + deck[8]
+                && q[1] + q[8] > deck[1]
+            {
+                highest = highest.max(q[2]);
+            }
+        }
+
+        assert_eq!(highest, floor, "{world:?}");
+        assert!(mesh.len() - first < 400);
+    }
+}

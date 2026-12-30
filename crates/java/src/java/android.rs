@@ -6,12 +6,12 @@ use std::{
     process::Command,
 };
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use bamboo_install::{Control, Stage};
 use bamboo_instance::settings::JavaChoice;
 use bamboo_platform::private_data_dir;
 
-pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
+use super::{ANDROID_JAVA_VERSIONS, android_java_major};
 
 #[cfg(not(target_arch = "aarch64"))]
 compile_error!("Android game runtimes require ARM64");
@@ -119,12 +119,6 @@ pub fn clear_android_runtime(major: u8) -> Result<()> {
     Ok(())
 }
 
-pub fn android_auto_java(required: u8) -> Option<u8> {
-    ANDROID_JAVA_VERSIONS
-        .into_iter()
-        .find(|major| *major >= required)
-}
-
 pub fn processor_java(preferred: Option<u8>, minimum: u8, control: &Control) -> Result<PathBuf> {
     let choice = preferred
         .filter(|major| *major >= minimum && ANDROID_JAVA_VERSIONS.contains(major))
@@ -169,32 +163,7 @@ fn prepare_bundled_runtime(
         control.stage(Stage::JavaCheck, None);
     }
 
-    let major = match choice {
-        JavaChoice::Auto => android_auto_java(required).with_context(|| {
-            tr_format!(
-                "此 Android 应用未内置满足 Java {required} 要求的运行时。",
-                required = required
-            )
-        })?,
-        JavaChoice::Major(major) => {
-            ensure!(
-                *major >= required,
-                tr_format!(
-                    "此实例需要 Java {required} 或更高版本。",
-                    required = required
-                )
-            );
-            ensure!(
-                ANDROID_JAVA_VERSIONS.contains(major),
-                tr_format!("此 Android 应用未内置 Java {major}。", major = major)
-            );
-            *major
-        }
-        JavaChoice::Runtime(_) => bail!(tr!(
-            "Android 游戏使用应用内置的 Java。请选择自动或一个内置版本。"
-        )),
-    };
-
+    let major = android_java_major(choice, required)?;
     let app = bamboo_platform::android::app()?;
     let assets = app.asset_manager();
     let archive = Archive::new(

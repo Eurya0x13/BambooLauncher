@@ -15,7 +15,7 @@ use super::super::model::Instance;
 pub use update::{commit_mod_repair, commit_mod_updates};
 use update::{pending_update, recover_update};
 
-const MANIFEST: &str = "mods.json";
+pub(super) const MANIFEST: &str = "mods.json";
 
 // None marks a manifest entry for which no regular file has been observed.
 type ModFiles = HashMap<String, Option<bool>>;
@@ -31,6 +31,15 @@ pub(super) fn read_manifest(directory: &Path) -> Result<Vec<ModRecord>> {
         Err(error) => return Err(error).context(tr!("读取模组记录")),
     };
     serde_json::from_reader(BufReader::new(file)).context(tr!("解析模组记录"))
+}
+
+pub fn mod_updates_committed(
+    request: &crate::minecraft::modrinth::ModUpdateRequest,
+) -> Result<bool> {
+    let directory = &request.directory;
+    let _lock = lock(directory)?;
+    recover_update(directory)?;
+    request.committed(&read_manifest(directory)?)
 }
 
 pub(super) fn lock(directory: &Path) -> Result<super::MetadataLock> {

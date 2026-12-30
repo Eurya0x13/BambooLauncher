@@ -1,22 +1,25 @@
 mod content;
+mod install;
 mod pack;
 mod repair;
 mod updates;
+mod versions;
+pub use install::{InstallRequest, stage_install};
 pub use repair::prepare as prepare_repair;
 pub use repair::{PreparedRepair, RepairFile, RepairRequest};
+pub use versions::{GameVersions, SpecialVersionKind, SupportedGameVersions, game_versions};
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::{collections::HashSet, sync::Arc};
 
 pub use super::pack::{PackRecord, StagedPack};
-pub use content::{
-    ContentKind, ContentRecord, ContentRelease, ContentRequest, PackDirectory, StagedContent,
-    shader_loader_name, valid_content_name, valid_zip_name,
+pub use bamboo_modpack::resources::{
+    ContentKind, ContentRecord, ContentRelease, InstalledMod, MAX_MODS_PER_INSTALL, PackDirectory,
+    StagedContent, StagedMods, stage_content_file, stage_mod_files, valid_content_name,
+    valid_zip_name,
 };
-pub use content::{stage_content, stage_content_file};
+pub use content::{ContentRequest, shader_loader_name, stage_content};
 pub use pack::PackRequest;
 pub use pack::export::{ExportFileKind, ExportOptions, ExportPlan, ExportSource};
 pub use pack::stage_pack;
@@ -33,18 +36,15 @@ pub use updates::{
 
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tempfile::TempDir;
 use url::Url;
 
 use super::{
     Control, Loader, Stage,
-    download::batch as fetch_batch,
     files::{self, FileSpec},
     transfer,
 };
 
 const API: &str = "https://api.modrinth.com/v2";
-pub const MAX_MODS_PER_INSTALL: usize = 64;
 pub const PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +194,14 @@ impl Version {
             .iter()
             .filter(|file| file.is_installable(kind))
             .min_by_key(|file| !file.primary)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn required_filenames(&self) -> impl Iterator<Item = &str> {
+        self.dependencies
+            .iter()
+            .filter(|dep| dep.dependency_type == "required")
+            .filter_map(|dep| dep.file_name.as_deref())
     }
 
     pub fn required_count(&self) -> usize {
@@ -404,174 +412,16 @@ async fn discover_pack_games(
     Ok(available)
 }
 
-#[derive(Default)]
-pub struct GameVersions {
-    pub names: Vec<String>,
-    releases: Vec<String>,
-    special: HashMap<String, SpecialVersionKind>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SpecialVersionKind {
-    Preview,
-    Candidate,
-    Snapshot,
-    Experimental,
-    April,
-    Legacy,
-    Other,
-}
-
-impl SpecialVersionKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Preview => "预发布版",
-            Self::Candidate => "候选版",
-            Self::Snapshot => "快照",
-            Self::Experimental => "实验版本",
-            Self::April => "愚人节版",
-            Self::Legacy => "远古版本",
-            Self::Other => "其他版本",
-        }
-    }
-
-    fn from_version(id: &str, official_type: Option<&str>) -> Option<Self> {
-        let lower = id.to_ascii_lowercase();
-        let weekly = matches!(
-            lower.as_bytes(),
-            [
-                b'0'..=b'9',
-                b'0'..=b'9',
-                b'w',
-                b'0'..=b'9',
-                b'0'..=b'9',
-                b'a'..=b'z'
-            ]
-        );
-        let legacy = matches!(lower.as_bytes(), [b'a' | b'b', b'0'..=b'9', ..]);
-
-        if crate::minecraft::is_april_version(id) {
-            Some(Self::April)
-        } else if lower.contains("-pre") {
-            Some(Self::Preview)
-        } else if lower.contains("-rc") || lower.contains("-release-candidate") {
-            Some(Self::Candidate)
-        } else if lower.contains("experimental") {
-            Some(Self::Experimental)
-        } else if official_type == Some("snapshot") || weekly || lower.contains("-snapshot") {
-            Some(Self::Snapshot)
-        } else if matches!(
-            official_type,
-            Some("alpha" | "beta" | "old_alpha" | "old_beta")
-        ) || legacy
-        {
-            Some(Self::Legacy)
-        } else if release_order(id).is_some() {
-            None
-        } else {
-            Some(Self::Other)
-        }
-    }
-}
-
-fn release_order(id: &str) -> Option<Vec<u32>> {
-    id.split('.')
-        .map(str::parse::<u32>)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()
-}
-
-#[derive(serde::Serialize)]
-pub struct SupportedGameVersions {
-    pub releases: Vec<String>,
-    pub special: BTreeMap<SpecialVersionKind, Vec<String>>,
-}
-
-impl GameVersions {
-    pub fn supported_labels(&self, supported: &[String]) -> SupportedGameVersions {
-        let mut remaining: HashSet<_> = supported.iter().map(String::as_str).collect();
-        let mut labels = Vec::new();
-        let mut run = Vec::new();
-
-        let append_run = |labels: &mut Vec<String>, run: &mut Vec<&str>| {
-            if let [first, .., last] = run.as_slice() {
-                labels.push(format!("{first}–{last}"));
-            } else {
-                labels.extend(run.iter().map(|version| (*version).to_owned()));
-            }
-
-            run.clear();
-        };
-
-        for version in &self.releases {
-            if remaining.remove(version.as_str()) {
-                run.push(version.as_str());
-            } else {
-                append_run(&mut labels, &mut run);
-            }
-        }
-
-        append_run(&mut labels, &mut run);
-        let mut special = BTreeMap::<_, Vec<String>>::new();
-        for version in supported
-            .iter()
-            .filter(|version| remaining.remove(version.as_str()))
-        {
-            match self
-                .special
-                .get(version)
-                .copied()
-                .or_else(|| SpecialVersionKind::from_version(version, None))
-            {
-                Some(kind) => special.entry(kind).or_default().push(version.clone()),
-                None => labels.push(version.clone()),
-            }
-        }
-
-        SupportedGameVersions {
-            releases: labels,
-            special,
-        }
-    }
-}
-
-pub fn game_versions() -> Result<GameVersions> {
+pub fn project_description(project: &str) -> Result<String> {
     #[derive(Deserialize)]
-    struct Tag {
-        version: String,
-        version_type: String,
-        #[serde(default)]
-        date: String,
+    struct Description {
+        id: String,
+        body: String,
     }
-    let mut tags: Vec<Tag> = api(&Url::parse(&format!("{API}/tag/game_version"))?)?;
-    ensure!(!tags.is_empty(), "Modrinth 游戏版本目录为空");
-    tags.sort_by(|a, b| b.date.cmp(&a.date));
-    let mut seen = HashSet::new();
-    tags.retain(|tag| seen.insert(tag.version.clone()));
-    let mut releases: Vec<_> = tags
-        .iter()
-        .filter(|tag| tag.version_type == "release")
-        .filter_map(|tag| {
-            let order = release_order(&tag.version)?;
-            Some((order, tag.version.clone()))
-        })
-        .collect();
-    releases.sort_unstable();
-    releases.dedup();
-    let special = tags
-        .iter()
-        .filter_map(|tag| {
-            SpecialVersionKind::from_version(&tag.version, Some(&tag.version_type))
-                .map(|kind| (tag.version.clone(), kind))
-        })
-        .collect();
-
-    Ok(GameVersions {
-        releases: releases.into_iter().map(|(_, version)| version).collect(),
-        names: tags.into_iter().map(|tag| tag.version).collect(),
-        special,
-    })
+    let id = checked_id(project)?;
+    let details: Description = api(&Url::parse(&format!("{API}/project/{id}"))?)?;
+    ensure!(details.id == id, "Modrinth 项目不匹配");
+    Ok(details.body)
 }
 
 pub fn mod_icon_url(project_id: &str) -> Option<String> {
@@ -656,286 +506,6 @@ pub fn versions(
 
 pub use bamboo_modpack::ModRecord;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct InstalledMod {
-    pub record: ModRecord,
-    pub enabled: bool,
-}
-
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-pub struct InstallRequest {
-    pub directory: PathBuf,
-    pub game: String,
-    pub loader: Loader,
-    pub title: String,
-    pub version: Arc<Version>,
-    pub installed: Vec<InstalledMod>,
-}
-
-pub struct StagedMods {
-    pub directory: TempDir,
-    pub records: Vec<ModRecord>,
-}
-
-struct InstallPlan<'a> {
-    request: &'a InstallRequest,
-    installed: HashMap<&'a str, &'a InstalledMod>,
-    control: &'a Control,
-    resolved: HashMap<String, String>,
-    files: Vec<FileSpec>,
-    records: Vec<ModRecord>,
-    conflicts: Vec<(String, Dependency)>,
-}
-
-impl InstallPlan<'_> {
-    fn installed_version(&self, project: &str) -> Option<&InstalledMod> {
-        self.installed.get(project).copied()
-    }
-
-    fn add(&mut self, title: &str, version: &Version) -> Result<()> {
-        self.control.checkpoint()?;
-        ensure!(
-            version.compatible(&self.request.game, self.request.loader),
-            "「{title}」的版本 {} 与目标实例不兼容",
-            version.version_number
-        );
-
-        if let Some(resolved) = self.resolved.get(&version.project_id) {
-            ensure!(resolved == &version.id, "「{title}」需要两个不同的版本");
-            return Ok(());
-        }
-
-        if let Some(item) = self.installed_version(&version.project_id) {
-            ensure!(
-                item.record.version_id == version.id && item.enabled,
-                "「{title}」需要启用兼容版本 {}，当前为 {}",
-                version.version_number,
-                item.record.version
-            );
-            return Ok(());
-        }
-
-        ensure!(
-            self.resolved.len() < MAX_MODS_PER_INSTALL,
-            "此模组的依赖数量过多"
-        );
-        let file = version.main_file().context("没有可安装的主 JAR 文件")?;
-        self.resolved
-            .insert(version.project_id.clone(), version.id.clone());
-
-        for dependency in &version.dependencies {
-            match dependency.dependency_type.as_str() {
-                "required" => self.add_required(dependency)?,
-                "incompatible" => self.conflicts.push((title.to_owned(), dependency.clone())),
-                _ => {}
-            }
-        }
-
-        self.files.push(FileSpec::new(
-            PathBuf::from(&file.filename),
-            file.filename.clone(),
-            file.url.clone(),
-            file.hashes.sha1.clone(),
-            Some(file.size),
-        ));
-        self.records.push(ModRecord {
-            project_id: version.project_id.clone(),
-            version_id: version.id.clone(),
-            name: title.to_owned(),
-            version: version.version_number.clone(),
-            filename: file.filename.clone(),
-        });
-
-        Ok(())
-    }
-
-    fn add_required(&mut self, dependency: &Dependency) -> Result<()> {
-        self.control.checkpoint()?;
-
-        if let Some(project) = dependency.project_id.as_deref() {
-            if let Some(id) = self.resolved.get(project) {
-                ensure!(
-                    dependency
-                        .version_id
-                        .as_ref()
-                        .is_none_or(|expected| expected == id),
-                    "模组依赖需要同一项目的不同版本"
-                );
-                return Ok(());
-            }
-
-            if let Some(item) = self.installed_version(project) {
-                ensure!(
-                    item.enabled
-                        && dependency
-                            .version_id
-                            .as_ref()
-                            .is_none_or(|expected| expected == &item.record.version_id),
-                    "请先启用「{}」的所需版本，当前为 {}",
-                    item.record.name,
-                    item.record.version
-                );
-                return Ok(());
-            }
-        }
-
-        let version = if let Some(id) = dependency.version_id.as_deref() {
-            let id = checked_id(id)?;
-            let version: Version = api(&Url::parse(&format!("{API}/version/{id}"))?)?;
-            ensure!(
-                version.id == id
-                    && dependency
-                        .project_id
-                        .as_ref()
-                        .is_none_or(|id| id == &version.project_id),
-                "Modrinth 返回了不匹配的依赖版本"
-            );
-            Arc::new(version)
-        } else if let Some(project) = dependency.project_id.as_deref() {
-            versions(
-                ProjectType::Mod,
-                project,
-                Some(&self.request.game),
-                Some(self.request.loader),
-            )?
-            .into_iter()
-            .next()
-            .with_context(|| format!("必需依赖 {project} 没有兼容版本"))?
-        } else {
-            anyhow::bail!(
-                "必需依赖 {} 缺少 Modrinth 项目或版本",
-                dependency.file_name.as_deref().unwrap_or("（未命名）")
-            );
-        };
-
-        let project = checked_id(&version.project_id)?;
-        let details: DependencyProject = api(&Url::parse(&format!("{API}/project/{project}"))?)?;
-
-        ensure!(
-            details.id == project
-                && details.project_type == "mod"
-                && details.client_side.as_deref() != Some("unsupported"),
-            "「{}」无法作为客户端模组安装",
-            details.title
-        );
-
-        self.add(&details.title, &version)
-    }
-
-    fn check_conflicts(&self) -> Result<()> {
-        for (title, dependency) in &self.conflicts {
-            let matches = |project: &str, version: &str| {
-                (dependency.project_id.is_some() || dependency.version_id.is_some())
-                    && dependency
-                        .project_id
-                        .as_deref()
-                        .is_none_or(|id| id == project)
-                    && dependency
-                        .version_id
-                        .as_deref()
-                        .is_none_or(|id| id == version)
-            };
-            let planned = self
-                .records
-                .iter()
-                .find(|item| matches(&item.project_id, &item.version_id));
-            let installed = self.request.installed.iter().find(|item| {
-                item.enabled && matches(&item.record.project_id, &item.record.version_id)
-            });
-
-            if let Some(name) = planned
-                .map(|item| &item.name)
-                .or_else(|| installed.map(|item| &item.record.name))
-            {
-                anyhow::bail!("「{title}」与「{name}」冲突");
-            }
-        }
-
-        Ok(())
-    }
-}
-
-pub fn stage_install(request: InstallRequest, control: &Control) -> Result<StagedMods> {
-    let (records, files) = plan_install(&request, control)?;
-    stage_mod_files(&request.directory, &files, records, control)
-}
-
-fn plan_install(
-    request: &InstallRequest,
-    control: &Control,
-) -> Result<(Vec<ModRecord>, Vec<FileSpec>)> {
-    control.stage(Stage::Metadata, None);
-    let mut plan = InstallPlan {
-        request,
-        installed: request
-            .installed
-            .iter()
-            .rev()
-            .map(|item| (item.record.project_id.as_str(), item))
-            .collect(),
-        control,
-        resolved: HashMap::new(),
-        files: Vec::new(),
-        records: Vec::new(),
-        conflicts: Vec::new(),
-    };
-    plan.add(&request.title, &request.version)?;
-    plan.check_conflicts()?;
-    plan.records.reverse();
-
-    if let Ok(root) = super::data_dir() {
-        super::local_mods::LocalModFiles::attach(
-            &root,
-            Some(&request.directory),
-            &mut plan.files,
-            control,
-        )?;
-    }
-
-    Ok((plan.records, plan.files))
-}
-
-pub fn stage_mod_files(
-    instance: &Path,
-    files: &[FileSpec],
-    records: Vec<ModRecord>,
-    control: &Control,
-) -> Result<StagedMods> {
-    ensure!(!files.is_empty(), "所选模组已安装");
-    let mut filenames = HashSet::new();
-    for record in &records {
-        ensure!(
-            filenames.insert(record.filename.to_lowercase()),
-            "多个模组提供相同的文件名 {}",
-            record.filename
-        );
-    }
-
-    let directory = tempfile::Builder::new()
-        .prefix(".mod-download-")
-        .tempdir_in(instance)
-        .context("创建模组下载临时目录")?;
-    control.totals(files.len(), files.iter().filter_map(|file| file.size).sum());
-    control.stage(Stage::ModFiles, None);
-    fetch_batch(directory.path(), control, files)?;
-    control.stage(Stage::Save, None);
-    control.checkpoint()?;
-
-    Ok(StagedMods { directory, records })
-}
-
 #[cfg(test)]
 #[path = "../../../../test/core/minecraft/modrinth.rs"]
 mod tests;
-
-#[cfg(target_os = "android")]
-impl Version {
-    pub fn android_pack_notes(&self) -> Vec<String> {
-        super::diagnostics::android_pack::preview(
-            self.dependencies
-                .iter()
-                .filter(|dep| dep.dependency_type == "required")
-                .filter_map(|dep| dep.file_name.as_deref()),
-        )
-    }
-}

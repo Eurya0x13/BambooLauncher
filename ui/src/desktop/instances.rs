@@ -1,3 +1,5 @@
+mod autosave;
+mod card;
 mod content;
 mod desk;
 pub(super) mod export;
@@ -5,7 +7,7 @@ mod health;
 #[cfg(not(target_os = "android"))]
 mod incoming;
 mod lan;
-#[cfg(not(target_os = "android"))]
+
 mod library;
 mod management;
 mod menu;
@@ -13,24 +15,23 @@ mod menu;
 mod mobile;
 mod mods;
 mod organize;
-mod overview;
 mod panel;
 mod preferences;
+mod preview;
 mod recovery;
 mod rows;
 mod safe;
 #[cfg(not(target_os = "android"))]
 mod shortcut;
-#[cfg(not(target_os = "android"))]
+
 mod stage;
 pub(super) mod storage;
+mod strip;
 mod tools;
-#[cfg(target_os = "android")]
+use tools::ToolPanel;
+
 mod touch;
-// Keep phone geometry covered by ordinary host tests without a device or renderer.
-#[cfg(all(test, not(target_os = "android")))]
-#[path = "instances/touch/layout.rs"]
-mod touch_layout;
+
 mod transfer;
 
 use crate::design_system::{Continuous, Curve};
@@ -43,12 +44,12 @@ use gpui_kit::{
     div, px, relative,
 };
 
-#[cfg(any(target_os = "linux", windows))]
-use crate::design_system::select_field_on;
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState, StatusTone,
-    checkbox, checkbox_mark, icon, palette, status, tabs, tokens::*,
+    palette, status, tokens::*,
 };
+
+use bamboo_ui_instances::rows::Grid;
 
 use super::{
     app_shell::{AppShell, Route},
@@ -56,40 +57,17 @@ use super::{
     instance_icons::IconTarget,
     launch::history::HistoryPage,
     model::{Instance, ItemId},
-    page_scaffold::{PageMotion, PageScaffold, WorkspaceLayout},
+    page_scaffold::{PageMotion, PageScaffold},
     store,
     widgets::{
-        InstanceForm, column, empty, field_row, input, instance_icon_mark, muted, reset_scroll,
-        row, runtime_summary, select,
+        InstanceForm, column, empty, input, instance_icon_mark, muted, reset_scroll, row, select,
     },
 };
 use content::ContentPage;
 use mods::ModPage;
 
-fn tool_option(
-    id: &'static str,
-    label: &'static str,
-    checked: bool,
-    disabled: bool,
-    change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-) -> gpui_kit::AnyElement {
-    if cfg!(target_os = "android") {
-        return crate::design_system::labeled_checkbox(id, label, checked, disabled, change)
-            .into_any_element();
-    }
-
-    checkbox(id, label, checked, false, disabled, change)
-        .tile()
-        .child(TEXT_LABEL.apply(div().min_w_0().child(label)))
-        .into_any_element()
-}
-
-pub(super) fn detail_shadow(c: Palette) -> Vec<gpui_kit::BoxShadow> {
-    vec![super::home::shadow(c.shadow.opacity(0.18), 1., 9., 0.)]
-}
-
 pub(super) use bamboo_ui_instances::InstanceList;
-use bamboo_ui_instances::{Order, Scope, version_choices};
+use bamboo_ui_instances::{Order, Scope, loader_choices, version_choices};
 pub(super) fn new_list(
     instances: &[Instance],
     window: &mut Window,
@@ -97,13 +75,7 @@ pub(super) fn new_list(
 ) -> InstanceList {
     let query = input("搜索实例", window, cx, AppShell::instance_filter_changed);
     let versions = version_choices(instances);
-    let loaders: Vec<_> = std::iter::once(Choice::localized(None, "加载器"))
-        .chain(
-            Loader::ALL
-                .into_iter()
-                .map(|loader| Choice::localized(Some(loader), loader.source_label())),
-        )
-        .collect();
+    let loaders = loader_choices(instances);
     let orders = vec![
         Choice::localized(Order::Default, "默认排序"),
         Choice::localized(Order::Name, "实例名称"),
@@ -129,19 +101,27 @@ pub(super) fn new_list(
     InstanceList {
         choices,
         order,
-        #[cfg(not(target_os = "android"))]
+        preview: None,
+        picked: None,
+        result_count: 0,
+        reveal_home: false,
+
         page_anchor: 0,
         scope: Scope::All,
         organizer: organize::new_organizer(instances, window, cx),
         query,
         version,
         loader,
-        grid_scroll: gpui_kit::UniformListScrollHandle::new(),
+        grid_scroll: ScrollHandle::new(),
         create_focus: cx.focus_handle(),
         export_focus: cx.focus_handle(),
         multi_select: false,
+        stroke: None,
+
+        filters_open: false,
+
+        search_open: false,
         selected: HashSet::new(),
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         deduplicating: false,
         row_focus: instances
             .iter()
@@ -152,16 +132,13 @@ pub(super) fn new_list(
 
 pub(super) use bamboo_ui_model::DetailTab;
 
-// The scene already contains the overview. Its default panel is editable settings.
-fn entry_tab(requested: DetailTab, staged: bool) -> DetailTab {
-    match requested {
-        DetailTab::Overview if staged => DetailTab::Settings,
-        tab => tab,
-    }
-}
-
 pub(super) struct PendingSave {
+    show_busy: bool,
+    #[cfg(not(target_os = "android"))]
+    _delay: gpui_kit::Task<()>,
     pub(super) name: String,
+    changed: bool,
+    pub(super) launch_requested: Option<super::launch::Overrides>,
     #[cfg(not(target_os = "android"))]
     pub(super) task: gpui_kit::Task<()>,
 }
@@ -172,10 +149,12 @@ pub(super) struct InstanceDetail {
     pub(super) back_focus: FocusHandle,
     pub(super) pack_update_focus: FocusHandle,
     pub(super) tab: DetailTab,
-    section_marker: crate::design_system::NavigationMarker,
+    /// The phone scene is open without its panels. The current view keeps its state.
+    tabs: crate::desktop::staging::TabViewport,
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
     tool: Option<tools::Tool>,
+    tool_closing: bool,
     tool_list_scroll: ScrollHandle,
     tool_focus: FocusHandle,
     tool_triggers: Vec<FocusHandle>,
@@ -191,6 +170,8 @@ pub(super) struct InstanceDetail {
     pub(super) logs: HistoryPage,
     pub(super) settings: HashMap<ItemId, InstanceForm>,
     pub(super) saving: HashMap<ItemId, PendingSave>,
+    pub(super) removing: HashMap<ItemId, gpui_kit::Task<()>>,
+    pending_edits: HashMap<ItemId, gpui_kit::Task<()>>,
 }
 
 impl InstanceDetail {
@@ -204,11 +185,13 @@ impl InstanceDetail {
             instance: None,
             back_focus: cx.focus_handle(),
             pack_update_focus: cx.focus_handle(),
-            tab: DetailTab::Overview,
-            section_marker: Default::default(),
+            tab: DetailTab::Settings,
+
+            tabs: Default::default(),
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
             tool: None,
+            tool_closing: false,
             tool_list_scroll: ScrollHandle::new(),
             tool_focus: cx.focus_handle().tab_stop(false),
             tool_triggers: tools::Tool::all().map(|_| cx.focus_handle()).collect(),
@@ -224,6 +207,8 @@ impl InstanceDetail {
             logs: HistoryPage::default(),
             settings: HashMap::new(),
             saving: HashMap::new(),
+            removing: HashMap::new(),
+            pending_edits: HashMap::new(),
         }
     }
 }
@@ -294,10 +279,9 @@ impl AppShell {
 
     fn instance_filter_changed(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.instance_list;
-        #[cfg(not(target_os = "android"))]
-        {
-            list.page_anchor = 0;
-        }
+
+        list.stroke = None;
+        list.page_anchor = 0;
         if !list.selected.is_empty() {
             let matching: HashSet<_> = {
                 let matches = list.filter(cx);
@@ -316,28 +300,26 @@ impl AppShell {
         cx.notify();
     }
 
-    fn begin_selection(&mut self, id: ItemId, cx: &mut Context<Self>) {
-        if self.route != Route::Instances
-            || self.instance_list.multi_select
-            || self.overlay.is_some()
-            || !self
-                .library
-                .instance(id)
-                .is_some_and(|item| item.directory.is_some() && self.instance_list.filter(cx)(item))
-        {
-            return;
-        }
-
-        let list = &mut self.instance_list;
-        list.multi_select = true;
-        list.selected.clear();
-        list.selected.insert(id);
+    fn pick_library_instance(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        self.instance_list.picked = Some(id);
+        self.select_home_instance(id, cx);
         cx.notify();
     }
 
     fn activate_instance(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.instance_list.multi_select {
-            self.open_detail(id, window, cx);
+            // The strip can preview the saved home or a filtered result before the first pick.
+            let selects = self.library_measure(window, 0).strip > 0.
+                && self.instance_list.picked != Some(id)
+                && self
+                    .library
+                    .instance(id)
+                    .is_some_and(|item| super::home::is_playable(&self.library, item));
+            if selects {
+                self.pick_library_instance(id, cx);
+            } else {
+                self.open_detail(id, window, cx);
+            }
             return;
         }
 
@@ -357,52 +339,48 @@ impl AppShell {
         cx.notify();
     }
 
-    fn instance_import_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Each toolbar brings its own trigger. The ways to import are the same everywhere.
+    fn instance_import_entries(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl FnOnce(bamboo_ui_widgets::menu::Handle, &App) -> Vec<bamboo_ui_widgets::menu::Item>
+    + 'static
+    + use<> {
         use crate::desktop::widgets::menu;
-
         let owner = cx.weak_entity();
-        let trigger = Button::labeled_icon("instance-import", tr!("导入"), IconName::Download)
-            .variant(ButtonVariant::Ghost);
 
-        menu::attach(
-            "instance-import-menu",
-            trigger,
-            gpui_kit::MouseButton::Left,
-            tr!("导入").to_owned(),
-            move |popup, cx| {
-                [
-                    (tr!("导入实例"), IconName::Download, Some(true)),
-                    (tr!("导入整合包"), IconName::Package, Some(false)),
-                    (tr!("下载整合包"), IconName::Search, None),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (label, glyph, import))| {
-                    let owner = owner.clone();
-                    menu::entry(
-                        i,
-                        label,
-                        glyph,
-                        false,
-                        popup.clone(),
-                        cx,
-                        move |window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                if let Some(instance) = import {
-                                    view.pick_instance_source(instance, window, cx);
-                                } else {
-                                    view.browse_resources(ResourceKind::Pack, None, window, cx);
-                                }
-                            });
-                        },
-                    )
-                })
-                .collect()
-            },
-        )
+        move |popup, cx| {
+            [
+                (tr!("导入实例"), IconName::Download, Some(true)),
+                (tr!("导入整合包"), IconName::Package, Some(false)),
+                (tr!("下载整合包"), IconName::Search, None),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, glyph, import))| {
+                let owner = owner.clone();
+                menu::entry(
+                    i,
+                    label,
+                    glyph,
+                    false,
+                    popup.clone(),
+                    cx,
+                    move |window, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            if let Some(instance) = import {
+                                view.pick_instance_source(instance, window, cx);
+                            } else {
+                                view.browse_resources(ResourceKind::Pack, None, window, cx);
+                            }
+                        });
+                    },
+                )
+            })
+            .collect()
+        }
     }
 
-    #[cfg(not(target_os = "android"))]
     fn no_instances(&self, height: gpui_kit::Pixels, cx: &Context<Self>) -> Div {
         let import = Button::labeled_icon("empty-import", tr!("导入实例"), IconName::Download)
             .tile()
@@ -417,14 +395,16 @@ impl AppShell {
                 view.browse_resources(ResourceKind::Pack, None, window, cx);
             }));
 
-        let scene = bamboo_ui_home::thumbnail::Thumbnail {
-            card_shadow: false,
-            id: "empty-library-scene".into(),
-            world: self.home_world(),
-            night: super::home::night(cx),
-            scale: 1.,
-            shift: 0.,
-        };
+        let scene = (height > COMPACT_HEADER_HEIGHT * self.appearance.ui_scale()).then(|| {
+            bamboo_ui_home::thumbnail::Thumbnail {
+                card_shadow: false,
+                id: "empty-library-scene".into(),
+                world: self.library_world(),
+                night: super::home::night(cx),
+                scale: 1.,
+                shift: 0.,
+            }
+        });
 
         column()
             .w_full()
@@ -432,14 +412,14 @@ impl AppShell {
             .gap(SPACE_S3)
             .pt(height * 0.07)
             .pb(SPACE_S4)
-            .child(
+            .children(scene.map(|scene| {
                 div()
                     .relative()
                     .w(height * 0.42)
                     .h(height * 0.3)
                     .mb(SPACE_S2)
-                    .child(scene),
-            )
+                    .child(scene)
+            }))
             .child(
                 div()
                     .text_size(ui_length(TEXT_H2.size))
@@ -466,62 +446,47 @@ impl AppShell {
     }
 
     /// The number of results, or of selected instances. The phone bar shows it.
-    pub(super) fn instance_count_label(&self, cx: &Context<Self>) -> String {
+    pub(super) fn instance_count_label(&self, _cx: &Context<Self>) -> String {
         let list = &self.instance_list;
         if list.multi_select {
             return tr_format!("已选 {marked} 项", marked = list.selected.len());
         }
 
-        let matches = list.filter(cx);
-        self.library
-            .instances
-            .iter()
-            .filter(|item| matches(item))
-            .count()
-            .to_string()
+        list.result_count.to_string()
     }
 
     pub(super) fn instances_page(
         &mut self,
-        width: gpui_kit::Pixels,
-        compact_header: bool,
         height: gpui_kit::Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
-        let list = &self.instance_list;
-        #[cfg(target_os = "android")]
-        let compact = self.appearance.compact_instances();
-        #[cfg(not(target_os = "android"))]
-        let compact = false;
-        let scale = self.appearance.ui_scale();
-        let layout = rows::Shelf::new(width, height, scale, compact);
-        #[cfg(target_os = "android")]
-        let metrics = self.mobile_library_metrics(window);
-        #[cfg(target_os = "android")]
-        let layout = rows::Shelf {
-            padding: px(0.),
-            gap: px(touch::Library::GAP) * scale,
-            top: px(0.),
-            columns: metrics.columns,
-            card: px(metrics.card) * scale,
-            ..layout
-        };
-        let snug = layout.short || width < px(800.) * scale;
-        #[cfg(not(target_os = "android"))]
-        let header_top = if layout.short {
-            px(5.)
-        } else {
-            (height * 0.048).clamp(px(24.), px(48.))
-        };
+        let home = self.home_current().map(|item| item.id);
+        let list = &mut self.instance_list;
+        if !window.is_window_active()
+            || self.overlay.is_some()
+            || !list.multi_select
+            || list.reveal_home
+            || list
+                .stroke
+                .as_ref()
+                .is_some_and(|s| s.viewport != window.viewport_size())
+        {
+            list.stroke = None;
+        }
+        let reveal = std::mem::take(&mut list.reveal_home);
 
         // Nothing to search, group or select yet. The page offers its actions once.
-        #[cfg(not(target_os = "android"))]
         if self.library.instances.is_empty() && self.instance_export.is_none() {
-            return PageScaffold::new("instances-page", tr!("实例管理"), layout.padding)
-                .large_title(!layout.short && !snug)
-                .header_padding(header_top, SPACE_S0)
-                .body(self.no_instances(height, cx));
+            list.preview = None;
+            list.picked = None;
+            list.result_count = 0;
+            return PageScaffold::new("instances-page", Route::Instances.title(), SPACE_S5)
+                .headerless()
+                .body(
+                    self.no_instances(height, cx)
+                        .opacity(self.relay.exposure(Route::Instances).scene),
+                );
         }
 
         let mut visible: Vec<_> = {
@@ -543,120 +508,16 @@ impl AppShell {
                 .copied()
                 .unwrap_or_default(),
         );
-        let mut marked = 0;
-        let select_all = list.multi_select.then(|| {
-            let selectable: Vec<_> = visible
-                .iter()
-                .filter(|(_, item)| item.directory.is_some())
-                .map(|(_, item)| item.id)
-                .collect();
-            marked = selectable
-                .iter()
-                .filter(|id| list.selected.contains(id))
-                .count();
-            let all = !selectable.is_empty() && marked == selectable.len();
+        let results = visible.len();
+        list.result_count = results;
+        // The strip follows the filtered library. Paging only changes the visible islands.
+        list.preview = preview::for_results(&visible, home, &self.library);
+        list.picked = preview::retained_pick(list.picked, list.preview, self.library.home);
+        if reveal && let Some(index) = visible.iter().position(|(_, item)| Some(item.id) == home) {
+            list.page_anchor = index;
+            list.reset_scroll();
+        }
 
-            checkbox(
-                "select-all-instances",
-                tr!("全选当前结果中的已安装实例"),
-                all,
-                marked != 0 && !all,
-                selectable.is_empty(),
-                cx.listener(move |view, checked, _, cx| {
-                    if *checked {
-                        view.instance_list
-                            .selected
-                            .extend(selectable.iter().copied());
-                    } else {
-                        view.instance_list.selected.clear();
-                    }
-
-                    cx.notify();
-                }),
-            )
-        });
-
-        let count = if list.multi_select {
-            tr_format!("已选 {marked} 项", marked = marked)
-        } else {
-            visible.len().to_string()
-        };
-        let actions = if list.multi_select || self.instance_export.is_some() {
-            let done = list.multi_select.then(|| {
-                Button::labeled_icon("finish-instance-selection", tr!("完成"), IconName::Check)
-                    .variant(ButtonVariant::AccentGhost)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.exit_instance_multi_select(cx);
-                    }))
-            });
-            let actions = row()
-                .gap(ui_length(SPACE_S2))
-                .children(done)
-                .children(select_all);
-            let compact_actions = cfg!(target_os = "android") || width < px(750.) * scale;
-            let action = |id: &'static str, label: &'static str, icon| {
-                if compact_actions {
-                    Button::icon_only(id, label, icon)
-                } else {
-                    Button::new(id, label).tile()
-                }
-            };
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            let actions = actions.children(list.multi_select.then(|| {
-                action(
-                    "dedup-instance-mods",
-                    if list.deduplicating {
-                        tr!("正在去重…")
-                    } else {
-                        tr!("去重模组文件")
-                    },
-                    IconName::Layers2,
-                )
-                .variant(if cfg!(target_os = "android") {
-                    ButtonVariant::Outline
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .state(ButtonState::disabled_if(
-                    list.deduplicating || self.dedup_targets().count() < 2,
-                ))
-                .on_click(cx.listener(|view, _, _, cx| view.deduplicate_mods(cx)))
-            }));
-
-            actions.child(
-                action(
-                    "export-instances",
-                    if self.instance_export.is_some() {
-                        tr!("查看导出")
-                    } else {
-                        tr!("导出整合包")
-                    },
-                    IconName::Upload,
-                )
-                .variant(ButtonVariant::Primary)
-                .track_focus(&list.export_focus)
-                .state(ButtonState::disabled_if(
-                    marked == 0 && self.instance_export.is_none(),
-                ))
-                .on_click(
-                    cx.listener(|view, _, window, cx| view.review_instance_exports(window, cx)),
-                ),
-            )
-        } else {
-            let create = self
-                .new_instance_button("new-instance", ButtonVariant::Primary, cx)
-                .track_focus(&list.create_focus);
-
-            row()
-                .gap(ui_length(SPACE_S2))
-                .when(compact_header && !cfg!(target_os = "android"), |actions| {
-                    actions.flex_wrap().justify_end()
-                })
-                .child(self.instance_import_menu(cx))
-                .child(create)
-        };
-        #[cfg(not(target_os = "android"))]
-        let metrics = library::Grid::new(width, height, scale, layout);
         let group = list.organizer.filter.read(cx).selected_value();
         let updates = self
             .library
@@ -664,74 +525,133 @@ impl AppShell {
             .iter()
             .filter(|item| list.organizer.matches(item.id, group) && item.has_mod_updates())
             .count();
-        // Android uses the short name that its top bar shows. It fits above the island.
-        let title = if cfg!(target_os = "android") || width < px(580.) * scale {
-            Route::Instances.title()
+
+        let grid = if let Some(stroke) = &list.stroke {
+            stroke.grid
         } else {
-            tr!("实例管理")
+            self.library_measure(window, updates)
         };
-        let page = PageScaffold::new("instances-page", title, layout.padding)
-            .large_title(!layout.short && !snug);
-        #[cfg(not(target_os = "android"))]
-        let page = self.library_header(page, metrics, count, updates, actions, window, cx);
-        #[cfg(target_os = "android")]
-        let page = self.mobile_library_header(page, metrics, count, updates, actions, window, cx);
+        let list = &mut self.instance_list;
+        let anchor = list.stroke.as_ref().map_or(list.page_anchor, |s| s.anchor);
+        let range = grid.range(anchor, results);
+        let current = list.picked.filter(|_| grid.strip > 0.);
 
-        #[cfg(not(target_os = "android"))]
-        if self.library.instances.is_empty() {
-            return page.body(self.no_instances(height, cx));
+        // A running export keeps its entry after the selection ends.
+        let selecting = list.multi_select || self.instance_export.is_some();
+        let mode = library::SelectionMode::frame(list.multi_select, window, cx);
+        let actions = selecting.then(|| self.selection_actions(&visible, cx));
+
+        let ids: Vec<_> = visible[range.clone()]
+            .iter()
+            .map(|(_, item)| item.id)
+            .collect();
+        if self.route == Route::Instances {
+            self.home.sync_island_selection(&ids, current, window, cx);
         }
+        let page = self.library_page(
+            grid,
+            [range.start, results, updates],
+            mode,
+            actions,
+            &visible,
+            window,
+            cx,
+        );
+        PageScaffold::new("instances-page", Route::Instances.title(), SPACE_S0)
+            .gutter(px(grid.padding))
+            .headerless()
+            .fixed_body()
+            .body_bottom(SPACE_S0)
+            .body(page)
+    }
 
-        if visible.is_empty() {
-            let caption = if self.library.instances.is_empty() {
-                tr!("还没有实例。可以新建、导入实例或下载整合包。")
-            } else {
-                tr!("没有匹配的实例，请调整查询或清除筛选。")
-            };
+    /// Keep the same footprint when selection replaces the regular toolbar actions.
+    fn selection_actions(&self, visible: &[(usize, &Instance)], cx: &Context<Self>) -> Div {
+        let list = &self.instance_list;
+        let selectable: Vec<_> = visible
+            .iter()
+            .filter(|(_, item)| item.directory.is_some())
+            .map(|(_, item)| item.id)
+            .collect();
+        let marked = selectable
+            .iter()
+            .filter(|id| list.selected.contains(id))
+            .count();
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let dedup_targets = list
+            .multi_select
+            .then(|| self.dedup_targets().take(2).count());
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let dedup_targets = None;
+        let selection = bamboo_ui_instances::toolbar::Selection {
+            selecting: list.multi_select,
+            selectable: selectable.len(),
+            marked,
+            compact: self.appearance.compact,
+            exporting: self.instance_export.is_some(),
+            deduplicating: list.deduplicating,
+            dedup_targets,
+        };
 
-            let body = column().items_center().child(empty(caption, cx)).when(
-                list.filters_active(cx),
-                |body| {
-                    body.child(
-                        Button::new("clear-instance-filters", tr!("清除筛选"))
-                            .tile()
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.clear_instance_filters(window, cx);
-                            })),
-                    )
-                },
-            );
-            #[cfg(target_os = "android")]
-            let page = page
-                .fixed_body()
-                .body(self.mobile_library_body(metrics, updates, body, cx));
-            #[cfg(not(target_os = "android"))]
-            let page = page.body(body.pl(metrics.left).pt(SPACE_S4));
+        selection.render(
+            &list.export_focus,
+            bamboo_ui_widgets::Dispatch::new(cx, Self::toolbar_action),
+            cx.listener(move |view, checked, _, cx| {
+                if *checked {
+                    view.instance_list
+                        .selected
+                        .extend(selectable.iter().copied());
+                } else {
+                    view.instance_list.selected.clear();
+                }
+                cx.notify();
+            }),
+        )
+    }
 
-            return page;
+    fn toolbar_action(
+        &mut self,
+        action: bamboo_ui_instances::toolbar::Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use bamboo_ui_instances::toolbar::Action;
+        match action {
+            Action::Search(true) => self.open_instance_search(window, cx),
+            Action::Search(false) => {
+                self.close_instance_search(window, cx);
+            }
+            Action::Done => {
+                self.exit_instance_multi_select(cx);
+            }
+            Action::Deduplicate => {
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                self.deduplicate_mods(cx);
+            }
+            Action::Export => self.review_instance_exports(window, cx),
         }
+    }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            let total = visible.len();
-            let range = metrics.range(list.page_anchor, total);
-            let paged = total > metrics.size;
-            let body = self.library_grid(&visible[range.clone()], metrics, window, cx);
-            let pager = paged.then(|| self.library_pager(range.start, total, metrics, cx));
+    fn no_matches(&self, cx: &Context<Self>) -> Div {
+        let caption = if self.library.instances.is_empty() {
+            tr!("还没有实例。可以新建、导入实例或下载整合包。")
+        } else {
+            tr!("没有匹配的实例，请调整查询或清除筛选。")
+        };
+        let clear = self.instance_list.filters_active(cx).then(|| {
+            Button::new("clear-instance-filters", tr!("清除筛选"))
+                .tile()
+                .variant(ButtonVariant::Ghost)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.clear_instance_filters(window, cx);
+                }))
+        });
 
-            page.fixed_body().body(body.relative().children(pager))
-        }
-        #[cfg(target_os = "android")]
-        {
-            let layout = rows::Shelf {
-                top: px(metrics.lead(visible.len())) * scale,
-                ..layout
-            };
-            let cards = self.card_grid(visible, layout, cx);
-            page.fixed_body()
-                .body(self.mobile_library_body(metrics, updates, cards, cx))
-        }
+        column()
+            .items_center()
+            .pt(ui_length(SPACE_S4))
+            .child(empty(caption, cx))
+            .children(clear)
     }
 
     pub(super) fn reveal_created_instance(
@@ -748,10 +668,7 @@ impl AppShell {
             self.instance_list.clear(window, cx);
         }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            self.instance_list.page_anchor = 0;
-        }
+        self.instance_list.page_anchor = 0;
         self.instance_list.reset_scroll();
     }
 
@@ -762,7 +679,6 @@ impl AppShell {
             Route::Instances
         };
 
-        #[cfg(not(target_os = "android"))]
         let tab = {
             let moddable = self
                 .library
@@ -771,37 +687,11 @@ impl AppShell {
             if moddable && self.fits_stage(window) {
                 DetailTab::Mods
             } else {
-                DetailTab::Overview
+                DetailTab::Settings
             }
         };
-        #[cfg(target_os = "android")]
-        let tab = DetailTab::Overview;
+
         self.show_detail(id, origin, tab, window, cx);
-    }
-
-    fn detail_entry_tab(&self, tab: DetailTab, window: &Window) -> DetailTab {
-        #[cfg(target_os = "android")]
-        let staged = self.mobile_detail_fits(window);
-        #[cfg(not(target_os = "android"))]
-        let staged = self.fits_stage(window);
-
-        entry_tab(tab, staged)
-    }
-
-    pub(super) fn sync_detail_layout(
-        &mut self,
-        id: ItemId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = entry_tab(self.detail.tab, true);
-        if self.detail.instance != Some(id) || self.detail.tab == tab {
-            return;
-        }
-
-        self.detail.tab = tab;
-        self.prepare_instance_settings(id, window, cx);
-        reset_scroll(&self.detail.scroll);
     }
 
     pub(super) fn show_detail(
@@ -816,12 +706,11 @@ impl AppShell {
             return;
         };
 
-        let tab = self.detail_entry_tab(tab, window);
-
         self.instance_list.organizer.begin(id, window, cx);
         self.detail.instance = Some(id);
         self.detail.origin = origin;
         self.detail.tab = tab;
+
         self.detail.mods.reset(window, cx);
         self.detail.tool = None;
         reset_scroll(&self.detail.tool_list_scroll);
@@ -840,14 +729,16 @@ impl AppShell {
         self.navigate(Route::Detail(id), window, cx);
         self.detail.back_focus.focus(window, cx);
 
-        if tab == DetailTab::Settings {
-            self.prepare_instance_settings(id, window, cx);
-        } else if tab == DetailTab::Tools && self.fits_stage(window) {
-            self.check_health(id, false, cx);
-        }
+        self.prepare_detail_tab(id, window, cx);
+    }
 
-        self.refresh_logs_if_visible(id, cx);
-        self.check_visible_mod_updates(id, cx);
+    fn prepare_detail_tab(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        match self.detail.tab {
+            DetailTab::Settings => self.prepare_instance_settings(id, window, cx),
+            DetailTab::Logs => self.refresh_logs_if_visible(id, cx),
+            DetailTab::Mods => self.check_visible_mod_updates(id, cx),
+            DetailTab::Content | DetailTab::Tools => {}
+        }
     }
 
     fn prepare_instance_settings(
@@ -858,10 +749,11 @@ impl AppShell {
     ) {
         if let Some(instance) = self.library.instance(id) {
             self.game_settings.prepare();
-            self.detail
-                .settings
-                .entry(id)
-                .or_insert_with(|| InstanceForm::new(instance, &self.game_settings, window, cx));
+            self.detail.settings.entry(id).or_insert_with(|| {
+                let form = InstanceForm::new(instance, &self.game_settings, window, cx);
+                autosave::watch(id, &form, window, cx);
+                form
+            });
             self.ensure_java_choices(window, cx);
             self.ensure_graphics_choices(window, cx);
         }
@@ -875,7 +767,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab = self.detail_entry_tab(tab, window);
         if self.detail.instance == Some(id) {
             self.navigate_back(Route::Detail(id), window, cx);
 
@@ -899,6 +790,30 @@ impl AppShell {
         }
     }
 
+    pub(super) fn close_instance_filters(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = std::mem::take(&mut self.instance_list.filters_open);
+        if open {
+            self.page_focus.focus(window, cx);
+            cx.notify();
+        }
+        open
+    }
+
+    /// Back closes the panel above the page first, then the search in the toolbar.
+
+    pub(super) fn step_back_library(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.close_instance_filters(window, cx)
+            || self.route == Route::Instances && self.close_instance_search(window, cx)
+    }
+
     pub(super) fn has_instance_multi_select(&self) -> bool {
         self.route == Route::Instances && self.instance_list.multi_select
     }
@@ -909,6 +824,7 @@ impl AppShell {
         }
 
         self.instance_list.multi_select = false;
+        self.instance_list.stroke = None;
         self.instance_list.selected.clear();
         cx.notify();
         true
@@ -948,7 +864,7 @@ impl AppShell {
         self.leave_detail(window, cx);
     }
 
-    /// The page that opened the instance. The phone bar and the column share this label.
+    /// Back leads to the page that opened the instance.
     pub(super) fn detail_parent(&self) -> &'static str {
         match self.detail.origin {
             Route::Settings => tr!("游戏目录"),
@@ -979,6 +895,7 @@ impl AppShell {
             return;
         }
 
+        self.flush_instance_edits(window, cx);
         self.cancel_mod_source_lookup();
         self.icon_picker = None;
 
@@ -995,14 +912,7 @@ impl AppShell {
         self.detail.tab = tab;
 
         if let Route::Detail(id) = self.route {
-            if tab == DetailTab::Settings {
-                self.prepare_instance_settings(id, window, cx);
-            } else if tab == DetailTab::Tools && self.fits_stage(window) {
-                self.check_health(id, false, cx);
-            }
-
-            self.refresh_logs_if_visible(id, cx);
-            self.check_visible_mod_updates(id, cx);
+            self.prepare_detail_tab(id, window, cx);
         }
 
         reset_scroll(&self.detail.scroll);
@@ -1013,241 +923,6 @@ impl AppShell {
         if self.route == Route::Detail(id) && self.detail.tab == DetailTab::Mods {
             self.check_mod_updates(id, false, cx);
         }
-    }
-
-    pub(super) fn instance_detail(
-        &self,
-        id: ItemId,
-        layout: WorkspaceLayout,
-        safe_height: gpui_kit::Pixels,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let detail = &self.detail;
-        let back = Button::back("back-from-instance", self.detail_parent())
-            .track_focus(&detail.back_focus)
-            .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
-        let Some(instance) = self.library.instance(id) else {
-            let mut page =
-                PageScaffold::new("missing-instance", tr!("实例详情"), DESKTOP_MAIN_PADDING);
-            if !self.bar_names_page() {
-                page.place_back(back);
-            }
-            return page.body(empty(tr!("此实例已删除。"), cx));
-        };
-
-        let labels = DetailTab::LABELS.map(crate::i18n::text);
-        let tab = tabs(
-            "instance-tabs",
-            &labels,
-            detail.tab as usize,
-            self.appearance.workspace_surface_opacity(),
-            cx.listener(|view, index, window, cx| {
-                view.set_detail_tab(DetailTab::ALL[*index], window, cx)
-            }),
-            cx,
-        );
-        #[cfg(target_os = "android")]
-        {
-            self.mobile_inline_detail(instance, layout, safe_height, back, tab, cx)
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            self.desktop_inline_detail(instance, layout, safe_height, back, tab, cx)
-        }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    fn desktop_inline_detail(
-        &self,
-        instance: &Instance,
-        layout: WorkspaceLayout,
-        safe_height: gpui_kit::Pixels,
-        back: Button,
-        tab: impl IntoElement,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let compact_header = layout.compact;
-        let detail = &self.detail;
-        let id = instance.id;
-        let settings = detail
-            .settings
-            .get(&id)
-            .filter(|_| detail.tab == DetailTab::Settings);
-        let header_icon = settings.map_or(&instance.icon, |form| &form.icon.selected);
-        let busy = self.instance_busy(id);
-        let scale = self.appearance.ui_scale();
-        let narrow_actions = layout.width < px(680.) * scale;
-        let (remove, copy) = if narrow_actions {
-            (
-                Button::icon_only("remove-instance", tr!("删除实例"), IconName::Trash),
-                Button::icon_only("copy-instance", tr!("复制实例"), IconName::Copy),
-            )
-        } else {
-            (
-                Button::new("remove-instance", tr!("删除实例")).footer_action(),
-                Button::labeled_icon("copy-instance", tr!("复制实例"), IconName::Copy)
-                    .footer_action(),
-            )
-        };
-        let instance_actions =
-            row()
-                .when(compact_header, |actions| actions.flex_wrap().gap(SPACE_S2))
-                .child(
-                    remove
-                        .variant(ButtonVariant::DangerOutline)
-                        .state(ButtonState::disabled_if(busy))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.confirm_remove_instance(id, window, cx)
-                        })),
-                )
-                .child(
-                    copy.variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(
-                            busy || instance.directory.is_none(),
-                        ))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.choose_instance_copy(id, window, cx)
-                        })),
-                )
-                .when(
-                    !busy && self.library.home != Some(id) && detail.tab != DetailTab::Settings,
-                    |actions| {
-                        actions.child(
-                            Button::new("use-instance-home", tr!("在首页使用"))
-                                .footer_action()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.select_home_instance(id, cx)
-                                })),
-                        )
-                    },
-                )
-                .children(
-                    (detail.tab == DetailTab::Settings)
-                        .then(|| self.save_settings_button(instance, cx)),
-                );
-        let launch = row().children(self.instance_download_button(id, cx));
-        let launch = launch.children(self.launch_error_button(id, cx));
-        let footer = row()
-            .justify_between()
-            .child(instance_actions)
-            .child(launch.child(self.launch_button("detail-launch", id, cx)));
-
-        let page = PageScaffold::new(
-            ("instance-detail", id),
-            instance.name.clone(),
-            DESKTOP_MAIN_PADDING,
-        );
-        let mut page = page.large_title(!compact_header && safe_height >= px(720.));
-        page.place_back(back);
-        let mark = instance_icon_mark(instance, header_icon, SPACE_S12, cx);
-        let loader = instance.loader.label();
-        let description = if narrow_actions {
-            format!("{} · {}", instance.version, loader)
-        } else {
-            format!("Minecraft {} - {}", instance.version, loader)
-        };
-        let metadata = TEXT_DETAIL
-            .apply(muted(description, cx))
-            .min_w_0()
-            .truncate();
-        let (label, tone) = self.instance_status_info(instance);
-        let status = status(label, tone, cx);
-
-        let (page, metadata) = if compact_header {
-            (
-                page,
-                row()
-                    .flex_wrap()
-                    .gap(SPACE_S2)
-                    .child(metadata)
-                    .child(status),
-            )
-        } else {
-            let actions = row().flex_shrink_0().child(status);
-            (page.actions(actions), metadata)
-        };
-
-        let page = page
-            .header_padding(SPACE_S4, SPACE_S4)
-            .identity(mark, metadata)
-            .toolbar(tab)
-            .separated()
-            .track_scroll(&detail.scroll)
-            .instance_footer(footer);
-
-        let short = safe_height < DESKTOP_MIN_CLIENT.height + MODS_ROW_MIN_HEIGHT * 2.;
-
-        // Keep the compact summary intact when the full rows would push content below the fold.
-        let spacious = !compact_header && safe_height >= px(720.);
-
-        match detail.tab {
-            DetailTab::Overview => page.body_bottom(SPACE_S4).body(self.instance_overview(
-                instance,
-                layout.stack_overview(scale) || layout.width < px(770.) * scale,
-                spacious,
-                cx,
-            )),
-            DetailTab::Mods => self.mod_workspace(
-                page,
-                instance,
-                None,
-                layout.width < px(820.) * scale || safe_height < px(510.) * scale,
-                cx,
-            ),
-            DetailTab::Content => {
-                let compact = safe_height < px(435.) * scale || layout.width < px(680.) * scale;
-                self.content_page(page, instance, compact, cx)
-            }
-            DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
-            DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),
-            DetailTab::Settings => self.stage_preferences(page, compact_header, instance, cx),
-        }
-    }
-
-    fn save_settings_button(&self, instance: &Instance, cx: &Context<Self>) -> Button {
-        let id = instance.id;
-        let can_save = self.detail.settings.get(&id).is_some_and(|form| {
-            let name = form.name.read(cx).value();
-            let name = name.trim();
-
-            !self.instance_busy(id)
-                && instance.directory.is_some()
-                && !name.is_empty()
-                && form.game.error(&self.game_settings, cx).is_none()
-                && (name != instance.name
-                    || form.game.values(cx) != instance.options
-                    || form.icon.selected != instance.icon)
-        });
-
-        let saving = self.detail.saving.contains_key(&id);
-        let key = "save-instance-settings";
-        let save = if self.appearance.staged && saving {
-            use gpui_kit::component::{Icon, Sizable as _, spinner::Spinner};
-
-            let progress = Spinner::new()
-                .icon(Icon::new(IconName::LoaderCircle))
-                .with_size(ICON_INLINE)
-                .color(palette(cx).on_accent);
-            Button::with_content(key, tr!("保存"), progress)
-        } else if self.appearance.staged {
-            Button::new(key, tr!("保存"))
-        } else if saving {
-            let progress = crate::design_system::loading_spinner(ICON_INLINE, cx);
-            Button::labeled_glyph(key, tr!("保存设置"), progress, ICON_INLINE).footer_action()
-        } else {
-            Button::labeled_icon(key, tr!("保存设置"), IconName::Save).footer_action()
-        };
-
-        save.variant(ButtonVariant::Outline)
-            .state(if saving {
-                ButtonState::Loading
-            } else {
-                ButtonState::disabled_if(!can_save)
-            })
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.save_instance_settings(id, window, cx);
-            }))
     }
 
     fn pack_update_action(&self, instance: &Instance, cx: &Context<Self>) -> Option<Button> {
@@ -1272,61 +947,16 @@ impl AppShell {
             })
     }
 
-    fn instance_configuration_actions(&self, instance: &Instance, cx: &Context<Self>) -> Div {
-        let id = instance.id;
-        let busy = self.instance_busy(id);
-        let pack_update = self.pack_update_action(instance, cx);
-        row().gap(SPACE_S2).children(pack_update).child(
-            Button::new("change-instance-loader", tr!("更换加载器"))
-                .tile()
-                .size(ControlSize::Small)
-                .variant(ButtonVariant::Outline)
-                .state(ButtonState::disabled_if(
-                    instance.directory.is_none() || busy,
-                ))
-                .on_click(
-                    cx.listener(move |view, _, window, cx| view.open_loader_change(id, window, cx)),
-                ),
-        )
-    }
-
-    fn save_instance_settings(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.route != Route::Detail(id) || !self.detail.is_editing(id) || self.instance_busy(id)
-        {
-            return;
+    // The write lock is immediate. Only its visual indication waits for a slow save.
+    fn instance_action_state(&self, id: ItemId, unavailable: bool) -> ButtonState {
+        if unavailable || self.content_occupied(id, true) {
+            return ButtonState::Disabled;
         }
-
-        let Some(form) = self.detail.settings.get(&id) else {
-            return;
-        };
-        let name = form.name.read(cx).value().trim().to_owned();
-        if name.is_empty() || form.game.error(&self.game_settings, cx).is_some() {
-            return;
+        match self.detail.saving.get(&id) {
+            Some(save) if !save.show_busy => ButtonState::Guarded,
+            Some(_) => ButtonState::Disabled,
+            None => ButtonState::Ready,
         }
-
-        let options = form.game.values(cx);
-        let icon = form.icon.selected.clone();
-        self.write_instance_settings(
-            id,
-            name.clone(),
-            move |target| {
-                target.save(&name, &options, &icon)?;
-                Ok((name, options, icon))
-            },
-            move |view, (name, options, icon), _, cx| {
-                if let Some(instance) = view.library.instance_mut(id) {
-                    instance.name = name;
-                    instance.options = options;
-                    instance.icon = icon;
-
-                    if view.route == Route::Detail(id) && view.detail.is_editing(id) {
-                        view.notify_success(tr!("已保存实例设置"), cx);
-                    }
-                }
-            },
-            window,
-            cx,
-        );
     }
 
     // The form may have changed or been closed by the time the directory lock
@@ -1384,7 +1014,12 @@ impl AppShell {
             let task = cx.spawn_in(window, async move |view, cx| {
                 let (target, result) = job.await;
                 let _ = view.update_in(cx, |view, window, cx| {
-                    view.detail.saving.remove(&id);
+                    let (changed, launch_requested) = view
+                        .detail
+                        .saving
+                        .remove(&id)
+                        .map(|save| (save.changed, save.launch_requested))
+                        .unwrap_or_default();
                     cx.notify();
 
                     let current = view
@@ -1395,6 +1030,8 @@ impl AppShell {
                         view.close_after_save = false;
                         return;
                     }
+                    let launch =
+                        launch_requested.filter(|_| result.is_ok() && !view.close_after_save);
                     match result {
                         Ok(value) => commit(view, value, window, cx),
                         Err(error) => {
@@ -1403,12 +1040,42 @@ impl AppShell {
                         }
                     }
 
-                    if view.close_after_save && view.detail.saving.is_empty() {
-                        window.remove_window();
+                    if changed {
+                        view.persist_instance_edits(id, window, cx);
+                    }
+                    // A newer write inherits the single click. Never launch an old snapshot.
+                    if let Some(options) = launch
+                        && view.route == Route::Detail(id)
+                    {
+                        view.launch_configured(id, view.route, options, window, cx);
+                    }
+                    view.finish_pending_close(window, cx);
+                });
+            });
+            // Removing the save drops its timer, including on a chained write.
+            let delay = cx.spawn_in(window, async move |view, cx| {
+                // These actions are unrelated to the save. Only dim them if the
+                // lock outlasts a full loading feedback cycle.
+                let grace = MOTION_LOADING_DELAY + MOTION_LOADING_MIN_SHOWN;
+                cx.background_executor().timer(grace).await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(save) = view.detail.saving.get_mut(&id) {
+                        save.show_busy = true;
+                        cx.notify();
                     }
                 });
             });
-            self.detail.saving.insert(id, PendingSave { name, task });
+            self.detail.saving.insert(
+                id,
+                PendingSave {
+                    show_busy: false,
+                    _delay: delay,
+                    name,
+                    task,
+                    changed: false,
+                    launch_requested: None,
+                },
+            );
             cx.notify();
         }
     }
@@ -1427,6 +1094,13 @@ impl AppShell {
             return;
         }
 
+        let target = match store::RemovalTarget::new(instance) {
+            Ok(target) => target,
+            Err(error) => {
+                self.notify_error(error.to_string(), cx);
+                return;
+            }
+        };
         let shared = instance.shared_directory.is_some();
         let caption = if shared {
             tr_format!(
@@ -1449,49 +1123,81 @@ impl AppShell {
             window,
             cx,
             move |view, window, cx| {
-                if view.instance_busy(id) {
-                    return;
-                }
-
-                let Some(instance) = view.library.instance(id) else {
-                    return;
-                };
-
-                if let Err(error) = store::remove(instance) {
-                    view.notify_error(tr_format!("删除实例失败：{error:#}", error = error), cx);
-                    return;
-                }
-
-                view.forget_failed_download(id);
-                view.library.instances.retain(|item| item.id != id);
-                view.detail.settings.remove(&id);
-
-                if view.library.home == Some(id) {
-                    view.library.home = view
+                if view.instance_busy(id)
+                    || !view
                         .library
-                        .instances
-                        .iter()
-                        .find(|item| item.directory.is_some())
-                        .map(|item| item.id);
+                        .instance(id)
+                        .is_some_and(|item| target.matches(item))
+                {
+                    return;
                 }
 
-                view.instance_list
-                    .refresh(&view.library.instances, window, cx);
-                view.navigate(Route::Instances, window, cx);
+                view.repairing.insert(target.content().to_owned());
+                let job = cx.background_executor().spawn(async move {
+                    let result = target.remove();
+                    (target, result)
+                });
+                let task = cx.spawn_in(window, async move |view, cx| {
+                    let (target, result) = job.await;
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        view.detail.removing.remove(&id);
+                        view.repairing.remove(target.content());
+                        cx.notify();
 
-                if !cfg!(target_os = "android") {
-                    let list = &view.instance_list;
-                    let focus = if view.library.instances.is_empty() {
-                        list.create_focus.clone()
-                    } else {
-                        list.query.focus_handle(cx)
-                    };
-                    focus.focus(window, cx);
-                }
+                        if let Err(error) = result {
+                            view.close_after_save = false;
+                            view.notify_error(
+                                tr_format!("删除实例失败：{error:#}", error = error),
+                                cx,
+                            );
+                            return;
+                        }
 
-                view.notify_success(tr!("已删除实例"), cx);
+                        if view
+                            .library
+                            .instance(id)
+                            .is_some_and(|item| target.matches(item))
+                        {
+                            view.finish_instance_removal(id, window, cx);
+                        }
+                        view.finish_pending_close(window, cx);
+                    });
+                });
+                view.detail.removing.insert(id, task);
+                cx.notify();
             },
         );
+    }
+
+    fn finish_instance_removal(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_failed_download(id);
+        self.library.instances.retain(|item| item.id != id);
+        self.detail.settings.remove(&id);
+        self.detail.pending_edits.remove(&id);
+        self.instance_list.selected.remove(&id);
+
+        if self.library.home == Some(id) {
+            self.library.home = self
+                .library
+                .instances
+                .iter()
+                .find(|item| item.directory.is_some())
+                .map(|item| item.id);
+        }
+
+        self.instance_list
+            .refresh(&self.library.instances, window, cx);
+        match self.route {
+            Route::Detail(active) | Route::Download(active) | Route::PackUpdate(active)
+                if active == id =>
+            {
+                self.navigate(Route::Instances, window, cx);
+            }
+            Route::Resources => self.sync_resources(window, cx),
+            _ => {}
+        }
+
+        self.notify_success(tr!("已删除实例"), cx);
     }
 
     pub(super) fn instance_status_info(&self, instance: &Instance) -> (&'static str, StatusTone) {
@@ -1499,33 +1205,5 @@ impl AppShell {
             .status(instance.id)
             .or_else(|| self.instance_install_state(instance.id))
             .unwrap_or((tr!("已安装"), StatusTone::Success))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DetailTab, entry_tab};
-
-    #[test]
-    fn returning_from_a_pack_update_keeps_the_form_that_opened_it() {
-        for staged in [false, true] {
-            assert!(entry_tab(DetailTab::Settings, staged) == DetailTab::Settings);
-        }
-        assert!(entry_tab(DetailTab::Overview, false) == DetailTab::Overview);
-    }
-
-    #[test]
-    fn widening_a_detail_page_selects_settings_once_without_changing_other_tabs() {
-        for tab in DetailTab::ALL {
-            let wide = entry_tab(tab, true);
-            let expected = if tab == DetailTab::Overview {
-                DetailTab::Settings
-            } else {
-                tab
-            };
-            assert!(wide == expected);
-            assert!(entry_tab(wide, true) == wide);
-            assert!(entry_tab(wide, false) == wide);
-        }
     }
 }

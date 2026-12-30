@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn loader_filter_only_offers_installed_variants_in_catalog_order() {
+    let instances = [Loader::Fabric, Loader::Vanilla, Loader::Fabric]
+        .into_iter()
+        .enumerate()
+        .map(|(id, loader)| {
+            Instance::new(
+                id as ItemId,
+                id.to_string(),
+                "1.21".to_owned(),
+                loader,
+                None,
+            )
+        })
+        .collect::<Vec<_>>();
+    let values = |items: &[Instance]| {
+        loader_choices(items)
+            .into_iter()
+            .map(|choice| choice.value)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(values(&[]), [None]);
+    assert_eq!(values(&instances[..1]), [None, Some(Loader::Fabric)]);
+    assert_eq!(
+        values(&instances),
+        [None, Some(Loader::Vanilla), Some(Loader::Fabric)]
+    );
+}
+
+#[test]
+fn each_group_count_matches_its_filter_after_members_move() {
+    let mut entries = HashMap::new();
+    let (_, empty) = choices(&entries);
+    assert_eq!(&*empty, &[0, 0]);
+
+    for (id, group) in [(1, "Survival"), (2, ""), (3, "Creative"), (4, "Survival")] {
+        let mut entry = Entry::default();
+        entry.tags.group = group.into();
+        entries.insert(id, entry);
+    }
+
+    for expected in [[4, 1, 1, 2], [4, 0, 2, 2]] {
+        let (options, counts) = choices(&entries);
+        assert_eq!(&*counts, &expected);
+        assert_eq!(options.len(), counts.len());
+        for (option, count) in options.iter().zip(counts.iter()) {
+            let actual = entries.values().filter(|e| option.value.matches(e)).count();
+            assert_eq!(*count, actual);
+        }
+
+        entries.get_mut(&2).unwrap().tags.group = "Creative".into();
+    }
+}
+
+#[test]
 fn tags_are_independent_of_shared_game_directory_and_stale_saves_fail() -> anyhow::Result<()> {
     let a = tempfile::tempdir()?;
     let b = tempfile::tempdir()?;

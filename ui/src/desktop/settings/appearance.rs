@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
@@ -13,7 +13,7 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use super::{ThemePreference, preference_path, wallpaper};
-use crate::design_system::{Appearance, Choice, accent_palette};
+use crate::design_system::{Appearance, Choice};
 #[cfg(not(target_os = "android"))]
 use crate::design_system::{SelectFieldState, new_select};
 use crate::desktop::{app_shell::AppShell, store};
@@ -24,37 +24,32 @@ mod stage;
 #[cfg(not(target_os = "android"))]
 use crate::desktop::launch::behavior::Action as LaunchAction;
 
-const PALETTES: [(u32, &str); 8] = [
-    (0x179b74, "竹色"),
-    (0x146b55, "松绿"),
-    (0x398add, "湖蓝"),
-    (0x847ae1, "紫藤"),
-    (0xce4d7a, "玫红"),
-    (0xbf7a1e, "琥珀"),
-    (0xe94f4a, "朱红"),
-    (0x73837b, "石灰"),
+// Presets are source colors. The rendered primary also depends on light or dark mode.
+const PALETTES: [(u32, &str); 7] = [
+    (crate::design_system::tokens::DEFAULT_THEME_SEED, "默认"),
+    (0x3f8230, "竹色"),
+    (0x1e6ef4, "蓝色"),
+    (0xb02fc2, "紫色"),
+    (0xe7124d, "粉色"),
+    (0xc55300, "橙色"),
+    (0x6b6862, "石墨"),
 ];
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Background {
     #[default]
+    #[serde(alias = "builtin")]
     Solid,
-    Builtin,
     Custom,
 }
 
 impl Background {
-    const OPTIONS: [(Self, &'static str); 3] = [
-        (Self::Solid, "纯色"),
-        (Self::Builtin, "内置壁纸"),
-        (Self::Custom, "自定义图片"),
-    ];
+    const OPTIONS: [(Self, &'static str); 2] =
+        [(Self::Solid, "纯色"), (Self::Custom, "自定义图片")];
 
-    fn path(self) -> Option<PathBuf> {
-        (self == Self::Custom)
-            .then(|| preference_path().map(|path| path.with_file_name("wallpaper.png")))
-            .flatten()
+    fn custom_path() -> Option<PathBuf> {
+        preference_path().map(|path| path.with_file_name("wallpaper.png"))
     }
 }
 
@@ -77,8 +72,9 @@ struct Preferences {
     scale: u8,
     // Preserve the previous layout choice when saving unrelated preferences.
     instance_view: InstanceView,
-    #[cfg(target_os = "android")]
     compact: bool,
+    /// Whether the sidebar shows labels. `None` follows the window width.
+    sidebar: Option<bool>,
     reduce_motion: Option<bool>,
     #[cfg(not(target_os = "android"))]
     after_launch: LaunchAction,
@@ -96,8 +92,8 @@ impl Default for Preferences {
             blur: 0,
             scale: 100,
             instance_view: InstanceView::Grid,
-            #[cfg(target_os = "android")]
             compact: false,
+            sidebar: None,
             reduce_motion: None,
             #[cfg(not(target_os = "android"))]
             after_launch: LaunchAction::Keep,
@@ -161,6 +157,10 @@ fn preferences_path() -> Option<PathBuf> {
     preference_path().map(|path| path.with_file_name("appearance.json"))
 }
 
+fn effective_scale(preference: u8, density: f32) -> f32 {
+    f32::from(preference) / 100. * density
+}
+
 #[derive(Clone, Copy)]
 enum RangeKind {
     Opacity,
@@ -208,20 +208,23 @@ struct CachedWallpaper {
 pub(crate) struct AppearanceSettings {
     /// The current page floats panels on a scene.
     pub(crate) staged: bool,
+    /// Current safe viewport after UI scaling, independent of saved instance density.
+    pub(crate) compact: bool,
+    /// Follows the window and never reaches the saved preferences.
+    density: f32,
     saved: Preferences,
     #[cfg(not(target_os = "android"))]
     after_launch: Entity<SelectFieldState<LaunchAction>>,
     #[cfg(not(target_os = "android"))]
     launch_choices: std::rc::Rc<[Choice<LaunchAction>]>,
-    background_marker: crate::design_system::NavigationMarker,
     opacity: RangeControl,
     blur: RangeControl,
     scale: RangeControl,
     save_pending: bool,
     save_task: Option<Task<()>>,
-    wallpaper_task: Option<(Background, Task<()>)>,
-    wallpapers: HashMap<Background, CachedWallpaper>,
-    preview: Option<(Background, Arc<RenderImage>)>,
+    wallpaper_task: Option<Task<()>>,
+    wallpaper: Option<CachedWallpaper>,
+    preview: Option<Arc<RenderImage>>,
     pick_in_progress: bool,
     color_dialog: Option<ColorDialog>,
     color_trigger: FocusHandle,
@@ -312,19 +315,20 @@ impl AppearanceSettings {
         (
             Self {
                 staged: false,
+                compact: false,
+                density: 1.,
                 saved,
                 #[cfg(not(target_os = "android"))]
                 after_launch,
                 #[cfg(not(target_os = "android"))]
                 launch_choices,
-                background_marker: Default::default(),
                 opacity,
                 blur,
                 scale,
                 save_pending: false,
                 save_task: None,
                 wallpaper_task: None,
-                wallpapers: HashMap::new(),
+                wallpaper: None,
                 preview: None,
                 pick_in_progress: false,
                 color_dialog: None,
@@ -339,49 +343,45 @@ impl AppearanceSettings {
         (self.saved.after_launch, self.saved.restore_window)
     }
 
-    #[cfg(target_os = "android")]
     pub(crate) fn compact_instances(&self) -> bool {
         self.saved.compact
     }
 
-    pub(crate) fn ui_scale(&self) -> f32 {
-        f32::from(self.saved.scale) / 100.
+    /// Call before anything measures the frame. Takes the unscaled safe window.
+    pub(crate) fn fit_density(&mut self, width: f32, height: f32) {
+        self.density = crate::design_system::tokens::landscape_density(width, height);
     }
 
-    pub(super) fn theme_summary(&self) -> String {
-        let mode = match self.saved.mode {
-            ThemePreference::Dark => tr!("深色"),
-            ThemePreference::Light => tr!("浅色"),
-            ThemePreference::System => tr!("跟随系统"),
-        };
-        let accent = match self.saved.accent {
-            None => tr!(PALETTES[0].1),
-            Some(seed) => PALETTES
-                .iter()
-                .find(|(preset, _)| *preset == seed)
-                .map(|(_, name)| tr!(*name))
-                .unwrap_or_else(|| tr!("自定义")),
-        };
+    /// The page chooses its layout from the space that the sidebar leaves.
+    pub(crate) fn fit_page(&mut self, width: f32, height: f32) {
+        use crate::design_system::tokens::compact_layout;
 
-        format!("{mode} · {accent}")
+        let scale = self.ui_scale();
+        self.compact = compact_layout(width / scale, height / scale);
+    }
+
+    pub(crate) fn sidebar(&self) -> Option<bool> {
+        self.saved.sidebar
+    }
+
+    /// The scale that both rendering and layout use. Settings show the saved one.
+    pub(crate) fn ui_scale(&self) -> f32 {
+        effective_scale(self.saved.scale, self.density)
+    }
+
+    pub(crate) fn preferred_scale(&self) -> f32 {
+        effective_scale(self.saved.scale, 1.)
     }
 
     fn backdrop_image(&self) -> Option<&Arc<RenderImage>> {
-        if self.saved.opacity == 0 {
+        if self.saved.background != Background::Custom || self.saved.opacity == 0 {
             return None;
         }
 
-        let source = self.saved.background;
-
-        self.wallpapers
-            .get(&source)
+        self.wallpaper
+            .as_ref()
             .and_then(|cached| cached.rendered.as_ref().map(|(_, image)| image))
-            .or_else(|| {
-                self.preview
-                    .as_ref()
-                    .filter(|(active, _)| *active == source)
-                    .map(|(_, image)| image)
-            })
+            .or(self.preview.as_ref())
     }
 
     pub(crate) fn backdrop(&self) -> Option<(Arc<RenderImage>, f32)> {
@@ -400,15 +400,6 @@ impl AppearanceSettings {
         !self.staged && self.wallpaper_ready()
     }
 
-    // Keep the divider's space so loading a wallpaper never shifts the layout.
-    pub(crate) fn workspace_divider(&self, cx: &App) -> Hsla {
-        if !cfg!(target_os = "android") || self.has_backdrop() {
-            gpui_kit::transparent_black()
-        } else {
-            crate::design_system::palette(cx).border
-        }
-    }
-
     pub(crate) fn workspace_surface_opacity(&self) -> f32 {
         if self.has_backdrop() {
             crate::design_system::tokens::WALLPAPER_CONTROL_OPACITY
@@ -423,9 +414,9 @@ impl AppearanceSettings {
             .opacity(self.workspace_surface_opacity())
     }
 
-    fn rendered_blur(&self, source: Background) -> Option<u8> {
-        self.wallpapers
-            .get(&source)?
+    fn rendered_blur(&self) -> Option<u8> {
+        self.wallpaper
+            .as_ref()?
             .rendered
             .as_ref()
             .map(|(blur, _)| *blur)
@@ -437,14 +428,7 @@ impl AppearanceSettings {
 
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let appearance = self.saved.mode.resolve(window);
-        let colors = if self.staged || cfg!(target_os = "android") && !self.has_backdrop() {
-            crate::desktop::home::stage_palette(appearance, self.saved.accent)
-        } else if let Some(accent) = self.saved.accent {
-            accent_palette(appearance, appearance.default_palette(), accent)
-        } else {
-            appearance.default_palette()
-        };
-
+        let colors = theme_palette(appearance, self.saved.accent);
         appearance.apply_palette(colors, cx);
     }
 
@@ -456,6 +440,17 @@ impl AppearanceSettings {
 
         Ok(())
     }
+}
+
+fn theme_palette(
+    appearance: Appearance,
+    accent: Option<u32>,
+) -> crate::design_system::tokens::Palette {
+    let colors = appearance.palette_for(accent);
+
+    #[cfg(feature = "dev-shell")]
+    let colors = crate::design_system::dev::palette(appearance, colors);
+    colors
 }
 
 impl AppShell {
@@ -474,9 +469,14 @@ impl AppShell {
         self.save_appearance(cx);
     }
 
+    pub(in crate::desktop) fn set_sidebar(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.appearance.saved.sidebar = Some(open);
+        self.save_appearance(cx);
+    }
+
     fn set_background(&mut self, source: Background, window: &mut Window, cx: &mut Context<Self>) {
         if source == Background::Custom
-            && !Background::Custom.path().is_some_and(|path| path.is_file())
+            && !Background::custom_path().is_some_and(|path| path.is_file())
         {
             self.choose_wallpaper(window, cx);
             return;
@@ -521,46 +521,27 @@ impl AppShell {
 
     pub(crate) fn refresh_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.appearance;
-        let source = state.saved.background;
-
-        if state
-            .wallpaper_task
-            .as_ref()
-            .is_some_and(|(active, _)| *active == source)
-        {
-            // The active render picks up the latest slider value on completion.
-            return;
-        }
-
-        state.wallpaper_task = None;
-
-        if let Some((_, image)) = state.preview.take() {
-            cx.drop_image(image, Some(window));
-        }
-
-        if source == Background::Solid || state.saved.opacity == 0 {
+        if state.saved.background == Background::Solid || state.saved.opacity == 0 {
+            state.wallpaper_task = None;
+            if let Some(preview) = state.preview.take() {
+                cx.drop_image(preview, Some(window));
+            }
             return;
         }
 
         let blur = state.saved.blur;
-        if state.rendered_blur(source) == Some(blur) {
+        // The active render picks up the latest slider value on completion.
+        if state.wallpaper_task.is_some() || state.rendered_blur() == Some(blur) {
             return;
         }
 
         let cached = state
-            .wallpapers
-            .get(&source)
+            .wallpaper
+            .as_ref()
             .map(|wallpaper| wallpaper.pixels.clone());
-
         if cached.is_none() {
-            let preview = match source {
-                Background::Builtin => wallpaper::first_frame(None, blur),
-                Background::Custom => source
-                    .path()
-                    .and_then(|path| wallpaper::first_frame(Some(&path), blur)),
-                Background::Solid => None,
-            };
-            state.preview = preview.map(|image| (source, image));
+            state.preview =
+                Background::custom_path().and_then(|path| wallpaper::first_frame(&path, blur));
         }
 
         let needs_preview = state.preview.is_none();
@@ -568,15 +549,13 @@ impl AppShell {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let (pixels, pending_cache) = match (cached, source) {
-                        (Some(image), _) => (image, None),
-                        (_, Background::Builtin) => (Arc::new(wallpaper::builtin()?), None),
-                        (_, Background::Custom) => {
-                            let path = source.path().context(tr!("保存目录无效"))?;
+                    let (pixels, pending_cache) = match cached {
+                        Some(image) => (image, None),
+                        None => {
+                            let path = Background::custom_path().context(tr!("保存目录无效"))?;
                             let (image, cache) = wallpaper::open_managed(&path, needs_preview)?;
                             (Arc::new(image), cache)
                         }
-                        (_, Background::Solid) => unreachable!(),
                     };
                     let image = wallpaper::render(&pixels, blur);
                     Ok::<_, anyhow::Error>((pixels, image, pending_cache))
@@ -586,13 +565,13 @@ impl AppShell {
                 let state = &mut view.appearance;
                 state.wallpaper_task = None;
                 let requested = state.saved.blur;
-                if state.rendered_blur(source) == Some(requested) {
+                if state.rendered_blur() == Some(requested) {
                     return;
                 }
 
                 match outcome {
                     Ok((pixels, image, pending_cache)) => {
-                        if let Some((_, preview)) = state.preview.take() {
+                        if let Some(preview) = state.preview.take() {
                             cx.drop_image(preview, Some(window));
                         }
 
@@ -605,13 +584,10 @@ impl AppShell {
                                 .detach();
                         }
 
-                        let previous = state.wallpapers.insert(
-                            source,
-                            CachedWallpaper {
-                                pixels,
-                                rendered: Some((blur, image)),
-                            },
-                        );
+                        let previous = state.wallpaper.replace(CachedWallpaper {
+                            pixels,
+                            rendered: Some((blur, image)),
+                        });
 
                         if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered)
                         {
@@ -625,7 +601,7 @@ impl AppShell {
                         }
                     }
                     Err(error) => {
-                        if let Some((_, image)) = state.preview.take() {
+                        if let Some(image) = state.preview.take() {
                             cx.drop_image(image, Some(window));
                         }
 
@@ -639,11 +615,11 @@ impl AppShell {
                 }
             });
         });
-        state.wallpaper_task = Some((source, task));
+        state.wallpaper_task = Some(task);
     }
 
     fn choose_wallpaper(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(path) = Background::Custom.path() else {
+        let Some(path) = Background::custom_path() else {
             return;
         };
 
@@ -682,13 +658,10 @@ impl AppShell {
                     Ok(Some(image)) => {
                         state.wallpaper_task = None;
                         state.saved.background = Background::Custom;
-                        let previous = state.wallpapers.insert(
-                            Background::Custom,
-                            CachedWallpaper {
-                                pixels: image,
-                                rendered: None,
-                            },
-                        );
+                        let previous = state.wallpaper.replace(CachedWallpaper {
+                            pixels: image,
+                            rendered: None,
+                        });
 
                         if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered)
                         {
@@ -712,5 +685,47 @@ impl AppShell {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::Preferences;
+
+    #[test]
+    fn retired_wallpaper_preserves_other_preferences() {
+        let json = r#"{"background":"builtin","mode":"light","scale":120,"blur":6}"#;
+        let prefs: Preferences = serde_json::from_str(json).unwrap();
+        let saved = serde_json::to_value(prefs).unwrap();
+        assert_eq!(saved["background"], "solid");
+        assert_eq!(saved["mode"], "light");
+        assert_eq!(saved["scale"], 120);
+        assert_eq!(saved["blur"], 6);
+    }
+
+    #[test]
+    fn custom_wallpaper_round_trips() {
+        let prefs: Preferences = serde_json::from_str(r#"{"background":"custom"}"#).unwrap();
+        assert_eq!(serde_json::to_value(prefs).unwrap()["background"], "custom");
+    }
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::effective_scale;
+    use crate::design_system::tokens::{SHORT_LANDSCAPE_DENSITY, landscape_density};
+
+    #[test]
+    fn phone_density_multiplies_the_saved_scale() {
+        let phone = landscape_density(773., 360.);
+        for preference in [80, 100, 125, 150] {
+            let saved = f32::from(preference) / 100.;
+            assert_eq!(effective_scale(preference, 1.), saved);
+            assert_eq!(
+                effective_scale(preference, phone),
+                saved * SHORT_LANDSCAPE_DENSITY
+            );
+        }
+        assert_eq!(effective_scale(100, landscape_density(1280., 800.)), 1.);
     }
 }

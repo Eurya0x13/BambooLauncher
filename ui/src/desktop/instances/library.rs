@@ -1,233 +1,318 @@
+//! Islands fill the page. One bar below them holds the selected instance.
+use super::organize::Tags;
 use super::*;
-use gpui_kit::FontWeight;
+use crate::design_system::Spring;
+use crate::desktop::home;
+use bamboo_ui_widgets::pagination::Pagination;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 pub(super) use bamboo_ui_instances::rows::Grid;
 
-impl AppShell {
-    fn library_scopes(
-        &self,
-        updates: usize,
-        grid: Grid,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let scale = self.appearance.ui_scale();
-        let dense = grid.left < px(390.) * scale;
-        let short = (grid.wide && grid.left < px(326.) * scale)
-            || (grid.columns == 1 && grid.card < px(540.) * scale);
-        let scopes = Self::scope_choices(updates, short).map(|(scope, label)| {
-            let icon = match scope {
-                Scope::All => IconName::Package,
-                Scope::Favorites => IconName::Star,
-                Scope::Updates => IconName::RefreshCw,
-            };
-            (scope, label.into(), icon)
+/// Sample once per frame. The row of commands and every badge follow the
+/// same reversible motion, without changing a single grid measurement.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionMode {
+    active: bool,
+    pub(super) amount: f32,
+}
+
+impl SelectionMode {
+    pub(super) fn frame(active: bool, window: &mut Window, cx: &mut App) -> Self {
+        let now = Instant::now();
+        let target = f32::from(active);
+        let state = window.use_keyed_state("island-selection-mode", cx, |_, _| {
+            Cell::new(Spring::rest(target, now))
         });
-
-        crate::desktop::staging::category_tabs(
-            &self.scope_marker,
-            "instance-scope",
-            scopes,
-            self.instance_list.scope,
-            super::super::home::palette(cx),
-            if dense { [13., 4., 3.] } else { [15., 10., 6.] },
-            window,
-            cx,
-            |scope, button| {
-                button.on_click(cx.listener(move |view, _, _, cx| {
-                    view.select_scope(scope, cx);
-                }))
-            },
-        )
-    }
-
-    pub(super) fn library_header(
-        &self,
-        page: PageScaffold,
-        grid: Grid,
-        count: String,
-        updates: usize,
-        actions: Div,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PageScaffold {
-        let span = grid.card * grid.columns as f32 + grid.gap * (grid.columns - 1) as f32;
-        let filters = self.library_controls(span, window, cx).w(span);
-        let scopes = self.library_scopes(updates, grid, window, cx);
-        let count = muted(count, cx)
-            .id("instance-result-count")
-            .role(Role::Status);
-        let (top, bottom) = if grid.wide {
-            (px(crate::desktop::staging::TOP), SPACE_S3)
-        } else if grid.short {
-            (SPACE_MICRO, SPACE_S2)
+        let motion = state.read(cx);
+        let next = if cx.reduce_motion() || !window.is_window_active() {
+            Spring::rest(target, now)
         } else {
-            (SPACE_S3, SPACE_S3)
+            motion.get().aim(target, now, MOTION_NORMAL)
         };
-        let page = page
-            .gutter(grid.padding)
-            .title_companion(Some(count))
-            .header_padding(top, bottom);
-        if grid.wide {
-            let search = div()
-                .flex_1()
-                .min_w_0()
-                .child(self.instance_search(grid.card, window, cx));
-            let actions = row()
-                .w(span)
-                .gap(grid.gap)
-                .child(search)
-                .child(actions.flex_none());
-            let toolbar = row()
-                .gap_0()
-                .child(div().min_w_0().flex_1().child(scopes))
-                .child(filters);
-            page.actions(actions).toolbar(toolbar)
-        } else {
-            let top = row().gap(SPACE_S2).child(scopes).child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(self.instance_search(span * 0.5, window, cx)),
-            );
-            page.actions(actions)
-                .toolbar(column().gap(SPACE_S2).child(top).child(filters))
+        motion.set(next);
+        if next.moving(now) {
+            window.request_animation_frame();
+        }
+        Self {
+            active,
+            amount: next.position(now).clamp(0., 1.),
         }
     }
 
-    pub(super) fn library_grid(
+    fn reveal(self, content: Div) -> Div {
+        let amount = if self.active {
+            self.amount
+        } else {
+            1. - self.amount
+        };
+        let distance = ui_length(SPACE_S2) * (1. - amount);
+        content
+            .relative()
+            .top(if self.active { distance } else { -distance })
+            .opacity(amount)
+    }
+}
+
+impl AppShell {
+    /// Selection uses the launch strip's footprint. On very short windows the
+    /// toolbar already has an action slot, so the islands stay in place there too.
+    pub(super) fn library_page(
+        &self,
+        grid: Grid,
+        [start, results, updates]: [usize; 3],
+        mode: SelectionMode,
+        mut actions: Option<Div>,
+        visible: &[(usize, &Instance)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let scale = self.appearance.ui_scale();
+        let compact = self.appearance.compact;
+        let [top, bottom, gap] = Grid::frame(compact).map(|value| px(value) * scale);
+        let batch = if grid.strip > 0. && mode.active {
+            actions.take()
+        } else {
+            None
+        };
+        let alpha = self.relay.exposure(Route::Instances).scene;
+        let toolbar = if compact {
+            self.compact_library_toolbar(grid, updates, actions, window, cx)
+                .opacity(alpha)
+        } else {
+            self.library_toolbar(grid, [results, updates], actions, window, cx)
+        };
+        let toolbar = if grid.strip == 0. {
+            mode.reveal(toolbar)
+        } else {
+            toolbar
+        };
+        let sheet = if compact {
+            let open = self.instance_list.filters_open;
+            crate::desktop::staging::FilterSheet::frame("instance-filter-motion", open, window, cx)
+                .map(|frame| self.instance_filter_sheet(frame, results, window, cx))
+        } else {
+            None
+        };
+        let strip = (grid.strip > 0.).then(|| {
+            let content = if let Some(actions) = batch {
+                let count = TEXT_H3
+                    .apply(div())
+                    .id("instance-result-count")
+                    .role(Role::Status)
+                    .text_color(home::palette(cx).text)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.instance_count_label(cx));
+                Some(row().w_full().child(count).child(actions.flex_none()))
+            } else {
+                self.library_preview().map(|item| {
+                    self.instance_strip(item, grid.width - 2. * logical::SPACE_S4, window, cx)
+                })
+            };
+            div()
+                .flex_none()
+                .w_full()
+                .h(px(grid.strip * scale))
+                .px(SPACE_S4 * scale)
+                .flex()
+                .items_center()
+                .when_some(content, |strip, body| {
+                    strip
+                        .bg(home::palette(cx).paper())
+                        .g2(Curve::Panel)
+                        .child(mode.reveal(body))
+                })
+        });
+        // A scope change or a reflow must not be mistaken for a page turn.
+        let scope = self.instance_list.scope as usize;
+        let size = grid.size;
+        let page = Pagination::new(start / size, results.div_ceil(size));
+        let control = grid.paged.then(|| {
+            page.page_control("instances-page", window, cx, move |view, target, _, cx| {
+                view.turn_library_page(target * size, cx);
+            })
+        });
+        let current = start / size;
+        let picked = self.instance_list.picked.filter(|_| grid.strip > 0.);
+        let render = |index: usize, window: &Window, cx: &Context<Self>| {
+            let range = grid.range(index * size, results);
+            self.library_grid(
+                &visible[range],
+                picked,
+                grid,
+                mode,
+                index == current,
+                window,
+                cx,
+            )
+        };
+        let key = format!("library-page-{scope}-{size}");
+        let cards = match &control {
+            _ if visible.is_empty() => self.no_matches(cx).into_any_element(),
+            Some(control) if !mode.active && self.overlay.is_none() => control
+                .swipe_content(key, grid.width * scale, window, cx, render)
+                .into_any_element(),
+            Some(control) => control
+                .content(key, render(current, window, cx))
+                .into_any_element(),
+            None => render(current, window, cx).into_any_element(),
+        };
+        let pager = control.map(|control| {
+            let summary = tr_format!(
+                "第 {}–{} 个，共 {} 个",
+                start + 1,
+                (start + size).min(results),
+                results
+            );
+            row()
+                .flex_none()
+                .justify_center()
+                .h(ui_length(METRIC_LIBRARY_PAGER))
+                .child(control.summary(summary))
+        });
+        let results = div()
+            .flex_1()
+            .min_h_0()
+            .mt(gap)
+            .overflow_hidden()
+            .child(cards);
+
+        column()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .gap_0()
+            .pt(top)
+            .pb(bottom)
+            .child(toolbar.flex_none())
+            .child(results.opacity(alpha))
+            .children(pager.map(|pager| pager.opacity(alpha)))
+            .children(strip.map(|strip| strip.mt(gap).opacity(alpha)))
+            .children(sheet)
+    }
+
+    /// Start from the tags on record, not from the ones the button was drawn with.
+    pub(super) fn edit_tags(
+        &mut self,
+        id: ItemId,
+        change: impl FnOnce(&mut Tags),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instance_busy(id) {
+            return;
+        }
+        let Some(entry) = self.instance_list.organizer.entries.get(&id) else {
+            return;
+        };
+
+        let mut tags = entry.tags.clone();
+        change(&mut tags);
+        if tags != entry.tags {
+            self.write_instance_tags(id, tags, window, cx);
+        }
+    }
+
+    pub(super) fn open_game_folder(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let folder = self
+            .library
+            .instance(id)
+            .and_then(Instance::content_directory)
+            .map(|path| path.join("game"))
+            .filter(|path| path.is_dir());
+
+        match folder {
+            Some(path) if management::COPY_PATH_ONLY => management::show_file(&path, self, cx),
+            Some(path) => cx.open_with_system(&path),
+            None => self.notify_error(tr!("目录不可用，请重新扫描。"), cx),
+        }
+    }
+
+    fn library_grid(
         &self,
         items: &[(usize, &Instance)],
+        current: Option<ItemId>,
         grid: Grid,
+        mode: SelectionMode,
+        active: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let owner = cx.weak_entity();
         let scale = self.appearance.ui_scale();
-        let counts =
-            bamboo_ui_instances::rows::CardCounts::new(grid.card, scale, |s, font, weight| {
-                let mut style = window.text_style();
-                style.font_weight = weight;
-                px(crate::desktop::staging::line_width(s, font, &style, window))
-            });
+        let gap = grid.gap * scale;
+        let [width, height] = grid.card.map(|value| value * scale);
+        let cells = Rc::new(RefCell::new(Vec::with_capacity(items.len())));
+        // Snap cumulative edges, so the last island still ends on the toolbar's edge.
         let rows = items.chunks(grid.columns).map(|chunk| {
-            row()
-                .flex_shrink_0()
-                .gap(grid.gap)
-                .h(grid.row)
-                .children(chunk.iter().map(|(_, item)| {
-                    div().w(grid.card).h_full().child(self.library_card(
-                        item,
-                        grid,
-                        counts,
-                        owner.clone(),
-                        cx,
-                    ))
-                }))
+            let tiles = chunk.iter().enumerate().map(|(index, (_, item))| {
+                let start = index as f32 * (width + gap);
+                let left = window.pixel_snap(px(start));
+                let right = window.pixel_snap(px(start + width));
+                let size = gpui_kit::size(right - left, px(height));
+                let selected = current == Some(item.id);
+                let tile = self.library_tile(item, size, selected, mode, window, cx);
+
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(left)
+                    .w(size.width)
+                    .h(size.height)
+                    .when(active && item.directory.is_some(), |slot| {
+                        slot.child(Self::selection_sensor(
+                            item.id,
+                            grid,
+                            cells.clone(),
+                            cx.weak_entity(),
+                        ))
+                    })
+                    .child(tile)
+            });
+
+            div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .h(px(height))
+                .children(tiles)
         });
-        let cards = column().gap(grid.row_gap).children(rows);
-        // Keep the first row anchored when a search or filter changes the result count.
-        let scroll = self.instance_list.grid_scroll.0.borrow();
-        column().gap_0().pl(grid.left).flex_1().min_h_0().child(
-            crate::design_system::scrollable("instance-page-cards", &scroll.base_handle, cards)
-                .flex_1(),
-        )
-    }
-
-    pub(super) fn library_pager(
-        &self,
-        start: usize,
-        total: usize,
-        grid: Grid,
-        cx: &Context<Self>,
-    ) -> Div {
-        let size = grid.size;
-        let current = start / size;
-        let pages = total.div_ceil(size);
-        let first = current.saturating_sub(1).min(pages.saturating_sub(3));
-        let summary = tr_format!(
-            "第 {}–{} 个，共 {} 个",
-            start + 1,
-            (start + size).min(total),
-            total
-        );
-        let controls = row()
-            .gap(SPACE_S1)
-            .child(self.library_step(false, current, pages, size, cx))
-            .children((first..pages).take(3).map(|target| {
-                let number = target + 1;
-                let label = tr_format!("第 {number} 页", number = number);
-                let active = target == current;
-                let c = super::super::home::palette(cx);
-                Button::animated(("instances-page", number), label, 160, move |f| {
-                    row()
-                        .justify_center()
-                        .size(ui_length(BUTTON_MEDIUM))
-                        .bg(c.surface_hover.opacity(f.hover))
-                        .g2(Curve::Control)
-                        .text_color(if active { c.accent } else { c.text })
-                        .when(active, |el| el.font_weight(FontWeight::BOLD))
-                        .child(number.to_string())
-                })
-                .focus_curve(Curve::Control)
-                .selected_in_content(active)
-                .on_click(
-                    cx.listener(move |view, _, _, cx| view.turn_library_page(target * size, cx)),
-                )
-            }))
-            .child(self.library_step(true, current, pages, size, cx));
-        row()
-            .justify_center()
-            .flex_shrink_0()
-            .gap(SPACE_S3)
-            .h(ui_length(BUTTON_LARGE))
-            .child(TEXT_CAPTION.apply(muted(summary, cx)))
-            .child(controls)
-    }
-
-    fn library_step(
-        &self,
-        next: bool,
-        current: usize,
-        pages: usize,
-        size: usize,
-        cx: &Context<Self>,
-    ) -> Button {
-        let (id, title, icon, target) = if next {
-            (
-                "instances-next",
-                tr!("下一页"),
-                IconName::ChevronRight,
-                current + 1,
-            )
+        let rows: Vec<_> = rows.collect();
+        let cards = column()
+            .id("instance-grid")
+            .role(Role::List)
+            .aria_label(tr!("实例列表"))
+            .gap(px(gap))
+            .children(rows);
+        // Keep the same element ancestry on release so both pages retain their
+        // decoded island textures. Only the committed page owns the live scroll.
+        let scroll = if active {
+            self.instance_list.grid_scroll.clone()
         } else {
-            (
-                "instances-prev",
-                tr!("上一页"),
-                IconName::ChevronLeft,
-                current.saturating_sub(1),
-            )
+            ScrollHandle::new()
         };
-        Button::icon_only(id, title, icon)
-            .variant(ButtonVariant::Ghost)
-            .state(ButtonState::disabled_if(
-                target == current || target >= pages,
-            ))
-            .on_click(cx.listener(move |view, _, _, cx| view.turn_library_page(target * size, cx)))
+        div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(
+                crate::design_system::scrollable("instance-page-cards", &scroll, cards).size_full(),
+            )
+            .when(!active, |page| {
+                page.child(div().absolute().inset_0().id("incoming-page").occlude())
+            })
     }
 
     fn turn_library_page(&mut self, anchor: usize, cx: &mut Context<Self>) {
         let previous = self.instance_list.page_anchor;
-        if previous == anchor {
+        if previous == anchor || self.instance_list.stroke.is_some() {
             return;
         }
 
-        let offset = if anchor > previous {
-            SPACE_S3
-        } else {
-            -SPACE_S3
-        };
-        self.page_motion = Some(PageMotion::slide_from(offset));
         self.instance_list.page_anchor = anchor;
         self.instance_list.reset_scroll();
         cx.notify();

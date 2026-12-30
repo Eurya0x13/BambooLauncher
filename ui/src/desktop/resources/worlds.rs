@@ -1,25 +1,25 @@
 use gpui_kit::{Context, PathPromptOptions, Window};
 
 use crate::{
-    design_system::{ButtonState, ButtonVariant, IconName},
+    design_system::{ButtonState, IconName},
     desktop::widgets::menu,
     minecraft::world::{WorldRequest, WorldSource},
 };
 
-use super::stage::chip_face;
-use super::{AppShell, ItemId, ResourceKind, Route};
+use super::{ResourceKind, ResourcesView};
+use crate::desktop::staging::field_face;
 
-impl AppShell {
+impl ResourcesView {
     pub(super) fn world_import_menu(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
         let target = self.resources.target(&self.library, cx);
         let ready =
             target.is_some_and(|item| item.directory.is_some() && !self.instance_busy(item.id));
         let owner = cx.weak_entity();
-        let trigger = chip_face("world-import-chip", tr!("导入本地存档"), false, cx);
+        let trigger = field_face("world-import-chip", tr!("导入本地存档"), false, false, cx);
 
         menu::dropdown(
             "world-import",
-            move |open| trigger(open).state(ButtonState::disabled_if(!ready)),
+            move |open| trigger(open, 0).state(ButtonState::disabled_if(!ready)),
             tr!("导入本地存档").to_owned(),
             move |popup, cx| {
                 [
@@ -82,8 +82,8 @@ impl AppShell {
                 Ok(Ok(None)) => Ok(None),
                 _ => Err(anyhow::anyhow!(tr!("未能打开存档选择器"))),
             };
-            let _ = view.update_in(cx, |view, window, cx| {
-                if view.route != Route::Resources
+            let _ = view.update_in(cx, |view, _, cx| {
+                if !view.active
                     || view.resources.kind != ResourceKind::World
                     || view.resources.target_id(cx) != Some(id)
                 {
@@ -91,7 +91,7 @@ impl AppShell {
                 }
 
                 match source {
-                    Ok(Some(source)) => view.confirm_world_import(id, source, window, cx),
+                    Ok(Some(source)) => view.confirm_world_import(source, cx),
                     Ok(None) => {}
                     Err(error) => view.notify_error(error.to_string(), cx),
                 }
@@ -100,19 +100,13 @@ impl AppShell {
         .detach();
     }
 
-    fn confirm_world_import(
-        &mut self,
-        id: ItemId,
-        source: WorldSource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(target) = self
-            .library
-            .instance(id)
-            .filter(|_| !self.instance_busy(id))
-        else {
-            return;
+    fn confirm_world_import(&mut self, source: WorldSource, cx: &mut Context<Self>) {
+        let target = match self.resource_install_target(cx) {
+            Ok(target) => target,
+            Err(issue) => {
+                self.notify_warning(issue.message(), cx);
+                return;
+            }
         };
 
         let Some(instance) = target.content_directory().map(std::path::Path::to_owned) else {
@@ -128,7 +122,7 @@ impl AppShell {
             target.name,
             filename = filename
         );
-        let origin = self.resource_return_route(id);
+        let origin = self.resource_return_route(target.id);
         let request = WorldRequest { instance, source };
 
         self.confirm(
@@ -136,10 +130,8 @@ impl AppShell {
             description,
             vec![tr_format!("目标版本 - Minecraft {}", target.version)],
             tr!("导入"),
-            ButtonVariant::Primary,
-            window,
             cx,
-            move |view, window, cx| view.import_world(id, request, origin, window, cx),
+            super::Install::World(target.id, request, origin),
         );
     }
 }

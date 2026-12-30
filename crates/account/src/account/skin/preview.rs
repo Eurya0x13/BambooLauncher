@@ -79,7 +79,7 @@ impl Skin {
 fn render(src: &RgbaImage, model: Model) -> RgbaImage {
     let mut out = RgbaImage::new(40, 32);
     let legacy = src.height() == 32;
-    let hat = !legacy || (0..32).any(|y| (32..64).any(|x| src.get_pixel(x, y)[3] < 128));
+    let hat = super::has_hat(src);
     let arm = if model == Model::Slim { 3 } else { 4 };
 
     for back in [false, true] {

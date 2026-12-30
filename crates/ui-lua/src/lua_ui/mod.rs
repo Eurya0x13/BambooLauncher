@@ -15,13 +15,13 @@ use anyhow::{Context as _, Result};
 use bamboo_scripting::scripting::LuaRuntime;
 use gpui_kit::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, application, div, init, open_window, px, size,
+    Render, SharedString, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    application, div, init, open_window, px, size,
 };
 use mlua::{AnyUserData, Lua, LuaSerdeExt as _, Table, UserData, Value};
 
 use crate::design_system::{
-    Appearance, palette, register_fonts, resolve_palette,
+    Appearance, elastic_viewport, palette, register_fonts, resolve_palette,
     tokens::{Palette, SPACE_S3, TEXT_BODY},
 };
 use bamboo_ui_assets::LauncherAssets;
@@ -93,23 +93,28 @@ pub fn run(path: &Path) -> Result<()> {
             ..Default::default()
         };
 
-        match open_window(options, cx, |window, cx| {
+        let opening = open_window(options, cx, move |window, cx| {
             cx.new(|cx| LuaView::new(runtime, spec.content, commands, window, cx))
-        }) {
-            Ok(_) => {
-                cx.on_window_closed(|cx, _| {
-                    if cx.windows().is_empty() {
-                        cx.quit();
-                    }
-                })
-                .detach();
-                cx.activate(true);
-            }
-            Err(error) => {
-                *error_sink.borrow_mut() = Some(error);
-                cx.quit();
-            }
-        }
+        });
+        cx.spawn(async move |cx| {
+            let result = opening.await;
+            cx.update(|cx| match result {
+                Ok(_) => {
+                    cx.on_window_closed(|cx, _| {
+                        if cx.windows().is_empty() {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                    cx.activate(true);
+                }
+                Err(error) => {
+                    *error_sink.borrow_mut() = Some(error);
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
 
     match open_error.take() {
@@ -303,12 +308,11 @@ impl Render for LuaView {
             .apply(div().size_full().flex().flex_col())
             .bg(colors.canvas)
             .text_color(colors.text)
-            .child(
+            .child(elastic_viewport(
                 div()
                     .id("lua-ui-content")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .children(
                         self.content
                             .iter()
@@ -325,7 +329,7 @@ impl Render for LuaView {
                                     .child(SharedString::from(error.clone()))
                             }),
                     ),
-            )
+            ))
     }
 }
 

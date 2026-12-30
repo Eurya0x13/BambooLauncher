@@ -1,0 +1,44 @@
+# Existing artwork and GPUI adapters. Remove entries as uses migrate.
+crates/ui-downloads/src/page.rs gpui_kit::component::scroll::Scrollbar
+crates/ui-home/src/stage.rs gpui_kit::base::GlobalState::is_in_deferred_context
+crates/ui-instances/src/export.rs gpui_kit::component::tooltip::Tooltip
+crates/ui-java/src/lib.rs gpui_kit::component::tooltip::Tooltip
+crates/ui-lua/src/lua_ui/fields.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+crates/ui-lua/src/lua_ui/fields.rs gpui_kit::component::IndexPath
+crates/ui-lua/src/lua_ui/widget.rs gpui_kit::base::Button
+crates/ui-lua/src/lua_ui/widget.rs gpui_kit::component::input::Input
+crates/ui-settings/src/game.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+ui/examples/gallery.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+ui/src/android.rs gpui_kit::component::{WindowExt,input::AnyInputState}
+ui/src/desktop/app_shell/navigation.rs gpui_kit::base::{GlobalState,actions::Cancel}
+ui/src/desktop/create/builds.rs gpui_kit::component::scroll::Scrollbar
+ui/src/desktop/create/choices/wheel.rs gpui_kit::base::GlobalState
+ui/src/desktop/create/quick/sheet.rs gpui_kit::base::Dialog
+ui/src/desktop/home.rs gpui_kit::base::GlobalState
+ui/src/desktop/home.rs gpui_kit::base::slider::SliderState
+ui/src/desktop/home/popup.rs gpui_kit::base::PopoverState
+ui/src/desktop/home/viewer.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+ui/src/desktop/instances/content/panel.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/instances/desk.rs gpui_kit::base::GlobalState
+ui/src/desktop/instances/incoming.rs gpui_kit::component::scroll::Scrollbar
+ui/src/desktop/instances/incoming.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/instances/mods/panel.rs gpui_kit::component::scroll::Scrollbar
+ui/src/desktop/instances/mods/panel.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/instances/preferences.rs gpui_kit::base::slider::{Slider,SliderIndicator,SliderTrack}
+ui/src/desktop/multiplayer.rs gpui_kit::component::select::SelectEvent
+ui/src/desktop/multiplayer/stage.rs gpui_kit::component::scroll::{Scrollbar,ScrollbarMode}
+ui/src/desktop/multiplayer/stage/lounge.rs color company_figures
+ui/src/desktop/multiplayer/stage/lounge.rs color company_figures
+ui/src/desktop/multiplayer/stage/lounge.rs gpui_kit::base::ElementExt
+ui/src/desktop/pack_update.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/resources.rs gpui_kit::component::scroll::Scrollbar
+ui/src/desktop/resources/stage.rs gpui_kit::base::GlobalState
+ui/src/desktop/resources/stage.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/settings/appearance.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+ui/src/desktop/settings/appearance.rs gpui_kit::base::{ReduceMotionPreference,set_reduce_motion_preference}
+ui/src/desktop/settings/appearance.rs gpui_kit::component::input::InputState
+ui/src/desktop/settings/appearance.rs gpui_kit::component::select::SelectEvent
+ui/src/desktop/settings/controls.rs gpui_kit::base::slider::{SliderEvent,SliderState}
+ui/src/desktop/settings/directories.rs gpui_kit::component::tooltip::Tooltip
+ui/src/desktop/settings/search.rs gpui_kit::base::GlobalState
+ui/src/desktop/settings/stage.rs gpui_kit::component::scroll::Scrollbar

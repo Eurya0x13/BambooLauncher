@@ -75,7 +75,7 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
     let control = Control::default();
     let mut hashes = HashMap::from([(PathBuf::from("mods/附带.jar"), "previous".into())]);
 
-    Overrides::read(&mut pack, "overrides", Some("client-overrides"))?.apply(
+    let applied = Overrides::read(&mut pack, "overrides", Some("client-overrides"))?.apply(
         &mut pack,
         directory.path(),
         &mut hashes,
@@ -87,6 +87,10 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
     );
     assert!(!directory.path().join("config/server.txt").exists());
     assert!(hashes.is_empty());
+    assert_eq!(
+        applied[Path::new("config/example.txt")],
+        super::update::pack_file_hash(&directory.path().join("config/example.txt"))?
+    );
     let records = installed_mods(directory.path(), &hashes, &control)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].filename, "附带.jar");

@@ -4,13 +4,13 @@ extern crate bamboo_i18n;
 pub mod history;
 
 use bamboo_design::design_system::{
-    Button, ButtonVariant, Continuous, Curve, IconName, StatusTone, loading_spinner, palette,
-    progress, sized_icon, status, tokens::*,
+    Button, ButtonVariant, Continuous, Curve, IconName, StatusTone, disclosure_body,
+    loading_spinner, palette, progress, sized_icon, status, tokens::*,
 };
 use bamboo_install::{Progress, Stage};
 use bamboo_launch::launch::{self, LaunchControl, Phase};
 use bamboo_ui_model::{Route, model::ItemId};
-use bamboo_ui_widgets::{Dispatch, column, muted, row};
+use bamboo_ui_widgets::{Dispatch, column, muted, row, settings::SettingRow};
 use gpui_kit::{App, Div, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
 use std::{
     path::{Path, PathBuf},
@@ -463,7 +463,7 @@ impl LaunchSession {
                     }
                     CheckResult::Passed(detail) => {
                         marker = marker
-                            .text_color(c.accent)
+                            .text_color(c.accent_ink)
                             .child(sized_icon(IconName::Check, ICON_SMALL));
                         detail.clone()
                     }
@@ -487,47 +487,55 @@ impl LaunchSession {
             } else {
                 self.step_time(i)
             };
-            let content = row()
-                .w_full()
-                .p(SPACE_S2)
-                .gap(SPACE_S2)
-                .when(active, |r| r.bg(c.surface_selected).g2(Curve::Control))
-                .child(marker)
-                .child(
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0()
-                        .child(name)
-                        .when(!summary.is_empty() && !expanded, |d| {
-                            d.child(TEXT_CAPTION.apply(muted(summary, cx).truncate()))
-                        }),
-                )
-                .children(label);
+            let caption =
+                (!summary.is_empty()).then(|| TEXT_CAPTION.apply(muted(summary, cx).truncate()));
+            // Reserve the summary line throughout the fold. Only the text moves,
+            // so the arrow rotates about a stationary center under the pointer.
+            let content = move |amount: f32| {
+                let title = div().child(name).when(caption.is_some(), |title| {
+                    title
+                        .relative()
+                        .top(ui_length(TEXT_CAPTION.line_height * (amount * 0.5)))
+                });
+                let labels = column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0()
+                    .child(title)
+                    .children(caption.map(|line| line.opacity(1. - amount)));
+                row()
+                    .w_full()
+                    .p(SPACE_S2)
+                    .gap(SPACE_S2)
+                    .when(active, |r| r.bg(c.surface_selected).g2(Curve::Control))
+                    .child(marker)
+                    .child(labels)
+                    .children(label)
+            };
 
             if let Some(outcome) = result {
-                let (hint, icon) = if expanded {
-                    (tr_format!("收起{}详情", name), IconName::ChevronDown)
+                let hint = if expanded {
+                    tr_format!("收起{}详情", name)
                 } else {
-                    (tr_format!("展开{}详情", name), IconName::ChevronRight)
+                    tr_format!("展开{}详情", name)
                 };
-                list = list.child(
-                    Button::with_content(
-                        ("launch-step-detail", i),
-                        hint,
-                        content.child(sized_icon(icon, ICON_SMALL)),
-                    )
-                    .tile()
-                    .full_width()
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(actions.click(Action::Toggle(id, phase))),
-                );
-
-                if expanded {
-                    list = list.child(self.step_detail(phase, outcome, log, cx));
-                }
+                let arrow = SettingRow::arrow(("launch-step-arrow", i), expanded);
+                let toggle = actions.click(Action::Toggle(id, phase));
+                let detail = self.step_detail(phase, outcome, log, cx);
+                let group = disclosure_body(("launch-step-body", i), Some(detail))
+                    .expanded(expanded)
+                    .header(move |amount| {
+                        let face = content(amount).child(arrow);
+                        let button = Button::with_content(("launch-step-detail", i), hint, face)
+                            .tile()
+                            .full_width()
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(toggle);
+                        div().w_full().child(button)
+                    });
+                list = list.child(group);
             } else {
-                list = list.child(content);
+                list = list.child(content(0.));
 
                 if active {
                     let file = match phase {

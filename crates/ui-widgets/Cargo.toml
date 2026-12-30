@@ -8,3 +8,4 @@ publish = false
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
 gpui-kit = { workspace = true }
+svgtypes = "0.16"

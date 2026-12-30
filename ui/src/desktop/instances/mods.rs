@@ -187,7 +187,7 @@ impl ModPage {
 }
 
 fn shared_warning(instance: &Instance, mut message: String) -> String {
-    if !cfg!(target_os = "android") && instance.shared_directory.is_some() {
+    if instance.shared_directory.is_some() {
         message.push('\n');
         message.push_str(tr!("该实例使用共享目录，文件变动会影响其他共享实例。"));
     }
@@ -421,14 +421,13 @@ impl AppShell {
             .instance(id)
             .and_then(Instance::content_directory)
             .is_some_and(|path| self.repairing.contains(path));
-        let desktop = !cfg!(target_os = "android");
-        let stage = !desktop && self.appearance.staged;
+        let stage = self.appearance.compact;
         let busy = checking || self.instance_busy(id);
         let title = tr!("模组依赖检查");
         let parent = tr!("模组管理");
         let back = if stage {
             Button::icon_only("back-to-mods", parent, IconName::ArrowLeft)
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Tonal)
         } else {
             Button::back("back-to-mods", parent)
         }
@@ -444,19 +443,14 @@ impl AppShell {
             )
             .variant(ButtonVariant::Ghost)
             .state(ButtonState::disabled_if(disabled))
-        } else if desktop {
-            panel::check_button(
+        } else {
+            bamboo_ui_widgets::navigation::toolbar_action(
                 "rescan-mod-dependencies",
                 tr!("重新检查"),
                 IconName::RefreshCw,
                 disabled,
                 cx,
             )
-        } else {
-            Button::new("rescan-mod-dependencies", tr!("重新检查"))
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .state(ButtonState::disabled_if(disabled))
         };
         let retry = retry.on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx)));
         let mut summary = match audit {
@@ -484,112 +478,54 @@ impl AppShell {
         };
         let mut summary = summary.map(|(text, tone)| status(text, tone, cx));
         let header = header
-            .when(desktop, |row| {
+            .when(!stage, |row| {
                 row.child(div().flex_1().min_w_0().children(summary.take()))
             })
             .child(retry);
-        let panel = if desktop || stage {
-            column()
-                .w_full()
-                .gap(if stage { SPACE_S2 } else { SPACE_S3 })
-        } else {
-            self.workspace_panel(cx)
-        };
+        let panel = column()
+            .w_full()
+            .gap(if stage { SPACE_S2 } else { SPACE_S3 });
 
-        let body =
-            match audit {
-                AuditPage::Scanning(_task) => panel.child(crate::design_system::loading_indicator(
-                    "local-mod-audit",
-                    tr!("正在检查已启用的模组"),
-                    cx,
-                )),
-                AuditPage::Ready(Err(e)) => panel.child(status(e.clone(), StatusTone::Danger, cx)),
-                AuditPage::Ready(Ok(audit)) => {
-                    let colors = palette(cx);
-
-                    let panel = panel
-                        .children(summary)
-                        .child(TEXT_CAPTION.apply(muted(
-                            tr!("仅核对已启用的 JAR 声明。请按加载器日志确认，检查不会修改文件。"),
-                            cx,
-                        )))
-                        .when(checking || applying, |panel| {
-                            panel.child(crate::design_system::loading_indicator(
-                                "mod-repair",
-                                if applying {
-                                    tr!("正在应用修复")
-                                } else {
-                                    tr!("正在下载并核验候选文件")
-                                },
-                                cx,
-                            ))
-                        })
-                        .when(
-                            !checking
-                                && !applying
-                                && audit.findings.iter().any(|item| item.repair.is_some()),
-                            |panel| {
-                                panel.child(TEXT_CAPTION.apply(muted(
-                                    tr!("查找修复会从 Modrinth 下载候选文件，确认后才会修改实例。"),
-                                    cx,
-                                )))
+        let body = match audit {
+            AuditPage::Scanning(_task) => panel.child(crate::design_system::loading_indicator(
+                "local-mod-audit",
+                tr!("正在检查已启用的模组"),
+                cx,
+            )),
+            AuditPage::Ready(Err(e)) => panel.child(status(e.clone(), StatusTone::Danger, cx)),
+            AuditPage::Ready(Ok(audit)) => {
+                let panel = panel
+                    .children(summary)
+                    .child(TEXT_CAPTION.apply(muted(
+                        tr!("仅核对已启用的 JAR 声明。请按加载器日志确认，检查不会修改文件。"),
+                        cx,
+                    )))
+                    .when(checking || applying, |panel| {
+                        panel.child(crate::design_system::loading_indicator(
+                            "mod-repair",
+                            if applying {
+                                tr!("正在应用修复")
+                            } else {
+                                tr!("正在下载并核验候选文件")
                             },
-                        );
+                            cx,
+                        ))
+                    })
+                    .when(
+                        !checking
+                            && !applying
+                            && audit.findings.iter().any(|item| item.repair.is_some()),
+                        |panel| {
+                            panel.child(TEXT_CAPTION.apply(muted(
+                                tr!("查找修复会从 Modrinth 下载候选文件，确认后才会修改实例。"),
+                                cx,
+                            )))
+                        },
+                    );
 
-                    if desktop || stage {
-                        let body = panel.child(self.mod_findings(id, audit, busy, cx));
-                        return page.body_header(Some(header)).body(body);
-                    }
-
-                    panel.children(audit.findings.iter().enumerate().map(|(index, finding)| {
-                        let tone = match finding.problem {
-                            Problem::Unknown | Problem::ServerOnly | Problem::Unverified => {
-                                StatusTone::Warning
-                            }
-                            _ => StatusTone::Danger,
-                        };
-
-                        column()
-                            .gap(SPACE_S1)
-                            .pt(SPACE_S2)
-                            .border_t(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                            .child(
-                                row()
-                                    .flex_wrap()
-                                    .child(status(finding.problem.label(), tone, cx))
-                                    .child(TEXT_LABEL.apply(
-                                        div().flex_1().min_w_0().child(finding.file.clone()),
-                                    ))
-                                    .when_some(finding.repair.clone(), |line, target| {
-                                        line.child(
-                                            Button::new(
-                                                ("find-mod-repair", index as u32),
-                                                tr!("查找修复"),
-                                            )
-                                            .tile()
-                                            .variant(ButtonVariant::Outline)
-                                            .state(ButtonState::disabled_if(busy))
-                                            .on_click(
-                                                cx.listener(move |view, _, window, cx| {
-                                                    view.find_repair(
-                                                        id,
-                                                        index,
-                                                        target.clone(),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }),
-                                            ),
-                                        )
-                                    }),
-                            )
-                            .when(!finding.detail.is_empty(), |line| {
-                                line.child(TEXT_CAPTION.apply(muted(finding.detail.clone(), cx)))
-                            })
-                    }))
-                }
-            };
+                panel.child(self.mod_findings(id, audit, busy, cx))
+            }
+        };
 
         page.body_header(Some(header)).body(body)
     }
@@ -641,7 +577,9 @@ impl AppShell {
             .map(|directory| directory.join("game/mods"));
 
         let Some(mods) = mods else {
-            self.cancel_mod_source_lookup();
+            if self.detail.mods.source_lookup.take().is_some() {
+                cx.notify();
+            }
             self.notify_warning(tr!("未找到此模组对应的项目页。"), cx);
             return;
         };
@@ -724,11 +662,10 @@ impl AppShell {
 
         self.library.sync_shared_content(id);
         self.prune_mod_selection(cx);
+        cx.notify();
 
         if let Some(error) = error {
             self.notify_error(tr_format!("更改模组状态失败：{error:#}", error = error), cx);
-        } else {
-            cx.notify();
         }
     }
 
@@ -789,7 +726,7 @@ impl AppShell {
                     )
                 };
 
-                let lines = if cfg!(target_os = "android") {
+                let lines = if self.appearance.compact {
                     lines
                 } else {
                     items
@@ -889,7 +826,7 @@ impl AppShell {
                             tr!("已停用")
                         };
 
-                        if !cfg!(target_os = "android") {
+                        if !self.appearance.compact {
                             return Some(format!(
                                 "{} · {state}\n{} → {}\n{}",
                                 panel::display_name(item),
