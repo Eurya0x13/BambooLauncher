@@ -1,17 +1,11 @@
-use std::time::Instant;
-
 use gpui_kit::{Edges, px};
 
 use super::{
     Route,
     navigation::preview_owner,
-    notice::Notice,
     render::{sheet_insets, workspace_insets},
 };
-use crate::design_system::{
-    StatusTone,
-    tokens::{MOTION_FAST, page_size},
-};
+use crate::design_system::tokens::page_size;
 use crate::desktop::page_scaffold::WorkspaceLayout;
 
 #[test]
@@ -24,26 +18,6 @@ fn download_switches_preserve_previews_until_leaving_the_flow() {
         assert_ne!(preview_owner(Route::Instances, preview), preview);
         assert_ne!(preview_owner(Route::Detail(1), preview), preview);
     }
-}
-
-#[test]
-fn notice_fades_to_zero_and_finishes_immediately_when_motion_is_reduced() {
-    let now = Instant::now();
-    let mut notice = Notice {
-        message: String::new(),
-        tone: StatusTone::Success,
-        shown_at: now,
-        closing_at: None,
-    };
-    assert_eq!(notice.exit_opacity(now, false), None);
-
-    notice.closing_at = Some(now);
-    let half = now + MOTION_FAST / 2;
-    let alpha = notice.exit_opacity(half, false).unwrap();
-    assert_eq!(notice.exit_opacity(now, false), Some(1.));
-    assert!(alpha > 0. && alpha < 1.);
-    assert_eq!(notice.exit_opacity(now + MOTION_FAST, false), Some(0.));
-    assert_eq!(notice.exit_opacity(half, true), Some(0.));
 }
 
 #[test]

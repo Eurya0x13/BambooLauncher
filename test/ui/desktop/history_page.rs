@@ -8,7 +8,7 @@ fn back_from_log_preview_keeps_the_record_until_the_next_press() {
     page.preview = Some(Preview {
         path: PathBuf::from(GAME_LOG),
         content: None,
-        scroll: ScrollHandle::new(),
+        scroll: LogState::new(),
     });
 
     assert!(page.pop_subview());

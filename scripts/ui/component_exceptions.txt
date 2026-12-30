@@ -20,7 +20,6 @@ ui/src/desktop/home/popup.rs gpui_kit::base::PopoverState
 ui/src/desktop/home/viewer.rs gpui_kit::base::slider::{SliderEvent,SliderState}
 ui/src/desktop/instances/content/panel.rs gpui_kit::component::tooltip::Tooltip
 ui/src/desktop/instances/desk.rs gpui_kit::base::GlobalState
-ui/src/desktop/instances/health.rs gpui_kit::component::tooltip::Tooltip
 ui/src/desktop/instances/incoming.rs gpui_kit::component::scroll::Scrollbar
 ui/src/desktop/instances/incoming.rs gpui_kit::component::tooltip::Tooltip
 ui/src/desktop/instances/mods/panel.rs gpui_kit::component::scroll::Scrollbar

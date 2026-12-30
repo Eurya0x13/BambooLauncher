@@ -1,6 +1,7 @@
 """Verify the shared Bamboo design contract and reject inline GPUI styling literals."""
 
 from collections import Counter
+import math
 import re
 import sys
 from pathlib import Path
@@ -60,6 +61,8 @@ def check_geometry(spec):
         for name, value in values.items():
             zero = (section, name) in {("space", "s0"), ("radius", "none")}
             valid = type(value) is int and value == 0 if zero else positive(value)
+            if section == "component_size" and type(value) is float:
+                valid = math.isfinite(value) and value > 0
             if not ROLE.fullmatch(name) or not valid:
                 raise ValueError(f"invalid {section}.{name}")
 
@@ -154,8 +157,12 @@ def check_geometry(spec):
     if "desktop_height" in controls or "android_height" in controls:
         raise ValueError("use controls.height across platforms")
     components = spec["components"]
-    if 2 * spec["radius"]["group_outer"] > spec["component_size"]["settings_row"]:
-        raise ValueError("group corners must fit a single row")
+    # Short groups clamp to half the measured height in Curve::trace.
+    radius = spec["radius"]
+    if not radius["panel"] <= radius["group_outer"] <= radius["dialog"]:
+        raise ValueError("group radius must stay between panel and dialog")
+    if 2 * radius["group_outer"] > spec["component_size"]["settings_row_supporting"]:
+        raise ValueError("group corners must fit a supporting row")
     ordered("component_size", ["settings_row", "settings_row_supporting"])
     if spec["component_size"]["settings_row"] < controls["touch_min_target"]:
         raise ValueError("a grouped row must contain its touch target")
@@ -172,6 +179,24 @@ def check_geometry(spec):
             and min(checkbox["radius"], checkbox["stroke"]) > 0):
         raise ValueError("checkbox corners and stroke must fit the box")
 
+    pager = components["page_control"]
+    sizes = spec["component_size"]
+    if not (
+        positive(pager["visible_dots"])
+        and 0 < pager["edge_scale"] < 1
+        and 0 < pager["inactive_alpha"] < 1
+        and 0 < pager["track_light_alpha"] <= pager["track_dark_alpha"] < 1
+        and sizes["page_dot"] < sizes["page_active"]
+        and sizes["page_active"] + sizes["page_dot"] < 2 * sizes["page_pitch"]
+        and sizes["page_track"] >= sizes["page_active"]
+        and 1 < pager["scrub_scale"] <= sizes["library_pager"] / sizes["page_track"]
+    ):
+        raise ValueError("page control dots and the enlarged track must fit their slots")
+
+    sweep = components["linear_track"]["sweep_fraction"]
+    if not isinstance(sweep, float) or not 0 < sweep < 1:
+        raise ValueError("the progress sweep must leave room to move")
+
     wave = components["wave"]
     if not (
         all(positive(wave[k]) for k in ("stroke", "amplitude", "wavelength", "gap"))
@@ -181,8 +206,18 @@ def check_geometry(spec):
     motion = spec["motion"]
     if any(not positive(motion[key]) for key in (
         "settle_ms", "fade_in_ms", "fade_out_ms", "wave_ms", "morph_ms", "morph_rotation_ms",
+        "loading_spinner_ms", "skeleton_pulse_ms", "progress_sweep_ms",
+        "page_scrub_hold_ms", "haptic_tick_gap_ms",
     )):
         raise ValueError("animation durations must be positive")
+    for preset in ("page", "present", "pop", "control", "press_down", "settle", "bounce"):
+        pair = motion.get("spring", {}).get(preset)
+        if not (
+            isinstance(pair, list) and len(pair) == 2
+            and all(type(v) is float and math.isfinite(v) and v > 0 for v in pair)
+            and pair[1] <= 1
+        ):
+            raise ValueError(f"invalid spring response or damping for {preset}")
 
     slider = components["slider"]
     if not (

@@ -41,3 +41,18 @@ fn browser_opens_once_after_two_seconds_or_immediately_on_manual_open() {
 
     assert!(login.browser_uri(None).is_none());
 }
+
+#[test]
+fn auth_results_and_profile_lists_fit_their_contents() {
+    let pending = challenge(Instant::now());
+    let success = MicrosoftLogin::Complete {
+        uuid: Uuid::nil(),
+        name: "Test".into(),
+    };
+    let failure = MicrosoftLogin::Failed("offline".into());
+    assert!(AccountStep::Microsoft.reserve_auth_height(&pending, false));
+    assert!(!AccountStep::Microsoft.reserve_auth_height(&success, false));
+    assert!(!AccountStep::Microsoft.reserve_auth_height(&failure, false));
+    assert!(AccountStep::External.reserve_auth_height(&MicrosoftLogin::Idle, false));
+    assert!(!AccountStep::External.reserve_auth_height(&MicrosoftLogin::Idle, true));
+}

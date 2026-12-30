@@ -19,6 +19,14 @@ class ContractTests(unittest.TestCase):
     def test_current_contract(self):
         check_geometry(read_contract(DEFAULT_SPEC))
 
+    def test_invalid_spring_cannot_keep_requesting_frames(self):
+        for pair in ([0., 1.], [0.36, -0.1], [0.36, 1.1], [float("inf"), 0.8], [0.36]):
+            with self.subTest(pair=pair):
+                contract = read_contract(DEFAULT_SPEC)
+                contract["motion"]["spring"]["pop"] = pair
+                with self.assertRaisesRegex(ValueError, "spring"):
+                    check_geometry(contract)
+
     def test_phone_window_baseline(self):
         contract = read_contract(DEFAULT_SPEC)
         self.assertEqual(contract["layout"]["compact"]["phone_viewport"], [800, 360])
@@ -67,6 +75,18 @@ class ContractTests(unittest.TestCase):
             ("components.switch.thumb_pressed_size", 31),
             ("components.switch.thumb_off_size", 28),
             ("components.checkbox.stroke", 12),
+            ("components.page_control.visible_dots", 0),
+            ("components.page_control.inactive_alpha", 1.0),
+            ("components.page_control.track_dark_alpha", 0.0),
+            ("components.page_control.edge_scale", 0.0),
+            ("components.page_control.scrub_scale", 1.6),
+            ("component_size.page_pitch", 12),
+            ("motion.page_scrub_hold_ms", 0),
+            ("motion.haptic_tick_gap_ms", 0),
+            ("motion.spring.press_down", [0.22, -0.62]),
+            ("components.linear_track.sweep_fraction", 1.0),
+            ("components.linear_track.sweep_fraction", 0.0),
+            ("motion.progress_sweep_ms", 0),
             ("components.wave.stroke", 0),
             ("components.wave.wavelength", 8),
             ("components.wave.gap", -1),
@@ -80,6 +100,7 @@ class ContractTests(unittest.TestCase):
             ("component_size.settings_row", 40),
             ("component_size.settings_row_supporting", 50),
             ("radius.group_outer", 27),
+            ("radius.group_outer", 33),
             ("layout.alert_width", 1000),
         ]:
             with self.subTest(path=path):

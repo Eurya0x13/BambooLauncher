@@ -1,9 +1,15 @@
 //! cargo run --profile fast -p bamboo-launcher --features gallery --example gallery
 
+#[path = "gallery/charts.rs"]
+mod charts;
 #[path = "gallery/effects.rs"]
 mod effects;
+#[path = "gallery/interactions.rs"]
+mod interactions;
 #[path = "gallery/pages.rs"]
 mod pages;
+#[path = "gallery/tasks.rs"]
+mod tasks;
 use std::sync::Arc;
 
 use bamboo_design::design_system::{tokens::*, *};
@@ -13,7 +19,7 @@ use bamboo_ui_widgets::{
     card::Card,
     feedback::{self, EmptyLayout, EmptyState},
     list::ListRow,
-    pagination::{PageStyle, Pagination},
+    pagination::Pagination,
     settings::{Panel, Select, SettingRow, select_field},
     staging,
 };
@@ -58,9 +64,21 @@ fn main() {
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Demo {
+    Effects,
+    Charts,
+    Tasks,
+    Interactions,
+}
+
 struct Gallery {
     pages: Option<pages::PageDemo>,
     effects: effects::Effects,
+    charts: charts::Charts,
+    tasks: tasks::Tasks,
+    interactions: interactions::Interactions,
+    toasts: Entity<ToastHost>,
     marker: staging::TabViewport,
     scope: usize,
     page: usize,
@@ -121,6 +139,10 @@ impl Gallery {
         Self {
             pages: pages::PageDemo::load(),
             effects: Default::default(),
+            charts: charts::Charts::new(cx),
+            tasks: tasks::Tasks::new(),
+            interactions: interactions::Interactions::new(window, cx),
+            toasts: cx.new(|_| ToastHost::default()),
             marker: staging::TabViewport::default(),
             scope: 0,
             page: 0,
@@ -154,16 +176,46 @@ impl Gallery {
 
     fn header(&self, cx: &Context<Self>) -> Div {
         let dark = matches!(Appearance::current(cx), Appearance::Dark);
-        let actions = row()
-            .child(
-                Button::new("show-effects", "内容变换")
-                    .selected(self.effects.visible)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.effects.toggle();
+        let tabs = [
+            (
+                Demo::Effects,
+                "show-effects",
+                "内容变换",
+                self.effects.visible,
+            ),
+            (
+                Demo::Charts,
+                "show-charts",
+                "图表与仪表",
+                self.charts.visible,
+            ),
+            (Demo::Tasks, "show-tasks", "任务与反馈", self.tasks.visible),
+            (
+                Demo::Interactions,
+                "show-interactions",
+                "交互",
+                self.interactions.visible,
+            ),
+        ];
+        let demos = row().gap(SPACE_S2).flex_wrap().min_w_0().children(tabs.map(
+            |(demo, id, label, shown)| {
+                Button::new(id, label).selected(shown).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        let next = (!shown).then_some(demo);
+                        if view.effects.visible != (next == Some(Demo::Effects)) {
+                            view.effects.toggle();
+                        }
+                        view.charts.visible = next == Some(Demo::Charts);
+                        view.tasks.visible = next == Some(Demo::Tasks);
+                        view.interactions.visible = next == Some(Demo::Interactions);
+                        view.interactions.index.cancel();
                         view.scroll.set_offset(Default::default());
                         cx.notify();
-                    })),
-            )
+                    },
+                ))
+            },
+        ));
+        let actions = row()
             .gap(SPACE_S2)
             .flex_wrap()
             .child(
@@ -217,6 +269,7 @@ impl Gallery {
                     .child(bamboo_mark(cx))
                     .child(TEXT_H1.apply(div().child("组件预览"))),
             )
+            .child(demos)
             .child(actions)
     }
 
@@ -394,7 +447,7 @@ impl Gallery {
             .build()
     }
 
-    fn collection(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn collection(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let tabs = self.marker.render(
             "gallery-scope",
@@ -471,22 +524,17 @@ impl Gallery {
         }));
         let pages = if self.scope == 0 { 4 } else { 1 };
         let pager = Pagination::new(self.page, pages);
-        let controls = pager.numbered(
-            ["gallery-prev", "gallery-page", "gallery-next"],
-            PageStyle::Plain,
-            cx,
-            |view, page, _, cx| {
-                view.page = page;
-                cx.notify();
-            },
-        );
+        let controls = pager.page_control("gallery-page", window, cx, |view, page, _, cx| {
+            view.page = page;
+            cx.notify();
+        });
 
         let items = column()
             .child(card)
             .child(ListRow::group([action], cx).build());
-        let items = pager.content(("gallery-items", self.scope), items);
+        let items = controls.content(("gallery-items", self.scope), items);
         body.child(div().w_full().overflow_hidden().child(items))
-            .child(row().justify_center().gap(SPACE_S1).children(controls))
+            .child(row().justify_center().child(controls))
     }
 
     fn feedback(&self, cx: &Context<Self>) -> Div {
@@ -583,7 +631,23 @@ impl Render for Gallery {
         };
 
         let content = content.child(self.header(cx));
-        let content = if self.effects.visible {
+        let content = if self.interactions.visible {
+            content.child(pair(
+                column()
+                    .child(self.suggestions(cx))
+                    .child(self.hold_demo(cx))
+                    .child(self.preview_demo(cx)),
+                self.index_demo(window, cx),
+            ))
+        } else if self.tasks.visible {
+            content
+                .child(pair(self.task_buttons(cx), self.task_progress(window, cx)))
+                .child(self.task_log(stacked, cx))
+        } else if self.charts.visible {
+            content
+                .child(pair(self.bars(window, cx), self.temperatures(cx)))
+                .child(pair(self.storage(cx), self.gauges(cx)))
+        } else if self.effects.visible {
             content.child(self.effects_page(window, cx))
         } else {
             content
@@ -616,6 +680,15 @@ impl Render for Gallery {
             );
         }
 
-        TEXT_BODY.apply(root.child(scrollable("gallery", &self.scroll, content).flex_1()))
+        let toast = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(self.toasts.clone());
+        TEXT_BODY.apply(
+            root.child(scrollable("gallery", &self.scroll, content).flex_1())
+                .child(toast),
+        )
     }
 }
