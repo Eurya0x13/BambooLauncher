@@ -11,8 +11,9 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonVariant, Choice, Continuous as _, ControlSize, Curve, InputEvent,
-        SelectEvent, SelectFieldState, TextareaState, disclosure_body, new_select, palette,
-        segmented, square_slider, technical_field, tokens::*,
+        SelectEvent, SelectFieldState, StatusTone, TextareaState, content::text::InlineText,
+        disclosure_body, new_select, palette, segmented, square_slider, status_content,
+        technical_field, tokens::*,
     },
     i18n::{LanguageChanged, LanguagePreference},
 };
@@ -1033,51 +1034,58 @@ impl AdvancedForm {
             .disclosure("game-java-body", ui.java_open);
 
         let memory = Section::on(surface)
-            .child(SettingRow::control(
-                tr!("内存分配"),
-                if values.memory.is_none() {
-                    tr!("跟随全局游戏设置。")
-                } else {
-                    tr!("设置 Minecraft 可用的最大内存。")
-                },
-                {
-                    let state = self.ui.clone();
-                    let slider = self.slider.clone();
+            .child_disclosure(
+                "create-memory-body",
+                game.memory.mode == MemoryMode::Manual,
+                SettingRow::control(
+                    tr!("内存分配"),
+                    if values.memory.is_none() {
+                        tr!("跟随全局游戏设置。")
+                    } else {
+                        tr!("设置 Minecraft 可用的最大内存。")
+                    },
+                    {
+                        let state = self.ui.clone();
+                        let slider = self.slider.clone();
 
-                    segmented(
-                        "memory-mode",
-                        tr!("内存分配"),
-                        &[(None, tr!("自动分配")), (None, tr!("手动分配"))],
-                        usize::from(game.memory.mode == MemoryMode::Manual),
-                        cx.listener(move |_, index: &usize, window, cx| {
-                            let mode = if *index == 0 {
-                                MemoryMode::Auto
-                            } else {
-                                MemoryMode::Manual
-                            };
-                            let value = state.read(cx).memory.unwrap_or(game.memory);
-                            if mode == value.mode {
-                                return;
-                            }
+                        segmented(
+                            "memory-mode",
+                            tr!("内存分配"),
+                            &[(None, tr!("自动分配")), (None, tr!("手动分配"))],
+                            usize::from(game.memory.mode == MemoryMode::Manual),
+                            cx.listener(move |_, index: &usize, window, cx| {
+                                let mode = if *index == 0 {
+                                    MemoryMode::Auto
+                                } else {
+                                    MemoryMode::Manual
+                                };
+                                let value = state.read(cx).memory.unwrap_or(game.memory);
+                                if mode == value.mode {
+                                    return;
+                                }
 
-                            state.update(cx, |state, _| {
-                                state.memory = Some(MemorySetting { mode, ..value })
-                            });
-                            let slider_state = slider.read(cx);
-                            let limit = (value.limit_mib as f32)
-                                .clamp(slider_state.min_value(), slider_state.max_value());
-                            slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
+                                state.update(cx, |state, _| {
+                                    state.memory = Some(MemorySetting { mode, ..value })
+                                });
+                                let slider_state = slider.read(cx);
+                                let limit = (value.limit_mib as f32)
+                                    .clamp(slider_state.min_value(), slider_state.max_value());
+                                slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
 
-                            cx.notify();
-                        }),
-                        cx,
-                    )
-                },
-                cx,
-            ))
-            .children(
+                                cx.notify();
+                            }),
+                            cx,
+                        )
+                    },
+                    cx,
+                ),
                 (game.memory.mode == MemoryMode::Manual)
-                    .then(|| self.memory_panel(game.memory, settings.memory, cx)),
+                    .then(|| {
+                        self.memory_panel(game.memory, settings.memory, cx)
+                            .into_any_element()
+                    })
+                    .into_iter()
+                    .collect(),
             )
             .children(
                 cfg!(any(windows, target_os = "linux", target_os = "macos")).then(|| {
@@ -1128,27 +1136,34 @@ impl AdvancedForm {
             .child(memory)
             .child(graphics.disclosure("game-graphics-body", ui.graphics_open))
             .children(ui.args_open.then(|| {
+                let mode = SettingRow::control(
+                    tr!("JVM 参数模式"),
+                    tr!("可为此实例指定独立的启动参数。"),
+                    self.choice("game-args-mode", tr!("JVM 参数模式"), &self.custom_args, cx),
+                    cx,
+                );
+                let editor = args_custom.then(|| {
+                    inset()
+                        .child(technical_field(
+                            "game-jvm-arguments",
+                            tr!("JVM 参数"),
+                            &self.args,
+                            cx,
+                        ))
+                        .children(
+                            jvm_arguments(&game.jvm_args)
+                                .err()
+                                .map(|error| error_label(error.to_string(), cx)),
+                        )
+                        .into_any_element()
+                });
                 Section::on(surface)
-                    .child(SettingRow::control(
-                        tr!("JVM 参数模式"),
-                        tr!("可为此实例指定独立的启动参数。"),
-                        self.choice("game-args-mode", tr!("JVM 参数模式"), &self.custom_args, cx),
-                        cx,
-                    ))
-                    .children(args_custom.then(|| {
-                        inset()
-                            .child(technical_field(
-                                "game-jvm-arguments",
-                                tr!("JVM 参数"),
-                                &self.args,
-                                cx,
-                            ))
-                            .children(
-                                jvm_arguments(&game.jvm_args)
-                                    .err()
-                                    .map(|error| error_label(error.to_string(), cx)),
-                            )
-                    }))
+                    .child_disclosure(
+                        "create-jvm-body",
+                        args_custom,
+                        mode,
+                        editor.into_iter().collect(),
+                    )
                     .build()
             }))
             .children(
@@ -1287,11 +1302,19 @@ impl AdvancedForm {
                     .flex_wrap()
                     .child(legend(
                         tr!("分配占用内存"),
-                        gib(limit),
+                        gib_reading("heap-allocated", limit),
                         Some(colors.memory_allocated),
                         cx,
                     ))
-                    .child(legend(tr!("可分配最大内存"), gib(host.total_mib), None, cx).ml_auto()),
+                    .child(
+                        legend(
+                            tr!("可分配最大内存"),
+                            gib_reading("heap-total", host.total_mib),
+                            None,
+                            cx,
+                        )
+                        .ml_auto(),
+                    ),
             )
             .child(slider)
             .child(
@@ -1303,13 +1326,20 @@ impl AdvancedForm {
                             .flex_wrap()
                             .child(legend(
                                 tr!("已使用内存"),
-                                format!("{} / {}", gib(used), gib(host.total_mib)),
+                                gib_reading("heap-used", used)
+                                    .fixed(" / ")
+                                    .number(
+                                        "total",
+                                        gib_number(host.total_mib),
+                                        u64::from(host.total_mib),
+                                    )
+                                    .fixed(" GiB"),
                                 Some(colors.memory_used),
                                 cx,
                             ))
                             .child(legend(
                                 tr!("分配给游戏"),
-                                gib(limit),
+                                gib_reading("heap-limit", limit),
                                 Some(colors.memory_allocated),
                                 cx,
                             )),
@@ -1339,17 +1369,36 @@ impl AdvancedForm {
                     ),
             )
             .children((limit > host.available_mib).then(|| {
-                error_label(
-                    tr_format!("超出当前可用内存 {}", gib(limit - host.available_mib)),
+                TEXT_CAPTION.apply(memory_warning(
+                    "heap-excess",
+                    limit - host.available_mib,
+                    StatusTone::Danger,
                     cx,
-                )
+                ))
             }))
     }
 }
 
-pub fn gib(mib: u32) -> String {
+pub fn gib_number(mib: u32) -> String {
     let value = format!("{:.2}", f64::from(mib) / 1024.);
-    format!("{} GiB", value.trim_end_matches('0').trim_end_matches('.'))
+    value.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+pub fn gib(mib: u32) -> String {
+    format!("{} GiB", gib_number(mib))
+}
+
+pub fn gib_reading(id: impl Into<gpui_kit::ElementId>, mib: u32) -> InlineText {
+    InlineText::new(id)
+        .number("amount", gib_number(mib), u64::from(mib))
+        .fixed(" GiB")
+}
+
+pub fn memory_warning(id: &'static str, excess_mib: u32, tone: StatusTone, cx: &App) -> Div {
+    let text = tr_format!("超出当前可用内存 {}", gib(excess_mib));
+    let reading = InlineText::new(id).number_in("excess", text.clone(), u64::from(excess_mib));
+    let label = TEXT_LABEL.label_group(div().min_w_0(), &text);
+    status_content(TEXT_LABEL.apply(label.child(reading)), tone, cx)
 }
 
 #[cfg(target_os = "linux")]
@@ -1433,7 +1482,7 @@ fn error_label(text: String, cx: &App) -> Div {
     ))
 }
 
-fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: &App) -> Div {
+fn legend(label: &'static str, value: InlineText, fill: Option<gpui_kit::Hsla>, cx: &App) -> Div {
     TEXT_CAPTION.apply(
         row()
             .gap(SPACE_S1)

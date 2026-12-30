@@ -150,9 +150,14 @@ impl AppShell {
             .map(|item| place.width(&item.text(), window))
             .fold(0., f32::max);
         let label = wizard.kind.map_or(tr!("全部"), VersionKind::label);
+        let face = place.face("wizard-version-kind", label, false, false, cx);
+        let index = filters
+            .iter()
+            .position(|item| item.value == wizard.kind)
+            .unwrap_or_default();
         let filter = menu::attach_choices(
             "wizard-version-filter",
-            place.face("wizard-version-kind", label, false, false, cx),
+            move |open| face(open, index),
             tr!("类型"),
             filters,
             wizard.kind,

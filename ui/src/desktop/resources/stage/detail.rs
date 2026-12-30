@@ -1,14 +1,23 @@
 //! Project details live above the workspace. Release selection remains owned by the browser.
 mod content;
+mod version;
 use super::super::install::InstallIssue;
 use super::*;
-use crate::design_system::FormDialog;
-use crate::desktop::widgets::menu;
-use bamboo_ui_widgets::settings::select_field;
+use crate::design_system::{
+    Divider, FormBody, FormDialog, content::text::InlineText, selection_amount, status,
+};
+use bamboo_ui_widgets::settings::Select;
 pub(in crate::desktop::resources) use content::ProjectDialog;
 
 impl ResourcesView {
     fn retry_resource_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(ProjectDialog::article_failed)
+        {
+            self.load_description(cx);
+        }
         if self.resources.source() == ResourceSource::CurseForge {
             if let Some(id) = self.resources.curseforge.project
                 && matches!(self.resources.curseforge.versions, Remote::Failed(_))
@@ -23,61 +32,115 @@ impl ResourcesView {
     }
 }
 
-fn caption(id: &'static str, text: String, tone: StatusTone, cx: &App) -> impl IntoElement {
+fn caption(id: &'static str, content: InlineText, tone: StatusTone, cx: &App) -> impl IntoElement {
+    let text = content.plain_text();
     div()
         .id(id)
         .truncate()
         .text_size(ui_length(TEXT_CAPTION.size))
         .line_height(ui_length(TEXT_CAPTION.line_height))
         .text_color(tone.color(palette(cx)))
-        .child(text.clone())
+        .child(content)
         .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
 }
 
-/// Reserve the same caption and action rows before the version request completes.
-/// Data packs also need room for a labeled world picker.
-fn release_height(kind: ResourceKind) -> gpui_kit::Pixels {
-    let actions = TEXT_CAPTION.line_height + SPACE_S1 + BUTTON_MEDIUM;
-    if kind == ResourceKind::Data {
-        actions + TEXT_LABEL.line_height + SPACE_S1 * 2. + METRIC_SETTINGS_PICKER
-    } else {
-        actions
-    }
+/// Keep room for the actual actions, including the destination only if there is a choice.
+#[derive(Clone, Copy)]
+enum ReleaseLayout {
+    Basic,
+    InlineWorld,
+    StackedWorld,
 }
 
-fn release_placeholder(cx: &App) -> Div {
-    let bar = || div().bg(palette(cx).text.opacity(0.11)).g2(Curve::Control);
-    let controls = row()
-        .w_full()
-        .gap(ui_length(SPACE_S2))
-        .child(bar().flex_1().h(ui_length(BUTTON_MEDIUM)))
-        .child(
-            bar()
-                .w(ui_length(FOOTER_ACTION_MIN_WIDTH))
-                .h(ui_length(BUTTON_MEDIUM)),
-        );
-    div().child(bamboo_ui_widgets::feedback::skeleton(
-        "project-release-placeholder",
-        "project-release-pulse",
-        tr!("正在读取可用版本…"),
-        column()
-            .gap(ui_length(SPACE_S1))
-            .child(
-                row().h(ui_length(TEXT_CAPTION.line_height)).child(
-                    bar()
-                        .w(gpui_kit::relative(0.45))
-                        .h(ui_length(METRIC_PLACEHOLDER_LINE)),
-                ),
+impl ReleaseLayout {
+    fn new(world: bool, available: gpui_kit::Pixels, rem: gpui_kit::Pixels) -> Self {
+        let width = METRIC_SETTINGS_CHOICE_MIN
+            + METRIC_WORLD_PICKER
+            + METRIC_TOOLBAR_ACTION
+            + METRIC_PLACEHOLDER_VALUE
+            + SPACE_S3 * 3.;
+        if !world {
+            Self::Basic
+        } else if available >= ui_length(width).to_pixels(rem) {
+            Self::InlineWorld
+        } else {
+            Self::StackedWorld
+        }
+    }
+
+    fn height(self) -> gpui_kit::Pixels {
+        let version = TEXT_ACTION.line_height + SPACE_S1 + TEXT_CAPTION.line_height;
+        if matches!(self, Self::StackedWorld) {
+            version + METRIC_SETTINGS_PICKER + SPACE_S2
+        } else {
+            version
+        }
+    }
+
+    fn initial_height(self) -> gpui_kit::Pixels {
+        // Mirror the action area above the loading indicator. This is the minimum;
+        // the measured article can expand the dialog up to the shared height limit.
+        let edge = SPACE_S4 + SPACE_S3 * 2. + STROKE_DIVIDER + self.height();
+        edge * 2. + ICON_LARGE + SPACE_S2
+    }
+
+    fn placeholder(self, cx: &App) -> Div {
+        let bar = || div().bg(palette(cx).text.opacity(0.16)).g2(Curve::Control);
+        let line = |height, width| {
+            row().h(ui_length(height)).child(
+                bar()
+                    .w(gpui_kit::relative(width))
+                    .h(ui_length(METRIC_PLACEHOLDER_LINE)),
             )
-            .child(controls),
-        cx,
-    ))
+        };
+        let version = column()
+            .flex_1()
+            .gap(ui_length(SPACE_S1))
+            .child(line(TEXT_ACTION.line_height, 0.32))
+            .child(line(TEXT_CAPTION.line_height, 0.68));
+        let target = row()
+            .justify_between()
+            .child(
+                bar()
+                    .w(ui_length(METRIC_PLACEHOLDER_VALUE))
+                    .h(ui_length(METRIC_PLACEHOLDER_LINE)),
+            )
+            .child(
+                bar()
+                    .w(ui_length(METRIC_WORLD_PICKER))
+                    .max_w_full()
+                    .h(ui_length(METRIC_SETTINGS_PICKER)),
+            );
+        let action = bar()
+            .w(ui_length(FOOTER_ACTION_MIN_WIDTH))
+            .h(ui_length(BUTTON_MEDIUM));
+        let slots = self.arrange(version, target, action);
+        div().child(bamboo_ui_widgets::feedback::skeleton(
+            "project-release-placeholder",
+            "project-release-pulse",
+            tr!("正在读取可用版本…"),
+            slots,
+            cx,
+        ))
+    }
+
+    fn arrange(self, version: Div, target: Div, action: impl IntoElement) -> Div {
+        let actions = row().w_full().child(version);
+        match self {
+            Self::Basic => actions.child(action),
+            Self::InlineWorld => actions.child(target.flex_none()).child(action),
+            Self::StackedWorld => column()
+                .gap(ui_length(SPACE_S2))
+                .child(target)
+                .child(actions.child(action)),
+        }
+    }
 }
 
 impl ResourcesView {
     pub(in crate::desktop::resources) fn project_dialog(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dialog = self.detail.as_ref()?;
@@ -122,8 +185,14 @@ impl ResourcesView {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
+        let mut images = dialog.images.loaded().into_iter();
+        let preview = images.next().map(|image| {
+            bamboo_ui_widgets::lightbox::Lightbox::new("project-images", image, tr!("查看图片"))
+                .additional_images(images)
+        });
         let actions = row()
             .gap_0()
+            .children(preview)
             .children(dialog.project.url(self.resources.kind).map(|url| {
                 Button::icon_only("project-source", tr!("打开项目页"), IconName::ArrowUpRight)
                     .variant(ButtonVariant::Ghost)
@@ -134,13 +203,35 @@ impl ResourcesView {
                     .variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|view, _, window, cx| view.close_detail(window, cx))),
             );
-        let form = FormDialog::new(title.clone(), &dialog.focus)
+        let mut form = FormDialog::new(title.clone(), &dialog.focus)
             .picker()
             .reserve_size(gpui_kit::size(LAYOUT_PROJECT_WIDTH, LAYOUT_PROJECT_HEIGHT))
             .track_scroll(&dialog.scroll)
             .subtitle(subtitle)
             .leading(Some(icon))
             .trailing(actions);
+        if dialog.closing {
+            let owner = cx.weak_entity();
+            let focus = dialog.focus.clone();
+            form = form.closing(move |window, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    if view
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.closing && d.focus == focus)
+                    {
+                        view.finish_detail(window, cx);
+                    }
+                });
+            });
+        }
+        let layout = ReleaseLayout::new(
+            self.resources.kind == ResourceKind::Data
+                && self.resources.world.read(cx).choices().len() > 1,
+            form.content_width(window),
+            window.rem_size(),
+        );
+        let form = form.fit_height(layout.initial_height());
         let lines = match &sheet.releases {
             Remote::Ready(lines) => lines.as_slice(),
             _ => &[],
@@ -150,11 +241,13 @@ impl ResourcesView {
             .as_ref()
             .and_then(|p| lines.iter().position(|l| l.id == p.id));
         let footer = match (&sheet.releases, &sheet.picked, current) {
-            (_, Some(picked), Some(i)) => self.release_footer(dialog, picked, &lines[i], lines, cx),
+            (_, Some(picked), Some(i)) => {
+                self.release_footer(dialog, picked, &lines[i], lines, title, layout, cx)
+            }
             (Remote::Failed(error), _, _) => row()
                 .child(div().flex_1().min_w_0().child(caption(
                     "release-error",
-                    error.clone(),
+                    InlineText::new("error").fixed(error.clone()),
                     StatusTone::Danger,
                     cx,
                 )))
@@ -168,14 +261,28 @@ impl ResourcesView {
                 ),
                 cx,
             ),
-            _ => release_placeholder(cx),
+            _ => layout.placeholder(cx),
         };
+        let ready = !sheet.releases.pending();
+        let blend = selection_amount("project-release-ready".into(), ready, window, cx);
+        // Let the controls own layout from their first frame. Keep the same skeleton
+        // underneath until they are opaque, so the slot never flashes empty.
         let footer = column()
-            .min_h(ui_length(release_height(self.resources.kind)))
-            .justify_end()
-            .child(footer);
-        let mut form = form.footer(footer);
-        let content = dialog.article(cx);
+            .relative()
+            .min_h(ui_length(layout.height()))
+            .justify_center()
+            .when(ready && blend < 1., |slot| {
+                slot.child(
+                    layout
+                        .placeholder(cx)
+                        .absolute()
+                        .bottom_0()
+                        .w_full()
+                        .opacity(1. - blend),
+                )
+            })
+            .child(footer.when(ready, |content| content.opacity(blend)));
+        let form = form.footer(column().child(Divider::Inline).child(footer));
         #[cfg(target_os = "android")]
         let notes = if self.resources.kind == ResourceKind::Pack {
             use crate::minecraft::diagnostics::android_pack;
@@ -193,6 +300,7 @@ impl ResourcesView {
         };
         #[cfg(not(target_os = "android"))]
         let notes: Option<Vec<String>> = None;
+        let versions_failed = matches!(sheet.releases, Remote::Failed(_));
         let content = if let Some(notes) = notes {
             column()
                 .gap(ui_length(SPACE_S2))
@@ -202,11 +310,17 @@ impl ResourcesView {
                 .child(if dialog.article_pending() {
                     FormDialog::loading_row("project-article", tr!("正在加载…"), cx)
                 } else {
-                    content
+                    dialog.article(title, versions_failed, cx)
                 })
+                .into()
+        } else if dialog.article_pending() {
+            FormBody::Loading(tr!("正在加载…"))
         } else {
-            form = form.loading(dialog.article_pending().then_some(tr!("正在加载…")));
-            content
+            FormBody::Content(FormDialog::reveal(
+                "project-article-ready",
+                dialog.article(title, versions_failed, cx),
+                cx,
+            ))
         };
         let owner = cx.weak_entity();
         Some(
@@ -228,6 +342,8 @@ impl ResourcesView {
         picked: &Picked,
         line: &Line,
         lines: &[Line],
+        title: &str,
+        layout: ReleaseLayout,
         cx: &Context<Self>,
     ) -> Div {
         let state = &self.resources;
@@ -260,41 +376,54 @@ impl ResourcesView {
             if let Some(hint) = picked.hint {
                 meta.insert(1, hint.into());
             }
-        } else if download {
-            meta.insert(
-                0,
-                tr!("保存到实例的 datapacks 文件夹，可在游戏中手动导入。").into(),
-            );
         }
-        let (message, tone, button) = if let Some((id, (text, tone, fraction))) = feedback {
+        let (message, tone, action) = if let Some((id, (text, tone, percent))) = feedback {
             let label = if matches!(tone, StatusTone::Danger) {
                 tr!("查看错误")
             } else {
                 tr!("查看进度")
             };
-            let text = fraction
-                .map(|f| format!("{text} - {:.0}%", f * 100.))
-                .unwrap_or(text);
+            let mut text = InlineText::new(("project-transfer", id)).field("phase", text);
+            if let Some(n) = percent {
+                text = text
+                    .fixed(" - ")
+                    .number("progress", n.to_string(), u64::from(n))
+                    .fixed("%");
+            }
             let button = Button::new("project-progress", label).on_click(cx.listener(
                 move |view, _, window, cx| {
-                    view.close_detail(window, cx);
+                    view.finish_detail(window, cx);
                     cx.emit(ResourcesEvent::OpenDownload(id));
                 },
             ));
-            (text, tone, button)
+            (
+                text,
+                tone,
+                button.variant(ButtonVariant::Primary).into_any_element(),
+            )
+        } else if installed {
+            let label = if download {
+                tr!("已下载")
+            } else {
+                tr!("已安装")
+            };
+            let check = status(label, StatusTone::Success, cx)
+                .flex_none()
+                .into_any_element();
+            (
+                InlineText::new("installed-meta").fixed(meta.join(" · ")),
+                StatusTone::Neutral,
+                check,
+            )
         } else {
-            let label = match (installed, download, state.kind) {
-                (true, true, _) => tr!("已下载"),
-                (true, false, _) => tr!("已安装"),
-                (false, true, _) => tr!("下载到实例"),
-                (_, _, ResourceKind::World) => tr!("导入"),
-                _ => tr!("确认安装"),
+            let label = if download {
+                tr!("下载到实例")
+            } else if state.kind == ResourceKind::World {
+                tr!("导入")
+            } else {
+                tr!("确认安装")
             };
             let (message, tone) = match issue {
-                Some(InstallIssue::ProjectInstalled) if download => {
-                    (meta.join(" · "), StatusTone::Success)
-                }
-                Some(i) if installed => (i.message(), StatusTone::Success),
                 Some(i) => (i.message(), StatusTone::Warning),
                 None => (meta.join(" · "), StatusTone::Neutral),
             };
@@ -303,7 +432,7 @@ impl ResourcesView {
                 .state(ButtonState::disabled_if(issue.is_some() || !line.usable))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     let Some(d) = &view.detail else { return };
-                    if view.resources.release.as_ref() != Some(&release) {
+                    if d.closing || view.resources.release.as_ref() != Some(&release) {
                         return;
                     }
                     match &d.project {
@@ -315,75 +444,58 @@ impl ResourcesView {
                         }
                         _ => return,
                     }
-                    view.close_detail(window, cx);
+                    view.finish_detail(window, cx);
                 }));
-            (message, tone, button)
-        };
-        let choices = dialog
-            .choices
-            .get_or_init(|| {
-                lines
-                    .iter()
-                    .filter(|line| line.usable)
-                    .map(|line| {
-                        let tag = line
-                            .channel
-                            .map(|tag| format!(" · {tag}"))
-                            .unwrap_or_default();
-                        let games = span(file_games(line.games));
-                        let label = format!("{}{tag} · {} · {games}", line.name, day(line.date));
-                        Choice::new(line.id.to_string(), label)
-                    })
-                    .collect()
-            })
-            .clone();
-        let label = line.name.to_owned();
-        let project = dialog.project.clone();
-        let change = menu::attach_choices(
-            "resource-release",
-            move |open| {
-                let arrow = if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                };
-                let version = row()
-                    .w_full()
-                    .child(TEXT_BODY.label(div().flex_1().min_w_0().truncate(), label.clone()))
-                    .child(crate::design_system::inline_icon(arrow));
-                Button::with_content("project-version", label, version).full_width()
-            },
-            tr!("版本"),
-            choices,
-            picked.id.clone(),
-            cx.listener(move |view, id: &String, _, cx| {
-                if view.detail.as_ref().is_some_and(|d| d.project == project) {
-                    view.resources.release = Some(id.clone());
-                    cx.notify();
-                }
-            }),
-        );
-        column()
-            .gap(ui_length(SPACE_S1))
-            .when(state.kind == ResourceKind::Data, |el| {
-                el.child(select_field(
-                    "resource-world",
-                    tr!("目标存档"),
-                    tr!("选择存档"),
-                    &state.world,
-                    cx,
-                ))
-            })
-            .child(caption("project-info", message, tone, cx))
-            .child(
-                row()
-                    .gap(ui_length(SPACE_S2))
-                    .child(div().flex_1().min_w_0().child(change))
-                    .child(
-                        button
-                            .min_width(FOOTER_ACTION_MIN_WIDTH)
-                            .variant(ButtonVariant::Primary),
-                    ),
+            let button = button
+                .min_width(FOOTER_ACTION_MIN_WIDTH)
+                .variant(ButtonVariant::Primary);
+            (
+                InlineText::new("release-meta").fixed(message),
+                tone,
+                button.into_any_element(),
             )
+        };
+        let version = column()
+            .flex_1()
+            .gap(ui_length(SPACE_S1))
+            .child(version::version_control(
+                dialog, picked, line, lines, title, cx,
+            ))
+            .child(caption("project-info", message, tone, cx));
+        let action = div()
+            .id("project-data-location")
+            .flex_none()
+            .when(download, |el| {
+                el.tooltip(|window, cx| {
+                    Tooltip::new(tr!("保存到实例的 datapacks 文件夹，可在游戏中手动导入。"))
+                        .build(window, cx)
+                })
+            })
+            .child(action);
+        let target = if matches!(layout, ReleaseLayout::Basic) {
+            div()
+        } else {
+            let control = Select::control(
+                "resource-world",
+                tr!("目标存档"),
+                tr!("选择存档"),
+                &state.world,
+                cx,
+            );
+            row()
+                .justify_between()
+                .child(
+                    TEXT_LABEL
+                        .label(div().flex_none(), tr!("目标存档"))
+                        .text_color(palette(cx).text_muted),
+                )
+                .child(
+                    div()
+                        .w(ui_length(METRIC_WORLD_PICKER))
+                        .min_w_0()
+                        .child(control),
+                )
+        };
+        layout.arrange(version, target, action)
     }
 }

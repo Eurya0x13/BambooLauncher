@@ -93,14 +93,6 @@ impl Composer {
                     }),
             )
             .child(drafting_grid(c.text_muted.opacity(0.052)))
-            .child(
-                row()
-                    .gap(SPACE_S2)
-                    .text_size(TEXT_LABEL.size)
-                    .text_color(c.text)
-                    .child(effects::glyph(IconName::Package, 18., 0., 1.))
-                    .child(tr!("实例地景")),
-            )
             .child(model)
             .child(
                 row()

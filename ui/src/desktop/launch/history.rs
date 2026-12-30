@@ -2,6 +2,7 @@ mod bundle;
 #[cfg(not(target_os = "android"))]
 mod live;
 mod records;
+mod report;
 mod view;
 use view::source_strip;
 
@@ -37,11 +38,12 @@ use crate::desktop::{
 
 pub(in crate::desktop) use bamboo_ui_launch::history::last_failure;
 use bamboo_ui_launch::history::*;
+use bamboo_ui_widgets::log::LogState;
 
 const LOG_ACTION: ControlSize = ControlSize::Medium;
 
 struct Preview {
-    scroll: ScrollHandle,
+    scroll: LogState,
     path: PathBuf,
     content: Option<Result<String, String>>,
 }
@@ -59,6 +61,7 @@ pub(in crate::desktop) struct HistoryPage {
     split: std::cell::Cell<bool>,
     refresh: usize,
     failures_only: bool,
+    folds: report::Folds,
     stats: Option<playtime::Stats>,
     deleting: bool,
     bundle: Option<bundle::PreviewPage>,
@@ -68,6 +71,10 @@ pub(in crate::desktop) struct HistoryPage {
 }
 
 impl HistoryPage {
+    pub(in crate::desktop) fn split_visible(&self) -> bool {
+        self.split.get()
+    }
+
     fn pop_subview(&mut self) -> bool {
         self.bundle.take().is_some()
             || self.preview.take().is_some()
@@ -91,6 +98,9 @@ impl HistoryPage {
     }
 
     fn pick(&mut self, id: Uuid) {
+        if self.selected != Some(id) {
+            self.folds = Default::default();
+        }
         self.bundle = None;
         self.selected = Some(id);
         self.pending_output = None;
@@ -152,6 +162,7 @@ impl AppShell {
                         && !entries.iter().any(|entry| entry.report.id == id)
                     {
                         page.selected = None;
+                        page.folds = Default::default();
                         page.bundle = None;
                         page.diagnosis = None;
                     }
@@ -319,6 +330,7 @@ impl AppShell {
                             page.deleting = false;
                             page.preview = None;
                             page.selected = None;
+                            page.folds = Default::default();
                             page.diagnosis = None;
                             page.data = None;
                             reset_scroll(&view.detail.scroll);
@@ -337,7 +349,7 @@ impl AppShell {
         reset_scroll(&self.detail.scroll);
         self.detail.logs.selected = Some(record);
         self.detail.logs.preview = Some(Preview {
-            scroll: ScrollHandle::new(),
+            scroll: LogState::new(),
             path: path.clone(),
             content: None,
         });

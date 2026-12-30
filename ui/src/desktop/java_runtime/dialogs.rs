@@ -9,8 +9,8 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, FormDialog, IconName, InputEvent, InputState,
-        SelectEvent, SelectFieldState, SheetFields, StatusTone, loading_indicator, new_select,
-        palette, status, tokens::*,
+        SelectEvent, SelectFieldState, SheetFields, StatusTone, new_select, palette, status,
+        tokens::*,
     },
     minecraft::java::{self, Distribution, Release},
 };
@@ -353,6 +353,9 @@ impl AppShell {
                                 window,
                                 cx,
                             );
+                            if let [only] = catalog.as_slice() {
+                                field.set_selected_value(&Some(only.version.clone()), window, cx);
+                            }
                         });
                         dialog.catalog = catalog;
                     }
@@ -436,22 +439,12 @@ impl AppShell {
                 .variant(ButtonVariant::Ghost)
                 .state(ButtonState::disabled_if(saving))
                 .on_click(cx.listener(|view, _, window, cx| view.close_java_path(window, cx)));
-            let submit = Button::new(
-                "submit-java-path",
-                if saving {
-                    tr!("正在验证…")
-                } else {
-                    tr!("添加路径")
-                },
-            )
-            .footer_action()
-            .variant(ButtonVariant::Primary)
-            .state(if saving {
-                ButtonState::Loading
-            } else {
-                ButtonState::Ready
-            })
-            .on_click(cx.listener(|view, _, window, cx| view.submit_java_path(window, cx)));
+            let submit = Button::new("submit-java-path", tr!("添加路径"))
+                .footer_action()
+                .variant(ButtonVariant::Primary)
+                .loading(saving)
+                .loading_label(tr!("正在验证…"))
+                .on_click(cx.listener(|view, _, window, cx| view.submit_java_path(window, cx)));
             let feedback = if let Some(error) = &dialog.error {
                 status(error.clone(), StatusTone::Danger, cx)
             } else {
@@ -468,17 +461,15 @@ impl AppShell {
                         .child(div().flex_1().min_w_0().child(input))
                         .child(browse),
                 )
-                .child(feedback)
-                .child(
-                    row()
-                        .justify_end()
-                        .pt(ui_length(SPACE_S2))
-                        .gap(ui_length(SPACE_S2))
-                        .child(cancel)
-                        .child(submit),
-                );
+                .child(feedback);
+            let footer = row()
+                .justify_end()
+                .gap(ui_length(SPACE_S2))
+                .child(cancel)
+                .child(submit);
             return Some(
                 FormDialog::new(tr!("添加自定义路径"), &dialog.focus)
+                    .footer(footer)
                     .render(
                         body,
                         move |window, cx| {
@@ -509,28 +500,13 @@ impl AppShell {
             &dialog.vendor,
             cx,
         );
-        let major = if dialog.selection.is_some() {
-            select_field(
-                "jre-major",
-                tr!("Java 主版本"),
-                tr!("选择版本"),
-                &dialog.major,
-                cx,
-            )
-            .into_any_element()
-        } else {
-            column()
-                .gap(SPACE_S1)
-                .child(TEXT_LABEL.apply(muted(tr!("Java 主版本"), cx)))
-                .child(
-                    Button::new("jre-major-pending", tr!("选择版本"))
-                        .tile()
-                        .full_width()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::Disabled),
-                )
-                .into_any_element()
-        };
+        let major = select_field(
+            "jre-major",
+            tr!("Java 主版本"),
+            tr!("选择版本"),
+            &dialog.major,
+            cx,
+        );
         let mut body = column().flex_shrink_0().gap(ui_length(SPACE_S3)).child(
             row()
                 .w_full()
@@ -541,11 +517,11 @@ impl AppShell {
         );
 
         if let Some((vendor, major)) = dialog.catalog_key {
+            // Keep the two editable filters visible while the version field resolves.
+            let field_height = ui_length(TEXT_LABEL.line_height + SPACE_S1 + BUTTON_SMALL);
             if dialog.query.is_some() {
-                body = body.child(loading_indicator(
-                    "loading-jre-catalog",
-                    tr!("正在读取 JRE 版本…"),
-                    cx,
+                body = body.child(row().min_h(field_height).justify_center().child(
+                    FormDialog::loading_row("loading-jre-catalog", tr!("正在读取 JRE 版本…"), cx),
                 ));
             } else if let Some(error) = &dialog.error {
                 let retry =
@@ -564,6 +540,17 @@ impl AppShell {
                     StatusTone::Neutral,
                     cx,
                 ));
+            } else if let [only] = dialog.catalog.as_slice() {
+                body = body.child(
+                    column()
+                        .gap(ui_length(SPACE_S1))
+                        .child(TEXT_LABEL.label(div(), tr!("具体版本")))
+                        .child(
+                            row()
+                                .min_h(ui_length(BUTTON_SMALL))
+                                .child(TEXT_ACTION.label(div().min_w_0(), only.version.clone())),
+                        ),
+                );
             } else {
                 body = body.child(select_field(
                     "jre-version",
@@ -596,17 +583,16 @@ impl AppShell {
         .variant(ButtonVariant::Primary)
         .state(ButtonState::disabled_if(release.is_none() || installed))
         .on_click(cx.listener(|view, _, window, cx| view.submit_jre_picker(window, cx)));
-        let body = body.child(
-            row()
-                .justify_end()
-                .gap(ui_length(SPACE_S2))
-                .child(cancel)
-                .child(submit),
-        );
+        let footer = row()
+            .justify_end()
+            .gap(ui_length(SPACE_S2))
+            .child(cancel)
+            .child(submit);
 
         Some(
             FormDialog::new(tr!("下载 JRE"), &dialog.focus)
                 .picker()
+                .footer(footer)
                 .render(
                     body,
                     move |window, cx| {

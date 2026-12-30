@@ -298,11 +298,22 @@ impl ResourcesView {
         let state = &self.resources.curseforge;
         let label = self.resources.kind.label();
         let list = column().gap(SPACE_S2);
+        let needs_game = state
+            .key
+            .as_ref()
+            .is_some_and(|search| search.loader.is_some() && search.game.is_none());
+        let header = |total| super::ResourcePager {
+            total,
+            page_size: PAGE_SIZE,
+            hint: needs_game.then(|| {
+                TEXT_CAPTION.apply(muted(tr!("选择游戏版本后应用 CurseForge 加载器筛选。"), cx))
+            }),
+        };
         let page = match &state.results {
             Remote::Idle | Remote::Loading => {
                 return (
-                    None,
-                    super::skeleton::results(tr!("正在搜索 CurseForge…"), cx),
+                    Some(header(0)),
+                    layout.loading(tr!("正在搜索 CurseForge…"), PAGE_SIZE, cx),
                 );
             }
             Remote::Failed(error) => {
@@ -332,18 +343,7 @@ impl ResourcesView {
             }
             Remote::Ready(page) => page,
         };
-        let total = page.total();
-        let needs_game = state
-            .key
-            .as_ref()
-            .is_some_and(|search| search.loader.is_some() && search.game.is_none());
-        let header = super::ResourcePager {
-            total,
-            page_size: PAGE_SIZE,
-            hint: needs_game.then(|| {
-                TEXT_CAPTION.apply(muted(tr!("选择游戏版本后应用 CurseForge 加载器筛选。"), cx))
-            }),
-        };
+        let header = header(page.total());
         if page.data.is_empty() {
             return (
                 Some(header),

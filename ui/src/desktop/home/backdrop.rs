@@ -31,6 +31,11 @@ fn phase(since: Option<Instant>, length: Duration, cx: &App) -> f32 {
     }
 }
 
+// Both scene-list routes use the same column split after subtracting the sidebar.
+fn scene_list_fits(width: f32, height: f32, scale: f32) -> bool {
+    width >= BREAKPOINT_RESOURCE_WIDTH * scale && height >= 480. * scale
+}
+
 fn main_page_switch(previous: Option<Route>, target: Route) -> bool {
     target.is_main_page() && previous.is_some_and(|from| from.is_main_page() && from != target)
 }
@@ -80,10 +85,7 @@ impl AppShell {
         let compact = self.appearance.compact;
         let fits = match self.route {
             Route::Resources | Route::Multiplayer if compact => self.compact_stage_fits(window),
-            Route::Resources => {
-                width >= BREAKPOINT_RESOURCE_WIDTH * scale && height >= 480. * scale
-            }
-            Route::Multiplayer => width >= 880. * scale && height >= 480. * scale,
+            Route::Resources | Route::Multiplayer => scene_list_fits(width, height, scale),
             _ => self.fits_stage(window),
         };
         if !fits && !matches!(self.route, Route::Launch(_)) {

@@ -5,7 +5,7 @@ use crate::minecraft::{
     launch::{Request, health},
 };
 
-use gpui_kit::component::tooltip::Tooltip;
+use bamboo_ui_widgets::settings::{Section, SettingRow};
 
 pub(super) enum State {
     Running(bool, Box<Summary>),
@@ -303,150 +303,38 @@ impl AppShell {
 
     fn health_repair(&self, id: ItemId, busy: bool, cx: &Context<Self>) -> Button {
         Button::new("repair-instance", tr!("修复并复检"))
-            .tile().variant(ButtonVariant::Primary)
-            .state(ButtonState::disabled_if(busy)).on_click(cx.listener(move |view, _, win, cx| {
+            .tile()
+            .variant(ButtonVariant::Primary)
+            .state(ButtonState::disabled_if(busy))
+            .on_click(cx.listener(move |view, _, win, cx| {
+                let message = tr!(
+                    "按当前设置补齐 Java、游戏文件、资源与加载器，再检查一次。不会启动游戏或更改模组。"
+                );
                 view.confirm(
                     tr!("文件与运行时修复"),
-                    tr!("按当前设置补齐 Java、游戏文件、资源与加载器，再检查一次。不会启动游戏或更改模组。").into(),
-                    Vec::new(), tr!("修复并复检"), ButtonVariant::Primary, win, cx,
+                    message.into(),
+                    Vec::new(),
+                    tr!("修复并复检"),
+                    ButtonVariant::Primary,
+                    win,
+                    cx,
                     move |v, _, cx| v.check_health(id, true, cx),
                 );
             }))
     }
 
-    pub(super) fn health_summary(&self, id: ItemId, cx: &Context<Self>) -> Div {
-        let c = palette(cx);
-        let state = self.detail.health.as_ref();
-        let summary = match state {
-            Some(State::Running(_, s) | State::Ready(s)) => Some(s.as_ref()),
-            _ => None,
-        };
-        let issues = summary
-            .into_iter()
-            .flat_map(|s| s.entries.iter().flatten())
-            .filter(|(tone, _)| matches!(tone, StatusTone::Warning | StatusTone::Danger))
-            .count();
-        let repairable = summary.is_some_and(Summary::repairable);
-        let title = match state {
-            Some(State::Running(true, _)) => tr!("正在修复并复检").to_owned(),
-            Some(State::Running(..)) => tr!("正在检查实例").to_owned(),
-            Some(State::Error(e)) => e.clone(),
-            None => tr!("实例还未安装完成").to_owned(),
-            _ if issues > 0 => tr_format!("发现 {} 个问题", issues),
-            _ => tr!("检查完成").to_owned(),
-        };
-        let header = Button::with_content(
-            "open-health-summary",
-            tr!("实例健康检查"),
-            row()
-                .min_w_0()
-                .gap(SPACE_S3)
-                .child(
-                    div()
-                        .text_color(if repairable { c.danger } else { c.accent_ink })
-                        .child(icon(IconName::Activity)),
-                )
-                .child(
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0()
-                        .child(TEXT_H3.apply(div().truncate().child(title)))
-                        .child(TEXT_CAPTION.apply(muted(tr!("查看详情"), cx))),
-                ),
-        )
-        .tile()
-        .full_width()
-        .variant(ButtonVariant::Ghost)
-        .track_focus(&self.detail.tool_triggers[0])
-        .on_click(cx.listener(move |v, _, w, cx| v.open_tool(id, tools::Tool::Health, w, cx)));
-        let labels = [
-            tr!("JVM 检查"),
-            tr!("游戏与依赖"),
-            tr!("游戏资源"),
-            tr!("图形配置"),
-            tr!("模组依赖检查"),
-            tr!("最近一次异常退出"),
-        ];
-        let cells = labels.chunks(2).enumerate().map(|(line, pair)| {
-            row()
-                .gap(SPACE_S3)
-                .children(pair.iter().enumerate().map(|(col, label)| {
-                    let index = line * 2 + col;
-                    let (tone, text) = state
-                        .map(|s| s.row(index))
-                        .unwrap_or((StatusTone::Neutral, tr!("等待检查")));
-                    let text = text.lines().next().unwrap_or_default();
-                    let marker = if matches!(tone, StatusTone::Active) {
-                        crate::design_system::loading_spinner(ICON_MEDIUM, cx).into_any_element()
-                    } else {
-                        icon(tone.marker().unwrap_or(IconName::Clock)).into_any_element()
-                    };
-                    let full_text = (text.chars().count() > 25).then(|| text.to_owned());
-                    let ink = if matches!(tone, StatusTone::Danger | StatusTone::Warning) {
-                        tone.color(c)
-                    } else {
-                        c.text_muted
-                    };
-                    row()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(SPACE_S2)
-                        .min_h(ui_length(BUTTON_LARGE))
-                        .child(div().text_color(tone.color(c)).child(marker))
-                        .child(
-                            column()
-                                .flex_1()
-                                .gap_0()
-                                .child(TEXT_LABEL.apply(div().child(*label)))
-                                .child(TEXT_CAPTION.apply(
-                                    div().truncate().text_color(ink).child(text.to_owned()),
-                                )),
-                        )
-                        .id(("instance-check", index))
-                        .when_some(full_text, |cell, text| {
-                            cell.aria_description(text.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(text.clone()).build(window, cx)
-                                })
-                        })
-                }))
-        });
-        column()
-            .w_full()
-            .flex_shrink_0()
-            .p(SPACE_S4)
-            .gap(SPACE_S1)
-            .bg(c.inset_surface())
-            .rounded(RADIUS_PANEL)
-            .g2(Curve::Panel)
-            .child(
-                row()
-                    .pb(SPACE_S3)
-                    .relative()
-                    .child(crate::design_system::Divider::Bottom)
-                    .child(div().flex_1().min_w_0().child(header))
-                    .child(self.health_refresh(id, cx))
-                    .children(
-                        (repairable && matches!(state, Some(State::Ready(_))))
-                            .then(|| self.health_repair(id, self.instance_busy(id), cx)),
-                    ),
-            )
-            .children(cells)
-    }
-
-    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
+    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> ToolPanel {
         let busy = self.instance_busy(id);
-        let mut panel = column().gap(SPACE_S2);
 
         let Some(state) = &self.detail.health else {
-            return panel.child(muted(tr!("实例还未安装完成"), cx));
+            return ToolPanel::new(muted(tr!("实例还未安装完成"), cx));
         };
 
-        let repair = self.health_repair(id, busy, cx);
         let summary = match state {
             State::Running(_, summary) | State::Ready(summary) => summary,
-            State::Error(error) => return panel.child(muted(error.clone(), cx)),
+            State::Error(error) => {
+                return ToolPanel::new(status(error.clone(), StatusTone::Danger, cx));
+            }
         };
         let labels = [
             (IconName::Cpu, tr!("JVM 检查")),
@@ -457,36 +345,28 @@ impl AppShell {
             (IconName::ScrollText, tr!("最近一次异常退出")),
         ];
         let colors = palette(cx);
-
+        let mut checks = Section::on(colors.paper()).with_symbols();
         for (index, (glyph, label)) in labels.into_iter().enumerate() {
             let (tone, description) = state.row(index);
-            let mark = crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx);
-            let mark = if matches!(tone, StatusTone::Active) {
-                mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
+            let marker = if matches!(tone, StatusTone::Active) {
+                crate::design_system::loading_mark(cx).into_any_element()
             } else {
-                mark.child(icon(glyph))
+                div()
+                    .text_color(tone.color(colors))
+                    .child(crate::design_system::sized_icon(
+                        tone.marker().unwrap_or(IconName::Clock),
+                        ICON_MEDIUM,
+                    ))
+                    .into_any_element()
             };
-
-            let mut item = row()
-                .w_full()
-                .border(STROKE_CONTROL)
-                .border_color(colors.border)
-                .g2_stroke(Curve::Control, STROKE_CONTROL)
-                .p(SPACE_S3)
-                .child(mark)
-                .child(
-                    column()
-                        .flex_1()
-                        .gap(SPACE_S1)
-                        .child(status(label, tone, cx))
-                        .child(TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
-                );
+            let mut item =
+                SettingRow::entry(label, description, cx).child(div().flex_none().child(marker));
 
             if index == Slot::Mods as usize && summary.mod_findings {
                 item = item.child(
                     Button::new("health-mods", tr!("检查依赖"))
                         .tile()
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Secondary)
                         .on_click(cx.listener(move |v, _, win, cx| v.open_mod_audit(id, win, cx))),
                 );
             }
@@ -497,7 +377,7 @@ impl AppShell {
                 item = item.child(
                     Button::new("health-logs", tr!("查看记录"))
                         .tile()
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Secondary)
                         .on_click(cx.listener(move |view, _, win, cx| {
                             view.set_detail_tab(DetailTab::Logs, win, cx);
                             view.detail.logs.select_record(record);
@@ -505,13 +385,17 @@ impl AppShell {
                 );
             }
 
-            panel = panel.child(item);
+            let entry = SettingRow::with_icon(Some(glyph), item.into_any_element(), cx);
+            checks = checks.child(bamboo_ui_widgets::list::ListRow::item(
+                ("health-result", index),
+                entry,
+            ));
         }
 
+        let mut panel = ToolPanel::new(checks.build());
         if matches!(state, State::Ready(_)) && summary.repairable() {
-            panel = panel.child(row().justify_end().child(repair));
+            panel = panel.action(self.health_repair(id, busy, cx));
         }
-
         #[cfg(target_os = "android")]
         if let Some(advice) = &summary.advice
             && self
@@ -519,7 +403,9 @@ impl AppShell {
                 .instance(id)
                 .is_some_and(|i| i.shared_directory.is_none())
         {
-            panel = panel.child(self.advice_button(id, advice, busy, cx));
+            panel.body = column()
+                .child(panel.body)
+                .child(self.advice_button(id, advice, busy, cx));
         }
 
         panel

@@ -578,9 +578,12 @@ impl AppShell {
             Some(Data::Online(w)) => w.capes.len(),
             Some(Data::Offline(_)) if !form.loading_local_capes => form.local_capes.len(),
             _ => {
-                return right.child(panel().child(heading(tr!("披风库"))).children(
-                    (form.refreshing || form.loading_local_capes).then(|| grid.placeholder(4, cx)),
-                ));
+                let content = if form.refreshing || form.loading_local_capes {
+                    grid.placeholder(4, cx)
+                } else {
+                    muted(tr!("暂时无法预览披风"), cx)
+                };
+                return right.child(panel().child(heading(tr!("披风库"))).child(content));
             }
         };
         // A tried cape is saved together with the skin.
@@ -602,6 +605,7 @@ impl AppShell {
                 )
                 .children(choice.map(|id| {
                     Button::new("toggle-cape", tr!("隐藏披风"))
+                        .loading_label(tr!("正在处理"))
                         .padding(SPACE_S2, SPACE_S1)
                         .size(ControlSize::Small)
                         .state(if form.saving_cape.is_some() {

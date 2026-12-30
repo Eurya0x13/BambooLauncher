@@ -137,6 +137,7 @@ fn new_browser(window: &mut Window, cx: &mut Context<ResourcesView>) -> Resource
         curseforge: CurseForgeBrowser::new(category_field),
         wheel: Default::default(),
         offset: 0,
+        pending_page: None,
         results_scroll: ListState::new(0, ListAlignment::Top, SPACE_S12).measure_all(),
         results_shown: None,
         release: None,
@@ -191,6 +192,9 @@ impl ResourcesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !matches!(action, SearchAction::Page { .. }) {
+            self.resources.pending_page = None;
+        }
         if self.resources.source() == ResourceSource::CurseForge {
             self.refresh_curseforge_search(action, window, cx);
         } else {

@@ -5,7 +5,34 @@ use bamboo_ui_accounts::head;
 use bamboo_ui_accounts::layout::Layout;
 use gpui_kit::Div;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Portrait {
+    Model,
+    Loading,
+    Avatar,
+}
+
+impl Portrait {
+    fn resolve(has_skin: bool, trying: bool, refreshing: bool) -> Self {
+        if has_skin || trying {
+            Self::Model
+        } else if refreshing {
+            Self::Loading
+        } else {
+            Self::Avatar
+        }
+    }
+}
+
 impl Form {
+    fn portrait(&self) -> Portrait {
+        Portrait::resolve(
+            self.current.is_some(),
+            self.pending.is_some(),
+            self.refreshing,
+        )
+    }
+
     fn changed(&self) -> bool {
         self.pending.is_some() || self.trying_cape.is_some()
     }
@@ -62,8 +89,10 @@ impl AppShell {
         let Some(form) = &self.accounts.appearance else {
             return Vec::new();
         };
-        if form.current.is_none() && form.pending.is_none() {
-            return Vec::new();
+        match form.portrait() {
+            Portrait::Loading => return Vec::new(),
+            Portrait::Avatar => return vec![tr!("暂时无法预览皮肤").to_owned()],
+            Portrait::Model => {}
         }
 
         let skin = match form.pending.and_then(|index| form.tiles.get(index)) {
@@ -87,6 +116,13 @@ impl AppShell {
         vec![skin, cape.unwrap_or_else(|| tr!("未使用披风").to_owned())]
     }
 
+    pub(in crate::desktop::accounts) fn can_reset_character(&self) -> bool {
+        self.accounts
+            .appearance
+            .as_ref()
+            .is_some_and(|form| form.portrait() == Portrait::Model)
+    }
+
     /// The figure is a square whose middle carries the body.
     pub(in crate::desktop::accounts) fn stage_character(
         &self,
@@ -99,7 +135,12 @@ impl AppShell {
             .flex()
             .items_center()
             .justify_center();
-        let Some(form) = &self.accounts.appearance else {
+        let Some(form) = self
+            .accounts
+            .appearance
+            .as_ref()
+            .filter(|form| form.portrait() != Portrait::Avatar)
+        else {
             let account = self.stage_account();
             return frame.children(account.map(|account| {
                 let size = units(side * 0.4).to_pixels(window.rem_size());
@@ -107,11 +148,8 @@ impl AppShell {
             }));
         };
 
-        if form.current.is_none() && form.pending.is_none() {
-            return frame.children(
-                form.refreshing
-                    .then(|| loading_spinner(ICON_MEDIUM, cx).into_any_element()),
-            );
+        if form.portrait() == Portrait::Loading {
+            return frame.child(loading_spinner(ICON_MEDIUM, cx));
         }
 
         form.player
@@ -148,22 +186,26 @@ impl AppShell {
             return panel.child(heading("")).child(muted(message, cx));
         };
         let failed = form.stale && !form.refreshing;
-        let error = form.error.clone().map(|error| {
-            row()
-                .gap(ui_length(SPACE_S2))
-                .child(
-                    status(error, StatusTone::Danger, cx)
-                        .flex_1()
-                        .min_w_0()
-                        .line_clamp(2),
-                )
-                .children(failed.then(|| {
-                    Button::new("reload-skin", tr!("重试"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx)))
-                }))
-        });
+        let error = form
+            .error
+            .clone()
+            .or_else(|| failed.then(|| tr!("暂时无法预览皮肤").to_owned()))
+            .map(|error| {
+                row()
+                    .gap(ui_length(SPACE_S2))
+                    .child(
+                        status(error, StatusTone::Danger, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(2),
+                    )
+                    .children(failed.then(|| {
+                        Button::new("reload-skin", tr!("重试"))
+                            .tile()
+                            .size(ControlSize::Small)
+                            .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx)))
+                    }))
+            });
         let hint = if form.refreshing {
             tr!("正在同步外观…")
         } else if form.online {
@@ -233,6 +275,7 @@ impl AppShell {
             .child(
                 div().flex_1().min_w_0().child(
                     Button::labeled_icon("save-look", save, IconName::Check)
+                        .loading_label(save)
                         .variant(ButtonVariant::Primary)
                         .full_width()
                         .state(if changed && form.busy && !form.refreshing {
@@ -277,6 +320,21 @@ impl AppShell {
             self.load_appearance(Some(Change::Upload(skin)), cx);
         } else if let Some(id) = cape {
             self.toggle_cape(id, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod portrait_tests {
+    use super::Portrait;
+
+    #[test]
+    fn failed_sync_only_replaces_an_empty_portrait() {
+        assert_eq!(Portrait::resolve(false, false, false), Portrait::Avatar);
+        assert_eq!(Portrait::resolve(false, false, true), Portrait::Loading);
+        for refreshing in [true, false] {
+            assert_eq!(Portrait::resolve(true, false, refreshing), Portrait::Model);
+            assert_eq!(Portrait::resolve(false, true, refreshing), Portrait::Model);
         }
     }
 }

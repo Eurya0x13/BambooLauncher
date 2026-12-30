@@ -316,7 +316,7 @@ impl ResourcesView {
             Remote::Idle | Remote::Loading => {
                 return (
                     None,
-                    super::skeleton::results(tr!("正在搜索 Modrinth…"), cx),
+                    layout.loading(tr!("正在搜索 Modrinth…"), modrinth::PAGE_SIZE, cx),
                 );
             }
             Remote::Failed(error) => {

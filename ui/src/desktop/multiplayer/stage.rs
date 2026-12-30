@@ -5,7 +5,7 @@ pub(in crate::desktop) use lounge::Lounge;
 use super::*;
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Continuous as _, ControlSize, Curve, IconName, InputState,
-    StatusTone, palette, sized_icon, status, tokens::*,
+    StatusTone, palette, resize_content, sized_icon, status, tokens::*,
 };
 use crate::desktop::staging::{
     field_face, filter_menu, scrollbar_lane, stage_bottom, stage_button, stage_top, units,
@@ -134,7 +134,7 @@ impl AppShell {
             .gap(ui_length(gap))
             .child(self.room_panel(cx))
             .children(join.then(|| self.join_panel(cx)))
-            .child(self.server_panel(cx))
+            .child(self.server_panel(chrome.pocket, cx))
             .child(row().flex_shrink_0().justify_center().child(credit));
         let bar = Scrollbar::vertical(&self.multiplayer.scroll).id("multiplayer-scrollbar");
         let lane = if self.appearance.compact {
@@ -258,7 +258,7 @@ impl AppShell {
             .child(div().flex_1().min_w_0().child(filter_menu(
                 "multiplayer-instance",
                 tr!("目标实例"),
-                move |open| face(open).state(ButtonState::disabled_if(!enabled)),
+                move |open, index| face(open, index).state(ButtonState::disabled_if(!enabled)),
                 options,
                 current,
                 &self.multiplayer.instance,
@@ -468,14 +468,10 @@ impl AppShell {
             .bg(c.surface_selected)
             .g2(Curve::Panel)
             .child(TEXT_CAPTION.apply(muted(label, cx)))
-            .child(
-                TEXT_MONO
-                    .apply(div())
-                    .truncate()
-                    .text_size(ui_length(TEXT_H2.size))
-                    .line_height(ui_length(TEXT_H1.line_height))
-                    .child(code),
-            )
+            .child(bamboo_ui_widgets::privacy::Privacy::new(
+                "room-secret",
+                code,
+            ))
     }
 
     fn invite_card(&self, code: &str, invitation: Option<&str>, cx: &Context<Self>) -> Div {
@@ -602,7 +598,7 @@ impl AppShell {
             )
     }
 
-    fn server_panel(&self, cx: &Context<Self>) -> Div {
+    fn server_panel(&self, short: bool, cx: &Context<Self>) -> Div {
         let state = &self.multiplayer;
         let selected = self.multiplayer_instance(cx);
         let ready = selected.is_some() && state.read_error.is_none();
@@ -654,37 +650,52 @@ impl AppShell {
                 cx,
             )
         });
-        if let Some(hint) = message
-            && state.servers.is_empty()
+        let compact = self.appearance.compact;
+        let gap = if compact { SPACE_S2 } else { SPACE_S4 };
+        let inset = if compact { SPACE_S3 } else { SPACE_S4 };
+        let empty = state.servers.is_empty();
+        let body = column()
+            .flex_none()
+            .gap(ui_length(gap))
+            .px(ui_length(inset))
+            .pt(ui_length(gap))
+            .pb(ui_length(if adding && !empty { SPACE_S2 } else { gap }));
+        let body = if let Some(hint) = message
+            && empty
         {
-            return panel(self.appearance.compact, cx)
-                .child(summary_action(
-                    self.appearance.compact,
-                    tr!("服务器"),
-                    hint,
-                    add,
-                    cx,
-                ))
-                .children(error);
-        }
-
-        panel(self.appearance.compact, cx)
-            .child(
+            body.child(summary_action(compact, tr!("服务器"), hint, add, cx))
+                .children(error)
+        } else {
+            body.child(
                 row()
                     .gap(ui_length(SPACE_COMPACT))
-                    .child(heading(self.appearance.compact, tr!("服务器")))
+                    .child(heading(compact, tr!("服务器")))
                     .children(summary)
                     .child(div().flex_1())
                     .children(refresh)
                     .children(add),
             )
             .children(error)
-            .child(
+            .children(message.map(|message| muted(message, cx)))
+            .children(adding.then(|| self.server_form(cx)))
+        };
+
+        // Keep a single live form. Existing servers follow its measured bottom
+        // edge, while the outer surface keeps the same scroll item and corners.
+        // Short viewports need the final extent for scroll_to_top_of_item.
+        let card = bamboo_ui_widgets::card::surface(column().flex_none().gap_0(), palette(cx));
+        let card = if short {
+            card.child(body)
+        } else {
+            card.child(resize_content("server-editor-height", body))
+        };
+        card.when(!empty, |card| {
+            card.child(
                 column()
-                    .flex_shrink_0()
+                    .flex_none()
+                    .px(ui_length(inset))
+                    .pb(ui_length(gap))
                     .gap(ui_length(SPACE_S2))
-                    .children(message.map(|message| muted(message, cx)))
-                    .children(adding.then(|| self.server_form(cx)))
                     .children(
                         state
                             .servers
@@ -692,6 +703,7 @@ impl AppShell {
                             .map(|server| self.server_card(server, selected, cx)),
                     ),
             )
+        })
     }
 
     fn server_form(&self, cx: &Context<Self>) -> Div {

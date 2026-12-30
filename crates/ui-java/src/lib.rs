@@ -3,12 +3,17 @@
 extern crate bamboo_i18n;
 
 use bamboo_design::design_system::{
-    Button, ButtonState, ButtonVariant, IconName, StatusTone, status, toggle, tokens::*,
+    Button, ButtonState, ButtonVariant, IconName, StatusTone, palette, status, toggle, tokens::*,
 };
-use bamboo_ui_widgets::{Dispatch, column, muted, row};
+use bamboo_ui_widgets::{
+    Dispatch, column,
+    list::ListRow,
+    muted, row,
+    settings::{Section, SettingRow, TrackedRow},
+};
 use gpui_kit::{
-    App, Div, ElementId, InteractiveElement as _, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, component::tooltip::Tooltip, div,
+    App, Div, ElementId, InteractiveElement as _, ParentElement as _, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, component::tooltip::Tooltip, div, px,
 };
 
 pub struct Job<A> {
@@ -100,7 +105,9 @@ impl<A: Clone + 'static> Controls<A> {
                 };
                 row()
                     .flex_shrink_0()
-                    .gap(SPACE_S1)
+                    .gap(ui_length(SPACE_S1))
+                    .flex_wrap()
+                    .justify_end()
                     .child(
                         Button::icon_only("copy-java-path", tr!("复制路径"), IconName::Copy)
                             .tile()
@@ -228,130 +235,126 @@ impl<A> Record<A> {
     }
 }
 
+// Base wrapping on the space needed for the description, independently of
+// the length of the path. Narrow rows can move the controls together below it.
+fn record_labels(heading: Div, details: Option<Div>) -> Div {
+    ListRow::label_group(Some(heading), details)
+        .flex_basis(ui_length(px(MEASURE_DETAIL_COLUMN_MIN)))
+        .flex_grow(1.)
+}
+
 impl<A: Clone + 'static> Record<A> {
     fn render(self, panel: &Panel<A>, cx: &App) -> gpui_kit::Stateful<Div> {
-        column()
+        let heading = row()
+            .min_w_0()
+            .flex_wrap()
+            .gap(ui_length(SPACE_S2))
+            .gap_y(ui_length(SPACE_S1))
+            .child(TEXT_H3.label(div(), self.title))
+            .child(status(self.state, self.tone, cx));
+
+        let details = self.description.map(|text| {
+            column()
+                .gap_0()
+                .child(detail("java-runtime-label", text, cx))
+                .children(
+                    self.path
+                        .map(|path| detail("java-runtime-path", path, cx).text_ellipsis_start()),
+                )
+        });
+
+        SettingRow::line()
             .id(self.id)
             .role(Role::Row)
-            .w_full()
             .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-            .gap(ui_length(SPACE_S1))
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        row()
-                            .min_w_0()
-                            .flex_wrap()
-                            .gap(ui_length(SPACE_S2))
-                            .child(TEXT_H3.apply(div().child(self.title)))
-                            .child(status(self.state, self.tone, cx)),
-                    )
-                    .child(self.controls.render(panel)),
-            )
-            .children(
-                self.description
-                    .map(|text| detail("java-runtime-label", text, cx)),
-            )
-            .children(
-                self.path
-                    .map(|path| detail("java-runtime-path", path, cx).text_ellipsis_start()),
-            )
+            .py(ui_length(SPACE_S3))
+            .flex_wrap()
+            .gap_y(ui_length(SPACE_S2))
+            .child(record_labels(heading, details))
+            .child(self.controls.render(panel).max_w_full().ml_auto())
     }
 }
 
-struct Layout {
-    inline_summary: bool,
-    available: usize,
-}
-
-impl Layout {
-    fn measure<A>(width: f32, rows: &[Record<A>]) -> Self {
-        Self {
-            inline_summary: width < 590.,
-            available: rows.iter().filter(|record| record.available).count(),
-        }
-    }
+fn available_count<A>(rows: &[Record<A>]) -> usize {
+    rows.iter().filter(|record| record.available).count()
 }
 
 pub struct Panel<'a, A> {
     pub busy: bool,
     pub error: Option<&'a String>,
+    pub scroll: &'a ScrollHandle,
     pub actions: Dispatch<A>,
 }
 
 impl<A: Clone + 'static> Panel<'_, A> {
-    pub fn render(
-        &self,
-        panel: Div,
-        heading: Div,
-        width: f32,
-        actions: Option<Div>,
-        rows: Vec<Record<A>>,
-        cx: &App,
-    ) -> Div {
-        let layout = Layout::measure(width, &rows);
+    pub fn render(&self, actions: Option<Div>, rows: Vec<Record<A>>, cx: &App) -> Div {
         let count = rows.len();
-        let available = layout.available;
         let can_add = actions.is_some();
-        let heading = if layout.inline_summary {
-            row().flex_wrap().gap(SPACE_S2)
-        } else {
-            column().gap(SPACE_S1)
-        }
-        .child(heading);
-        let heading = heading.children((count > 0).then(|| {
+        let summary = (count > 0).then(|| {
+            let available = available_count(&rows);
             let summary = tr_format!(
                 "{available} 个可用 / {count} 条记录",
                 available = available,
                 count = count
             );
             TEXT_DETAIL
-                .apply(muted(summary, cx))
+                .label(div().text_color(palette(cx).text_muted), summary)
                 .id("java-status")
                 .role(Role::Status)
-        }));
+        });
 
-        panel
-            .gap(ui_length(SPACE_S4))
-            .child(
-                row()
-                    .w_full()
+        let section = Section::on(palette(cx).surface)
+            .children((summary.is_some() || can_add).then(|| {
+                let toolbar = SettingRow::line()
                     .flex_wrap()
-                    .justify_between()
-                    .child(heading)
-                    .children(actions),
-            )
+                    .gap_y(ui_length(SPACE_S2))
+                    .py(ui_length(SPACE_S2))
+                    .children(summary)
+                    .children(actions.map(|buttons| {
+                        buttons
+                            .min_w_0()
+                            .max_w_full()
+                            .ml_auto()
+                            .justify_end()
+                            .gap(ui_length(SPACE_S2))
+                    }));
+                TrackedRow::new("java-runtime-toolbar", self.scroll, toolbar)
+            }))
             .children(self.error.map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")
                     .role(Role::Alert)
+                    .py(ui_length(SPACE_S3))
             }))
-            .children((count > 0).then(|| {
-                column()
-                    .w_full()
-                    .gap(ui_length(SPACE_S4))
-                    .children(rows.into_iter().map(|record| record.render(self, cx)))
-                    .id("java-runtimes")
-                    .role(Role::Table)
-                    .aria_label(tr!("Java 运行时列表"))
+            .children(rows.into_iter().map(|record| {
+                TrackedRow::new(record.id.clone(), self.scroll, record.render(self, cx))
             }))
             .children(
                 (can_add && count == 0 && !self.busy && self.error.is_none()).then(|| {
-                    TEXT_BODY.apply(muted(
-                        tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
-                        cx,
-                    ))
+                    TEXT_BODY
+                        .apply(muted(
+                            tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
+                            cx,
+                        ))
+                        .py(ui_length(SPACE_S3))
                 }),
-            )
+            );
+        if count == 0 {
+            return section.build();
+        }
+        column().w_full().child(
+            section
+                .build()
+                .id("java-runtimes")
+                .role(Role::Table)
+                .aria_label(tr!("Java 运行时列表")),
+        )
     }
 }
 
 fn detail(id: &'static str, text: String, cx: &App) -> gpui_kit::Stateful<Div> {
-    TEXT_DETAIL
-        .apply(muted(text.clone(), cx))
+    TEXT_SETTINGS_SUPPORTING
+        .label(div().text_color(palette(cx).text_muted), text.clone())
         .id(id)
         .min_w_0()
         .truncate()
@@ -390,7 +393,22 @@ mod tests {
     }
 
     #[test]
-    fn mixed_records_reflow_without_changing_availability() {
+    fn long_paths_do_not_raise_the_minimum_width_or_push_actions_off_screen() {
+        let long = format!("/{}/bin/java", "jdk/custom/".repeat(40));
+        for path in [None, Some(long)] {
+            let mut labels = record_labels(div().child("Java 21"), path.map(|p| div().child(p)));
+            let style = labels.style();
+            assert_eq!(style.min_size.width, Some(px(0.).into()));
+            assert_eq!(
+                style.flex_basis,
+                Some(ui_length(px(MEASURE_DETAIL_COLUMN_MIN)).into())
+            );
+            assert_eq!(style.flex_grow, Some(1.));
+        }
+    }
+
+    #[test]
+    fn only_enabled_and_ready_records_count_as_available() {
         let rows = [
             Record::bundled(17, None, None, 3, false),
             Record::bundled(21, Some("21.0.1".into()), None, 4, true),
@@ -398,11 +416,8 @@ mod tests {
             installed(false, Some((Removal::Forget, 5))),
             Record::installing("download", 25, "JRE".into(), job()),
         ];
-        for (width, inline) in [(589., true), (590., false), (320., true)] {
-            let layout = Layout::measure(width, &rows);
-            assert_eq!(layout.inline_summary, inline);
-            assert_eq!(layout.available, 2);
-        }
+        assert_eq!(available_count(&rows), 2);
+        assert_eq!(available_count(&rows[..0]), 0);
         assert!(matches!(
             rows[2].controls,
             Controls::Manage { remove: None, .. }

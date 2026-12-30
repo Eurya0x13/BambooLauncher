@@ -54,6 +54,18 @@ impl Cells {
 impl Grid {
     pub const PAGER: f32 = logical::METRIC_LIBRARY_PAGER;
 
+    pub fn gutter(width: f32, compact: bool) -> f32 {
+        if compact {
+            compact_gutter(width)
+        } else {
+            regular_gutter(width)
+        }
+    }
+
+    pub fn strip_height(compact: bool) -> f32 {
+        Cells::new(compact).strip
+    }
+
     /// `width` and `height` are the page below its header. `strip` is false while a
     /// selection has no single instance to show. `dense` fits smaller islands.
     pub fn new(
@@ -78,11 +90,7 @@ impl Grid {
         let cells = Cells::new(compact);
         let density = if dense { 0.75 } else { 1. };
         let minimum = (cells.width * density).max(MEASURE_ISLAND_COMPACT_MIN);
-        let padding = if compact {
-            compact_gutter(width)
-        } else {
-            regular_gutter(width)
-        };
+        let padding = Self::gutter(width, compact);
         let body = (width - padding * 2.).max(1.);
         let gap = cells.gap * density;
         let stacked_toolbar = if compact {

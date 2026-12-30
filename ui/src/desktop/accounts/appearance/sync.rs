@@ -168,7 +168,8 @@ impl AppShell {
 
         form.busy = true;
 
-        if action.is_some() || form.data.is_some() {
+        // A failed first sync has no cached data. Clear its error when retrying too.
+        if action.is_some() || form.data.is_some() || form.stale {
             form.error = None;
         }
 

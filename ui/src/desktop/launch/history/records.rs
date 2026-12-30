@@ -1,6 +1,7 @@
 //! History filters operate on the loaded archive. Never change the scope of deletion.
 use super::*;
-use crate::design_system::PickerBar;
+use crate::design_system::Choice;
+use bamboo_ui_widgets::menu;
 
 impl HistoryPage {
     pub(super) fn matches(&self, entry: &Entry) -> bool {
@@ -11,16 +12,30 @@ impl HistoryPage {
 }
 
 impl AppShell {
-    pub(super) fn record_filters(&self, cx: &Context<Self>) -> gpui_kit::Stateful<Div> {
+    pub(super) fn record_filters(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
         let filtered = self.detail.logs.failures_only;
-        PickerBar::segmented(
+        let label = if filtered {
+            tr!("失败")
+        } else {
+            tr!("全部")
+        };
+        menu::attach_choices(
             "history-filter",
+            move |open| {
+                menu::choice_button("history-filter-trigger", label, open)
+                    .variant(ButtonVariant::Ghost)
+                    .padding(SPACE_S2, SPACE_S1)
+            },
             tr!("启动记录"),
-            &[(None, tr!("全部")), (None, tr!("失败"))],
-            usize::from(filtered),
-            cx.listener(move |view, index: &usize, _, cx| {
+            [
+                Choice::new(false, tr!("全部")),
+                Choice::new(true, tr!("失败")),
+            ],
+            filtered,
+            cx.listener(move |view, failed: &bool, _, cx| {
                 let history = &mut view.detail.logs;
-                history.failures_only = *index == 1;
+                history.failures_only = *failed;
+                history.folds = Default::default();
                 history.preview = None;
                 history.pending_output = None;
                 history.selected = None;
@@ -29,7 +44,6 @@ impl AppShell {
                 view.analyze_record(cx);
                 cx.notify();
             }),
-            cx,
         )
     }
 }

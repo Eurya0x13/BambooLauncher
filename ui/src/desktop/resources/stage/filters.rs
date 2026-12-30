@@ -21,7 +21,7 @@ fn group(title: &'static str, field: Div, cx: &App) -> Div {
 impl ResourcesView {
     pub(super) fn resource_target_menu(
         &self,
-        face: impl FnOnce(bool) -> Button + 'static,
+        face: impl FnOnce(bool, usize) -> Button + 'static,
         cx: &Context<Self>,
     ) -> Div {
         let state = &self.resources;
@@ -31,7 +31,7 @@ impl ResourcesView {
         filter_menu_with(
             "resource-target",
             tr!("目标实例"),
-            move |open| face(open).state(ButtonState::disabled_if(current.is_none())),
+            move |open, index| face(open, index).state(ButtonState::disabled_if(current.is_none())),
             options,
             current,
             &state.target,
@@ -83,20 +83,23 @@ impl ResourcesView {
         let state = &self.resources;
         let sort = state.sort.read(cx).selected_value().copied();
         let sort = sort.unwrap_or_default();
-        let source = filter_menu(
-            "resource-source",
-            tr!("下载源"),
-            place.face(
-                "resource-source-chip",
-                self.resource_source_label(),
-                false,
-                false,
-                cx,
-            ),
-            state.menu_items.sources.borrow().clone(),
-            state.source(),
-            &state.source,
-        );
+        let sources = state.menu_items.sources.borrow().clone();
+        let source = (sources.len() > 1).then(|| {
+            filter_menu(
+                "resource-source",
+                tr!("下载源"),
+                place.face(
+                    "resource-source-chip",
+                    self.resource_source_label(),
+                    false,
+                    false,
+                    cx,
+                ),
+                sources,
+                state.source(),
+                &state.source,
+            )
+        });
         let game = self.version_menu(place, cx);
         let loader = matches!(state.kind, ResourceKind::Pack | ResourceKind::Mod).then(|| {
             let label = state
@@ -339,26 +342,37 @@ impl ResourcesView {
     ) -> Div {
         let size = pager.page_size;
         let last = pager.total.div_ceil(size).max(1);
-        let controls = Pagination::new(self.resources.offset / size, last).simple(
+        let page = Pagination::new(self.resources.offset / size, last);
+        let controls = page.simple(
             "resource-page",
             false,
             cx,
             move |view, index, window, cx| {
+                if !view.active || view.resources.searching() {
+                    return;
+                }
                 let action = SearchAction::Page {
                     offset: index * size,
                 };
                 view.refresh_resource_results(action, window, cx);
+                if view.resources.searching() {
+                    view.resources.pending_page = Some(page);
+                }
             },
         );
 
-        row()
-            .flex_shrink_0()
-            .justify_center()
-            .h(ui_length(if short {
-                BUTTON_MEDIUM
-            } else {
-                METRIC_RESOURCE_FOOTER
-            }))
-            .child(controls.gap(ui_length(SPACE_S3)))
+        page_slot(short, controls.gap(ui_length(SPACE_S3)))
     }
+}
+
+pub(super) fn page_slot(short: bool, controls: Div) -> Div {
+    row()
+        .flex_shrink_0()
+        .justify_center()
+        .h(ui_length(if short {
+            BUTTON_MEDIUM
+        } else {
+            METRIC_RESOURCE_FOOTER
+        }))
+        .child(controls)
 }

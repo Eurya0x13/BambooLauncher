@@ -134,7 +134,12 @@ impl AppShell {
             items,
         } = matching_rows(instance, kind, world, &search);
         let data = kind == ResourceKind::Data;
-        let separate = compact && data;
+        let choose_world = data && state.world_options.len() > 1;
+        let separate = compact && choose_world;
+        let target = match state.world_options.as_ref() {
+            [only] if data => Some(TEXT_DETAIL.apply(muted(only.text(), cx).min_w_0().truncate())),
+            _ => None,
+        };
         let count = items.len();
         let actions = row().flex_shrink_0().gap(ui_length(SPACE_S2));
         #[cfg(not(target_os = "android"))]
@@ -163,13 +168,15 @@ impl AppShell {
                 ToolbarSearch::new("installed-content-query", tr!("搜索内容"), &state.query);
             div().flex_1().min_w_0().child(input.render(false))
         });
-        let fields = (has_content || data || (!compact && world_tab)).then(|| {
+        let back = self.world_data_back(cx);
+        let show_fields = show_search || choose_world || back.is_some() || (!compact && world_tab);
+        let fields = show_fields.then(|| {
             row()
                 .gap(if compact { SPACE_S1 } else { SPACE_S2 })
                 .when(!has_content, |bar| bar.justify_end())
-                .children(self.world_data_back(cx))
+                .children(back)
                 .when(!separate, |bar| bar.children(query.take()))
-                .children(data.then(|| {
+                .children(choose_world.then(|| {
                     filter_field(
                         "content-world",
                         tr!("目标存档"),
@@ -200,7 +207,11 @@ impl AppShell {
                     .child(row().child(field))
             })
         });
-        let page = page.title_count(count).actions(actions).body_header(fields);
+        let page = page
+            .title_count(count)
+            .title_companion(target)
+            .actions(actions)
+            .body_header(fields);
         if items.is_empty() {
             let searched = in_target;
             let note = if data && has_content && world.is_none() && compact {
@@ -519,6 +530,10 @@ mod tests {
                 folder: folder.into(),
             },
         };
+        let (only, _) = ContentPage::world_choices(&instance, None);
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].value, None);
+
         instance.worlds.push(save(12, "Plains"));
         let (before, _) = ContentPage::world_choices(&instance, None);
         assert_eq!(before.len(), 2);

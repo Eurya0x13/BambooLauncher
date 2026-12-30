@@ -477,7 +477,7 @@ impl AppShell {
         id: ItemId,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.launch_blocked(id) {
+        if self.launch_state(id).1 {
             return row().flex_none().child(
                 self.launch_button("home-busy", id, cx)
                     .padding(SPACE_S3, SPACE_COMPACT),

@@ -2,6 +2,17 @@ use super::layout::{CAMERA, FlightPose, Path};
 use super::*;
 
 #[test]
+fn half_screen_scene_lists_keep_their_shared_split() {
+    for scale in [0.875, 1., 1.2] {
+        let width = BREAKPOINT_RESOURCE_WIDTH * scale;
+        assert!(scene_list_fits(868. * scale, 1031. * scale, scale));
+        assert!(scene_list_fits(width, 480. * scale, scale));
+        assert!(!scene_list_fits(width - 1., 1031. * scale, scale));
+        assert!(!scene_list_fits(868. * scale, 479. * scale, scale));
+    }
+}
+
+#[test]
 fn main_page_switches_skip_camera_flights_in_both_directions() {
     for route in [
         Route::Instances,

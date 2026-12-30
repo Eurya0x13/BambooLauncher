@@ -2,14 +2,20 @@
 use std::time::Instant;
 
 use bamboo_ui_widgets::settings::Destination;
-use gpui_kit::{Context, Div, ScrollHandle, Window, px};
+use gpui_kit::{Context, Div, Pixels, ScrollHandle, Window, px};
 
 use super::{SettingsTab, cards::Group, search::Search};
 use crate::design_system::{
     IconName, Spring,
-    tokens::{MOTION_NORMAL, MOTION_SETTLE},
+    tokens::{
+        METRIC_SETTINGS_SEARCH, METRIC_SETTINGS_SEARCH_COMPACT, MOTION_NORMAL, MOTION_SETTLE,
+        SPACE_S4,
+    },
 };
-use crate::desktop::{app_shell::AppShell, staging::TabViewport};
+use crate::desktop::{
+    app_shell::AppShell,
+    staging::{TabViewport, scrollable_tab_width},
+};
 
 pub(in crate::desktop) struct SettingsNav {
     pub(super) tabs: TabViewport,
@@ -96,11 +102,9 @@ impl SettingsTab {
         Self::About,
     ];
 
-    #[cfg(test)]
-    fn visible(controls: bool) -> impl Iterator<Item = Self> + Clone {
-        Self::ALL
-            .into_iter()
-            .filter(move |tab| *tab != Self::Controls || controls)
+    fn visible(controls: bool) -> impl Iterator<Item = Self> {
+        let tabs: &[Self] = if controls { &Self::ALL } else { &Self::DESKTOP };
+        tabs.iter().copied()
     }
 
     pub(super) fn destination(self) -> Destination {
@@ -135,7 +139,26 @@ impl SettingsTab {
     }
 }
 
+// Reserve the measured tab slots before giving the search field its wider form.
+// Neither keyboard focus nor the current query changes this budget.
+fn header_widths(width: f32, tabs: f32, compact: bool) -> (f32, Pixels) {
+    let available = width - f32::from(SPACE_S4);
+    let field = if compact || available < tabs + f32::from(METRIC_SETTINGS_SEARCH) {
+        METRIC_SETTINGS_SEARCH_COMPACT
+    } else {
+        METRIC_SETTINGS_SEARCH
+    };
+    ((available - f32::from(field)).max(1.), field)
+}
+
 impl AppShell {
+    pub(super) fn settings_header_widths(&self, width: f32, window: &Window) -> (f32, Pixels) {
+        let tabs = SettingsTab::visible(self.controls.available)
+            .map(|tab| scrollable_tab_width(tab.title(), window))
+            .sum();
+        header_widths(width, tabs, self.appearance.compact)
+    }
+
     pub(super) fn settings_tabs(&mut self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let controls = self.controls.available;
         let current = self.settings_tab;
@@ -187,6 +210,28 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_shrinks_before_tabs_scroll_and_stays_compact_on_small_screens() {
+        let tabs = 532.;
+        let gap = f32::from(SPACE_S4);
+        let full = tabs + gap + f32::from(METRIC_SETTINGS_SEARCH);
+        let small = tabs + gap + f32::from(METRIC_SETTINGS_SEARCH_COMPACT);
+        assert_eq!(
+            header_widths(full, tabs, false),
+            (tabs, METRIC_SETTINGS_SEARCH)
+        );
+        assert_eq!(
+            header_widths(full, tabs, true).1,
+            METRIC_SETTINGS_SEARCH_COMPACT
+        );
+        let (strip, field) = header_widths(full - 0.5, tabs, false);
+        assert_eq!(field, METRIC_SETTINGS_SEARCH_COMPACT);
+        assert!(strip > tabs);
+        assert_eq!(header_widths(small, tabs, false).0, tabs);
+        assert_eq!(header_widths(small - 0.5, tabs, false).0, tabs - 0.5);
+        assert_eq!(header_widths(0., tabs, false).0, 1.);
+    }
 
     #[test]
     fn controls_visibility_depends_on_host_capability() {

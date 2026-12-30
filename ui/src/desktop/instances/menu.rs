@@ -1,6 +1,6 @@
 use super::*;
 use crate::desktop::widgets::menu;
-use gpui_kit::{AnyElement, MouseButton, WeakEntity};
+use gpui_kit::{AnyElement, Pixels, Size, WeakEntity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -9,6 +9,7 @@ enum Action {
     Landscape,
     Logs,
     Advanced,
+    Folder,
     Favorite,
     Pin,
     Edit,
@@ -39,7 +40,11 @@ fn actions(ready: bool, home: bool, busy: bool, blocked: bool) -> Vec<Action> {
 
 pub(super) enum Trigger {
     Overflow(gpui_kit::Pixels),
-    Action(Button),
+    Group {
+        button: Button,
+        bounds: Size<Pixels>,
+        collapsed: bool,
+    },
     Card(Button),
 }
 
@@ -52,6 +57,13 @@ impl AppShell {
     ) -> AnyElement {
         let id = instance.id;
         let explicit = !matches!(trigger, Trigger::Card(_));
+        let collapsed = matches!(
+            trigger,
+            Trigger::Group {
+                collapsed: true,
+                ..
+            }
+        );
         let key = if explicit {
             "instance-overflow-menu"
         } else {
@@ -96,6 +108,9 @@ impl AppShell {
                 if view.appearance.compact {
                     options.retain(|action| *action != Action::Logs);
                 }
+                if collapsed && item.content_directory().is_some() {
+                    options.insert(0, Action::Folder);
+                }
                 if item.directory.is_none() && !view.instance_busy(id) {
                     options.push(Action::Delete);
                 }
@@ -111,6 +126,7 @@ impl AppShell {
                         Action::Logs => (tr!("启动日志"), IconName::ScrollText),
                         Action::Advanced => (tr!("高级游戏设置"), IconName::Settings),
                         Action::Details => (tr!("查看详情"), IconName::Info),
+                        Action::Folder => (super::strip::folder_label(), management::path_icon()),
                         Action::Edit => (tr!("编辑实例"), IconName::Pencil),
                         Action::Favorite => {
                             let starred = tags.is_some_and(|tags| tags.favorite);
@@ -159,6 +175,7 @@ impl AppShell {
                                 if !matches!(
                                     action,
                                     Action::Details
+                                        | Action::Folder
                                         | Action::Landscape
                                         | Action::Logs
                                         | Action::Advanced
@@ -198,6 +215,7 @@ impl AppShell {
                                         }
                                     }
                                     Action::Details => view.open_detail(id, window, cx),
+                                    Action::Folder => view.open_game_folder(id, cx),
                                     Action::Edit
                                         if view.appearance.compact
                                             && view.route == Route::Detail(id) =>
@@ -248,8 +266,8 @@ impl AppShell {
                 menu::attach_right_click((key, id), body, title, entries)
             }
             Trigger::Card(body) => menu::attach_context((key, id), body, title, entries),
-            Trigger::Action(button) => {
-                menu::attach((key, id), button, MouseButton::Left, title, entries)
+            Trigger::Group { button, bounds, .. } => {
+                menu::grouped_dropdown((key, id), button, bounds, title, entries)
             }
         }
     }

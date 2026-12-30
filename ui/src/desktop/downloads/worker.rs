@@ -55,25 +55,28 @@ impl AppShell {
             return;
         }
 
-        if let Err(error) =
-            result.and_then(|installed| self.complete_download(index, installed, window, cx))
+        let warning = match result
+            .and_then(|installed| self.complete_download(index, installed, window, cx))
         {
-            let message = match self.downloads[index].kind {
-                DownloadKind::ModUpdates { .. } | DownloadKind::PackUpdate { .. } => {
-                    tr!("更新失败，可在进度页查看原因或重试")
-                }
-                DownloadKind::Migration(_)
-                | DownloadKind::LocalPack(_)
-                | DownloadKind::LocalMods { .. } => {
-                    tr!("导入失败，可在进度页查看原因或重试")
-                }
-                _ => tr!("安装失败，可在进度页重试"),
-            };
-            self.downloads[index].state = DownloadState::Failed(format!("{error:#}"));
-            self.downloads[index].save_failure();
-            self.notify_error(message, cx);
-            return;
-        }
+            Ok(warning) => warning,
+            Err(error) => {
+                let message = match self.downloads[index].kind {
+                    DownloadKind::ModUpdates { .. } | DownloadKind::PackUpdate { .. } => {
+                        tr!("更新失败，可在进度页查看原因或重试")
+                    }
+                    DownloadKind::Migration(_)
+                    | DownloadKind::LocalPack(_)
+                    | DownloadKind::LocalMods { .. } => {
+                        tr!("导入失败，可在进度页查看原因或重试")
+                    }
+                    _ => tr!("安装失败，可在进度页重试"),
+                };
+                self.downloads[index].state = DownloadState::Failed(format!("{error:#}"));
+                self.downloads[index].save_failure();
+                self.notify_error(message, cx);
+                return;
+            }
+        };
 
         let download = self.downloads.remove(index);
         let action = match &download.kind {
@@ -179,7 +182,11 @@ impl AppShell {
         }
 
         self.check_visible_mod_updates(id, cx);
-        self.notify_success(format!("「{}」{action}", download.title), cx);
+        if let Some(message) = warning {
+            self.notify_warning(format!("「{}」{message}", download.title), cx);
+        } else {
+            self.notify_success(format!("「{}」{action}", download.title), cx);
+        }
     }
 
     fn reveal_installed_content(
@@ -209,7 +216,8 @@ impl AppShell {
         result: InstallResult,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<&'static str>> {
+        let mut warning = None;
         let download = &self.downloads[index];
         let id = download.id;
         let destination = download.ticket.destination()?;
@@ -250,7 +258,7 @@ impl AppShell {
                     self.refresh_java(window, cx);
                 }
 
-                return Ok(());
+                return Ok(None);
             }
             InstallResult::Instance(version) => {
                 if let DownloadKind::LoaderChange { loader, .. } = &download.kind {
@@ -278,7 +286,7 @@ impl AppShell {
 
                     self.instance_list
                         .refresh(&self.library.instances, window, cx);
-                    return Ok(());
+                    return Ok(None);
                 }
 
                 let instance = self
@@ -306,7 +314,7 @@ impl AppShell {
                 if !self.library.inherit_shared_content(id)
                     && store::reload_instance_contents(&mut self.library, id) != 0
                 {
-                    self.notify_warning(tr!("实例已创建，部分共享内容读取失败。"), cx);
+                    warning = Some(tr!("实例已创建，部分共享内容读取失败。"));
                 }
 
                 if self.library.home.is_none() {
@@ -431,7 +439,7 @@ impl AppShell {
                 self.library.local_game_versions.insert(staged.game.id);
                 let failed = store::reload_instance_contents(&mut self.library, id);
                 if failed != 0 {
-                    self.notify_warning(tr!("部分实例内容读取失败。"), cx);
+                    warning = Some(tr!("部分实例内容读取失败。"));
                 }
 
                 if let Some(form) = self.detail.settings.get_mut(&id) {
@@ -509,7 +517,7 @@ impl AppShell {
                 {
                     let failed = store::load_instance_contents(&mut instance, &mut self.library);
                     if failed != 0 {
-                        self.notify_warning(tr!("部分实例内容读取失败。"), cx);
+                        warning = Some(tr!("部分实例内容读取失败。"));
                     }
                 }
 
@@ -528,6 +536,6 @@ impl AppShell {
         }
 
         self.sync_shared_content(id, window, cx);
-        Ok(())
+        Ok(warning)
     }
 }

@@ -256,10 +256,10 @@ impl Render for AppShell {
                 Some(workspace(self.pack_update_page(id, cx)).into_any_element())
             }
             Route::Detail(id) => {
-                let wings = self.detail_wings(chrome);
-                let panel = workspace(self.instance_panel(id, wings, chrome, window, cx));
+                let detail = self.detail_layout(chrome);
+                let panel = workspace(self.instance_panel(id, detail, window, cx));
                 Some(
-                    self.instance_stage(id, wings, chrome, panel, window, cx)
+                    self.instance_stage(id, detail, panel, window, cx)
                         .into_any_element(),
                 )
             }
@@ -483,9 +483,7 @@ impl Render for AppShell {
                 live_bar.map(|bar| (bar, window_height, point(system.left, system.top - lift)));
             monitor.page = match self.route {
                 Route::Download(_) => Some(workspace),
-                Route::Detail(id) if self.live_instance_column(id, self.detail_wings(chrome)) => {
-                    Some(workspace)
-                }
+                Route::Detail(id) if self.live_instance_strip(id) => Some(workspace),
                 _ => None,
             };
         });
@@ -495,8 +493,8 @@ impl Render for AppShell {
                 size: gpui_kit::size(safe_width, safe_height),
                 bottom: notice_bottom,
                 right: notice_padding,
-                alert: point(safe.left + SPACE_S3, safe.top + SPACE_S3),
-                dialog: dialogs_open,
+                toast_origin: point(safe.left, safe.top),
+                toast_right: safe.right,
             };
 
             if bar.placement.as_ref() != Some(&placement) {

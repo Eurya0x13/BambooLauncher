@@ -324,7 +324,7 @@ impl AppShell {
                                 cx,
                             );
                         } else {
-                            view.finish_pending_close(window);
+                            view.finish_pending_close(window, cx);
                         }
                         None
                     });

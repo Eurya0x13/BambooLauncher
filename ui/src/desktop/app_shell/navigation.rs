@@ -72,8 +72,7 @@ impl AppShell {
             return true;
         }
 
-        if self.route == Route::Resources && self.close_resource_filters(cx) {
-            self.page_focus.focus(window, cx);
+        if self.route == Route::Resources && self.close_resource_filters(window, cx) {
             return true;
         }
 
@@ -265,6 +264,7 @@ impl AppShell {
         }
 
         if !self.pending_writes() {
+            self.home.scene.update(cx, |scene, _| scene.shutdown());
             return true;
         }
 
@@ -278,8 +278,13 @@ impl AppShell {
         false
     }
 
-    pub(in crate::desktop) fn finish_pending_close(&self, window: &mut Window) {
+    pub(in crate::desktop) fn finish_pending_close(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.close_after_save && !self.pending_writes() {
+            self.home.scene.update(cx, |scene, _| scene.shutdown());
             window.remove_window();
         }
     }

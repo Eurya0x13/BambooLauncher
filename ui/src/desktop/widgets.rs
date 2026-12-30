@@ -1,25 +1,12 @@
 pub(super) use bamboo_ui_badges::*;
 pub(super) use bamboo_ui_widgets::*;
 
-use gpui_kit::{App, Div, Styled as _};
+use gpui_kit::{App, Div};
 
 use super::{app_shell::AppShell, catalog::ResourceKind};
-use crate::design_system::{
-    IconName,
-    tokens::{SPACE_S4, ui_length},
-};
+use crate::design_system::IconName;
 
 impl AppShell {
-    pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {
-        let layout = feedback::EmptyLayout::Staged {
-            dense: self.appearance.compact,
-        };
-
-        feedback::EmptyState::new(glyph, message)
-            .render(layout, None, None, cx)
-            .pt(ui_length(SPACE_S4))
-    }
-
     pub(super) fn workspace_panel(&self, cx: &App) -> Div {
         panel_on(self.appearance.workspace_surface(cx), cx)
     }

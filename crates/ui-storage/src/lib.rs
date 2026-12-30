@@ -70,7 +70,7 @@ impl Sweep {
 }
 
 pub enum Page {
-    Working,
+    Working(Option<Box<Report>>),
     Failed(String),
     Ready(Box<Report>),
 }

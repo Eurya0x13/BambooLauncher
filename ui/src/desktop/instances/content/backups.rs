@@ -363,12 +363,10 @@ impl AppShell {
                             .variant(ButtonVariant::DangerOutline)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 let key = delete.clone();
-                                view.confirm(
+                                view.confirm_hold(
                                     tr!("删除备份"),
                                     tr_format!("永久删除备份「{}」？原存档不会被删除。", title),
-                                    Vec::new(),
-                                    tr!("删除备份"),
-                                    ButtonVariant::Danger,
+                                    tr!("按住删除备份"),
                                     window,
                                     cx,
                                     move |view, window, cx| {

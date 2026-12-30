@@ -378,11 +378,7 @@ impl AppShell {
                                 )
                                 .variant(ButtonVariant::Outline)
                                 .track_focus(&picker.browse_focus)
-                                .state(if picker.loading {
-                                    ButtonState::Loading
-                                } else {
-                                    ButtonState::Ready
-                                })
+                                .loading(picker.loading)
                                 .on_click(cx.listener(
                                     |view, _, window, cx| view.choose_icon_file(window, cx),
                                 )),

@@ -9,14 +9,14 @@ use crate::{
 use bamboo_ui_downloads::{Download, DownloadKind};
 use gpui_kit::{FocusHandle, Render};
 
-type Feedback = (String, StatusTone, Option<f32>);
+type Feedback = (String, StatusTone, Option<u8>);
 
 fn job_feedback(job: &Download) -> Feedback {
     let tone = job.tone();
-    let fraction = job
-        .fraction()
+    let percent = job
+        .whole_percent()
         .filter(|_| !matches!(tone, StatusTone::Danger));
-    (job.feedback(), tone, fraction)
+    (job.feedback(), tone, percent)
 }
 
 pub(in crate::desktop) struct ResourcesView {
@@ -89,6 +89,7 @@ impl ResourcesView {
         self.frame = None;
         self.resources.filters_expanded = false;
         if !active {
+            self.resources.pending_page = None;
             self.dismiss_detail();
             self.resources.wheel.reset();
         }
@@ -218,8 +219,6 @@ impl ResourcesView {
                 .curseforge_release()
                 .and_then(|file| self.curseforge_pack_download(file.id)),
         };
-        let percent =
-            |fraction: Option<f32>| fraction.map(|value| (value * 100.).round_ties_even());
         for job in downloads {
             let Some(current) = self.jobs.get_mut(&job.id) else {
                 continue;
@@ -228,7 +227,7 @@ impl ResourcesView {
             if Some(job.id) == visible
                 && (current.0 != next.0
                     || std::mem::discriminant(&current.1) != std::mem::discriminant(&next.1)
-                    || percent(current.2) != percent(next.2))
+                    || current.2 != next.2)
             {
                 cx.notify();
             }
@@ -274,9 +273,18 @@ impl Render for ResourcesView {
 }
 
 impl AppShell {
-    pub(in crate::desktop) fn close_resource_filters(&self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::desktop) fn close_resource_filters(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.resources.update(cx, |view, cx| {
-            if view.dismiss_detail() || std::mem::take(&mut view.resources.filters_expanded) {
+            if view.detail.is_some() {
+                view.close_detail(window, cx);
+                return true;
+            }
+            if std::mem::take(&mut view.resources.filters_expanded) {
+                view.page_focus.focus(window, cx);
                 cx.notify();
                 return true;
             }

@@ -31,9 +31,6 @@ impl AppShell {
                 .java_settings
                 .activity()
                 .map(|message| PageActivity::new("java-work", message)),
-            SettingsTab::About if matches!(self.updates, super::update::State::Checking) => Some(
-                PageActivity::new("launcher-update-check", tr!("正在检查启动器更新")),
-            ),
             _ => None,
         }
     }
@@ -82,7 +79,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Div {
         let page = (!self.settings_nav.search.active(cx)).then_some(self.settings_tab);
-        let narrow = self.appearance.compact;
         let current = self.settings_body(page, width, gap, window, cx);
         let (title, head) = if self.rail_names_page() {
             (None, 0.)
@@ -91,23 +87,14 @@ impl AppShell {
             let title = title.mr(ui_length(TITLE_GAP - SPACE_S4));
             (Some(title), width + f32::from(TITLE_GAP))
         };
-        let field = if narrow {
-            METRIC_SETTINGS_SEARCH_COMPACT
-        } else {
-            METRIC_SETTINGS_SEARCH
-        };
-        let strip = (width - head - f32::from(field + SPACE_S4)).max(1.);
+        let (strip, field) = self.settings_header_widths(width - head, window);
         let tabs = self
             .settings_tabs(strip, window, cx)
             .id("settings-tabs")
             .role(Role::TabList)
             .aria_label(tr!("设置"));
-        let search = self.settings_nav.search.field(
-            window,
-            true,
-            self.appearance.workspace_surface_opacity(),
-            cx,
-        );
+        let search =
+            self.settings_search_field(window, field == METRIC_SETTINGS_SEARCH_COMPACT, cx);
         let header = row()
             .flex_none()
             .w_full()
@@ -174,29 +161,20 @@ impl AppShell {
             }
         };
 
-        // Only sections with actions of their own repeat their name above the groups.
-        let named = !searching && matches!(tab, SettingsTab::Directories | SettingsTab::Java);
-        let heading = (searching || named).then(|| {
-            let name = if searching {
-                tr!("搜索结果")
-            } else if tab == SettingsTab::Java {
-                tr!("Java 运行时")
-            } else {
-                tab.title()
-            };
-
+        let title = match page {
+            None => Some(tr!("搜索结果")),
+            Some(SettingsTab::Directories) => Some(tr!("存储概览")),
+            Some(SettingsTab::Java) => Some(tr!("Java 运行时")),
+            _ => None,
+        };
+        let heading = title.map(|name| {
             row()
                 .flex_none()
                 .w_full()
+                .pl(units(self.settings_layout().inset()))
                 .justify_between()
                 .gap(ui_length(SPACE_S3))
-                .child(
-                    TEXT_NAV_TITLE
-                        .apply_title(div())
-                        .min_w_0()
-                        .truncate()
-                        .child(name),
-                )
+                .child(super::cards::heading(name, cx))
                 .child(trailing)
         });
         let selector =
@@ -270,6 +248,9 @@ impl AppShell {
             Scrollbar::vertical(scroll).id("settings-scrollbar"),
             self.appearance.ui_scale(),
         );
+        // A first scan owns the viewport. Rescans leave the report and scroll position intact.
+        let scanning = matches!(page, Some(SettingsTab::Directories))
+            && self.game_settings.directories.result.is_none();
         let content = column()
             .id("settings-stage-body")
             .size_full()
@@ -278,7 +259,11 @@ impl AppShell {
             .track_scroll(scroll)
             .on_scroll(cx.listener(|view, _, _, _| view.settings_nav.return_to_top = None))
             .gap(ui_length(if searching { SPACE_TIGHT } else { SPACE_S7 }))
-            .pb(ui_length(SPACE_COMPACT))
+            .when_else(
+                scanning,
+                |body| body.justify_center(),
+                |body| body.pb(ui_length(SPACE_COMPACT)),
+            )
             .children(sections.into_iter().map(|section| section.flex_none()));
         let distance = -scroll.offset().y;
         let viewport = div()
@@ -296,7 +281,11 @@ impl AppShell {
         column()
             .size_full()
             .min_h_0()
-            .gap(units(gap))
+            .gap(if heading.is_some() {
+                ui_length(SPACE_COMPACT)
+            } else {
+                units(gap)
+            })
             .children(heading)
             .children(selector)
             .child(body_turn.apply(viewport))
@@ -321,16 +310,16 @@ impl AppShell {
                 .general_settings_rows(width, cx)
                 .unwrap_or_else(|| pending(Group::Language)),
             SettingsTab::Performance => self
-                .performance_settings_rows(width, cx)
+                .performance_settings_rows(width, window, cx)
                 .unwrap_or_else(|| pending(Group::Memory)),
             SettingsTab::Directories => {
                 vec![(Group::Storage, self.directories_stage_body(cx))]
             }
             SettingsTab::Controls => {
-                let control = self.controls_page(width, cx);
+                let control = self.controls_page(width, window, cx);
                 vec![(Group::Controls, div().w_full().child(control))]
             }
-            SettingsTab::Java => vec![(Group::Java, self.java_stage_panel(width, cx))],
+            SettingsTab::Java => vec![(Group::Java, self.java_stage_panel(cx))],
             SettingsTab::Appearance => self.appearance_stage_body(width, window, cx),
             SettingsTab::About => self.about_stage_body(cx),
         }

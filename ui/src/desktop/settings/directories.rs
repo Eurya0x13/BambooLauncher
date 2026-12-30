@@ -2,11 +2,13 @@ use super::AppShell;
 use super::cards;
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, IconName, StatusTone, progress, status, tokens::*,
+        Button, ButtonState, ButtonVariant, IconName, StatusTone, chart::LinearGauge,
+        loading_indicator, status, tokens::*,
     },
     desktop::{
         app_shell::Route,
         instances::{DetailTab, storage::size},
+        staging::line_width,
         widgets::{column, muted, row},
     },
     minecraft::storage::{self, Folder, Usage},
@@ -14,15 +16,19 @@ use crate::{
 use bamboo_ui_widgets::{
     pagination::Pagination,
     settings::{Section, SettingRow},
+    storage::StorageChart,
 };
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement as _, Styled as _, div,
 };
 use gpui_kit::{
-    InteractiveElement as _, StatefulInteractiveElement as _, component::tooltip::Tooltip,
+    FontWeight, InteractiveElement as _, Pixels, RenderOnce, StatefulInteractiveElement as _,
+    Window, component::tooltip::Tooltip, px,
 };
 use std::{
+    cell::OnceCell,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Instant,
 };
@@ -78,29 +84,27 @@ impl AppShell {
     pub(super) fn directories_scan_actions(&self, cx: &Context<Self>) -> Div {
         let state = &self.game_settings.directories;
         let actions = row().gap(ui_length(SPACE_S2));
-        const ID: &str = "directories-scan";
-        if state.working {
-            let spinner = crate::design_system::loading_spinner(ICON_INLINE, cx);
-            let busy = Button::labeled_glyph(ID, tr!("正在处理"), spinner, ICON_INLINE)
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .state(ButtonState::Loading);
-            return actions.child(busy);
-        }
         actions.child(
-            Button::labeled_icon(ID, tr!("重新扫描"), IconName::RefreshCw)
+            Button::labeled_icon("directories-scan", tr!("重新扫描"), IconName::RefreshCw)
                 .tile()
                 .variant(ButtonVariant::Outline)
+                .state(ButtonState::disabled_if(state.result.is_none()))
+                .loading(state.working && state.result.is_some())
+                .loading_label(tr!("正在处理"))
                 .on_click(cx.listener(|v, _, _, cx| v.scan_directories(None, cx))),
         )
     }
 
     pub(super) fn directories_stage_body(&self, cx: &Context<Self>) -> Div {
-        let body = self.settings_panel(cx).gap(ui_length(SPACE_S3));
         let Some(summary) = &self.game_settings.directories.result else {
-            return body.child(TEXT_DETAIL.apply(muted(tr!("正在检查存储空间"), cx)));
+            return row().w_full().justify_center().child(loading_indicator(
+                "directories-loading",
+                tr!("正在检查存储空间"),
+                cx,
+            ));
         };
 
+        let body = self.settings_panel(cx).gap(ui_length(SPACE_S3));
         self.directories_content(body, summary, cx)
     }
 
@@ -117,45 +121,38 @@ impl AppShell {
                 storage = storage.child(TEXT_H3.apply(div().child(location.title())));
             }
 
-            let title = if multiple_locations {
-                TEXT_LABEL
-            } else {
-                TEXT_H3
-            };
-            let mut overview = column().gap(ui_length(SPACE_S2)).child(
-                row()
-                    .gap(ui_length(SPACE_S2))
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        title.apply(div().child(tr_format!("启动器占用 {}", size(r.usage.bytes)))),
-                    )
-                    .child(TEXT_DETAIL.apply(muted(tr_format!("共 {} 个文件", r.usage.files), cx))),
-            );
+            // Use the same order as the detail rows, independent of filesystem enumeration.
+            let mut parts: Vec<_> = storage::CATEGORIES
+                .into_iter()
+                .filter_map(|key| {
+                    let path = r.root.join(key);
+                    let folder = r.folders.iter().find(|f| f.path == path)?;
+                    (folder.usage.bytes > 0).then_some((label(key), folder.usage.bytes))
+                })
+                .collect();
+            if r.other.bytes > 0 {
+                parts.push((tr!("其他启动器数据"), r.other.bytes));
+            }
 
-            if let Some(disk) = &r.capacity {
+            let chart = StorageChart::new(
+                id,
+                tr!("启动器占用"),
+                tr_format!("共 {} 个文件", r.usage.files),
+                parts,
+                size,
+            );
+            let mut overview = column().gap(ui_length(SPACE_S3)).child(chart);
+            if let Some(disk) = &r.capacity
+                && disk.total > 0
+            {
                 let used = disk.total.saturating_sub(disk.available);
-                overview =
-                    overview
-                        .child(progress(
-                            id,
-                            tr!("磁盘已用空间"),
-                            used as f32 / disk.total.max(1) as f32,
-                            cx,
-                        ))
-                        .child(
-                            row()
-                                .justify_between()
-                                .flex_wrap()
-                                .child(TEXT_CAPTION.apply(muted(
-                                    tr_format!("磁盘已用 {} / {}", size(used), size(disk.total)),
-                                    cx,
-                                )))
-                                .child(TEXT_CAPTION.apply(muted(
-                                    tr_format!("磁盘可用 {}", size(disk.available)),
-                                    cx,
-                                ))),
-                        );
+                let gauge =
+                    LinearGauge::new(format!("{id}-disk"), used as f64 / disk.total as f64 * 100.)
+                        .label(tr!("磁盘已用空间"))
+                        .value_suffix("%")
+                        .min_label(tr_format!("磁盘已用 {} / {}", size(used), size(disk.total)))
+                        .max_label(tr_format!("磁盘可用 {}", size(disk.available)));
+                overview = overview.child(gauge);
             }
 
             overview = overview.child(path_row(id, &r.root, r.exists, cx));
@@ -198,6 +195,7 @@ impl AppShell {
                 heading
             };
             let mut group = self.settings_section(cx).header(heading);
+            let sizes = Rc::new(SizeColumn::new(&r.folders, r.other));
 
             for key in storage::CATEGORIES {
                 let path = r.root.join(key);
@@ -210,17 +208,13 @@ impl AppShell {
                     continue;
                 }
 
-                group =
-                    self.directory_group(group, format!("{id}-{key}"), label(key), path, entry, cx);
+                let usage = entry.map(|f| f.usage).unwrap_or_default();
+                let record = DirectoryRecord::new(label(key), usage, &sizes);
+                group = self.directory_group(group, format!("{id}-{key}"), record, path, entry, cx);
             }
 
             if r.other.files > 0 {
-                let files = tr_format!("共 {} 个文件", r.other.files);
-                group = group.child(
-                    SettingRow::entry(tr!("其他启动器数据"), &files, cx)
-                        .pr(ui_length(SPACE_S2 + ICON_COMPACT))
-                        .child(amount(r.other)),
-                );
+                group = group.child(DirectoryRecord::new(tr!("其他启动器数据"), r.other, &sizes));
             }
 
             if !group.is_empty() {
@@ -274,24 +268,18 @@ impl AppShell {
         &self,
         group: Section,
         id: String,
-        title: &'static str,
+        mut record: DirectoryRecord,
         path: PathBuf,
         entry: Option<&Folder>,
         cx: &Context<Self>,
     ) -> Section {
         let state = &self.game_settings.directories;
         let open = state.expanded.contains_key(&path);
-        let count = entry.map(|f| f.usage).unwrap_or_default();
-        let files = tr_format!("共 {} 个文件", count.files);
         let action = if open { tr!("收起") } else { tr!("展开") };
-        let summary = SettingRow::entry(title, &files, cx).child(
-            row()
-                .gap(ui_length(SPACE_S2))
-                .child(amount(count))
-                .child(SettingRow::arrow(id.clone(), open)),
-        );
+        let title = record.title;
+        record.disclosure = Some((id.clone(), open));
         let toggle_path = path.clone();
-        let toggle = Button::with_content(id.clone(), format!("{action} - {title}"), summary)
+        let toggle = Button::with_content(id.clone(), format!("{action} - {title}"), record)
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.game_settings.directories.toggle(
                     &toggle_path,
@@ -427,6 +415,102 @@ impl AppShell {
     }
 }
 
+// One measured column per report. The largest byte count need not have
+// the widest label, since the formatter changes units at each power of 1024.
+struct SizeColumn {
+    labels: Vec<String>,
+    width: OnceCell<Pixels>,
+}
+
+impl SizeColumn {
+    fn new(folders: &[Folder], other: Usage) -> Self {
+        let labels = folders
+            .iter()
+            .map(|folder| folder.usage)
+            .chain((other.files > 0).then_some(other))
+            .map(|usage| size(usage.bytes))
+            .collect();
+        Self {
+            labels,
+            width: OnceCell::new(),
+        }
+    }
+
+    fn width(&self, scale: f32, measure: impl Fn(&str) -> f32) -> Pixels {
+        *self.width.get_or_init(|| {
+            self.labels
+                .iter()
+                .fold(SETTINGS_DIRECTORY_SIZE_WIDTH, |width, label| {
+                    width.max(px(measure(label).ceil() / scale))
+                })
+        })
+    }
+}
+
+#[derive(IntoElement)]
+struct DirectoryRecord {
+    title: &'static str,
+    usage: Usage,
+    sizes: Rc<SizeColumn>,
+    disclosure: Option<(String, bool)>,
+}
+
+impl DirectoryRecord {
+    fn new(title: &'static str, usage: Usage, sizes: &Rc<SizeColumn>) -> Self {
+        Self {
+            title,
+            usage,
+            sizes: sizes.clone(),
+            disclosure: None,
+        }
+    }
+}
+
+impl RenderOnce for DirectoryRecord {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scale = f32::from(window.rem_size()) / 16.;
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::NORMAL;
+        let width = self.sizes.width(scale, |text| {
+            line_width(text, TEXT_SETTINGS_BODY.size * scale, &style, window)
+        });
+
+        let arrow = div().flex_none().size(ui_length(ICON_COMPACT)).children(
+            self.disclosure
+                .map(|(id, open)| SettingRow::arrow(id, open)),
+        );
+        let value = row()
+            .flex_none()
+            .gap(ui_length(SPACE_S2))
+            .child(amount(self.usage).min_w(ui_length(width)))
+            .child(arrow);
+
+        // Let translated labels and counts decide where to wrap. Keep the
+        // amount and disclosure together at the trailing edge on every line.
+        let files = tr_format!("共 {} 个文件", self.usage.files);
+        let summary = row()
+            .max_w_full()
+            .ml_auto()
+            .justify_end()
+            .flex_wrap()
+            .gap_x(ui_length(SPACE_S4))
+            .gap_y(ui_length(SPACE_S1))
+            .child(TEXT_SETTINGS_SUPPORTING.label(
+                div().text_color(crate::design_system::palette(cx).text_muted),
+                files,
+            ))
+            .child(value);
+
+        SettingRow::line()
+            .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
+            .py(ui_length(SPACE_S2))
+            .flex_wrap()
+            .gap_y(ui_length(SPACE_S1))
+            .child(SettingRow::label(self.title, cx).max_w_full())
+            .child(summary)
+    }
+}
+
 fn label(key: &str) -> &'static str {
     match key {
         "instances" => tr!("实例目录"),
@@ -545,6 +629,35 @@ fn folder_page(len: usize, requested: usize) -> (usize, usize, std::ops::Range<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amounts_share_a_minimum_even_when_the_directory_is_empty() {
+        let column = SizeColumn::new(&[], Usage::default());
+        assert_eq!(
+            column.width(1., |_| unreachable!()),
+            SETTINGS_DIRECTORY_SIZE_WIDTH
+        );
+        let sizes = SizeColumn::new(&[Folder::default()], Usage::default());
+        assert_eq!(sizes.width(1., |_| 25.), SETTINGS_DIRECTORY_SIZE_WIDTH);
+    }
+
+    #[test]
+    fn size_column_includes_read_only_data_and_measures_once_at_ui_scale() {
+        let mut folder = Folder::default();
+        folder.usage.bytes = 1024 * 1024 * 1024;
+        let other = Usage {
+            files: 1,
+            bytes: 1023 * 1024 * 1024,
+            ..Usage::default()
+        };
+        let sizes = SizeColumn::new(&[folder], other);
+        let width = sizes.width(
+            1.5,
+            |label| if label == "1023.0 MiB" { 150.75 } else { 90. },
+        );
+        assert_eq!(width, px(151. / 1.5));
+        assert_eq!(sizes.width(1.5, |_| unreachable!()), width);
+    }
 
     #[test]
     fn expanded_page_clamps_after_rescan_without_duplicating_entries() {

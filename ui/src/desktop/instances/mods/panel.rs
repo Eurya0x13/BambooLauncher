@@ -5,7 +5,6 @@ use crate::design_system::{Continuous as _, Curve, checkbox, loading_spinner, si
 use crate::desktop::{
     assets::installed_mod_mark,
     catalog::ResourceKind,
-    home::Wings,
     page_scaffold::{PageActivity, PageTransition},
     staging::{TabViewport, ToolbarSearch, counted_tabs, filter_picker, units},
 };
@@ -430,13 +429,11 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
-        wings: Wings,
+        panel_width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
         let compact = self.appearance.compact;
-        let panel_width =
-            wings.right / wings.scale - 2. * super::super::panel::panel_inset(compact);
         let state = &self.detail.mods;
         let id = instance.id;
 

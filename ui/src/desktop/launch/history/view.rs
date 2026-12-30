@@ -1,24 +1,27 @@
 use gpui_kit::{
-    ClipboardItem, Context, Div, InteractiveElement as _, ParentElement as _, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use uuid::Uuid;
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Continuous, ControlSize, Curve, IconName, StatusTone,
-        loading_indicator, palette, scrollable, status, tokens::*,
+        Button, ButtonState, ButtonVariant, Choice, Continuous, Curve, Divider, IconName,
+        StatusTone, loading_indicator, palette, scrollable, status, tokens::*,
     },
     minecraft::diagnostics,
 };
 
 use super::{
-    AppShell, CRASH, Entry, ItemId, LOG_ACTION, Outcome, PageScaffold, Preview, Report, column,
-    graphics_detail, muted, reset_scroll, row,
+    AppShell, CRASH, Entry, ItemId, LOG_ACTION, Outcome, PageScaffold, Preview, column, muted,
+    reset_scroll, row,
 };
 use bamboo_ui_widgets::{
+    feedback::{EmptyLayout, EmptyState},
     list::ListRow,
-    settings::{Section, SettingRow},
+    menu,
+    staging::{line_width, stage_panel, units},
 };
 
 pub(super) fn source_strip(cx: &gpui_kit::App) -> Div {
@@ -40,52 +43,64 @@ pub(super) fn record_outcome(entry: &Entry) -> (&'static str, StatusTone) {
     }
 }
 
+/// In a narrow detail pane the source picker may take its own line.
+/// There must still be room for two check rows below it.
+fn history_rail(width: f32, height: f32) -> Option<f32> {
+    let minimum = MEASURE_DETAIL_COLUMN_MIN + logical::SPACE_S4 + MEASURE_DETAIL_PANEL_PREFERRED;
+    let controls = BUTTON_LARGE + SPACE_S4 + BUTTON_MEDIUM + SPACE_S2 + METRIC_PANEL_ROW * 2.;
+    if width < minimum || height < f32::from(controls) {
+        return None;
+    }
+    Some((width * 0.275).clamp(logical::METRIC_MENU_WIDTH, MEASURE_DETAIL_COLUMN_MAX))
+}
+
+fn short_outcome(entry: &Entry) -> &'static str {
+    if entry.crash.is_some() {
+        return tr!("游戏崩溃");
+    }
+    match entry.report.outcome {
+        Outcome::Preparing => tr!("启动检查"),
+        Outcome::Started => tr!("已启动"),
+        Outcome::Exited => tr!("正常退出"),
+        Outcome::Stopped => tr!("已结束"),
+        Outcome::Cancelled => tr!("已取消"),
+        Outcome::Failed => tr!("失败"),
+    }
+}
+
+/// Keep the filter and record count on one line even with longer translations.
+fn navigation_title(count: &str, width: f32, scale: f32, window: &Window) -> &'static str {
+    let heading = tr!("启动记录");
+    let style = title_text_style(window, FontWeight::BOLD);
+    let title = line_width(heading, TEXT_SETTINGS_TITLE.size * scale, &style, window);
+    let body = window.text_style();
+    let filter = [tr!("全部"), tr!("失败")]
+        .into_iter()
+        .map(|s| line_width(s, TEXT_ACTION.size * scale, &body, window))
+        .fold(0., f32::max);
+    let number = line_width(count, TEXT_CAPTION.size * scale, &body, window);
+    let spacing = SPACE_S3 + SPACE_S2 * 4. + SPACE_S1 + ICON_INLINE + STROKE_CONTROL * 2.;
+    if (title + number + filter) / scale + f32::from(spacing) > width {
+        tr!("历史记录")
+    } else {
+        heading
+    }
+}
+
 impl AppShell {
-    pub(super) fn clear_history_action(
-        &self,
-        trigger: Button,
-        id: ItemId,
-        cx: &Context<Self>,
-    ) -> Button {
-        trigger
-            .variant(ButtonVariant::DangerOutline)
-            .state(ButtonState::disabled_if(
-                self.instance_busy(id) || self.detail.logs.deleting,
-            ))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.confirm_log_removal(id, None, window, cx)
-            }))
-    }
-
-    pub(super) fn delete_record_action(
-        &self,
-        instance: ItemId,
-        record: Uuid,
-        locked: bool,
-        cx: &Context<Self>,
-    ) -> Button {
-        Button::icon_only("delete-launch-record", tr!("删除本次记录"), IconName::Trash)
-            .size(ControlSize::Medium)
-            .variant(ButtonVariant::DangerOutline)
-            .state(ButtonState::disabled_if(locked))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.confirm_log_removal(instance, Some(record), window, cx)
-            }))
-    }
-
     pub(in crate::desktop) fn instance_logs(
         &self,
         mut page: PageScaffold,
         id: ItemId,
         width: f32,
         height: f32,
+        window: &Window,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let history = &self.detail.logs;
-        let split = width
-            >= MEASURE_DETAIL_COLUMN_MIN + logical::SPACE_S4 + MEASURE_DETAIL_PANEL_PREFERRED
-            && height >= BREAKPOINT_SHORT_HEIGHT;
-        history.split.set(split);
+        let rail = history_rail(width, height);
+        let split = rail.is_some();
+        history.split.set(false);
 
         #[cfg(not(target_os = "android"))]
         let panel = match self.process_panel(id, cx) {
@@ -99,19 +114,29 @@ impl AppShell {
         let panel: Option<Div> = None;
 
         let with_processes = |body: Div| column().gap(SPACE_S3).children(panel).child(body);
-        let empty = || self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
-        if self
+        let empty = |message| {
+            let layout = if split {
+                EmptyLayout::Centered
+            } else {
+                EmptyLayout::Staged {
+                    dense: self.appearance.compact,
+                }
+            };
+            EmptyState::new(IconName::ScrollText, message)
+                .render(layout, None, None, cx)
+                .min_h_0()
+                .flex_1()
+        };
+        let unavailable = self
             .library
             .instance(id)
-            .is_none_or(|instance| instance.directory.is_none())
-        {
-            return page.body(with_processes(empty()));
-        }
-        let entries = match history
+            .is_none_or(|instance| instance.directory.is_none());
+        let entries: &[Entry] = match history
             .data
             .as_ref()
             .filter(|_| history.instance == Some(id))
         {
+            _ if unavailable => &[],
             None => {
                 let spinner =
                     loading_indicator("launch-history-loading", tr!("正在读取启动记录"), cx);
@@ -124,9 +149,12 @@ impl AppShell {
                 let message = status(error.clone(), StatusTone::Danger, cx);
                 return page.body(with_processes(column().child(message).child(retry)));
             }
-            Some(Ok(entries)) if entries.is_empty() => return page.body(with_processes(empty())),
             Some(Ok(entries)) => entries,
         };
+        if entries.is_empty() {
+            let body = with_processes(empty(tr!("暂无启动记录。")));
+            return page.fixed_body().body(body.min_h_0().flex_1());
+        }
 
         if let Some(bundle) = &history.bundle {
             let parent = if history.preview.is_some() {
@@ -145,187 +173,252 @@ impl AppShell {
 
         let current = history.current(entries);
         let locked = self.instance_busy(id) || history.deleting;
-        if !split
-            && let Some(entry) = current.filter(|entry| Some(entry.report.id) == history.selected)
-        {
-            let parent = if history.preview.is_some() {
-                tr!("启动检查")
-            } else {
-                tr!("启动记录")
-            };
-            let back = Button::icon_only("history-back", parent, IconName::ArrowLeft)
-                .variant(ButtonVariant::Tonal)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.dismiss_history_subview(window, cx);
-                }));
-            let (label, tone) = record_outcome(entry);
-            let title = column()
-                .id("page-title")
-                .role(Role::Heading)
-                .aria_level(1)
-                .flex_1()
-                .min_w_0()
-                .gap_0()
-                .child(TEXT_LABEL.apply(div().child(entry.time())))
-                .child(TEXT_CAPTION.apply(status(label, tone, cx)));
-            let header = row()
-                .pt(ui_length(SPACE_S2))
-                .gap(ui_length(SPACE_S2))
-                .child(back)
-                .child(title)
-                .child(self.record_actions(id, entry.report.id, locked, true, cx));
-            return page
-                .headerless()
-                .body_header(Some(header))
-                .fixed_body()
-                .body(self.launch_history_detail(id, entry, locked, cx));
-        }
-
-        let stats = history
-            .stats
-            .as_ref()
-            .and_then(|s| s.display(cx))
-            .map(|s| s.min_w_0().gap_x(SPACE_S3).gap_y(SPACE_S0));
-        let filters = self.record_filters(cx);
-        let clear = (!history.failures_only).then(|| {
-            let button = if split {
-                Button::new("clear-history", tr!("清空历史"))
-            } else {
-                Button::icon_only("clear-history", tr!("清空历史"), IconName::Trash)
-            };
-            self.clear_history_action(button, id, cx)
-        });
-        let toolbar = row()
-            .gap(ui_length(SPACE_S2))
-            .flex_shrink_0()
-            .child(filters)
-            .children(clear);
-        let records = self.history_list(entries, current, split, cx);
-        if !split {
-            let count = entries
-                .iter()
-                .filter(|entry| history.matches(entry))
-                .count();
-            let title = row()
-                .gap(ui_length(SPACE_S2))
-                .child(TEXT_H3.apply(div().child(tr!("启动记录"))))
-                .child(TEXT_CAPTION.apply(muted(tr_format!("{} 个", count), cx)));
-            let header = column()
-                .pt(ui_length(SPACE_S2))
-                .gap(ui_length(SPACE_S1))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .justify_between()
-                        .child(title)
-                        .child(toolbar),
-                )
-                .children(stats);
-            return page
-                .headerless()
-                .body_header(Some(header))
-                .track_scroll(&history.records_scroll)
-                .body(with_processes(records));
-        }
-
-        let rail = column()
-            .w(ui_length(gpui_kit::px(MEASURE_DETAIL_COLUMN_MIN)))
-            .min_h_0()
-            .flex_shrink_0()
-            .gap(ui_length(SPACE_S3))
-            .child(toolbar.justify_between())
-            .child(scrollable("log-records", &history.records_scroll, records).flex_1());
-        let body = row()
-            .items_stretch()
-            .min_h_0()
-            .flex_1()
-            .gap(ui_length(SPACE_S4))
-            .child(rail)
-            .children(current.map(|entry| self.launch_history_detail(id, entry, locked, cx)));
-        page.title_companion(stats)
+        let page = page
+            .headerless()
             .fixed_body()
-            .body(with_processes(body).min_h_0().flex_1())
+            .body_bottom(SPACE_S0)
+            .gutter(SPACE_S0);
+        if !split && let Some(entry) = current.filter(|e| Some(e.report.id) == history.selected) {
+            let detail = self.launch_history_detail(id, entry, width, window, cx);
+            return page.body(detail);
+        }
+
+        let count = entries
+            .iter()
+            .filter(|entry| history.matches(entry))
+            .count();
+        let count = tr_format!("{} 个", count);
+        let title = navigation_title(
+            &count,
+            rail.unwrap_or(width),
+            self.appearance.ui_scale(),
+            window,
+        );
+        let heading = row()
+            .min_w_0()
+            .flex_1()
+            .gap(ui_length(SPACE_S2))
+            .child(TEXT_SETTINGS_TITLE.apply_title(muted(title, cx).truncate()))
+            .child(TEXT_CAPTION.apply(muted(count, cx)).flex_none());
+        let header = row()
+            .flex_none()
+            .min_h(ui_length(BUTTON_LARGE + SPACE_S1))
+            .gap(ui_length(SPACE_S1))
+            .pl(ui_length(SPACE_S3))
+            .child(heading)
+            .child(self.record_filters(cx))
+            .when(!split && !history.failures_only, |bar| {
+                bar.child(
+                    Button::icon_only("clear-history", tr!("清空历史"), IconName::Trash)
+                        .variant(ButtonVariant::Ghost)
+                        .state(ButtonState::disabled_if(locked))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.confirm_log_removal(id, None, window, cx);
+                        })),
+                )
+            });
+        let mut navigation = column().min_h_0().gap_0().child(header);
+        if let Some(entry) = current {
+            let records = self.history_list(entries, entry, split, cx);
+            navigation = navigation.child(
+                scrollable("log-records", &history.records_scroll, records)
+                    .flex_1()
+                    .min_h_0(),
+            );
+        }
+        let body = if let Some(rail) = rail {
+            history.split.set(true);
+            let detail_width = width - rail - logical::SPACE_S4;
+            let content = match current {
+                Some(entry) => self.launch_history_detail(id, entry, detail_width, window, cx),
+                None => empty(tr!("没有失败记录。")),
+            };
+            let detail = stage_panel(cx)
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .min_h_0()
+                .flex_1()
+                .overflow_hidden()
+                .child(content);
+            row()
+                .items_stretch()
+                .min_h_0()
+                .flex_1()
+                .gap(ui_length(SPACE_S4))
+                .child(navigation.w(units(rail)).flex_none())
+                .child(detail)
+        } else {
+            navigation
+                .flex_1()
+                .p(ui_length(SPACE_S2))
+                .when(current.is_none(), |area| {
+                    area.child(empty(tr!("没有失败记录。")))
+                })
+        };
+        page.body(with_processes(body).min_h_0().flex_1())
     }
 
     fn history_list(
         &self,
         entries: &[Entry],
-        current: Option<&Entry>,
+        current: &Entry,
         split: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let Some(current) = current else {
-            return self.detail_empty(IconName::ScrollText, tr!("没有失败记录。"), cx);
-        };
         let colors = palette(cx);
-        let visible = entries
-            .iter()
-            .filter(|entry| self.detail.logs.matches(entry));
+        let history = &self.detail.logs;
+        let visible = entries.iter().filter(|entry| history.matches(entry));
         let buttons = visible.map(|entry| {
             let key = entry.report.id;
             let time = entry.time();
             let (label, tone) = record_outcome(entry);
             let name = format!("{time} - {label}");
-            let line = TEXT_SETTINGS_BODY.label(div(), time);
-            let outcome = status(label, tone, cx);
-            let text = if split {
-                ListRow::label_group(Some(line), Some(outcome))
+            let button = if split {
+                let active = key == current.report.id;
+                let short = time
+                    .split_once('-')
+                    .map_or(time.as_str(), |(_, short)| short);
+                let ink = if active {
+                    colors.accent_ink
+                } else {
+                    colors.text
+                };
+                let stamp = TEXT_LABEL
+                    .apply(div().min_w_0().truncate().child(short.to_owned()))
+                    .text_color(ink)
+                    .when(active, |stamp| stamp.font_weight(FontWeight::SEMIBOLD));
+                let state = TEXT_CAPTION
+                    .apply(div().flex_none().child(short_outcome(entry)))
+                    .text_color(if active && tone == StatusTone::Neutral {
+                        ink
+                    } else {
+                        tone.color(colors)
+                    });
+                let line = row()
+                    .w_full()
+                    .min_w_0()
+                    .justify_between()
+                    .gap(ui_length(SPACE_S1))
+                    .min_h(ui_length(METRIC_PANEL_ROW - STROKE_CONTROL * 2.))
+                    .child(stamp)
+                    .child(state);
+                Button::with_content(key.to_string(), name, line)
+                    .tile()
+                    .full_width()
+                    .variant(ButtonVariant::Ghost)
+                    .selected(active)
+                    .padding(SPACE_S3, SPACE_S0)
             } else {
-                row()
+                let text = row()
                     .flex_wrap()
                     .justify_between()
                     .gap_y(ui_length(SPACE_S1))
-                    .child(line)
-                    .child(outcome)
+                    .child(TEXT_SETTINGS_BODY.label(div(), time))
+                    .child(status(label, tone, cx));
+                ListRow::navigation(key.to_string(), name, false, None, text, colors).full_width()
             };
-            let active = split && key == current.report.id;
-            ListRow::navigation(key.to_string(), name, active, None, text, colors)
-                .selected_in_content(active)
-                .full_width()
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.open_record(key, window, cx);
-                }))
+            button.on_click(cx.listener(move |view, _, window, cx| {
+                view.open_record(key, window, cx);
+            }))
         });
-        if split {
+        let records = if split {
             column().gap(ui_length(SPACE_S1)).children(buttons)
         } else {
             ListRow::group(buttons, cx).build()
-        }
+        };
+        let stats = history.stats.as_ref().and_then(|s| s.display(cx));
+        records.children(stats.map(|stats| {
+            column()
+                .px(ui_length(SPACE_S3))
+                .py(ui_length(SPACE_S2))
+                .gap(ui_length(SPACE_S2))
+                .child(Divider::Inline)
+                .child(
+                    stats
+                        .min_w_0()
+                        .gap_x(ui_length(SPACE_S3))
+                        .gap_y(ui_length(SPACE_S1)),
+                )
+        }))
     }
 
     fn record_actions(
         &self,
         instance: ItemId,
         id: Uuid,
-        locked: bool,
         icon_only: bool,
         cx: &Context<Self>,
     ) -> Div {
+        let locked = self.instance_busy(instance) || self.detail.logs.deleting;
         let export = if icon_only {
             Button::icon_only("export-diagnostics", tr!("导出诊断包"), IconName::Download)
+                .variant(ButtonVariant::Ghost)
         } else {
             Button::labeled_icon("export-diagnostics", tr!("导出诊断包"), IconName::Download)
+                .variant(ButtonVariant::Tonal)
         }
-        .variant(ButtonVariant::Tonal)
         .state(ButtonState::disabled_if(locked))
         .on_click(cx.listener(move |view, _, window, cx| {
             view.move_detail_page(SPACE_S3, window, cx);
             view.prepare_bundle(instance, id, cx);
         }));
+        let owner = cx.weak_entity();
+        let filtered = self.detail.logs.failures_only;
+        let more = menu::dropdown(
+            format!("launch-record-actions-{id}"),
+            move |open| {
+                Button::icon_only("history-more", tr!("更多"), IconName::Ellipsis)
+                    .variant(ButtonVariant::Ghost)
+                    .selected(open)
+                    .state(ButtonState::disabled_if(locked))
+            },
+            tr!("更多").to_owned(),
+            move |popup, cx| {
+                let remove = |index, label: &'static str, record| {
+                    let owner = owner.clone();
+                    let kind = menu::Kind::Action {
+                        glyph: IconName::Trash,
+                        detail: None,
+                        danger: true,
+                        divider: index != 0,
+                    };
+                    menu::item(
+                        index,
+                        label.into(),
+                        kind,
+                        popup.clone(),
+                        cx,
+                        move |window, cx| {
+                            let _ = owner.update(cx, |view, cx| {
+                                view.confirm_log_removal(instance, record, window, cx);
+                            });
+                        },
+                    )
+                };
+                let mut items = vec![remove(0, tr!("删除本次记录"), Some(id))];
+                if !filtered {
+                    items.push(remove(1, tr!("清空历史"), None));
+                }
+                items
+            },
+        );
         row()
-            .flex_shrink_0()
-            .gap(ui_length(SPACE_S2))
+            .flex_none()
+            .gap(ui_length(SPACE_S1))
             .child(export)
-            .child(self.delete_record_action(instance, id, locked, cx))
+            .child(more)
     }
 
     fn launch_history_detail(
         &self,
         instance: ItemId,
         entry: &Entry,
-        locked: bool,
+        width: f32,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let locked = self.instance_busy(instance) || self.detail.logs.deleting;
         let report = &entry.report;
         let id = report.id;
         let preview = self
@@ -334,58 +427,10 @@ impl AppShell {
             .preview
             .as_ref()
             .filter(|item| entry.contains(&item.path));
-        let mut labels = vec![tr!("启动检查")];
-        let mut paths = Vec::new();
-
-        for (label, path) in [
-            (tr!("崩溃报告"), entry.crash.as_ref()),
-            (tr!("启动输出"), entry.output.as_ref()),
-            (tr!("游戏日志"), entry.game.as_ref()),
-        ] {
-            if let Some(path) = path {
-                labels.push(label);
-                paths.push(path.clone());
-            }
-        }
-
-        let selected = preview
-            .and_then(|item| paths.iter().position(|path| *path == item.path))
-            .map_or(0, |i| i + 1);
-        let choose = cx.listener(move |view, index: &usize, _, cx| {
-            if *index == 0 {
-                view.detail.logs.preview = None;
-                reset_scroll(&view.detail.scroll);
-                cx.notify();
-            } else if let Some(path) = paths.get(*index - 1) {
-                view.preview_log(id, path.clone(), cx);
-            }
-        });
-        let items: Vec<_> = labels.into_iter().map(|label| (None, label)).collect();
-        let tabs = crate::design_system::segmented(
-            "launch-record-tabs",
-            tr!("日志"),
-            &items,
-            selected,
-            choose,
-            cx,
-        );
-        let sections = row()
-            .flex_wrap()
-            .justify_between()
-            .gap(ui_length(SPACE_S2))
-            .child(tabs.max_w_full().overflow_x_scroll())
-            .when(self.detail.logs.split.get(), |row| {
-                row.child(self.record_actions(instance, id, locked, items.len() > 2, cx))
-            });
-        let detail = column()
-            .min_h_0()
-            .min_w_0()
-            .flex_1()
-            .gap(ui_length(SPACE_S3))
-            .child(sections.flex_shrink_0());
-
+        let heading = self.record_heading(instance, entry, width, window, cx);
+        let detail = column().min_h_0().min_w_0().flex_1().gap_0().child(heading);
         if let Some(preview) = preview {
-            return detail.child(self.log_preview(preview, cx));
+            return detail.child(self.log_preview(preview, cx).p(ui_length(SPACE_S4)));
         }
 
         let checks = column()
@@ -436,6 +481,7 @@ impl AppShell {
                                 cx,
                             )))
                     }
+                    Some((_, None)) if report.error.is_some() => return panel,
                     Some((_, None)) => muted(tr!("未找到明确的故障特征，请核对失败项和日志。"), cx),
                     None => div().child(loading_indicator(
                         "diagnosing",
@@ -443,78 +489,176 @@ impl AppShell {
                         cx,
                     )),
                 };
-                panel.child(analysis)
+                panel.child(analysis.px(ui_length(SPACE_S4)).pt(ui_length(SPACE_S3)))
             })
             .child(self.history_checks(report, cx));
 
         detail.child(scrollable("history-checks", &self.detail.scroll, checks).flex_1())
     }
 
-    fn history_checks(&self, report: &Report, cx: &Context<Self>) -> Div {
-        let colors = palette(cx);
-        let method = if report.integrity {
-            tr!("大小与校验值")
-        } else {
-            tr!("仅检查文件存在和大小")
-        };
-        let config = Section::on(colors.inset_surface())
-            .child(SettingRow::entry(tr!("JVM 选择"), &report.java, cx))
-            .child(
-                SettingRow::line()
-                    .child(TEXT_BODY.apply(div().child(tr!("检查方式"))))
-                    .child(TEXT_LABEL.apply(muted(method, cx))),
-            );
-        let checks =
-            Section::on(colors.inset_surface()).children(report.checks.iter().map(|check| {
-                let (label, tone) = check.state.display();
-                let title = crate::i18n::text(&check.name).to_owned();
-                let text = column()
-                    .min_w_0()
-                    .flex_1()
-                    .gap_0()
-                    .py(ui_length(SPACE_S2))
-                    .child(TEXT_BODY.apply(div().child(title)))
-                    .children(
-                        (!check.detail.is_empty())
-                            .then(|| TEXT_CAPTION.apply(muted(check.detail.clone(), cx))),
-                    );
-                SettingRow::line()
-                    .child(text)
-                    .child(TEXT_CAPTION.apply(status(label, tone, cx)).flex_shrink_0())
-            }));
+    fn record_heading(
+        &self,
+        instance: ItemId,
+        entry: &Entry,
+        width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = entry.report.id;
+        let preview = self
+            .detail
+            .logs
+            .preview
+            .as_ref()
+            .filter(|item| entry.contains(&item.path));
+        let mut labels = vec![tr!("启动检查")];
+        let mut paths = Vec::new();
 
-        column()
-            .gap(ui_length(SPACE_S3))
-            .children(
-                report
-                    .error
-                    .as_ref()
-                    .map(|error| status(error.clone(), StatusTone::Danger, cx)),
+        let files = [
+            (tr!("崩溃报告"), entry.crash.as_ref()),
+            (tr!("启动输出"), entry.output.as_ref()),
+            (tr!("游戏日志"), entry.game.as_ref()),
+        ];
+        for (label, path) in files {
+            if let Some(path) = path {
+                labels.push(label);
+                paths.push(path.clone());
+            }
+        }
+
+        let selected = preview
+            .and_then(|item| paths.iter().position(|path| *path == item.path))
+            .map_or(0, |i| i + 1);
+        let choose = cx.listener(move |view, index: &usize, _, cx| {
+            if *index == 0 {
+                view.detail.logs.preview = None;
+                reset_scroll(&view.detail.scroll);
+                cx.notify();
+            } else if let Some(path) = paths.get(*index - 1) {
+                view.preview_log(id, path.clone(), cx);
+            }
+        });
+        let split = self.detail.logs.split_visible();
+        let scale = self.appearance.ui_scale();
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::SEMIBOLD;
+        let measure = |label: &str, size| line_width(label, size * scale, &style, window) / scale;
+        // Reserve the same export action across records, including those with all three files.
+        let longest = |size| {
+            files
+                .iter()
+                .map(|(label, _)| *label)
+                .chain([tr!("启动检查")])
+                .map(|label| measure(label, size))
+                .fold(0., f32::max)
+        };
+        let segment =
+            longest(TEXT_SETTINGS_FOOTNOTE.size) + f32::from((SPACE_S3 + SPACE_MICRO) * 2.);
+        let tabs_width = segment * labels.len() as f32 + f32::from(SPACE_MICRO * 2.);
+        let (outcome, tone) = record_outcome(entry);
+        let timestamp = entry.time();
+        let title_width =
+            measure(outcome, TEXT_H2.size).max(measure(&timestamp, TEXT_CAPTION.size));
+        let controls = BUTTON_MEDIUM * if split { 2. } else { 3. };
+        let free = width - title_width - f32::from(controls + SPACE_S4 * 2. + SPACE_S3 * 3.);
+        let has_sources = labels.len() > 1;
+        let picker_width =
+            longest(TEXT_ACTION.size) + f32::from(BUTTON_PADDING * 2. + ICON_INLINE + SPACE_S2);
+        let wrap = has_sources && free < picker_width.min(tabs_width);
+        let sources = if free >= tabs_width
+            || (wrap && width - f32::from(controls + SPACE_S4 * 3.) >= tabs_width)
+        {
+            let items: Vec<_> = labels.into_iter().map(|label| (None, label)).collect();
+            crate::design_system::segmented(
+                "launch-record-tabs",
+                tr!("日志"),
+                &items,
+                selected,
+                choose,
+                cx,
             )
-            .child(config.build())
-            .when(!checks.is_empty(), |area| area.child(checks.build()))
-            .children(
-                (!report.graphics_runtime.is_empty())
-                    .then(|| graphics_detail(tr!("游戏实际渲染"), &report.graphics_runtime, cx)),
+            .into_any_element()
+        } else {
+            let current = labels[selected];
+            let choices: Vec<_> = labels
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| Choice::new(index, label))
+                .collect();
+            menu::attach_choices(
+                "launch-record-source",
+                move |open| {
+                    menu::choice_button("log-source", current, open).variant(ButtonVariant::Tonal)
+                },
+                tr!("日志"),
+                choices,
+                selected,
+                choose,
             )
-            .children(
-                (!report.graphics.is_empty())
-                    .then(|| graphics_detail(tr!("Vulkan 驱动探测"), &report.graphics, cx)),
+        };
+        let title = column()
+            .id("page-title")
+            .role(Role::Heading)
+            .aria_level(1)
+            .min_w_0()
+            .flex_1()
+            .gap_0()
+            .child(
+                TEXT_H2
+                    .apply_title(div().truncate().child(outcome))
+                    .when(tone == StatusTone::Danger, |d| {
+                        d.text_color(palette(cx).danger)
+                    }),
             )
-            .children(
-                report
-                    .warnings
-                    .iter()
-                    .filter(|warning| !report.graphics.contains(warning))
-                    .map(|warning| status(warning.clone(), StatusTone::Warning, cx)),
+            .child(TEXT_CAPTION.apply(muted(timestamp, cx).truncate()));
+        let reserve = measure(Outcome::Exited.display().0, TEXT_H2.size).max(title_width);
+        let icon_only = free + title_width - reserve
+            < segment * (files.len() + 1) as f32
+                + measure(tr!("导出诊断包"), TEXT_ACTION.size)
+                + f32::from(BUTTON_PADDING * 2. + SPACE_MICRO * 2.);
+        let actions = row()
+            .flex_none()
+            .gap(ui_length(SPACE_S2))
+            .when(has_sources, |row| row.child(sources))
+            .child(self.record_actions(instance, id, icon_only, cx));
+        let sections = row()
+            .min_w_0()
+            .min_h(ui_length(BUTTON_LARGE + SPACE_S4))
+            .gap(ui_length(SPACE_S2))
+            .when(!split, |row| {
+                let parent = if preview.is_some() {
+                    tr!("启动检查")
+                } else {
+                    tr!("启动记录")
+                };
+                row.child(
+                    Button::icon_only("history-back", parent, IconName::ArrowLeft)
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.dismiss_history_subview(window, cx);
+                        })),
+                )
+            })
+            .child(title);
+        let heading = column().flex_none().gap_0().px(ui_length(SPACE_S4));
+        let heading = if wrap {
+            heading.child(sections).child(
+                actions
+                    .flex_wrap()
+                    .pb(ui_length(SPACE_S2))
+                    .justify_between(),
             )
+        } else {
+            heading.child(sections.child(actions))
+        };
+        heading.child(Divider::Inline)
     }
 
     fn log_preview(&self, preview: &Preview, cx: &Context<Self>) -> Div {
         let path = preview.path.clone();
         let compact = self.appearance.compact;
         let tail = match &preview.content {
-            Some(Ok(text)) => text.clone(),
+            Some(Ok(text)) => text,
             Some(Err(error)) => return status(error.clone(), StatusTone::Danger, cx),
             None => {
                 return div().child(loading_indicator(
@@ -525,8 +669,9 @@ impl AppShell {
             }
         };
         let copy = tail.clone();
-        let output = self
-            .log_viewport("archived-log-preview", &preview.scroll, tail, cx)
+        let output = preview
+            .scroll
+            .view("archived-log-preview", tail, compact, cx)
             .flex_1();
 
         column()
@@ -572,42 +717,20 @@ impl AppShell {
             )
             .child(output)
     }
+}
 
-    pub(super) fn log_text(&self, text: String) -> Div {
-        TEXT_MONO
-            .apply(div().min_w_0().p(SPACE_S3).child(text))
-            .when(self.appearance.compact, |text| {
-                text.text_size(ui_length(TEXT_MICRO.size))
-                    .line_height(ui_length(TEXT_MICRO.line_height))
-            })
-    }
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
 
-    pub(super) fn log_frame(&self, cx: &Context<Self>) -> Div {
-        let colors = palette(cx);
-        // The phone panel is already a floating surface.
-        let fill = if self.appearance.compact {
-            colors.control_surface()
-        } else {
-            colors.inset_surface()
-        };
-
-        column()
-            .min_h_0()
-            .bg(fill)
-            .rounded(RADIUS_PANEL)
-            .g2(Curve::Panel)
-            .overflow_hidden()
-    }
-
-    pub(super) fn log_viewport(
-        &self,
-        id: &'static str,
-        scroll: &ScrollHandle,
-        text: String,
-        cx: &Context<Self>,
-    ) -> Div {
-        let content = self.log_text(text);
-        self.log_frame(cx)
-            .child(scrollable(id, scroll, content).role(Role::Log).flex_1())
+    #[test]
+    fn history_requires_room_for_both_panes_and_report_controls() {
+        let min = MEASURE_DETAIL_COLUMN_MIN + logical::SPACE_S4 + MEASURE_DETAIL_PANEL_PREFERRED;
+        assert_eq!(history_rail(min - 1., 480.), None);
+        assert_eq!(history_rail(min, 360.), Some(logical::METRIC_MENU_WIDTH));
+        assert!(history_rail(756., 250.).is_some());
+        assert_eq!(history_rail(1240., 160.), None);
+        assert!(history_rail(1240., 210.).is_some());
+        assert_eq!(history_rail(1240., 560.), Some(MEASURE_DETAIL_COLUMN_MAX));
     }
 }

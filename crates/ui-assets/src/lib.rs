@@ -443,10 +443,36 @@ impl Asset for ProjectMedia {
     }
 }
 
-pub fn project_media(url: SharedString) -> gpui_kit::ImageSource {
-    gpui_kit::ImageSource::Custom(Arc::new(move |window, cx| {
-        window.use_asset::<ProjectMedia>(&url, cx).map(|image| {
-            image.ok_or_else(|| gpui_kit::ImageCacheError::Asset("project-media".into()))
-        })
-    }))
+/// Per-article index of successful decodes. The cache remains the owner until the
+/// viewer opens. Never turn a description URL directly into an unguarded Img.
+#[derive(Default, Clone)]
+pub struct ProjectImages(Arc<std::sync::Mutex<Vec<std::sync::Weak<RenderImage>>>>);
+
+impl ProjectImages {
+    pub fn loaded(&self) -> Vec<Arc<RenderImage>> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|image| image.upgrade())
+            .collect()
+    }
+
+    pub fn source(&self, url: SharedString) -> gpui_kit::ImageSource {
+        let images = self.clone();
+        gpui_kit::ImageSource::Custom(Arc::new(move |window, cx| {
+            window.use_asset::<ProjectMedia>(&url, cx).map(|image| {
+                let image = image
+                    .ok_or_else(|| gpui_kit::ImageCacheError::Asset("project-media".into()))?;
+                let weak = Arc::downgrade(&image);
+                let mut loaded = images.0.lock().unwrap();
+                if !loaded.iter().any(|entry| entry.ptr_eq(&weak)) {
+                    loaded.retain(|entry| entry.strong_count() > 0);
+                    loaded.push(weak);
+                    window.request_animation_frame();
+                }
+                Ok(image)
+            })
+        }))
+    }
 }

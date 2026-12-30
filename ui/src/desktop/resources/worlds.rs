@@ -19,7 +19,7 @@ impl ResourcesView {
 
         menu::dropdown(
             "world-import",
-            move |open| trigger(open).state(ButtonState::disabled_if(!ready)),
+            move |open| trigger(open, 0).state(ButtonState::disabled_if(!ready)),
             tr!("导入本地存档").to_owned(),
             move |popup, cx| {
                 [

@@ -72,7 +72,7 @@ impl ResourcesView {
                 cx.listener(|view, kind, window, cx| view.change_resource_kind(*kind, window, cx)),
             )
         });
-        let show_filter = !docked || !self.staged;
+        let show_filter = !docked;
         let filter = show_filter.then(|| {
             crate::desktop::staging::filter_toggle(
                 "resource-filters",
@@ -133,14 +133,16 @@ impl ResourcesView {
         let fields = self.resource_filters(place, cx);
         // Measure the default labels, not the selected category. Long selections
         // may elide, but changing a filter must not move the adjacent menus.
-        let source = state
-            .menu_items
-            .sources
-            .borrow()
-            .iter()
-            .map(|choice| place.width(&choice.text(), window))
-            .fold(place.width(self.resource_source_label(), window), f32::max);
-        let source = (fields.source, source);
+        let source = fields.source.map(|field| {
+            let width = state
+                .menu_items
+                .sources
+                .borrow()
+                .iter()
+                .map(|choice| place.width(&choice.text(), window))
+                .fold(place.width(self.resource_source_label(), window), f32::max);
+            (field, width)
+        });
         let version = (fields.game, place.width(tr!("全部版本"), window));
         let category = (fields.category, place.width(tr!("分类"), window));
         let order = (
@@ -148,7 +150,7 @@ impl ResourcesView {
             place.width(tr!(Sort::Relevance.label()), window),
         );
 
-        if let Some(loader) = fields.loader {
+        let loader = fields.loader.map(|loader| {
             let preferred = state
                 .menu_items
                 .loaders
@@ -159,12 +161,16 @@ impl ResourcesView {
                     _ => None,
                 })
                 .fold(place.width(tr!("加载器"), window), f32::max);
-            filter_row(
-                width,
-                [source, version, (loader, preferred), category, order],
-            )
-        } else {
-            filter_row(width, [source, version, category, order])
+            (loader, preferred)
+        });
+
+        match (source, loader) {
+            (Some(source), Some(loader)) => {
+                filter_row(width, [source, version, loader, category, order])
+            }
+            (Some(source), None) => filter_row(width, [source, version, category, order]),
+            (None, Some(loader)) => filter_row(width, [version, loader, category, order]),
+            (None, None) => filter_row(width, [version, category, order]),
         }
     }
 }

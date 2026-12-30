@@ -228,7 +228,7 @@ impl AppShell {
             lounge: Default::default(),
             updates: Default::default(),
             home_create_focus: cx.focus_handle(),
-            notice: cx.new(|_| NoticeBar::default()),
+            notice: cx.new(NoticeBar::new),
             page_motion: None,
             #[cfg(feature = "dev-shell")]
             _token_watcher: dev::watch(window, cx),

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Tail {
     record: Uuid,
-    scroll: ScrollHandle,
+    scroll: LogState,
     path: PathBuf,
     stamp: Option<Stamp>,
     text: String,
@@ -87,10 +87,6 @@ impl AppShell {
                 if let Some(content) = content
                     && tail.text != content
                 {
-                    if tail.scroll.offset().y + tail.scroll.max_offset().y <= SPACE_S1 {
-                        tail.scroll.scroll_to_bottom();
-                    }
-
                     tail.text = content;
                     cx.notify();
                 }
@@ -212,7 +208,7 @@ impl AppShell {
                     reset_scroll(&view.detail.scroll);
                     view.detail.logs.live = (!active).then(|| Tail {
                         record,
-                        scroll: ScrollHandle::new(),
+                        scroll: LogState::live(),
                         path: path.clone(),
                         stamp: None,
                         text: tr!("正在读取游戏日志").into(),
@@ -276,7 +272,8 @@ impl AppShell {
 
         if let Some(tail) = tail {
             panel = panel.child(
-                self.log_viewport("game-live-output", &tail.scroll, tail.text.clone(), cx)
+                tail.scroll
+                    .view("game-live-output", &tail.text, self.appearance.compact, cx)
                     .flex_1(),
             );
         }

@@ -1,6 +1,7 @@
 //! An indexed wheel with one fixed selection indicator and one keyboard focus.
 mod motion;
 mod projection;
+mod years;
 
 use super::*;
 use crate::design_system::{Continuous as _, Curve, skeleton_pulse};
@@ -13,6 +14,7 @@ use motion::{Drag, Motion};
 use projection::Band;
 pub(super) use projection::Projection;
 use std::time::Instant;
+use years::Years;
 
 #[derive(Clone)]
 pub(super) struct Source {
@@ -45,6 +47,7 @@ struct Roller {
     pinned: Option<Version>,
     latest: Option<usize>,
     motion: Motion,
+    years: Option<Years>,
 }
 
 fn java_label(number: Option<u8>, loading: bool, cx: &App) -> Div {
@@ -107,6 +110,7 @@ impl Roller {
             active.unwrap_or(0)
         };
         let mut this = Self {
+            years: Years::new(&source.directory, &indices, &source.query),
             focus,
             drag: None,
             motion: Motion::new(initial, indices.len().saturating_sub(1)),
@@ -175,6 +179,7 @@ impl Roller {
         &self,
         index: usize,
         band: Band,
+        rail: f32,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -187,7 +192,7 @@ impl Roller {
         style.font_weight = FontWeight::SEMIBOLD;
         // Cache one measurement per version, even while the projected size changes.
         let measured = line_width(&game.id, px(64.), &style, window);
-        let width = (data.width - 148.).max(64.);
+        let width = (data.width - rail - 148.).max(64.);
         let size = band.size.min((64. * width / measured.max(1.)).max(14.));
         let label = div()
             .min_w_0()
@@ -296,7 +301,14 @@ impl Roller {
 impl Render for Roller {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduced = cx.reduce_motion();
-        if self.drag.is_none() {
+        if !window.is_window_active()
+            && let Some(years) = &self.years
+        {
+            years.bar.cancel();
+        }
+        let preview = self.years.as_ref().and_then(Years::preview);
+        let target = preview.unwrap_or(self.motion.target);
+        if self.drag.is_none() && preview.is_none() {
             if self.motion.advance(Instant::now(), reduced) {
                 self.settle(window, cx);
             }
@@ -307,8 +319,8 @@ impl Render for Roller {
 
         let projection = self.source.projection;
         let stride = f32::from(units(projection.pitch).to_pixels(window.rem_size()));
-        let position = if reduced {
-            self.motion.target as f32
+        let position = if reduced || preview.is_some() {
+            target as f32
         } else {
             self.motion.position
         };
@@ -341,96 +353,149 @@ impl Render for Roller {
             .id("game-version-list")
             .role(Role::SpinButton)
             .aria_label(tr!("游戏版本"))
-            .aria_value(self.version(self.motion.target).id.clone())
+            .aria_value(self.version(target).id.clone())
             .aria_min_numeric_value(1.)
             .aria_max_numeric_value(self.indices.len() as f64)
-            .aria_numeric_value((self.motion.target + 1) as f64)
+            .aria_numeric_value((target + 1) as f64)
             .aria_numeric_value_step(1.)
             .track_focus(&self.focus)
             .relative()
-            .size_full()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .cursor_pointer()
             .overflow_hidden()
             .child(marker);
 
+        let rail = self
+            .years
+            .as_ref()
+            .map_or(0., |years| years.bar.width(window));
         for i in center.saturating_sub(6)..(center + 7).min(self.indices.len()) {
             if let Some(band) = projection.band(i as f32 - position) {
-                body = body.child(self.item(i, band, window, cx));
+                body = body.child(self.item(i, band, rail, window, cx));
             }
         }
 
         // Capture pointer movement even after leaving the clipped wheel.
         let owner = cx.weak_entity();
-        body.child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                        if !phase.capture() || e.pressed_button != Some(MouseButton::Left) {
-                            return;
-                        }
-                        let _ = owner.update(cx, |this, cx| this.drag_to(e.position.y, window, cx));
-                    });
-                },
+        let body = body
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                            if !phase.capture() || e.pressed_button != Some(MouseButton::Left) {
+                                return;
+                            }
+                            let _ =
+                                owner.update(cx, |this, cx| this.drag_to(e.position.y, window, cx));
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
-            .absolute()
-            .size_full(),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                this.press(None, e.position.y, window, cx)
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, e: &MouseUpEvent, window, cx| {
-                this.drag_to(e.position.y, window, cx);
-                this.release(true, cx);
-            }),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, e: &MouseUpEvent, window, cx| {
-                this.drag_to(e.position.y, window, cx);
-                this.release(false, cx);
-            }),
-        )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.modifiers != Default::default()
-                || GlobalState::is_in_deferred_context(cx)
-            {
-                return;
-            }
-            let step = match event.keystroke.key.as_str() {
-                "up" => -1,
-                "down" => 1,
-                _ => return,
-            };
-            this.drag = None;
-            this.input(|m| m.key_step(step, Instant::now()), cx);
-            cx.stop_propagation();
-        }))
-        .on_scroll(cx.listener(move |this, e: &gpui_kit::ScrollEvent, _, cx| {
-            let delta = e.delta.pixel_delta(px(stride / 3.));
-            if delta.y.abs() <= delta.x.abs() {
-                return;
-            }
-            let rows = -f32::from(delta.y) / stride;
-            let now = Instant::now();
-            this.drag = None;
-            this.input(
-                |m| match e.delta {
-                    ScrollDelta::Pixels(_) => m.pan(rows, now),
-                    ScrollDelta::Lines(_) => {
-                        let count = rows.abs().round().max(1.) * rows.signum();
-                        m.step(count as isize, now);
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.press(None, e.position.y, window, cx)
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                    this.drag_to(e.position.y, window, cx);
+                    this.release(true, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                    this.drag_to(e.position.y, window, cx);
+                    this.release(false, cx);
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers != Default::default()
+                    || GlobalState::is_in_deferred_context(cx)
+                {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if let Some(years) = &this.years {
+                    if key == "escape" && years.bar.preview().is_some() {
+                        years.bar.cancel();
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
                     }
-                },
-                cx,
-            );
-            cx.stop_propagation();
-        }))
+
+                    if matches!(key, "pageup" | "pagedown") {
+                        let row = years.adjacent(this.motion.target, key == "pagedown");
+                        years.bar.cancel();
+                        this.drag = None;
+                        if let Some(row) = row {
+                            this.input(|m| m.select(row, Instant::now()), cx);
+                        } else {
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                let step = match key {
+                    "up" => -1,
+                    "down" => 1,
+                    _ => return,
+                };
+                this.drag = None;
+                if let Some(years) = &this.years {
+                    years.bar.cancel();
+                }
+                this.input(|m| m.key_step(step, Instant::now()), cx);
+                cx.stop_propagation();
+            }))
+            .on_scroll(cx.listener(move |this, e: &gpui_kit::ScrollEvent, _, cx| {
+                let delta = e.delta.pixel_delta(px(stride / 3.));
+                if delta.y.abs() <= delta.x.abs() {
+                    return;
+                }
+                let rows = -f32::from(delta.y) / stride;
+                let now = Instant::now();
+                this.drag = None;
+                this.input(
+                    |m| match e.delta {
+                        ScrollDelta::Pixels(_) => m.pan(rows, now),
+                        ScrollDelta::Lines(_) => {
+                            let count = rows.abs().round().max(1.) * rows.signum();
+                            m.step(count as isize, now);
+                        }
+                    },
+                    cx,
+                );
+                cx.stop_propagation();
+            }));
+
+        let index = self.years.as_ref().map(|years| {
+            years.bar.view(
+                "version-year-index",
+                tr!("发行年份"),
+                years.group(target),
+                cx.listener(|this, index: &usize, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.drag = None;
+                    if let Some(row) = this.years.as_ref().and_then(|years| years.row(*index))
+                        && row != this.motion.target
+                    {
+                        // Keep the preview in place while the usual quiet period elapses.
+                        this.input(|m| m.pan(row as f32 - m.position, Instant::now()), cx);
+                    }
+                }),
+                window,
+            )
+        });
+        bamboo_ui_widgets::index_bar::indexed_row(body, index, cx)
     }
 }
 

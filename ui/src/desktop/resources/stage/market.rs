@@ -32,12 +32,7 @@ fn mark(name: &str, url: Option<&str>, bundled: Option<&'static str>, edge: f32,
 }
 
 impl ResourcesView {
-    pub(super) fn market_target(
-        &self,
-        available: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn market_target(&self, available: f32, cx: &Context<Self>) -> Div {
         if self.resources.kind == ResourceKind::Pack {
             return row()
                 .min_w_0()
@@ -55,24 +50,24 @@ impl ResourcesView {
         // Keep a single, right-aligned slot throughout selection and dismissal.
         // Changing the label must not move the anchor while the menu folds into it.
         let width = px(available.max(0.)).min(METRIC_PICKER_MENU_WIDTH);
-        let transition = crate::desktop::page_scaffold::PageTransition::section(
-            "market-target-label",
-            self.resources.target_id(cx),
-            window,
-            cx,
-        );
-        let caption = TEXT_ACTION.label(div().min_w_0().truncate(), label.clone());
-        let content = row()
-            .min_w_0()
-            .gap(ui_length(SPACE_S2))
-            .child(crate::design_system::sized_icon(
-                IconName::Package,
-                ICON_INLINE,
-            ))
-            .child(caption);
         self.resource_target_menu(
-            move |_| {
-                Button::with_content("market-target", label, transition.apply(content))
+            move |_, index| {
+                let caption = TEXT_ACTION
+                    .apply(TEXT_ACTION.label_group(div().min_w_0().truncate(), &label))
+                    .child(crate::design_system::content::text::selection_text(
+                        "market-target-label",
+                        label.clone(),
+                        index,
+                    ));
+                let content = row()
+                    .min_w_0()
+                    .gap(ui_length(SPACE_S2))
+                    .child(crate::design_system::sized_icon(
+                        IconName::Package,
+                        ICON_INLINE,
+                    ))
+                    .child(caption);
+                Button::with_content("market-target", label, content)
                     .padding(SPACE_S2, SPACE_S1)
                     .min_width(width)
                     .variant(ButtonVariant::Ghost)

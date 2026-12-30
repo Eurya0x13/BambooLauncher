@@ -13,6 +13,12 @@ pub(super) struct Form {
     fixed: bool,
 }
 
+impl Form {
+    pub(super) fn choosing_profile(&self) -> bool {
+        self.choices.is_some() && !self.busy
+    }
+}
+
 impl AppShell {
     pub(super) fn open_external(
         &mut self,
@@ -52,17 +58,16 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn external_form(&self, form: &Form, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn external_form(&self, form: &Form, cx: &Context<Self>) -> FormBody {
+        if form.busy {
+            return FormBody::Loading(tr!("正在验证外置账户…"));
+        }
+
         let mut body = column().gap(SPACE_S2).children(
             form.error
                 .clone()
                 .map(|error| status(error, StatusTone::Danger, cx)),
         );
-
-        if form.busy {
-            return FormDialog::waiting("external-login-progress", tr!("正在验证外置账户…"), cx)
-                .into_any_element();
-        }
 
         if let Some(choices) = &form.choices {
             return body
@@ -81,7 +86,7 @@ impl AppShell {
                         view.submit_external(Some(id), window, cx)
                     }))
                 }))
-                .into_any_element();
+                .into();
         }
 
         body = body.child(muted(
@@ -120,7 +125,7 @@ impl AppShell {
                 cx.listener(|view, _, window, cx| view.submit_external(None, window, cx)),
             ),
         ))
-        .into_any_element()
+        .into()
     }
 
     fn submit_external(&mut self, role: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {

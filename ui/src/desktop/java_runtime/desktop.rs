@@ -37,9 +37,16 @@ impl Activity {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) enum JavaButton {
+    AddPath,
+    Download,
+}
+
 pub(super) struct State {
     scanned: bool,
     add_focus: FocusHandle,
+    download_focus: FocusHandle,
     pub(super) path_dialog: Option<dialogs::PathDialog>,
     pub(super) download_dialog: Option<dialogs::DownloadDialog>,
 }
@@ -49,6 +56,7 @@ impl State {
         Self {
             scanned: false,
             add_focus: cx.focus_handle(),
+            download_focus: cx.focus_handle(),
             path_dialog: None,
             download_dialog: None,
         }
@@ -60,6 +68,13 @@ pub(super) fn discover() -> anyhow::Result<Vec<RuntimeEntry>> {
 }
 
 impl JavaSettings {
+    pub(in crate::desktop) fn button_focus(&self, button: JavaButton) -> &FocusHandle {
+        match button {
+            JavaButton::AddPath => &self.platform.add_focus,
+            JavaButton::Download => &self.platform.download_focus,
+        }
+    }
+
     pub(in crate::desktop) fn has_dialog(&self) -> bool {
         self.platform.path_dialog.is_some() || self.platform.download_dialog.is_some()
     }
@@ -96,7 +111,7 @@ impl AppShell {
                     Button::labeled_icon("add-java-path", tr!("添加自定义路径"), IconName::Plus)
                         .tile()
                         .variant(ButtonVariant::Outline)
-                        .track_focus(&self.java_settings.platform.add_focus)
+                        .track_focus(self.java_settings.button_focus(JavaButton::AddPath))
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.open_java_path(window, cx);
                         })),
@@ -105,6 +120,7 @@ impl AppShell {
                     Button::labeled_icon("download-jre", tr!("下载 JRE"), IconName::Download)
                         .tile()
                         .variant(ButtonVariant::Primary)
+                        .track_focus(self.java_settings.button_focus(JavaButton::Download))
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.open_jre_picker(window, cx);
                         })),

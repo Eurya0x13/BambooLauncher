@@ -556,7 +556,9 @@ impl AppShell {
                 crate::desktop::staging::line_width(label, TEXT_ACTION.size * scale, &style, window)
             };
             let longest = (measure(sit).max(measure(stand)) / scale).ceil();
-            button = button.min_width(px(longest) + ICON_INLINE + SPACE_S2 + BUTTON_PADDING * 2.);
+            button = button
+                .roll_label(self.lounge.seated, px(longest))
+                .min_width(px(longest) + ICON_INLINE + SPACE_S2 + BUTTON_PADDING * 2.);
         }
 
         button

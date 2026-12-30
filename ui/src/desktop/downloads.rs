@@ -11,10 +11,7 @@ use bamboo_ui_widgets::Dispatch;
 use gpui_kit::{ClipboardItem, Context, Window};
 pub(super) use monitor::DownloadMonitor;
 
-use crate::{
-    design_system::{Button, ButtonVariant, StatusTone},
-    minecraft::world,
-};
+use crate::{design_system::StatusTone, minecraft::world};
 
 use super::{
     app_shell::{AppShell, Route},
@@ -46,22 +43,21 @@ impl AppShell {
     }
 
     pub(super) fn instance_busy(&self, id: ItemId) -> bool {
-        self.instance_occupied(id, true)
+        self.detail.saving.contains_key(&id) || self.content_occupied(id, true)
     }
 
     /// Health reads can run alongside a game. Wait for pending edits and installers.
     pub(super) fn inspection_blocked(&self, id: ItemId) -> bool {
-        self.instance_occupied(id, false)
+        self.detail.saving.contains_key(&id) || self.content_occupied(id, false)
     }
 
-    fn instance_occupied(&self, id: ItemId, include_game: bool) -> bool {
+    pub(super) fn content_occupied(&self, id: ItemId, include_game: bool) -> bool {
         let directory = self
             .library
             .instance(id)
             .and_then(Instance::content_directory);
 
-        if self.detail.saving.contains_key(&id)
-            || directory.is_some_and(|dir| self.repairing.contains(dir))
+        if directory.is_some_and(|dir| self.repairing.contains(dir))
             || (include_game && self.game_launch.uses(id, directory))
         {
             return true;
@@ -92,28 +88,6 @@ impl AppShell {
     pub(super) fn instance_install_state(&self, id: ItemId) -> Option<(&'static str, StatusTone)> {
         let job = self.downloads.iter().find(|job| job.id == id)?;
         Some((job.stage(), job.tone()))
-    }
-
-    pub(super) fn instance_download_button(
-        &self,
-        id: ItemId,
-        cx: &Context<Self>,
-    ) -> Option<Button> {
-        let job = self.downloads.iter().find(|job| job.id == id)?;
-
-        Some(
-            Button::new(
-                "view-instance-progress",
-                if matches!(job.state, DownloadState::Failed(_)) {
-                    tr!("查看错误")
-                } else {
-                    tr!("查看进度")
-                },
-            )
-            .footer_action()
-            .variant(ButtonVariant::Outline)
-            .on_click(cx.listener(move |view, _, window, cx| view.open_download(id, window, cx))),
-        )
     }
 
     fn start_download(

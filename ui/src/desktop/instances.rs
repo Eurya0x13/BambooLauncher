@@ -26,7 +26,9 @@ mod shortcut;
 
 mod stage;
 pub(super) mod storage;
+mod strip;
 mod tools;
+use tools::ToolPanel;
 
 mod touch;
 
@@ -44,7 +46,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState, StatusTone,
-    icon, palette, status, tokens::*,
+    palette, status, tokens::*,
 };
 
 use bamboo_ui_instances::rows::Grid;
@@ -58,22 +60,11 @@ use super::{
     page_scaffold::{PageMotion, PageScaffold},
     store,
     widgets::{
-        InstanceForm, column, empty, field_row, input, instance_icon_mark, muted, reset_scroll,
-        row, select,
+        InstanceForm, column, empty, input, instance_icon_mark, muted, reset_scroll, row, select,
     },
 };
 use content::ContentPage;
 use mods::ModPage;
-
-fn tool_option(
-    id: &'static str,
-    label: &'static str,
-    checked: bool,
-    disabled: bool,
-    change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-) -> gpui_kit::AnyElement {
-    crate::design_system::labeled_checkbox(id, label, checked, disabled, change).into_any_element()
-}
 
 pub(super) use bamboo_ui_instances::InstanceList;
 use bamboo_ui_instances::{Order, Scope, loader_choices, version_choices};
@@ -142,8 +133,12 @@ pub(super) fn new_list(
 pub(super) use bamboo_ui_model::DetailTab;
 
 pub(super) struct PendingSave {
+    show_busy: bool,
+    #[cfg(not(target_os = "android"))]
+    _delay: gpui_kit::Task<()>,
     pub(super) name: String,
     changed: bool,
+    pub(super) launch_requested: Option<super::launch::Overrides>,
     #[cfg(not(target_os = "android"))]
     pub(super) task: gpui_kit::Task<()>,
 }
@@ -159,6 +154,7 @@ pub(super) struct InstanceDetail {
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
     tool: Option<tools::Tool>,
+    tool_closing: bool,
     tool_list_scroll: ScrollHandle,
     tool_focus: FocusHandle,
     tool_triggers: Vec<FocusHandle>,
@@ -195,6 +191,7 @@ impl InstanceDetail {
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
             tool: None,
+            tool_closing: false,
             tool_list_scroll: ScrollHandle::new(),
             tool_focus: cx.focus_handle().tab_stop(false),
             tool_triggers: tools::Tool::all().map(|_| cx.focus_handle()).collect(),
@@ -513,6 +510,9 @@ impl AppShell {
         );
         let results = visible.len();
         list.result_count = results;
+        // The strip follows the filtered library. Paging only changes the visible islands.
+        list.preview = preview::for_results(&visible, home, &self.library);
+        list.picked = preview::retained_pick(list.picked, list.preview, self.library.home);
         if reveal && let Some(index) = visible.iter().position(|(_, item)| Some(item.id) == home) {
             list.page_anchor = index;
             list.reset_scroll();
@@ -534,8 +534,6 @@ impl AppShell {
         let list = &mut self.instance_list;
         let anchor = list.stroke.as_ref().map_or(list.page_anchor, |s| s.anchor);
         let range = grid.range(anchor, results);
-        list.preview = preview::on_page(&visible[range.clone()], home, &self.library);
-        list.picked = preview::visible_pick(list.picked, list.preview, self.library.home);
         let current = list.picked.filter(|_| grid.strip > 0.);
 
         // A running export keeps its entry after the selection ends.
@@ -550,18 +548,12 @@ impl AppShell {
         if self.route == Route::Instances {
             self.home.sync_island_selection(&ids, current, window, cx);
         }
-        let cards = if visible.is_empty() {
-            self.no_matches(cx).into_any_element()
-        } else {
-            self.library_grid(&visible[range.clone()], current, grid, mode, window, cx)
-                .into_any_element()
-        };
         let page = self.library_page(
             grid,
             [range.start, results, updates],
             mode,
             actions,
-            cards,
+            &visible,
             window,
             cx,
         );
@@ -743,7 +735,6 @@ impl AppShell {
     fn prepare_detail_tab(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         match self.detail.tab {
             DetailTab::Settings => self.prepare_instance_settings(id, window, cx),
-            DetailTab::Tools if !self.appearance.compact => self.check_health(id, false, cx),
             DetailTab::Logs => self.refresh_logs_if_visible(id, cx),
             DetailTab::Mods => self.check_visible_mod_updates(id, cx),
             DetailTab::Content | DetailTab::Tools => {}
@@ -956,6 +947,18 @@ impl AppShell {
             })
     }
 
+    // The write lock is immediate. Only its visual indication waits for a slow save.
+    fn instance_action_state(&self, id: ItemId, unavailable: bool) -> ButtonState {
+        if unavailable || self.content_occupied(id, true) {
+            return ButtonState::Disabled;
+        }
+        match self.detail.saving.get(&id) {
+            Some(save) if !save.show_busy => ButtonState::Guarded,
+            Some(_) => ButtonState::Disabled,
+            None => ButtonState::Ready,
+        }
+    }
+
     // The form may have changed or been closed by the time the directory lock
     // and durable write finish. Only commit the fields captured on submission.
     pub(super) fn write_instance_settings<T: Send + 'static>(
@@ -1011,11 +1014,12 @@ impl AppShell {
             let task = cx.spawn_in(window, async move |view, cx| {
                 let (target, result) = job.await;
                 let _ = view.update_in(cx, |view, window, cx| {
-                    let changed = view
+                    let (changed, launch_requested) = view
                         .detail
                         .saving
                         .remove(&id)
-                        .is_some_and(|save| save.changed);
+                        .map(|save| (save.changed, save.launch_requested))
+                        .unwrap_or_default();
                     cx.notify();
 
                     let current = view
@@ -1026,6 +1030,8 @@ impl AppShell {
                         view.close_after_save = false;
                         return;
                     }
+                    let launch =
+                        launch_requested.filter(|_| result.is_ok() && !view.close_after_save);
                     match result {
                         Ok(value) => commit(view, value, window, cx),
                         Err(error) => {
@@ -1037,15 +1043,37 @@ impl AppShell {
                     if changed {
                         view.persist_instance_edits(id, window, cx);
                     }
-                    view.finish_pending_close(window);
+                    // A newer write inherits the single click. Never launch an old snapshot.
+                    if let Some(options) = launch
+                        && view.route == Route::Detail(id)
+                    {
+                        view.launch_configured(id, view.route, options, window, cx);
+                    }
+                    view.finish_pending_close(window, cx);
+                });
+            });
+            // Removing the save drops its timer, including on a chained write.
+            let delay = cx.spawn_in(window, async move |view, cx| {
+                // These actions are unrelated to the save. Only dim them if the
+                // lock outlasts a full loading feedback cycle.
+                let grace = MOTION_LOADING_DELAY + MOTION_LOADING_MIN_SHOWN;
+                cx.background_executor().timer(grace).await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(save) = view.detail.saving.get_mut(&id) {
+                        save.show_busy = true;
+                        cx.notify();
+                    }
                 });
             });
             self.detail.saving.insert(
                 id,
                 PendingSave {
+                    show_busy: false,
+                    _delay: delay,
                     name,
                     task,
                     changed: false,
+                    launch_requested: None,
                 },
             );
             cx.notify();
@@ -1132,7 +1160,7 @@ impl AppShell {
                         {
                             view.finish_instance_removal(id, window, cx);
                         }
-                        view.finish_pending_close(window);
+                        view.finish_pending_close(window, cx);
                     });
                 });
                 view.detail.removing.insert(id, task);

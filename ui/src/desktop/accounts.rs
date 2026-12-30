@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, ControlSize, FormDialog, IconName, InputState, StatusTone,
+        Button, ButtonVariant, ControlSize, FormBody, FormDialog, IconName, InputState, StatusTone,
         loading_spinner, palette, status, text_field, tokens::*,
     },
     minecraft::account::{
@@ -47,6 +47,19 @@ enum AccountStep {
     Microsoft,
     Offline,
     External,
+}
+
+impl AccountStep {
+    fn reserve_auth_height(self, microsoft: &MicrosoftLogin, choosing_profile: bool) -> bool {
+        match self {
+            Self::Microsoft => matches!(
+                microsoft,
+                MicrosoftLogin::Idle | MicrosoftLogin::Running { .. }
+            ),
+            Self::External => !choosing_profile,
+            Self::Methods | Self::Offline => false,
+        }
+    }
 }
 
 const METHODS: [(AccountStep, AccountKind, &str, IconName); 3] = [
@@ -610,7 +623,7 @@ impl AppShell {
             AccountStep::External => tr!("外置登录"),
         };
 
-        let body =
+        let body: FormBody =
             match step {
                 AccountStep::Methods => {
                     let rows = METHODS.into_iter().enumerate().map(
@@ -631,7 +644,7 @@ impl AppShell {
                     bamboo_ui_widgets::list::ListRow::group(rows, cx)
                         .with_symbols()
                         .build()
-                        .into_any_element()
+                        .into()
                 }
                 AccountStep::Microsoft => self.microsoft_form(editor?, cx),
                 AccountStep::Offline => {
@@ -649,7 +662,7 @@ impl AppShell {
                                 cx.listener(|view, _, window, cx| view.submit_account(window, cx)),
                             ),
                         ))
-                        .into_any_element()
+                        .into()
                 }
                 AccountStep::External => self.external_form(editor?.external.as_ref()?, cx),
             };
@@ -675,12 +688,26 @@ impl AppShell {
             .exit_progress(exit)
             .leading(back)
             .trailing(close);
-        let form = match step {
-            AccountStep::Microsoft | AccountStep::External => form.reserve_size(gpui_kit::size(
+        let form = if matches!(step, AccountStep::Microsoft | AccountStep::External) {
+            let editor = editor?;
+            let choosing = editor
+                .external
+                .as_ref()
+                .is_some_and(external::Form::choosing_profile);
+            // Keep a stable frame while credentials or authorization are pending. Results
+            // inherit that frame and shrink to their measured height, capped for long lists.
+            let min = if step.reserve_auth_height(&editor.microsoft, choosing) {
+                METRIC_ACCOUNT_AUTH_HEIGHT
+            } else {
+                gpui_kit::Pixels::ZERO
+            };
+            form.reserve_size(gpui_kit::size(
                 LAYOUT_DIALOG_WIDTH,
                 METRIC_ACCOUNT_AUTH_HEIGHT,
-            )),
-            AccountStep::Methods | AccountStep::Offline => form,
+            ))
+            .fit_height(min)
+        } else {
+            form
         };
         Some(
             form.render(

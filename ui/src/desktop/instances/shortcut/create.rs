@@ -1,94 +1,167 @@
 use super::*;
-use crate::design_system::{SelectFieldState, new_select, text_field_on};
+use crate::design_system::{SelectFieldState, new_select};
 use anyhow::Context as _;
-use bamboo_ui_widgets::settings::select_field;
+use bamboo_ui_widgets::{
+    settings::{Section, Select, SettingRow},
+    suggestion::{Suggestion, SuggestionField},
+};
+use gpui_kit::Task;
 use std::{
     io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 pub(in crate::desktop::instances) struct Draft {
+    instance: ItemId,
     account: Entity<SelectFieldState<Option<Uuid>>>,
+    suggestions: Rc<[Suggestion]>,
+    loading: Option<Task<()>>,
     server: Entity<InputState>,
     safe: bool,
     saving: bool,
 }
 
-impl AppShell {
-    pub(in crate::desktop::instances) fn begin_shortcut(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+impl Draft {
+    pub(in crate::desktop::instances) fn cancel_suggestions(&mut self) {
+        self.loading = None;
+        self.suggestions = Rc::default();
+    }
+
+    fn new(id: ItemId, view: &AppShell, window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let accounts =
             std::iter::once(Choice::localized(None, "跟随启动器账户"))
-                .chain(self.library.accounts.iter().map(|a| {
+                .chain(view.library.accounts.iter().map(|a| {
                     Choice::new(Some(a.uuid), format!("{} - {}", a.name, a.description()))
                 }))
                 .collect();
-        self.detail.shortcut = Some(Draft {
+        Self {
+            instance: id,
+            suggestions: Rc::default(),
+            loading: None,
             account: new_select(accounts, None, window, cx),
             server: input("例如 play.example.org:25565", window, cx, |_, _| {}),
             safe: false,
             saving: false,
-        });
+        }
+    }
+}
+
+fn server_suggestions(directory: &Path) -> Vec<Suggestion> {
+    let mut seen = HashSet::new();
+    crate::desktop::multiplayer::saved_servers(directory)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|server| {
+            let address = server.address.to_string();
+            seen.insert(address.clone())
+                .then(|| Suggestion::new(server.name, address))
+        })
+        .collect()
+}
+
+impl AppShell {
+    pub(in crate::desktop::instances) fn begin_shortcut(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .detail
+            .shortcut
+            .as_ref()
+            .is_none_or(|draft| draft.instance != id)
+        {
+            self.detail.shortcut = Some(Draft::new(id, self, window, cx));
+        }
+        let Some(draft) = &mut self.detail.shortcut else {
+            return;
+        };
+        draft.cancel_suggestions();
+        let Some(directory) = self
+            .library
+            .instance(id)
+            .and_then(|item| item.directory.clone())
+        else {
+            return;
+        };
+
+        // The multiplayer page may be showing a different instance. Read only the
+        // shortcut target, without pinging servers or changing the active server list.
+        let field = draft.server.entity_id();
+        draft.loading = Some(cx.spawn(async move |view, cx| {
+            let items = cx
+                .background_executor()
+                .spawn(async move { server_suggestions(&directory) })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.detail.tool == Some(tools::Tool::Shortcut)
+                    && let Some(draft) = &mut view.detail.shortcut
+                    && draft.instance == id
+                    && draft.server.entity_id() == field
+                {
+                    draft.suggestions = items.into();
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(in crate::desktop::instances) fn shortcut_panel(
         &self,
         id: ItemId,
         cx: &Context<Self>,
-    ) -> Div {
-        let Some(draft) = self.detail.shortcut.as_ref() else {
-            return column();
+    ) -> ToolPanel {
+        let Some(draft) = self.detail.shortcut.as_ref().filter(|d| d.instance == id) else {
+            return ToolPanel::new(column());
         };
-
-        let saving = draft.saving;
-        let bg = palette(cx).canvas;
-
-        column()
-            .gap(SPACE_S3)
-            .child(select_field(
+        let accounts = draft.account.read(cx).choices();
+        let account = if accounts.len() > 1 {
+            Select::selection(
                 "shortcut-account",
                 tr!("启动账户"),
-                tr!("跟随启动器账户"),
                 &draft.account,
+                accounts,
                 cx,
-            ))
-            .child(text_field_on(
-                "shortcut-server",
-                tr!("直连服务器（可选）"),
-                &draft.server,
-                None,
-                bg,
-                cx,
-            ))
-            .child(
-                row()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(tool_option(
-                        "shortcut-safe",
-                        tr!("安全启动"),
-                        draft.safe,
-                        saving,
-                        cx.listener(|view, v, _, cx| {
-                            if let Some(d) = &mut view.detail.shortcut {
-                                d.safe = *v;
-                                cx.notify();
-                            }
-                        }),
-                    ))
-                    .child(
-                        Button::new("shortcut-create", tr!("创建快捷方式"))
-                            .tile()
-                            .variant(ButtonVariant::Primary)
-                            .state(ButtonState::disabled_if(saving))
-                            .on_click(
-                                cx.listener(move |view, _, _, cx| view.save_shortcut(id, cx)),
-                            ),
-                    ),
             )
+            .disabled(draft.saving)
+            .into_any_element()
+        } else {
+            SettingRow::value(tr!("跟随启动器账户").to_owned(), cx).into_any_element()
+        };
+        let options = Section::on(palette(cx).paper())
+            .child(SettingRow::control(tr!("启动账户"), "", account, cx))
+            .child(SettingRow::check(
+                "shortcut-safe",
+                tr!("安全启动"),
+                draft.safe,
+                draft.saving,
+                cx.listener(|view, value, _, cx| {
+                    if let Some(d) = &mut view.detail.shortcut {
+                        d.safe = *value;
+                        cx.notify();
+                    }
+                }),
+            ))
+            .build();
+        let server = SuggestionField::new(
+            "shortcut-server",
+            tr!("直连服务器（可选）"),
+            &draft.server,
+            draft.suggestions.clone(),
+            &self.detail.tool_focus,
+        )
+        .track_scroll(&self.detail.scroll)
+        .enabled(!draft.saving);
+        let body = column().child(options).child(server);
+        ToolPanel::new(body).action(
+            Button::new("shortcut-create", tr!("创建快捷方式"))
+                .tile()
+                .variant(ButtonVariant::Primary)
+                .state(ButtonState::disabled_if(draft.saving))
+                .on_click(cx.listener(move |view, _, _, cx| view.save_shortcut(id, cx))),
+        )
     }
 
     fn save_shortcut(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -96,7 +169,12 @@ impl AppShell {
             return;
         };
 
-        let Some(draft) = self.detail.shortcut.as_mut().filter(|d| !d.saving) else {
+        let Some(draft) = self
+            .detail
+            .shortcut
+            .as_mut()
+            .filter(|d| d.instance == id && !d.saving)
+        else {
             return;
         };
 
@@ -109,6 +187,10 @@ impl AppShell {
             self.notify_error(tr!("找不到快捷启动指定的实例。"), cx);
             return;
         };
+
+        if draft.server.read(cx).is_composing() {
+            return;
+        }
 
         let title = item.name.clone();
         let value = draft.server.read(cx).value();
@@ -127,6 +209,9 @@ impl AppShell {
         let field = draft.server.entity_id();
 
         draft.saving = true;
+        draft
+            .server
+            .update(cx, |input, cx| input.set_disabled(true, cx));
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = cx
@@ -150,6 +235,8 @@ impl AppShell {
                         }
                     } else {
                         d.saving = false;
+                        d.server
+                            .update(cx, |input, cx| input.set_disabled(false, cx));
                     }
                 }
 
@@ -291,4 +378,51 @@ fn write_link(
     std::io::copy(&mut std::fs::File::open(&link)?, file)?;
 
     Ok("lnk")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_suggestions_stay_in_the_target_instance() -> Result<()> {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target");
+        let first = tempfile::tempdir_in(&target)?;
+        let other = tempfile::tempdir_in(&target)?;
+        let write = |dir: &Path, addresses: &[&str]| {
+            let servers: Vec<_> = addresses
+                .iter()
+                .enumerate()
+                .map(|(i, address)| {
+                    serde_json::json!({
+                        "id": Uuid::from_u128(i as u128),
+                        "name": format!("Server {i}"),
+                        "address": address
+                    })
+                })
+                .collect();
+            std::fs::write(
+                dir.join("bamboo-servers.json"),
+                serde_json::to_vec(&servers).unwrap(),
+            )
+        };
+        write(
+            first.path(),
+            &["Play.example.org:25565", "play.example.org", "[::1]:25566"],
+        )?;
+        assert!(server_suggestions(other.path()).is_empty());
+        write(other.path(), &["other.example.org"])?;
+        let first = server_suggestions(first.path());
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].name.as_ref(), "Server 0");
+        assert_eq!(first[0].value.as_ref(), "play.example.org");
+        assert_eq!(first[1].value.as_ref(), "[::1]:25566");
+        assert_eq!(
+            server_suggestions(other.path())[0].value.as_ref(),
+            "other.example.org"
+        );
+        write(other.path(), &["invalid address"])?;
+        assert!(server_suggestions(other.path()).is_empty());
+        Ok(())
+    }
 }

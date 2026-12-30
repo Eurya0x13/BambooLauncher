@@ -1,7 +1,11 @@
 //! The navigation beside the page. It stays on the shell while pages change in the sheet.
 use super::*;
 use crate::{
-    design_system::{ButtonMotion, Curve, MarkerFrame, action_glyph},
+    design_system::{
+        ButtonMotion, Curve, MarkerFrame, action_glyph,
+        content::text::{InlineText, marquee_text},
+        selection_amount,
+    },
     desktop::{accounts::account_head, settings::ThemePreference},
 };
 use bamboo_ui_home::{brand::Brand, thumbnail::Thumbnail};
@@ -61,17 +65,54 @@ struct Row {
 enum Lead {
     Glyph(IconName),
     /// The glyph of a running task keeps the color of its state.
-    Status(IconName, Hsla),
+    Status(IconName, Hsla, usize),
     Art(AnyElement),
+    Island(Thumbnail),
 }
 
 struct Entry {
     id: ElementId,
     label: SharedString,
+    rail_label: Option<&'static str>,
     detail: Option<SharedString>,
     lead: Lead,
     row: Row,
     active: bool,
+}
+
+/// MochiNavigationRail selectedLabelOnly. Only the two destinations changing state
+/// reveal a label, even when the moving marker crosses other rows.
+#[derive(Clone, Copy)]
+struct RailLabel {
+    lift: f32,
+    top: f32,
+    alpha: f32,
+    side: f32,
+}
+
+impl RailLabel {
+    fn layout(height: f32, side: f32, scale: f32, progress: f32) -> Self {
+        let line = f32::from(TEXT_MICRO.line_height) * scale;
+        let inset = logical::SPACE_MICRO * scale;
+        let room = height - line - inset * 2.;
+        let minimum = f32::from(ICON_SMALL) * scale;
+        let t = if room < minimum {
+            0.
+        } else {
+            progress.clamp(0., 1.)
+        };
+        let gap = (room - side).clamp(0., logical::SPACE_S1 * scale);
+        let side = side + (room - side).min(0.) * t;
+        let lift = (line + gap) * 0.5 * t;
+        let top = (height + side + gap - line) * 0.5 + logical::SPACE_S2 * scale * (1. - t);
+        let fade = ((t - 0.35) / 0.65).clamp(0., 1.);
+        Self {
+            lift,
+            top,
+            alpha: fade * fade * (3. - 2. * fade),
+            side,
+        }
+    }
 }
 
 impl AppShell {
@@ -122,11 +163,13 @@ impl AppShell {
         marker: &MarkerFrame,
         full: bool,
         scale: f32,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Button {
         let Entry {
             id,
             label,
+            rail_label,
             detail,
             lead,
             row: place,
@@ -142,80 +185,132 @@ impl AppShell {
             logical::SPACE_S2
         };
         let width = (presence.width() - pad * 2.) * scale;
-        let art_row = detail.is_some() && matches!(lead, Lead::Art(_));
-        let text = label.clone();
+        let art_row = matches!(lead, Lead::Island(_));
+        let side = match &lead {
+            Lead::Island(_) => METRIC_SIDEBAR_ART,
+            Lead::Art(_) => METRIC_TOPBAR_FACE_COMPACT,
+            _ => ICON_MEDIUM,
+        };
+        let progress = if full || matches!(lead, Lead::Status(..)) {
+            0.
+        } else {
+            selection_amount(id.clone(), active, window, cx)
+        };
+        let rail = RailLabel::layout(place.height, f32::from(side) * scale, scale, progress);
+        let caption =
+            (rail.alpha > 0.).then(|| rail_label.map_or_else(|| label.clone(), SharedString::from));
+        let text = match &lead {
+            Lead::Status(_, _, count) if *count > 1 => InlineText::new("task-count")
+                .number_in("count", label.clone(), *count as u64)
+                .into_any_element(),
+            _ => label.clone().into_any_element(),
+        };
+        let task = matches!(lead, Lead::Status(..));
         let bounds = [place.top, place.height];
         let icon = ICON_MEDIUM * scale;
 
         marker
-            .button(id, label, bounds, active, colors, move |mut motion: ButtonMotion| {
-                if reduced {
-                    motion.icon_depth = 0.;
-                    motion.icon_hover = 0.;
-                }
-
-                let glyph = |glyph, ink| {
-                    div()
-                        .flex_none()
-                        .relative()
-                        .top(px(motion.icon_depth))
-                        .text_color(ink)
-                        .child(action_glyph(glyph, ICON_MEDIUM * scale, motion))
-                        .into_any_element()
-                };
-                let rest = colors.text_muted;
-                let lead = match lead {
-                    Lead::Glyph(name) => {
-                        glyph(name, rest.blend(colors.accent_ink.opacity(cover)))
+            .button(
+                id,
+                label,
+                bounds,
+                active,
+                colors,
+                move |mut motion: ButtonMotion| {
+                    if reduced {
+                        motion.icon_depth = 0.;
+                        motion.icon_hover = 0.;
                     }
-                    Lead::Status(name, ink) => glyph(name, ink),
-                    Lead::Art(art) => art,
-                };
-                // Pictures may be wider than a glyph. They keep the same center.
-                let lead = if art_row {
-                    div().flex_none().child(lead)
-                } else {
-                    row().flex_none().w(icon).justify_center().child(lead)
-                };
-                let content = row()
-                    .w(px(width))
-                    .h(px(place.height))
-                    .gap(SPACE_S3 * scale)
-                    .child(lead);
 
-                if !full {
-                    return content.justify_center();
-                }
+                    let glyph = |glyph, ink| {
+                        div()
+                            .flex_none()
+                            .relative()
+                            .top(px(motion.icon_depth))
+                            .text_color(ink)
+                            .child(action_glyph(glyph, px(rail.side), motion))
+                            .into_any_element()
+                    };
+                    let rest = colors.text_muted;
+                    let lead = match lead {
+                        Lead::Glyph(name) => {
+                            glyph(name, rest.blend(colors.accent_ink.opacity(cover)))
+                        }
+                        Lead::Status(name, ink, _) => glyph(name, ink),
+                        Lead::Art(art) => art,
+                        Lead::Island(island) => div()
+                            .relative()
+                            .flex_none()
+                            .size(px(rail.side))
+                            .child(island)
+                            .into_any_element(),
+                    };
+                    // Pictures may be wider than a glyph. They keep the same center.
+                    let lead = if art_row {
+                        div().flex_none().child(lead)
+                    } else {
+                        row().flex_none().w(icon).justify_center().child(lead)
+                    };
+                    let content = row().w(px(width)).h(px(place.height)).gap(SPACE_S3 * scale);
 
-                content.px(SPACE_S3 * scale).child(
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0()
-                        .child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .text_size(TEXT_ACTION.size * scale)
-                                .line_height(TEXT_ACTION.line_height * scale)
-                                .font_weight(if active {
-                                    FontWeight::SEMIBOLD
+                    if !full {
+                        return content
+                            .relative()
+                            .overflow_hidden()
+                            .justify_center()
+                            .child(lead.relative().top(px(-rail.lift)))
+                            .children(caption.map(|label| {
+                                div()
+                                    .absolute()
+                                    .left(px(logical::SPACE_MICRO * scale))
+                                    .right(px(logical::SPACE_MICRO * scale))
+                                    .top(px(rail.top))
+                                    .text_center()
+                                    .text_size(TEXT_MICRO.size * scale)
+                                    .line_height(TEXT_MICRO.line_height * scale)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .opacity(rail.alpha)
+                                    .child(marquee_text("rail-caption", label))
+                            }));
+                    }
+
+                    content.px(SPACE_S3 * scale).child(lead).child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(TEXT_ACTION.size * scale)
+                                    .line_height(TEXT_ACTION.line_height * scale)
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .child(text),
+                            )
+                            .children(detail.map(|detail| {
+                                let detail = if task {
+                                    InlineText::new("task-progress")
+                                        .counter_label(detail)
+                                        .into_any_element()
                                 } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .child(text),
-                        )
-                        .children(detail.map(|detail| {
-                            div()
-                                .w_full()
-                                .truncate()
-                                .text_size(TEXT_CAPTION.size * scale)
-                                .line_height(TEXT_CAPTION.line_height * scale)
-                                .text_color(colors.text_muted)
-                                .child(detail)
-                        })),
-                )
-            })
+                                    detail.into_any_element()
+                                };
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(TEXT_CAPTION.size * scale)
+                                    .line_height(TEXT_CAPTION.line_height * scale)
+                                    .text_color(colors.text_muted)
+                                    .child(detail)
+                            })),
+                    )
+                },
+            )
             .full_width()
     }
 
@@ -229,7 +324,11 @@ impl AppShell {
         let scale = self.appearance.ui_scale();
         let full = bar.presence == Presence::Full;
         let colors = self.home.lighting.frame.colors;
-        let pad = if full { logical::SPACE_S3 } else { logical::SPACE_S2 } * scale;
+        let pad = if full {
+            logical::SPACE_S3
+        } else {
+            logical::SPACE_S2
+        } * scale;
         let width = bar.presence.width() * scale;
         let gap = logical::SPACE_MICRO * scale;
         let summary = self.task_summary();
@@ -340,13 +439,14 @@ impl AppShell {
             let entry = Entry {
                 id: id.into(),
                 label: route.title().into(),
+                rail_label: (route == Route::Multiplayer).then(|| tr!("联机")),
                 detail: None,
                 lead: Lead::Glyph(glyph),
                 row: place(index),
                 active,
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, cx)
+                .sidebar_entry(entry, &marker, full, scale, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if route == Route::Resources {
                         view.open_resources(window, cx);
@@ -374,29 +474,25 @@ impl AppShell {
             );
         }
         for (index, (id, name, detail, world)) in instances.into_iter().enumerate() {
-            let art = div()
-                .relative()
-                .flex_none()
-                .size(METRIC_SIDEBAR_ART * scale)
-                .child(Thumbnail {
-                    card_shadow: false,
-                    id: ("sidebar-island", id).into(),
-                    world,
-                    night,
-                    scale: 1.,
-                    shift: 0.,
-                })
-                .into_any_element();
+            let art = Thumbnail {
+                card_shadow: false,
+                id: ("sidebar-island", id).into(),
+                world,
+                night,
+                scale: 1.,
+                shift: 0.,
+            };
             let entry = Entry {
                 id: ("sidebar-instance", id).into(),
                 label: name.into(),
+                rail_label: None,
                 detail: Some(detail.into()),
-                lead: Lead::Art(art),
+                lead: Lead::Island(art),
                 row: instance_row(index),
                 active: opened == Some(index),
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, cx)
+                .sidebar_entry(entry, &marker, full, scale, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.open_detail(id, window, cx);
                 }));
@@ -409,13 +505,14 @@ impl AppShell {
         let settings = Entry {
             id: "home-settings".into(),
             label: tr!("设置").into(),
+            rail_label: None,
             detail: None,
             lead: Lead::Glyph(IconName::Settings),
             row: from_end(1),
             active: current == Route::Settings,
         };
         let settings = self
-            .sidebar_entry(settings, &marker, full, scale, cx)
+            .sidebar_entry(settings, &marker, full, scale, window, cx)
             .on_click(
                 cx.listener(|view, _, window, cx| view.navigate(Route::Settings, window, cx)),
             );
@@ -431,13 +528,14 @@ impl AppShell {
             let entry = Entry {
                 id: "home-mode".into(),
                 label: label.into(),
+                rail_label: None,
                 detail: None,
                 lead: Lead::Glyph(glyph),
                 row: from_end(next),
                 active: false,
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, cx)
+                .sidebar_entry(entry, &marker, full, scale, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| view.set_theme(mode, window, cx)));
             children.push(hold(from_end(next), button.into_any_element()));
             next += 1;
@@ -446,7 +544,7 @@ impl AppShell {
             let row = from_end(next);
             children.push(hold(
                 row,
-                self.sidebar_task(row, summary, &marker, full, scale, cx),
+                self.sidebar_task(row, summary, &marker, full, window, cx),
             ));
         }
         if !bar.touch {
@@ -485,13 +583,7 @@ impl AppShell {
             )
     }
 
-    fn sidebar_head(
-        &self,
-        bar: Sidebar,
-        pad: f32,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn sidebar_head(&self, bar: Sidebar, pad: f32, window: &Window, cx: &Context<Self>) -> Div {
         use chrono::Datelike as _;
 
         let scale = self.appearance.ui_scale();
@@ -568,12 +660,13 @@ impl AppShell {
         let entry = Entry {
             id: "manage-accounts".into(),
             label,
+            rail_label: Some(tr!("账户")),
             detail: None,
             lead,
             row: place,
             active: self.current_navigation() == Route::Accounts,
         };
-        self.sidebar_entry(entry, marker, full, scale, cx)
+        self.sidebar_entry(entry, marker, full, scale, window, cx)
             .on_click(cx.listener(|view, _, window, cx| view.navigate(Route::Accounts, window, cx)))
             .into_any_element()
     }
@@ -585,9 +678,10 @@ impl AppShell {
         (task, count): (tasks::Task, usize),
         marker: &MarkerFrame,
         full: bool,
-        scale: f32,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scale = self.appearance.ui_scale();
         let ink = task.ink(self.home.lighting.frame.colors);
         let (label, detail) = if count > 1 {
             let label = tr_format!("进行中的任务，共 {count} 项", count = count);
@@ -598,12 +692,13 @@ impl AppShell {
         let entry = Entry {
             id: "active-tasks".into(),
             label: label.into(),
+            rail_label: None,
             detail,
-            lead: Lead::Status(task.glyph, ink),
+            lead: Lead::Status(task.glyph, ink, count),
             row: place,
             active: false,
         };
-        let button = self.sidebar_entry(entry, marker, full, scale, cx);
+        let button = self.sidebar_entry(entry, marker, full, scale, window, cx);
         if count > 1 {
             return self.dropdown("task-picker", popup::Menu::Tasks, move |_| button, cx);
         }
@@ -621,6 +716,25 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_caption_fits_without_resizing_the_hit_area() {
+        for scale in [0.875, 1., 1.2] {
+            for (height, side) in [(40., 20.), (48., 36.), (40., 24.)] {
+                let h = height * scale;
+                let side = side * scale;
+                let off = RailLabel::layout(h, side, scale, 0.);
+                assert_eq!((off.lift, off.alpha, off.side), (0., 0., side));
+                let on = RailLabel::layout(h, side, scale, 1.);
+                let bottom = on.top + f32::from(TEXT_MICRO.line_height) * scale;
+                let top = (h - on.side) * 0.5 - on.lift;
+                assert!((top - (h - bottom)).abs() < 0.001);
+                assert!(top >= 0. && top + on.side <= on.top + 0.001);
+                assert_eq!(on.alpha, 1.);
+            }
+        }
+        assert_eq!(RailLabel::layout(26., 20., 1., 1.).alpha, 0.);
+    }
 
     #[test]
     fn the_sidebar_opens_while_the_page_keeps_two_columns() {

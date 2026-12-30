@@ -1,7 +1,6 @@
-//! Both layouts route detail tabs through the same content and scroll state.
+//! Detail tabs share the full panel width and preserve their scroll state.
+use super::stage::DetailLayout;
 use super::*;
-use crate::desktop::home::Wings;
-use bamboo_ui_home::layout::Layout;
 
 pub(super) fn panel_inset(compact: bool) -> f32 {
     if compact {
@@ -19,15 +18,14 @@ impl AppShell {
             DetailTab::Mods => tr!("模组"),
             DetailTab::Content => self.detail.content.kind.label(),
             DetailTab::Tools => tr!("工具"),
-            DetailTab::Logs => tr!("日志"),
+            DetailTab::Logs => tr!("启动记录"),
         }
     }
 
     pub(in crate::desktop) fn instance_panel(
         &self,
         id: ItemId,
-        wings: Wings,
-        chrome: Layout,
+        layout: DetailLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
@@ -50,28 +48,27 @@ impl AppShell {
         let page = if mobile {
             page.header_padding(px(panel_inset(mobile)), SPACE_S2)
                 .body_bottom(SPACE_S4)
-                .when(
-                    matches!(self.detail.tab, DetailTab::Settings | DetailTab::Tools),
-                    |page| page.headerless(),
-                )
+                .when(self.detail.tab == DetailTab::Settings, |page| {
+                    page.headerless()
+                })
         } else {
             page.header_padding(SPACE_S4, SPACE_S2)
                 .body_bottom(SPACE_S4)
         };
-        let height = (chrome.height - chrome.header) / wings.scale;
+        let height = layout.body_height;
+        let width = layout.width - 2. * panel_inset(mobile);
 
         match self.detail.tab {
-            DetailTab::Settings => {
-                self.stage_preferences(page, mobile || height < 700., instance, cx)
-            }
-            DetailTab::Mods => self.mods_panel(page, instance, wings, window, cx),
+            DetailTab::Settings => self.stage_preferences(
+                page,
+                mobile || height < BREAKPOINT_COMPACT_HEIGHT,
+                instance,
+                cx,
+            ),
+            DetailTab::Mods => self.mods_panel(page, instance, width, window, cx),
             DetailTab::Content => self.content_page(page, instance, mobile, cx),
-            DetailTab::Tools if mobile => self.tool_list(page, id, cx),
-            DetailTab::Tools => self.stage_tools(page, id, cx),
-            DetailTab::Logs => {
-                let width = wings.right / wings.scale - 2. * panel_inset(mobile);
-                self.instance_logs(page, id, width, height, cx)
-            }
+            DetailTab::Tools => self.tool_list(page.headerless(), id, cx),
+            DetailTab::Logs => self.instance_logs(page, id, layout.width, height, window, cx),
         }
     }
 }

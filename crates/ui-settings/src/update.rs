@@ -62,7 +62,7 @@ struct Presentation {
 }
 
 impl State<'_> {
-    fn presentation(&self, compact: bool) -> Presentation {
+    fn presentation(&self) -> Presentation {
         let mut view = Presentation {
             check: ButtonState::Ready,
             feedback: None,
@@ -74,11 +74,7 @@ impl State<'_> {
         let (text, tone) = match self {
             Self::Idle => return view,
             Self::Checking => {
-                view.check = if compact {
-                    ButtonState::Disabled
-                } else {
-                    ButtonState::Loading
-                };
+                view.check = ButtonState::Loading;
                 return view;
             }
             Self::Current => (tr!("没有可用的新版本").to_owned(), StatusTone::Success),
@@ -167,7 +163,7 @@ impl State<'_> {
 
 impl Panel<'_> {
     pub fn render(self, panel: Div, cx: &App) -> Div {
-        let view = self.state.presentation(self.compact);
+        let view = self.state.presentation();
         let name = column()
             .min_w_0()
             .flex_1()
@@ -194,6 +190,7 @@ impl Panel<'_> {
             .variant(ButtonVariant::Primary)
             .tile()
             .state(view.check)
+            .loading_label(tr!("正在检查更新…"))
             .on_click(self.actions.click(Action::Check));
         let releases =
             Button::labeled_icon("open-releases", tr!("查看发行版"), IconName::ArrowUpRight)
@@ -253,14 +250,14 @@ mod tests {
                 version: "1.2",
                 installer,
             }
-            .presentation(false);
+            .presentation();
             assert!(matches!(
                 ready.operation,
                 Some((Action::Install, title, ButtonState::Ready)) if title == label
             ));
             assert!(ready.feedback.unwrap().0.contains("1.2"));
 
-            let active = State::Installing(installer).presentation(true);
+            let active = State::Installing(installer).presentation();
             assert!(active.check == ButtonState::Disabled);
             assert!(active.operation.is_none());
             assert_eq!(active.feedback.unwrap().0, busy);
@@ -277,7 +274,7 @@ mod tests {
                     total,
                     cancelling,
                 }
-                .presentation(false);
+                .presentation();
                 assert_eq!(view.fraction, fraction);
                 assert!(view.check == ButtonState::Disabled);
                 let expected = ButtonState::disabled_if(cancelling);
@@ -295,7 +292,7 @@ mod tests {
             version: "1.2".into(),
             downloadable: false,
         };
-        assert!(unavailable.presentation(false).operation.is_none());
+        assert!(unavailable.presentation().operation.is_none());
         for state in [
             State::Available {
                 version: "1.2".into(),
@@ -304,14 +301,13 @@ mod tests {
             State::Retry("failure"),
             State::Cancelled,
         ] {
-            let view = state.presentation(true);
+            let view = state.presentation();
             assert!(view.check == ButtonState::Ready);
             assert!(matches!(
                 view.operation,
                 Some((Action::Download, _, ButtonState::Ready))
             ));
         }
-        assert!(State::Checking.presentation(false).check == ButtonState::Loading);
-        assert!(State::Checking.presentation(true).check == ButtonState::Disabled);
+        assert!(State::Checking.presentation().check == ButtonState::Loading);
     }
 }

@@ -12,6 +12,9 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+        if !wizard.can_choose_build() {
+            return;
+        }
         let Some(LoaderVersionState::Ready(builds)) = wizard.loader_versions.get(&wizard.loader)
         else {
             return;

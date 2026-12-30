@@ -145,14 +145,14 @@ impl Render for DownloadMonitor {
                     }
                     Route::Detail(id) => {
                         let instance = shell.library.instance(id)?;
-                        let wings = shell.detail_wings(frame.chrome);
-                        let side = shell.detail_column(instance, wings, frame.chrome, window, cx);
-                        let column = div()
+                        let layout = shell.detail_layout(frame.chrome);
+                        let strip = shell.detail_strip(instance, layout, window, cx);
+                        let layer = div()
                             .relative()
                             .size_full()
                             .on_key_down(cx.listener(AppShell::page_back_key))
-                            .child(side);
-                        Some(frame.wrap(column, cx))
+                            .child(strip);
+                        Some(frame.wrap(layer, cx))
                     }
                     _ => None,
                 });

@@ -15,6 +15,8 @@ mod dialogs;
 use android as platform;
 #[cfg(not(target_os = "android"))]
 use desktop as platform;
+#[cfg(not(target_os = "android"))]
+pub(super) use desktop::JavaButton;
 
 pub(super) struct JavaSettings {
     pub(super) scroll: ScrollHandle,
@@ -110,22 +112,16 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn java_stage_panel(&self, width: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> Div {
         let settings = &self.java_settings;
         let panel = Panel {
             busy: settings.work.is_some(),
             error: settings.error.as_ref(),
+            scroll: &settings.scroll,
             actions: Dispatch::new(cx, Self::java_action),
         };
 
-        cards::stack().child(panel.render(
-            self.settings_panel(cx),
-            cards::heading(tr!("Java 运行时"), cx),
-            width,
-            self.java_panel_actions(cx),
-            self.java_records(),
-            cx,
-        ))
+        cards::stack().child(panel.render(self.java_panel_actions(cx), self.java_records(), cx))
     }
 
     fn open_java_progress(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {

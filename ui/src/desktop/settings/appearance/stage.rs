@@ -27,7 +27,7 @@ impl AppShell {
         let scale_width = SettingRow::content_width(inner, Some(IconName::Maximize));
         let theme = self.theme_controls(inner, cx);
         let display = self
-            .settings_section(cx)
+            .settings_group(tr!("显示与动效"), cx)
             .with_symbols()
             .child(
                 self.setting_row(tr!("界面缩放"), self.scale_row(scale_width, cx))
@@ -242,27 +242,15 @@ impl AppShell {
         let title = SettingRow::line()
             .child(SettingRow::label(tr!("背景"), cx))
             .child(options);
-        let slider =
-            |title, control: &RangeControl, value: String| {
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(ui_length(SPACE_S4))
-                    .min_h(ui_length(BUTTON_MEDIUM))
-                    .child(
-                        SettingRow::label(title, cx)
-                            .w(ui_length(METRIC_SETTING_LABEL))
-                            .flex_shrink_0(),
-                    )
-                    .child(div().flex_1().min_w_0().child(
-                        square_slider(&control.state, &control.focus, title).disabled(!active),
-                    ))
-                    .child(
-                        SettingRow::value(value, cx)
-                            .w(ui_length(METRIC_SLIDER_READOUT))
-                            .text_right(),
-                    )
-            };
+        let slider = |title, control: &RangeControl, value: String| {
+            SettingRow::slider(
+                title,
+                "",
+                value,
+                square_slider(&control.state, &control.focus, title).disabled(!active),
+                cx,
+            )
+        };
         let ranges = [
             slider(
                 tr!("不透明度"),
@@ -355,22 +343,14 @@ impl AppShell {
             current,
             cx.listener(|view, value, window, cx| view.set_scale(*value, window, cx)),
         );
-        let slider = square_slider(&state.state, &state.focus, tr!("界面缩放"));
-        let compact = width < 356.;
-
-        column()
-            .gap(ui_length(SPACE_S2))
-            .child(
-                SettingRow::line()
-                    .child(SettingRow::label(tr!("界面缩放"), cx))
-                    .when(!compact, |row| {
-                        row.child(div().flex_1().min_w_0().child(slider))
-                    })
-                    .child(options),
-            )
-            .when(compact, |row| {
-                row.child(square_slider(&state.state, &state.focus, tr!("界面缩放")))
-            })
+        SettingRow::slider_with_control(
+            tr!("界面缩放"),
+            "",
+            options,
+            square_slider(&state.state, &state.focus, tr!("界面缩放"))
+                .commit_on_release(f32::from(self.appearance.saved.scale)),
+            cx,
+        )
     }
 
     #[cfg(not(target_os = "android"))]
@@ -463,20 +443,16 @@ impl gpui_kit::RenderOnce for WallpaperControls {
                             .child(self.preview),
                     )
                 })
-                .child(column().gap(ui_length(SPACE_S3)).child(opacity).child(blur));
+                .child(column().gap_0().child(opacity).child(blur));
         }
 
         // Unstack only after the preview leaves, so neither slider crosses the other.
         let stack = (t * 2.).min(1.);
         let reveal = (t * 2. - 1.).max(0.);
         let rem = window.rem_size();
-        let mut height = ui_length(BUTTON_MEDIUM).to_pixels(rem);
-        if compact_window(window) {
-            height = height.max(CONTROL_TOUCH_MIN_TARGET);
-        }
-        let gap = ui_length(SPACE_S3).to_pixels(rem);
+        let height = SettingRow::slider_height(window);
         let preview_height = ui_length(METRIC_WALLPAPER_PREVIEW).to_pixels(rem);
-        let extra = (preview_height - height * 2. - gap).max(gpui_kit::Pixels::ZERO);
+        let extra = (preview_height - height * 2.).max(gpui_kit::Pixels::ZERO);
         let side = (self.width + logical::SPACE_S7) * 0.5 * (1. - reveal);
         let preview = (self.width * 0.34).min(280.);
         let inset = (preview + logical::SPACE_S5) * reveal;
@@ -484,11 +460,7 @@ impl gpui_kit::RenderOnce for WallpaperControls {
             .gap_0()
             .ml(units(inset))
             .child(opacity.flex_none().mr(units(side)))
-            .child(
-                blur.flex_none()
-                    .ml(units(side))
-                    .mt((height + gap) * stack - height),
-            );
+            .child(blur.flex_none().ml(units(side)).mt(height * (stack - 1.)));
         row()
             .relative()
             .gap_0()

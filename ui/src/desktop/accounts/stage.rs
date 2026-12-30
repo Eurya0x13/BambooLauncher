@@ -79,22 +79,16 @@ impl AppShell {
                     .map(crate::design_system::elastic_viewport),
             )
             .child(strip.absolute().bottom_0().w_full().h(units(metrics.strip)))
-            .when(
-                metrics.stacked && self.accounts.appearance.is_some(),
-                |area| {
-                    // Identity actions scroll independently in the stacked layout.
-                    // Keep reset visible at the outer edge of the character canvas.
-                    let reset = Button::icon_only(
-                        "reset-character-view",
-                        tr!("重置视角"),
-                        IconName::RotateCcw,
-                    )
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, _, cx| view.reset_character_view(cx)));
+            .when(metrics.stacked && self.can_reset_character(), |area| {
+                // Identity actions scroll independently in the stacked layout.
+                // Keep reset visible at the outer edge of the character canvas.
+                let reset =
+                    Button::icon_only("reset-character-view", tr!("重置视角"), IconName::RotateCcw)
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|view, _, _, cx| view.reset_character_view(cx)));
 
-                    area.child(div().absolute().right_0().top_0().child(reset))
-                },
-            );
+                area.child(div().absolute().right_0().top_0().child(reset))
+            });
 
         let panel = div()
             .bg(self.appearance.workspace_surface(cx))
@@ -236,7 +230,7 @@ impl AppShell {
             action("retry-character", tr!("重试验证"), IconName::RefreshCw)
                 .on_click(dispatch.click(Action::Retry(id)))
         });
-        let reset = (!metrics.stacked && self.accounts.appearance.is_some()).then(|| {
+        let reset = (!metrics.stacked && self.can_reset_character()).then(|| {
             action("reset-character-view", tr!("重置视角"), IconName::RotateCcw)
                 .on_click(cx.listener(|view, _, _, cx| view.reset_character_view(cx)))
         });

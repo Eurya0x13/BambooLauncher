@@ -66,7 +66,7 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
     }
 }
 
-fn read(directory: &Path) -> anyhow::Result<Vec<SavedServer>> {
+pub(super) fn saved_servers(directory: &Path) -> anyhow::Result<Vec<SavedServer>> {
     match File::open(directory.join("bamboo-servers.json")) {
         Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -130,7 +130,7 @@ impl AppShell {
             .multiplayer_instance(cx)
             .and_then(|id| self.library.instance(id))
             .and_then(|instance| instance.directory.as_deref())
-            .map(read)
+            .map(saved_servers)
             .transpose();
         self.multiplayer.read_error = result.as_ref().err().map(|error| format!("{error:#}"));
         self.multiplayer.servers = result.ok().flatten().unwrap_or_default();
@@ -154,7 +154,7 @@ impl AppShell {
                 .and_then(|item| item.directory.as_deref())
                 .ok_or_else(|| anyhow::anyhow!(tr!("实例还未安装完成")))?;
             let _lock = store::lock(&path.join("bamboo-servers.lock"))?;
-            let mut changed = read(path)?;
+            let mut changed = saved_servers(path)?;
 
             change(&mut changed)?;
             store::write(&path.join("bamboo-servers.json"), &changed)?;

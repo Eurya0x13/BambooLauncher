@@ -429,12 +429,13 @@ impl AppShell {
             }
             VersionCatalog::Failed(error) => Some(
                 row()
+                    .flex_wrap()
                     .child(muted(
                         tr_format!("获取官方版本目录失败：{error}", error = error),
                         cx,
                     ))
                     .child(
-                        Button::new("retry-loader-change-game", tr!("重试"))
+                        Button::new("retry-loader-change-game", tr!("重试游戏版本"))
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.load_game_versions(window, cx)
@@ -805,7 +806,11 @@ impl AppShell {
         if let Some(wizard) = &mut self.wizard {
             wizard.picker = None;
             if self.route == Route::Create {
-                wizard.build_focus.focus(window, cx);
+                if wizard.can_choose_build() {
+                    wizard.build_focus.focus(window, cx);
+                } else {
+                    wizard.loader_focus.focus(window, cx);
+                }
             }
             cx.notify();
         }

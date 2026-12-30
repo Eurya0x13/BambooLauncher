@@ -29,10 +29,10 @@ enum Action {
 impl Action {
     fn run(self, view: &mut AppShell, window: &mut Window, cx: &mut Context<AppShell>) {
         match self {
-            Self::Start(id) if !view.launch_blocked(id) => {
+            Self::Start(id) if !view.launch_state(id).1 => {
                 view.launch_from(id, view.route, None, window, cx)
             }
-            Self::Safe(id) if !view.launch_blocked(id) => view.launch_configured(
+            Self::Safe(id) if !view.launch_state(id).1 => view.launch_configured(
                 id,
                 view.route,
                 Overrides {
@@ -109,7 +109,9 @@ impl Panel {
                 panel.width = width;
                 panel.add(tr!("正常启动"), IconName::Play, Start(id), false);
                 panel.add(tr!("安全启动"), IconName::ShieldCheck, Safe(id), false);
-                panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), true);
+                if view.route != Route::Detail(id) {
+                    panel.add(tr!("实例详情"), IconName::ArrowUpRight, Detail(id), true);
+                }
             }
             Menu::Instance(id) => {
                 if view.library.instance(id).is_none() {
@@ -196,7 +198,8 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> AnyElement {
         let panel = Panel::build(kind, self, cx);
-        let opens_above = self.route == Route::Instances && matches!(kind, Menu::Launch(..));
+        let opens_above = matches!(self.route, Route::Instances | Route::Detail(_))
+            && matches!(kind, Menu::Launch(..));
         let anchor = if matches!(kind, Menu::Tasks) {
             Anchor::BottomLeft
         } else if opens_above {

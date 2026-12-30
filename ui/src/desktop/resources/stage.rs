@@ -31,7 +31,7 @@ use gpui_kit::{Focusable as _, WeakEntity, base::GlobalState};
 const ROW_INSET: f32 = logical::SPACE_S4.max(LIST_TRACK);
 
 struct Filters {
-    source: Div,
+    source: Option<Div>,
     game: Div,
     loader: Option<Div>,
     category: Div,
@@ -57,9 +57,18 @@ fn result_height(viewport: f32, short: bool) -> f32 {
     (viewport / rows).max(minimum)
 }
 
+// Without a scene, the filter sheet also owns the instance selector.
+fn dock_filters(staged: bool, width: f32, height: f32) -> bool {
+    staged && width >= BREAKPOINT_FILTER_TWO_COLUMNS && height > BREAKPOINT_RESOURCE_HEIGHT
+}
+
 impl ListLayout {
     fn row(self) -> f32 {
         result_height(self.viewport, self.short)
+    }
+
+    fn visible_rows(self) -> usize {
+        (self.viewport / self.row()).round().max(1.) as usize
     }
 }
 
@@ -383,7 +392,7 @@ impl ResourcesView {
     }
 
     pub(in crate::desktop) fn resources_stage(
-        &self,
+        &mut self,
         wings: Wings,
         chrome: Layout,
         exposure: crate::desktop::page_scaffold::PageExposure,
@@ -400,9 +409,17 @@ impl ResourcesView {
         let width = span / scale;
         let height = (chrome.height - chrome.header) / scale;
         let short = short_resource_page(chrome.height, scale);
-        let docked = width >= BREAKPOINT_FILTER_TWO_COLUMNS && height > BREAKPOINT_RESOURCE_HEIGHT;
+        let docked = dock_filters(staged, width, height);
+        if docked {
+            self.resources.filters_expanded = false;
+        }
+
         let gap = if short { SPACE_S1 } else { SPACE_S2 };
-        let layout = self.list_layout(width, short, scale, window, cx);
+        let viewport = window.use_keyed_state("resource-results-viewport", cx, |_, _| {
+            std::cell::Cell::new(None::<f32>)
+        });
+        let available = viewport.read(cx).get().unwrap_or(height);
+        let layout = self.list_layout(width, available, short, scale, window, cx);
         let tabs = self.resource_categories(width, height, window, cx);
         let (title, title_width) =
             self.stage_title
@@ -416,8 +433,9 @@ impl ResourcesView {
             window,
             cx,
         )
+        .filter(|_| !docked)
         .map(|frame| self.resource_filter_sheet(frame, window, cx));
-        let (panel, pages) = self.resource_results_panel(layout, cx);
+        let (panel, pages) = self.resource_results_panel(layout, viewport, cx);
         let plain = !staged && self.backdrop;
         let results = panel.when(plain, |el| el.bg(palette(cx).paper()).g2(Curve::Panel));
         let top = stage_top(chrome.compact);
@@ -468,7 +486,7 @@ impl ResourcesView {
                 .gap(ui_length(SPACE_S2))
                 .children(scene_title)
                 .child(
-                    self.market_target(area.width / scale - title_span, window, cx)
+                    self.market_target(area.width / scale - title_span, cx)
                         .opacity(exposure.scene),
                 )
         });
@@ -485,6 +503,7 @@ impl ResourcesView {
     fn list_layout(
         &self,
         width: f32,
+        viewport: f32,
         short: bool,
         scale: f32,
         window: &mut Window,
@@ -494,7 +513,7 @@ impl ResourcesView {
         let layout = ListLayout {
             short,
             inner: width - 2. * ROW_INSET,
-            viewport: f32::from(scroll.viewport_bounds().size.height) / scale,
+            viewport,
         };
         let measured = window.use_keyed_state("resource-row-height", cx, |_, _| 0_f32);
         let row_height = layout.row() * scale;
@@ -520,7 +539,12 @@ impl ResourcesView {
         })
     }
 
-    fn resource_results_panel(&self, layout: ListLayout, cx: &Context<Self>) -> (Div, Option<Div>) {
+    fn resource_results_panel(
+        &self,
+        layout: ListLayout,
+        viewport: Entity<std::cell::Cell<Option<f32>>>,
+        cx: &Context<Self>,
+    ) -> (Div, Option<Div>) {
         let state = &self.resources;
         let (mut pager, body) = if state.source() == ResourceSource::CurseForge {
             self.curseforge_results(layout, cx)
@@ -553,6 +577,7 @@ impl ResourcesView {
         let hint = pager.as_mut().and_then(|pager| pager.hint.take());
         let feedback = self.pack_game_retry(cx);
 
+        let scale = self.scale;
         let panel = column()
             .flex_1()
             .min_h_0()
@@ -561,10 +586,29 @@ impl ResourcesView {
             .overflow_hidden()
             .children(hint.map(|hint| hint.p(units(ROW_INSET))))
             .children(feedback.map(|feedback| div().p(units(ROW_INSET)).child(feedback)))
-            .child(body);
-        let pages = pager
-            .filter(|p| p.total > p.page_size)
-            .map(|pager| self.resource_pages(&pager, layout.short, cx));
+            .child(body)
+            // The last child is the list slot, even while a search or empty notice replaces it.
+            .on_children_prepainted(move |children, window, cx| {
+                if let Some(slot) = children.last() {
+                    let height = f32::from(slot.size.height) / scale;
+                    if viewport.read(cx).replace(Some(height)) != Some(height) {
+                        window.request_animation_frame();
+                    }
+                }
+            });
+        let pages = if state.searching() {
+            let controls = match state.pending_page {
+                Some(page) => page
+                    .pending("resource-page", false, cx)
+                    .gap(ui_length(SPACE_S3)),
+                None => skeleton::pagination(cx),
+            };
+            Some(filters::page_slot(layout.short, controls))
+        } else {
+            pager
+                .filter(|p| p.total > p.page_size)
+                .map(|pager| self.resource_pages(&pager, layout.short, cx))
+        };
         (panel, pages)
     }
 }
@@ -572,6 +616,16 @@ impl ResourcesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docking_requires_a_separate_instance_selector_and_room_for_the_bar() {
+        let w = BREAKPOINT_FILTER_TWO_COLUMNS;
+        let h = BREAKPOINT_RESOURCE_HEIGHT;
+        assert!(!dock_filters(false, w, h + 1.));
+        assert!(!dock_filters(true, w - 1., h + 1.));
+        assert!(!dock_filters(true, w, h));
+        assert!(dock_filters(true, w, h + 1.));
+    }
 
     #[test]
     fn list_uses_complete_rows_above_the_pager() {

@@ -5,15 +5,15 @@ use std::{
 
 use bamboo_ui_accounts::SessionState;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ClipboardItem, Context, InteractiveElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use uuid::Uuid;
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Continuous as _, Curve, FormDialog, StatusTone, palette, status,
-        tokens::*,
+        Button, ButtonVariant, Continuous as _, Curve, FormBody, FormDialog, StatusTone, palette,
+        status, tokens::*,
     },
     minecraft::account::{microsoft, store},
 };
@@ -229,7 +229,7 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn microsoft_form(&self, editor: &AccountEditor, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn microsoft_form(&self, editor: &AccountEditor, cx: &Context<Self>) -> FormBody {
         use microsoft::SignInProgress;
 
         let body = column().gap(SPACE_S4);
@@ -241,21 +241,18 @@ impl AppShell {
         };
         let activity = |label| FormDialog::loading_row("microsoft-login-progress", label, cx);
 
-        let waiting =
-            |label| FormDialog::waiting("microsoft-login-progress", label, cx).into_any_element();
-
         match &editor.microsoft {
             MicrosoftLogin::Idle | MicrosoftLogin::Running { progress: None, .. } => {
-                waiting(tr!("正在请求微软登录码…"))
+                FormBody::Loading(tr!("正在请求微软登录码…"))
             }
             MicrosoftLogin::Running {
                 progress: Some(SignInProgress::CheckingXbox),
                 ..
-            } => waiting(tr!("微软授权已完成，正在连接 Xbox 服务…")),
+            } => FormBody::Loading(tr!("微软授权已完成，正在连接 Xbox 服务…")),
             MicrosoftLogin::Running {
                 progress: Some(SignInProgress::CheckingMinecraft),
                 ..
-            } => waiting(tr!("正在核验 Minecraft Java 版账户…")),
+            } => FormBody::Loading(tr!("正在核验 Minecraft Java 版账户…")),
             MicrosoftLogin::Running {
                 progress: Some(SignInProgress::AwaitingAuthorization(verification)),
                 open_at,
@@ -328,7 +325,7 @@ impl AppShell {
                             ),
                         ),
                 )
-                .into_any_element()
+                .into()
             }
             MicrosoftLogin::Complete { name, .. } => body
                 .child(
@@ -344,7 +341,7 @@ impl AppShell {
                         cx.listener(|view, _, window, cx| view.close_account_editor(window, cx)),
                     ),
                 ))
-                .into_any_element(),
+                .into(),
             MicrosoftLogin::Failed(error) => body
                 .child(
                     div()
@@ -357,7 +354,7 @@ impl AppShell {
                         cx.listener(|view, _, window, cx| view.start_microsoft_login(window, cx)),
                     ),
                 ))
-                .into_any_element(),
+                .into(),
         }
     }
 }

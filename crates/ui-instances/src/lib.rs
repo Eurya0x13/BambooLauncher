@@ -43,7 +43,7 @@ pub struct LibraryChoices {
 
 pub struct InstanceList {
     pub choices: LibraryChoices,
-    /// The current page owns its preview. Only an explicit choice changes the home instance.
+    /// The launch target follows filters, independently of the grid's page and capacity.
     pub preview: Option<(usize, ItemId)>,
     /// A single island picked by the user, independent of the strip's fallback and batch mode.
     pub picked: Option<ItemId>,

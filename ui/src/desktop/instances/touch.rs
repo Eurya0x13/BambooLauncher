@@ -1,5 +1,4 @@
 //! Narrow pages and phones share their actions with wider windows.
-mod detail;
 mod library;
 
 use super::*;

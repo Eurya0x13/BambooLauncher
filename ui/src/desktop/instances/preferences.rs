@@ -1,7 +1,11 @@
 use super::*;
-use crate::design_system::text_field_on;
-use crate::design_system::{Divider, segmented, square_slider, technical_field};
-use crate::desktop::settings::game::{GameHost, SettingChoice, gib, graphics_api_label};
+use crate::design_system::{
+    Divider, content::text::InlineText, disclosure_body, resize_content, segmented, square_slider,
+    technical_field, text_field_on,
+};
+use crate::desktop::settings::game::{
+    GameHost, SettingChoice, gib_number, graphics_api_label, memory_warning,
+};
 use crate::minecraft::settings::{MemoryInfo, MemoryMode, MemorySetting, Priority};
 use bamboo_ui_widgets::settings::{Panel, Section, Select, SettingRow};
 use gpui_kit::FontWeight;
@@ -23,15 +27,33 @@ fn setting<T: Clone + PartialEq + 'static>(
     } else {
         control.inherited(summary)
     };
-    // The inherited value already appears in the menu. Only mark local overrides.
-    let detail = if !mobile && local {
-        tr!("已自定义")
-    } else {
-        ""
-    };
-    SettingRow::entry(label, detail, cx)
-        .when(mobile, |line| line.gap(ui_length(SPACE_S3)))
-        .child(control)
+    if mobile {
+        return SettingRow::entry(label, "", cx)
+            .gap(ui_length(SPACE_S3))
+            .child(control);
+    }
+
+    // Only the supporting line changes height. Keep the picker and its focus ring
+    // outside the clip so they follow the row's center through the entire edit.
+    let inset = (METRIC_SETTINGS_ROW - TEXT_SETTINGS_BODY.line_height) * 0.5;
+    let detail = TEXT_SETTINGS_SUPPORTING.label(
+        div()
+            .pt(ui_length(SPACE_S1))
+            .text_color(palette(cx).text_muted),
+        tr!("已自定义"),
+    );
+    let labels = column()
+        .min_w_0()
+        .flex_1()
+        .gap_0()
+        .py(ui_length(inset))
+        .whitespace_normal()
+        .child(SettingRow::label(label, cx))
+        .child(
+            disclosure_body((gpui_kit::ElementId::from(id), "override"), Some(detail))
+                .expanded(local),
+        );
+    SettingRow::line().child(labels).child(control)
 }
 
 impl AppShell {
@@ -100,7 +122,11 @@ impl AppShell {
                         TEXT_H1.line_height
                     }))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(gib(limit).trim_end_matches(" GiB").to_owned()),
+                    .child(InlineText::new("instance-allocation-value").number(
+                        "limit",
+                        gib_number(limit),
+                        u64::from(limit),
+                    )),
             )
             .child(TEXT_LABEL.apply(div().child("GiB")));
         let header = row()
@@ -209,24 +235,31 @@ impl AppShell {
                 ));
             }
 
-            let short = |n| gib(n).trim_end_matches(" GiB").to_owned();
+            let metric = |key: &'static str, label: &'static str, mib: u32| {
+                InlineText::new(key).fixed(label).fixed(" ").number(
+                    "value",
+                    gib_number(mib),
+                    u64::from(mib),
+                )
+            };
             let details = row()
                 .flex_wrap()
                 .gap(if mobile { SPACE_S1 } else { SPACE_S4 })
                 .text_color(c.text_muted)
-                .child(format!("{} {}", tr!("系统已用"), short(used)))
-                .child(format!("{} {}", tr!("分给游戏"), short(limit)))
-                .child(format!("{} {}", tr!("剩余"), short(free)))
+                .child(metric("instance-used", tr!("系统已用"), used))
+                .child(metric("instance-game", tr!("分给游戏"), limit))
+                .child(metric("instance-free", tr!("剩余"), free))
                 .child(div().flex_1())
-                .child(format!("{} {}", tr!("总计"), gib(host.total_mib)));
+                .child(metric("instance-total", tr!("总计"), host.total_mib).fixed(" GiB"));
             let details = TEXT_CAPTION
                 .apply(details)
                 .when(mobile, |line| line.text_size(ui_length(TEXT_MICRO.size)));
             panel = panel
                 .child(details)
                 .children((limit > host.available_mib).then(|| {
-                    status(
-                        tr_format!("超出当前可用内存 {}", gib(limit - host.available_mib)),
+                    memory_warning(
+                        "instance-excess",
+                        limit - host.available_mib,
                         StatusTone::Warning,
                         cx,
                     )
@@ -239,7 +272,9 @@ impl AppShell {
                 slider_label,
             ))
         });
-        Section::on(c.inset_surface()).child(panel).build()
+        Section::on(c.inset_surface())
+            .child(resize_content("instance-memory-layout", panel))
+            .build()
     }
 
     pub(super) fn stage_preferences(
@@ -329,9 +364,7 @@ impl AppShell {
             .required_java()
             .map_or_else(|| tr!("自动").to_owned(), |v| format!("Java {v}"));
         let change_loader = Button::new("change-instance-loader", tr!("更换"))
-            .state(ButtonState::disabled_if(
-                instance.directory.is_none() || self.instance_busy(id),
-            ))
+            .state(self.instance_action_state(id, instance.directory.is_none()))
             .on_click(cx.listener(move |v, _, w, cx| v.open_loader_change(id, w, cx)));
         let change_loader = if desktop {
             change_loader.into_any_element()
@@ -427,22 +460,34 @@ impl AppShell {
                 priority,
                 cx,
             ))
-            .child(setting(
-                !desktop,
-                "game-args-mode",
-                tr!("JVM 参数模式"),
-                &game.custom_args,
-                Some(args),
-                cx,
-            ))
-            .children(values.jvm_args.as_ref().map(|_| {
-                div().py(ui_length(SPACE_S3)).child(technical_field(
-                    "game-jvm-arguments",
-                    tr!("JVM 参数"),
-                    &game.args,
+            .child_disclosure(
+                "instance-jvm-body",
+                values.jvm_args.is_some(),
+                setting(
+                    !desktop,
+                    "game-args-mode",
+                    tr!("JVM 参数模式"),
+                    &game.custom_args,
+                    Some(args),
                     cx,
-                ))
-            }))
+                ),
+                // Drop the editable view on close. The disclosure retains only its height.
+                values
+                    .jvm_args
+                    .iter()
+                    .map(|_| {
+                        div()
+                            .py(ui_length(SPACE_S3))
+                            .child(technical_field(
+                                "game-jvm-arguments",
+                                tr!("JVM 参数"),
+                                &game.args,
+                                cx,
+                            ))
+                            .into_any_element()
+                    })
+                    .collect(),
+            )
             .build();
         let options =
             Section::on(surface).child(Panel::new(!desktop).action_row(disclosure, SPACE_S0));
@@ -519,10 +564,16 @@ impl AppShell {
             .pt(ui_length(SPACE_S3))
             .child(
                 TEXT_CAPTION.apply(
-                    muted(tr_format!("{} 项单独设置，其余跟随全局", overrides), cx)
+                    div()
+                        .text_color(c.text_muted)
                         .flex_1()
                         .min_w_0()
-                        .truncate(),
+                        .truncate()
+                        .child(InlineText::new("instance-override-count").number_in(
+                            "count",
+                            tr_format!("{} 项单独设置，其余跟随全局", overrides),
+                            overrides as u64,
+                        )),
                 ),
             )
             .child(restore);

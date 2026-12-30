@@ -16,7 +16,7 @@ use bamboo_ui_model::{
     catalog::ResourceKind,
     model::{Instance, ItemId, Library, WorldSave},
 };
-use bamboo_ui_widgets::{column, row};
+use bamboo_ui_widgets::{column, pagination::Pagination, row};
 use gpui_kit::{App, Entity, ListState, Window};
 use std::{
     cell::RefCell,
@@ -164,6 +164,7 @@ pub struct ResourceBrowser {
     pub remote: modrinth_browser::ModrinthBrowser,
     pub curseforge: curseforge_browser::CurseForgeBrowser,
     pub offset: usize,
+    pub pending_page: Option<Pagination>,
     pub results_scroll: ListState,
     pub wheel: ElasticWheel,
     pub results_shown: Option<Instant>,
@@ -213,12 +214,14 @@ impl ResourceBrowser {
 
     pub fn clear_searches(&mut self, cx: &mut App) {
         self.offset = 0;
+        self.pending_page = None;
         self.remote.clear(cx);
         self.curseforge.clear_search();
         self.reset_result_rows(0);
     }
 
     pub fn show_results(&mut self, count: usize, action: SearchAction) {
+        self.pending_page = None;
         self.reset_result_rows(count);
         self.results_shown =
             (count > 0 && !matches!(action, SearchAction::Page { .. })).then(Instant::now);

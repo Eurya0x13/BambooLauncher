@@ -24,7 +24,7 @@ use bamboo_ui_model::{
 };
 use bamboo_ui_settings::game::{AdvancedForm, GameHost, GameSettings};
 use bamboo_ui_widgets::{
-    Dispatch, focus_text_or_container, input, list::ListRow, muted, picture, row,
+    Dispatch, focus_text_or_container, input, list::ListRow, muted, picture, row, settings::Section,
 };
 
 pub struct IconDraft {
@@ -378,6 +378,11 @@ impl Wizard {
         loader == Loader::Vanilla || !self.builds(loader).is_empty()
     }
 
+    pub fn can_choose_build(&self) -> bool {
+        self.loader != Loader::Vanilla
+            && LoaderOptions::can_choose(self.builds(self.loader), self.build.as_deref())
+    }
+
     pub fn selected_build(&self) -> Option<&LoaderBuild> {
         let id = self.build.as_deref()?;
 
@@ -546,14 +551,20 @@ impl VersionPicker {
             return None;
         }
 
+        let retry = if wizard.loader_change.is_some() {
+            tr!("重试加载器版本")
+        } else {
+            tr!("重试")
+        };
         Some(
             row()
+                .flex_wrap()
                 .child(TEXT_CAPTION.apply(muted(
                     tr_format!("{} 版本目录读取失败", failed.join(tr!("、"))),
                     cx,
                 )))
                 .child(
-                    Button::new("retry-loader-versions", tr!("重试"))
+                    Button::new("retry-loader-versions", retry)
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::AccentGhost)
                         .on_click(self.actions.click(PickerAction::RetryLoaders)),
@@ -580,6 +591,11 @@ impl VersionPicker {
             .children(loader_icon(wizard.loader).map(|path| picture(path, ICON_LARGE)))
             .child(summary.flex_1().min_w_0())
             .children(build.map(|build| loader_build_tag(build, cx)));
+        if !wizard.can_choose_build() {
+            let row = content.py(ui_length(SPACE_S1));
+            return Some(Section::on(c.paper()).child(row).build().into_any_element());
+        }
+
         let entry = ListRow::navigation(
             "open-loader-picker",
             tr_format!("选择加载器版本，当前 {}", current),

@@ -1,6 +1,6 @@
 use super::*;
-use crate::design_system::{FormDialog, scrollable};
-use bamboo_ui_widgets::list::ListRow;
+use crate::design_system::{Divider, FormBody, FormDialog, scrollable};
+use bamboo_ui_widgets::{list::ListRow, settings::SettingRow};
 use gpui_kit::StyledImage as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,39 @@ impl Tool {
     }
 }
 
+/// The form owns scrolling and focus. Primary actions stay outside its scroll viewport.
+pub(super) struct ToolPanel {
+    pub(super) body: Div,
+    footer: Option<Div>,
+    loading: Option<&'static str>,
+}
+
+impl ToolPanel {
+    pub(super) fn new(body: Div) -> Self {
+        Self {
+            body,
+            footer: None,
+            loading: None,
+        }
+    }
+
+    pub(super) fn waiting(label: &'static str) -> Self {
+        Self {
+            loading: Some(label),
+            ..Self::new(div())
+        }
+    }
+
+    pub(super) fn footer(mut self, actions: Div) -> Self {
+        self.footer = Some(actions);
+        self
+    }
+
+    pub(super) fn action(self, button: Button) -> Self {
+        self.footer(row().justify_end().child(button))
+    }
+}
+
 impl AppShell {
     pub(super) fn open_tool(
         &mut self,
@@ -94,6 +127,9 @@ impl AppShell {
         }
 
         self.detail.tool = Some(tool);
+        self.detail.tool_closing = false;
+        // A fresh identity also isolates a newly opened copy of the same tool.
+        self.detail.tool_focus = cx.focus_handle().tab_stop(false);
         reset_scroll(&self.detail.scroll);
 
         match tool {
@@ -104,38 +140,12 @@ impl AppShell {
             Tool::Recovery if self.detail.recovery.is_none() => self.load_recovery(id, window, cx),
             Tool::Storage => self.load_tool_storage(id, cx),
             #[cfg(any(target_os = "linux", windows))]
-            Tool::Shortcut if self.detail.shortcut.is_none() => self.begin_shortcut(window, cx),
+            Tool::Shortcut => self.begin_shortcut(id, window, cx),
             _ => {}
         }
 
         self.detail.tool_focus.focus(window, cx);
         cx.notify();
-    }
-
-    /// The health check keeps its own card. The other tools follow as two grouped lists.
-    pub(super) fn stage_tools(
-        &self,
-        page: PageScaffold,
-        id: ItemId,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let group = |first: usize, tools: &'static [Tool]| {
-            let rows = tools.iter().copied().enumerate();
-            #[cfg(target_os = "android")]
-            let rows = rows.filter(|(_, tool)| self.offers_tool(id, *tool));
-            let rows = rows.map(|(index, tool)| self.tool_row(id, first + index, tool, cx));
-
-            ListRow::group(rows, cx).with_symbols().build()
-        };
-
-        page.track_scroll(&self.detail.tool_list_scroll).body(
-            column()
-                .w_full()
-                .gap(ui_length(SPACE_S3))
-                .child(self.health_summary(id, cx))
-                .child(group(1, &Tool::MAINTENANCE[1..]))
-                .child(group(Tool::MAINTENANCE.len(), Tool::SHARING)),
-        )
     }
 
     /// `index` is the position in `Tool::all`, which also owns the focus handles.
@@ -185,27 +195,28 @@ impl AppShell {
             })
     }
 
-    /// The tools beside the scene, as rows in the width of the settings form.
     pub(super) fn tool_list(
         &self,
         page: PageScaffold,
         id: ItemId,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let rows = Tool::all().enumerate();
+        // Keep indices stable when a platform hides one of the available tools.
+        let tools = Tool::all().enumerate();
         #[cfg(target_os = "android")]
-        let rows = rows.filter(|(_, tool)| self.offers_tool(id, *tool));
-        let rows = rows.map(|(index, tool)| self.tool_row(id, index, tool, cx));
-
-        page.track_scroll(&self.detail.tool_list_scroll).body(
-            div()
-                .pt(ui_length(SPACE_S1))
-                .child(ListRow::group(rows, cx).with_symbols().build()),
-        )
+        let tools = tools.filter(|(_, tool)| self.offers_tool(id, *tool));
+        let rows = tools.map(|(index, tool)| self.tool_row(id, index, tool, cx));
+        page.track_scroll(&self.detail.tool_list_scroll)
+            .body(ListRow::group(rows, cx).with_symbols().build())
     }
 
     pub(in crate::desktop) fn dismiss_tool(&mut self) {
         self.detail.tool = None;
+        self.detail.tool_closing = false;
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(draft) = &mut self.detail.shortcut {
+            draft.cancel_suggestions();
+        }
 
         // Dropping the transfer panel also stops advertising a LAN share.
         self.detail.lan = None;
@@ -230,6 +241,23 @@ impl AppShell {
     }
 
     fn close_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tool) = self.detail.tool else { return };
+        // Never extend the lifetime of an advertised LAN share.
+        if tool == Tool::Transfer || cx.reduce_motion() || window.is_a11y_active() {
+            return self.finish_tool(window, cx);
+        }
+        if !self.detail.tool_closing {
+            self.detail.tool_closing = true;
+            #[cfg(any(target_os = "linux", windows))]
+            if let Some(draft) = &mut self.detail.shortcut {
+                draft.cancel_suggestions();
+            }
+            self.detail.tool_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn finish_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tool) = self.detail.tool {
             self.dismiss_tool();
 
@@ -256,10 +284,13 @@ impl AppShell {
         }
 
         let instance = self.library.instance(id)?;
-        let viewport = window.viewport_size();
         let compact = self.appearance.compact;
         let (title, glyph) = tool.entry();
-        let panel = match tool {
+        let ToolPanel {
+            body: panel,
+            footer,
+            loading,
+        } = match tool {
             Tool::Health => self.health_panel(id, cx),
             Tool::SafeLaunch => self.safe_launch_panel(id, cx),
             Tool::Recovery => self.recovery_panel(id, cx),
@@ -278,19 +309,69 @@ impl AppShell {
             &self.detail.scroll
         };
 
-        let dialog = FormDialog::new(title, &self.detail.tool_focus);
+        let mut dialog = FormDialog::new(title, &self.detail.tool_focus);
+        if self.detail.tool_closing {
+            let owner = cx.weak_entity();
+            let focus = self.detail.tool_focus.clone();
+            dialog = dialog.closing(move |window, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    if view.detail.tool_closing
+                        && view.detail.tool_focus == focus
+                        && view.detail.tool == Some(tool)
+                        && view.has_tool_dialog()
+                    {
+                        view.finish_tool(window, cx);
+                    }
+                });
+            });
+        }
+        if let Some(actions) = footer {
+            dialog = dialog.footer(
+                column()
+                    .gap(ui_length(SPACE_S2))
+                    .child(Divider::Inline)
+                    .child(actions),
+            );
+        }
+        let initial_height = match tool {
+            Tool::Recovery => Some(METRIC_SETTINGS_ROW_SUPPORTING * 2.),
+            Tool::Storage
+                if matches!(
+                    self.detail.storage,
+                    Some(storage::Page::Ready(_) | storage::Page::Working(_))
+                ) =>
+            {
+                Some(METRIC_SETTINGS_ROW * 5. + METRIC_SETTINGS_ROW_SUPPORTING)
+            }
+            Tool::Health
+                if matches!(
+                    self.detail.health,
+                    Some(health::State::Running(..) | health::State::Ready(_))
+                ) =>
+            {
+                Some(METRIC_SETTINGS_ROW_SUPPORTING * 6. + BUTTON_MEDIUM + SPACE_S6 * 2.)
+            }
+            _ => None,
+        };
+        if let Some(height) = initial_height {
+            dialog = dialog.fit_height(height);
+        }
         let (dialog, body) = if compact
             && tool == Tool::Transfer
             && let Some(image) = self.detail.lan.as_ref().and_then(lan::Panel::pairing_image)
         {
+            // Let the dialog deduct its actual title, footer and safe insets.
+            let height = METRIC_LAN_CODE + BUTTON_MEDIUM * 2. + SPACE_S6 * 2. + SPACE_S4 * 2.;
+            let dialog = dialog.reserve_size(gpui_kit::size(LAYOUT_DIALOG_WIDTH, height));
             let body = row()
                 .min_h_0()
-                .h((viewport.height - px(124.)).max(px(80.)))
+                .flex_1()
+                .h_full()
                 .gap(ui_length(SPACE_S2))
                 .child(
                     gpui_kit::img(image)
                         .w(relative(0.35))
-                        .max_w(METRIC_TOOL_LABEL)
+                        .max_w(ui_length(METRIC_TOOL_LABEL))
                         .h_full()
                         .object_fit(gpui_kit::ObjectFit::Contain)
                         .flex_shrink_0(),
@@ -307,13 +388,12 @@ impl AppShell {
             (dialog.track_scroll(scroll), body.into_any_element())
         };
 
+        let body = loading.map_or(FormBody::Content(body), FormBody::Loading);
         let owner = cx.weak_entity();
 
         Some(
             dialog
-                .leading(Some(
-                    div().text_color(palette(cx).accent_ink).child(icon(glyph)),
-                ))
+                .leading(Some(SettingRow::icon_tile(glyph, palette(cx))))
                 .trailing(
                     row()
                         .gap(ui_length(SPACE_S1))

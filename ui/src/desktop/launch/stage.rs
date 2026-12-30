@@ -1,7 +1,8 @@
 //! A single session drives the scene, detail sheet and six launch stages.
 use super::*;
 use crate::design_system::{
-    Continuous, Curve, IconName, loading_spinner, palette, progress_fill, scrollable, sized_icon,
+    Continuous, Curve, IconName, loading_spinner, palette, progress_fill, progress_sweep,
+    scrollable, sized_icon,
 };
 use crate::desktop::{
     staging::{fit_title, stage_panel, units},
@@ -10,9 +11,8 @@ use crate::desktop::{
 use crate::minecraft::settings::MemoryMode;
 use bamboo_ui_home::{layout::Layout, motion::rise};
 use gpui_kit::{
-    Animation, AnimationExt as _, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(Default)]
@@ -275,22 +275,7 @@ impl AppShell {
                         .g2(Curve::Pill)
                         .child(progress_fill(("launch-phase", i).into(), value, fill))
                         .when(pulse, |bar| {
-                            let segment = div()
-                                .absolute()
-                                .top_0()
-                                .h_full()
-                                .w(relative(0.3))
-                                .bg(fill)
-                                .g2(Curve::Pill)
-                                .with_animation(
-                                    ("launch-sweep", i),
-                                    Animation::new(Duration::from_millis(1600)).repeat(),
-                                    |band, t| {
-                                        let wave = (t * std::f32::consts::TAU).cos();
-                                        band.left(relative(0.35 * (1. - wave)))
-                                    },
-                                );
-                            bar.child(segment)
+                            bar.child(progress_sweep(("launch-sweep", i), fill))
                         });
                     // Keep the six tracks and their labels still as the active step changes.
                     // The variable-length step detail lives beside the heading.

@@ -7,6 +7,7 @@ mod kind;
 mod page;
 
 pub use kind::DownloadKind;
+pub use page::task_progress;
 
 use bamboo_design::design_system::StatusTone;
 #[cfg(test)]
@@ -62,16 +63,9 @@ impl TransferRate {
     pub fn current(&self) -> Option<f64> {
         self.bytes_per_second
     }
-
-    pub fn label(&self, stage: &str) -> String {
-        match self.bytes_per_second {
-            Some(rate) => format!("{stage} · {}", speed_label(rate)),
-            None => stage.to_owned(),
-        }
-    }
 }
 
-fn speed_label(rate: f64) -> String {
+pub fn speed_label(rate: f64) -> String {
     if rate >= 1048576. {
         format!("{:.1} MiB/s", rate / 1048576.)
     } else {
@@ -179,22 +173,55 @@ fn content_details(
     (title, world)
 }
 
-impl Download {
-    pub fn fraction(&self) -> Option<f32> {
-        if matches!(self.progress.stage, Stage::JavaCheck | Stage::JavaSetup) {
+/// One stage-local reading for the bar, the displayed integer and view invalidation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reading {
+    fraction: f32,
+    percent: u8,
+}
+
+impl Reading {
+    fn from_progress(progress: &Progress) -> Option<Self> {
+        if matches!(
+            progress.stage,
+            Stage::JavaCheck
+                | Stage::JavaSetup
+                | Stage::Metadata
+                | Stage::Processors
+                | Stage::PackOverrides
+                | Stage::Save
+        ) {
             return None;
         }
 
-        if matches!(
-            self.progress.stage,
-            Stage::Metadata | Stage::Processors | Stage::PackOverrides | Stage::Save
-        ) {
-            None
+        let (done, total) = if progress.total_bytes > 0 {
+            (progress.bytes, progress.total_bytes)
+        } else if progress.total_files > 0 {
+            (progress.files as u64, progress.total_files as u64)
         } else {
-            self.progress
-                .fraction()
-                .map(|fraction| fraction.clamp(0., 1.))
-        }
+            return None;
+        };
+
+        // Casting a large, nearly complete transfer to f32 can round both operands
+        // to the same value. Only the integer counters can establish completion.
+        let done = done.min(total);
+        let percent = (u128::from(done) * 100 / u128::from(total)) as u8;
+        let fraction = if done == total {
+            1.
+        } else {
+            (done as f32 / total as f32).min(1_f32.next_down())
+        };
+        Some(Self { fraction, percent })
+    }
+}
+
+impl Download {
+    pub fn fraction(&self) -> Option<f32> {
+        Reading::from_progress(&self.progress).map(|reading| reading.fraction)
+    }
+
+    pub fn whole_percent(&self) -> Option<u8> {
+        Reading::from_progress(&self.progress).map(|reading| reading.percent)
     }
 
     pub fn stage(&self) -> &'static str {
@@ -220,10 +247,8 @@ impl Download {
     }
 
     pub fn percent(&self) -> String {
-        self.fraction().map_or_else(
-            || "—".to_owned(),
-            |fraction| format!("{:.0}%", fraction * 100.),
-        )
+        self.whole_percent()
+            .map_or_else(|| "—".to_owned(), |percent| format!("{percent}%"))
     }
 
     pub fn feedback(&self) -> String {
@@ -422,6 +447,44 @@ mod tests {
     }
 
     #[test]
+    fn task_progress_distinguishes_unknown_zero_and_exact_completion() {
+        let mut p = Progress {
+            stage: Stage::Client,
+            ..Progress::default()
+        };
+        let read = |p: &Progress| Reading::from_progress(p).unwrap();
+        assert_eq!(Reading::from_progress(&p), None);
+        p.total_files = 1000;
+        assert_eq!(read(&p).percent, 0);
+        p.files = 999;
+        assert_eq!(read(&p).percent, 99);
+        p.files = 1000;
+        assert_eq!(read(&p).percent, 100);
+
+        p.total_bytes = 1000;
+        p.bytes = 999;
+        assert_eq!(read(&p).percent, 99);
+        p.bytes = 1100;
+        assert_eq!(read(&p).percent, 100);
+        assert_eq!(read(&p).fraction, 1.);
+        p.total_bytes = u64::MAX;
+        p.bytes = u64::MAX - 1;
+        assert_eq!(read(&p).percent, 99);
+        assert!(read(&p).fraction < 1.);
+        p.bytes += 1;
+        assert_eq!(read(&p).percent, 100);
+        for stage in [
+            Stage::Metadata,
+            Stage::JavaCheck,
+            Stage::Processors,
+            Stage::Save,
+        ] {
+            p.stage = stage;
+            assert_eq!(Reading::from_progress(&p), None);
+        }
+    }
+
+    #[test]
     fn transfer_rate_never_carries_bytes_into_a_new_stage_or_retry() {
         let mut rate = TransferRate::default();
         let mut progress = Progress::default();
@@ -429,20 +492,23 @@ mod tests {
         rate.observe(&progress, now);
         progress.bytes = 3 * 1024 * 1024;
         rate.observe(&progress, now + Duration::from_secs(1));
-        assert_eq!(rate.label("A"), "A · 3.0 MiB/s");
+        assert_eq!(
+            rate.current().map(speed_label).as_deref(),
+            Some("3.0 MiB/s")
+        );
 
         progress.bytes = 0;
         rate.observe(&progress, now + Duration::from_secs(2));
         assert_eq!(rate.current(), None);
         progress.bytes = 4096;
         rate.observe(&progress, now + Duration::from_secs(3));
-        assert_eq!(rate.label("B"), "B · 4 KiB/s");
+        assert_eq!(rate.current().map(speed_label).as_deref(), Some("4 KiB/s"));
         progress.stage = if progress.stage == Stage::Save {
             Stage::JavaCheck
         } else {
             Stage::Save
         };
         rate.observe(&progress, now + Duration::from_secs(4));
-        assert_eq!(rate.label("C"), "C");
+        assert_eq!(rate.current(), None);
     }
 }

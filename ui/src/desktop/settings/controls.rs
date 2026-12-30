@@ -1,8 +1,10 @@
 mod view;
 
-use bamboo_core::touch_controls::{PresetKind, TouchControlsStore, load_store, save_store};
+use bamboo_core::touch_controls::{
+    PresetKind, TouchControlsStore, TouchProfile, load_store, save_store,
+};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window,
     base::slider::{SliderEvent, SliderState},
 };
 
@@ -11,12 +13,32 @@ use crate::{
     desktop::app_shell::AppShell,
 };
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ControlSubTab {
     #[default]
     Mode,
     Sensitivity,
     Interaction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ControlTarget {
+    Mode,
+    Profiles,
+    Sensitivity,
+    Horizontal,
+    Vertical,
+    Interaction,
+}
+
+impl ControlTarget {
+    pub(super) fn tab(self) -> ControlSubTab {
+        match self {
+            Self::Mode | Self::Profiles => ControlSubTab::Mode,
+            Self::Sensitivity | Self::Horizontal | Self::Vertical => ControlSubTab::Sensitivity,
+            Self::Interaction => ControlSubTab::Interaction,
+        }
+    }
 }
 
 impl ControlSubTab {
@@ -38,7 +60,47 @@ enum ControlRange {
     Deadzone,
 }
 
+impl ControlRange {
+    fn value(self, profile: &TouchProfile) -> f32 {
+        match self {
+            Self::SensX => (profile.look.sensitivity_x * 100.).round(),
+            Self::SensY => (profile.look.sensitivity_y * 100.).round(),
+            Self::Slop => profile.look.slop_dp,
+            Self::EdgeGuard => profile.look.edge_guard_dp,
+            Self::Deadzone => profile
+                .joystick()
+                .map_or(18., |joy| (joy.deadzone * 100.).round()),
+        }
+    }
+
+    // A preview belongs to this slider alone. Other settings may save the
+    // full profile even while the pointer is down or after the page unmounts.
+    fn commit(self, profile: &mut TouchProfile, event: &SliderEvent) -> bool {
+        let SliderEvent::Release(range) = event else {
+            return false;
+        };
+        let value = range.end();
+        if value == self.value(profile) {
+            return false;
+        }
+        match self {
+            Self::SensX => profile.look.sensitivity_x = value / 100.,
+            Self::SensY => profile.look.sensitivity_y = value / 100.,
+            Self::Slop => profile.look.slop_dp = value,
+            Self::EdgeGuard => profile.look.edge_guard_dp = value,
+            Self::Deadzone => {
+                let Some(joy) = profile.joystick_mut() else {
+                    return false;
+                };
+                joy.deadzone = value / 100.;
+            }
+        }
+        true
+    }
+}
+
 struct SliderField {
+    kind: ControlRange,
     state: Entity<SliderState>,
     focus: FocusHandle,
 }
@@ -57,8 +119,16 @@ pub(crate) struct ControlSettings {
 
 pub(super) use bamboo_ui_settings::controls::*;
 
-fn new_slider(min: f32, max: f32, step: f32, value: f32, cx: &mut App) -> SliderField {
+fn new_slider(kind: ControlRange, profile: &TouchProfile, cx: &mut App) -> SliderField {
+    let (min, max, step) = match kind {
+        ControlRange::SensX | ControlRange::SensY => (20., 300., 5.),
+        ControlRange::Slop => (0., 8., 0.5),
+        ControlRange::EdgeGuard => (0., 24., 1.),
+        ControlRange::Deadzone => (8., 45., 1.),
+    };
+    let value = kind.value(profile);
     SliderField {
+        kind,
         state: cx.new(|_| {
             SliderState::new()
                 .min(min)
@@ -110,47 +180,19 @@ impl ControlSettings {
             view.save_touch_controls(cx);
         })
         .detach();
-        let look = &active.look;
-        let deadzone_pct = active
-            .joystick()
-            .map(|j| (j.deadzone * 100.0).round())
-            .unwrap_or(18.0);
 
-        let sens_x = new_slider(20.0, 300.0, 5.0, (look.sensitivity_x * 100.0).round(), cx);
-        let sens_y = new_slider(20.0, 300.0, 5.0, (look.sensitivity_y * 100.0).round(), cx);
-        let slop = new_slider(0.0, 8.0, 0.5, look.slop_dp, cx);
-        let edge_guard = new_slider(0.0, 24.0, 1.0, look.edge_guard_dp, cx);
-        let deadzone = new_slider(8.0, 45.0, 1.0, deadzone_pct, cx);
+        let sens_x = new_slider(ControlRange::SensX, active, cx);
+        let sens_y = new_slider(ControlRange::SensY, active, cx);
+        let slop = new_slider(ControlRange::Slop, active, cx);
+        let edge_guard = new_slider(ControlRange::EdgeGuard, active, cx);
+        let deadzone = new_slider(ControlRange::Deadzone, active, cx);
 
-        for (kind, field) in [
-            (ControlRange::SensX, &sens_x),
-            (ControlRange::SensY, &sens_y),
-            (ControlRange::Slop, &slop),
-            (ControlRange::EdgeGuard, &edge_guard),
-            (ControlRange::Deadzone, &deadzone),
-        ] {
-            cx.subscribe_in(&field.state, window, move |view, _, event, _window, cx| {
-                if matches!(event, SliderEvent::Release(_)) {
+        for field in [&sens_x, &sens_y, &slop, &edge_guard, &deadzone] {
+            let kind = field.kind;
+            cx.subscribe_in(&field.state, window, move |view, _, event, _, cx| {
+                if kind.commit(view.controls.store.active_mut(), event) {
                     view.save_touch_controls(cx);
-                    return;
-                }
-
-                if let SliderEvent::Change(range) = event {
-                    let v = range.end();
-                    let active = view.controls.store.active_mut();
-
-                    match kind {
-                        ControlRange::SensX => active.look.sensitivity_x = v / 100.0,
-                        ControlRange::SensY => active.look.sensitivity_y = v / 100.0,
-                        ControlRange::Slop => active.look.slop_dp = v,
-                        ControlRange::EdgeGuard => active.look.edge_guard_dp = v,
-                        ControlRange::Deadzone => {
-                            if let Some(joy) = active.joystick_mut() {
-                                joy.deadzone = v / 100.0;
-                            }
-                        }
-                    }
-
+                } else if matches!(event, SliderEvent::Change(_)) {
                     cx.notify();
                 }
             })
@@ -180,31 +222,48 @@ impl ControlSettings {
 
     fn sync_sliders(&self, window: &mut Window, cx: &mut Context<AppShell>) {
         let active = self.store.active();
-        let look = &active.look;
-        let deadzone_pct = active
-            .joystick()
-            .map(|j| (j.deadzone * 100.0).round())
-            .unwrap_or(18.0);
-
-        self.sens_x.state.update(cx, |s, cx| {
-            s.set_value((look.sensitivity_x * 100.0).round(), window, cx)
-        });
-        self.sens_y.state.update(cx, |s, cx| {
-            s.set_value((look.sensitivity_y * 100.0).round(), window, cx)
-        });
-        self.slop
-            .state
-            .update(cx, |s, cx| s.set_value(look.slop_dp, window, cx));
-        self.edge_guard
-            .state
-            .update(cx, |s, cx| s.set_value(look.edge_guard_dp, window, cx));
-        self.deadzone
-            .state
-            .update(cx, |s, cx| s.set_value(deadzone_pct, window, cx));
+        for field in [
+            &self.sens_x,
+            &self.sens_y,
+            &self.slop,
+            &self.edge_guard,
+            &self.deadzone,
+        ] {
+            field.state.update(cx, |s, cx| {
+                s.set_value(field.kind.value(active), window, cx);
+            });
+        }
     }
 }
 
 impl AppShell {
+    fn select_control_tab(&mut self, tab: ControlSubTab) {
+        self.controls.sub_tab = tab;
+        self.settings_nav.return_to_top = None;
+        crate::desktop::widgets::reset_scroll(&self.settings_scroll);
+    }
+
+    pub(super) fn visit_control(
+        &mut self,
+        target: ControlTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_control_tab(target.tab());
+        // A keyboard search can continue at the field. Do not activate it or
+        // bring up an editor for a pointer that simply asked to reveal the row.
+        if window.last_input_was_keyboard() {
+            match target {
+                ControlTarget::Profiles => self.controls.profile.focus_handle(cx).focus(window, cx),
+                ControlTarget::Horizontal | ControlTarget::Sensitivity => {
+                    self.controls.sens_x.focus.focus(window, cx);
+                }
+                ControlTarget::Vertical => self.controls.sens_y.focus.focus(window, cx),
+                ControlTarget::Mode | ControlTarget::Interaction => {}
+            }
+        }
+    }
+
     pub(super) fn reload_touch_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controls.store = load_store(controls_file_path().as_deref(), current_language());
         self.controls.sync_profiles(window, cx);
@@ -357,6 +416,39 @@ impl AppShell {
         #[cfg(not(target_os = "android"))]
         {
             self.notify_message(tr!("全屏拖拽布局编辑器在 Android 设备上可用。"), cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touch_slider_previews_never_leak_into_another_setting() {
+        let mut profile = TouchProfile::default();
+        let original = profile.clone();
+        let preview = 220_f32.into();
+        let vertical = ControlRange::SensY.value(&profile).into();
+        assert!(!ControlRange::SensX.commit(&mut profile, &SliderEvent::Change(preview)));
+        assert!(!ControlRange::SensY.commit(&mut profile, &SliderEvent::Release(vertical)));
+        assert_eq!(profile, original);
+    }
+
+    #[test]
+    fn touch_slider_releases_commit_a_changed_value_once() {
+        let mut profile = TouchProfile::default();
+        for (kind, value) in [
+            (ControlRange::SensX, 105.),
+            (ControlRange::SensY, 110.),
+            (ControlRange::Slop, 4.5),
+            (ControlRange::EdgeGuard, 21.),
+            (ControlRange::Deadzone, 33.),
+        ] {
+            let release = SliderEvent::Release(value.into());
+            assert!(kind.commit(&mut profile, &release));
+            assert_eq!(kind.value(&profile), value);
+            assert!(!kind.commit(&mut profile, &release));
         }
     }
 }

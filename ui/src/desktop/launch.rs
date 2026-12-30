@@ -80,19 +80,6 @@ impl GameLaunch {
 }
 
 impl AppShell {
-    pub(super) fn launch_error_button(&self, id: ItemId, cx: &Context<Self>) -> Option<Button> {
-        self.game_launch.sessions.get(&id)?.error.as_ref()?;
-
-        Some(
-            Button::new("view-launch-error", tr!("显示详情"))
-                .footer_action()
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.navigate(Route::Launch(id), window, cx)
-                })),
-        )
-    }
-
     pub(super) fn shared_game_owner(&self, id: ItemId) -> Option<&Instance> {
         let directory = self.library.instance(id)?.content_directory()?;
         let owner = self
@@ -121,7 +108,9 @@ impl AppShell {
 
     pub(super) fn launch_state(&self, id: ItemId) -> (&'static str, bool) {
         let session = self.game_launch.sessions.get(&id);
-        let blocked = self.launch_blocked(id)
+        // A detail-page click can wait for its own settings write.
+        let blocked = self.launch_content_busy(id)
+            || (self.route != Route::Detail(id) && self.detail.saving.contains_key(&id))
             || self
                 .library
                 .instance(id)
@@ -153,12 +142,16 @@ impl AppShell {
     }
 
     pub(super) fn launch_blocked(&self, id: ItemId) -> bool {
+        self.detail.saving.contains_key(&id) || self.launch_content_busy(id)
+    }
+
+    fn launch_content_busy(&self, id: ItemId) -> bool {
         #[cfg(target_os = "android")]
         if self.game_launch.is_active() {
             return true;
         }
 
-        self.instance_busy(id)
+        self.content_occupied(id, true)
     }
 
     pub(super) fn launch_game(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
@@ -197,6 +190,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Both parts of the shared launch button must wait for the same pending edits.
+        if self.route == Route::Detail(id) && origin == self.route {
+            self.flush_instance_edits(window, cx);
+            if let Some(save) = self.detail.saving.get_mut(&id) {
+                save.launch_requested = Some(overrides);
+                return;
+            }
+        }
         if self.launch_blocked(id) {
             self.explain_shared_game(id, cx);
             return;
