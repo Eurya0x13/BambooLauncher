@@ -28,6 +28,7 @@ struct Visit {
     generation: usize,
     left: Pixels,
     inside: bool,
+    expanded: bool,
     down: bool,
     moved: bool,
 }
@@ -35,6 +36,7 @@ struct Visit {
 #[derive(Default)]
 struct Trace {
     visits: RefCell<Vec<Visit>>,
+    scroll: RefCell<Vec<(TouchPhase, f32)>>,
     generation: Cell<usize>,
     intercept: Cell<bool>,
     clicks: Cell<usize>,
@@ -50,8 +52,17 @@ fn sensor(node: Node, trace: Rc<Trace>) -> impl IntoElement {
             Node::Button => window.insert_touch_observer(bounds),
         },
         move |_, hit, window, _| {
+            if node == Node::Panel {
+                let trace = trace.clone();
+                window.on_mouse_event(move |event: &gpui_kit::ScrollEvent, pass, window, _| {
+                    if pass.capture() {
+                        let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
+                        trace.scroll.borrow_mut().push((event.touch_phase, dy));
+                    }
+                });
+            }
             window.on_pointer(&hit, move |event, pass, _, _| {
-                assert_eq!(event.kind, PointerKind::Touch);
+                assert_eq!(event.kind == PointerKind::Mouse, event.button.is_some());
                 if trace.intercept.get() && pass == PointerPass::Initial && node == Node::Panel {
                     event.consume_down();
                 }
@@ -69,6 +80,7 @@ fn sensor(node: Node, trace: Rc<Trace>) -> impl IntoElement {
                     generation,
                     left: event.bounds().left(),
                     inside: event.inside_bounds(),
+                    expanded: event.has_expanded_target(),
                     down: event.down_consumed(),
                     moved: event.move_consumed(),
                 });
@@ -144,12 +156,115 @@ impl Trace {
     }
 }
 
+fn consumed_mouse_drag(window: &mut Window, cx: &mut App, trace: &Trace) {
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let position = point(px(40.), px(40.));
+    let button = MouseButton::Left;
+    let mouse_up = || {
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        })
+    };
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(button),
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(mouse_up(), cx);
+    assert_eq!(trace.clicks.get(), 0);
+    window.dispatch_event(mouse_up(), cx);
+    assert_eq!(
+        trace.clicks.get(),
+        0,
+        "orphan release activated a consumed drag"
+    );
+    trace.visits.take();
+
+    // A different button's up cannot complete a pending primary click.
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Right,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    assert_eq!(trace.clicks.get(), 0);
+    window.dispatch_event(mouse_up(), cx);
+    assert_eq!(trace.clicks.replace(0), 1);
+    trace.visits.take();
+}
+
+fn pan_handoff(window: &mut Window, cx: &mut App, trace: &Trace) {
+    use TouchPhase::*;
+    // The fingers share only the panel. Its second finger moves less than slop
+    // after takeover, so the exact delta distinguishes continuity from a new pan.
+    for (terminal, continued) in [(Ended, true), (Cancelled, true), (Cancelled, false)] {
+        let mut send = |id, phase, y| {
+            let event = TouchEvent {
+                id: TouchId(id),
+                phase,
+                position: point(px(6.), px(y)),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::Touch(event), cx);
+        };
+        send(0, Started, 20.);
+        send(0, Moved, 60.);
+        send(1, Started, 90.);
+        send(0, terminal, 60.);
+        if continued {
+            send(1, Moved, 94.);
+            send(1, Cancelled, 94.);
+            assert_eq!(
+                trace.scroll.take(),
+                [(Started, 40.), (Moved, 4.), (Cancelled, 0.)]
+            );
+        } else {
+            // Android ACTION_CANCEL is expanded into one cancellation per pointer.
+            send(1, Cancelled, 90.);
+            assert_eq!(trace.scroll.take(), [(Started, 40.), (Cancelled, 0.)]);
+        }
+        assert_eq!(window.active_touch_count(), 0);
+        assert_eq!(trace.clicks.get(), 0);
+        trace.visits.take();
+    }
+}
+
 fn exercise(window: &mut Window, cx: &mut App, trace: &Trace) {
     use TouchPhase::*;
+    consumed_mouse_drag(window, cx, trace);
+    pan_handoff(window, cx, trace);
+
     // Four pixels outside the chip, still inside its extended target and the panel.
     touch(window, cx, 1, Started, 20.);
     let start = trace.take(1, Started);
-    assert!(start.iter().all(|v| v.inside));
+    assert!(start.iter().all(|v| v.inside && v.expanded));
     assert_eq!(start[1].left, px(24.));
 
     trace.generation.set(1);
@@ -159,6 +274,7 @@ fn exercise(window: &mut Window, cx: &mut App, trace: &Trace) {
     let moved = trace.take(1, Moved);
     assert!(moved.iter().all(|v| v.generation == 0 && !v.inside));
     assert_eq!(moved[1].left, px(72.));
+    assert!(moved.iter().all(|v| v.expanded));
     assert!(!moved[1].moved);
     assert!(moved[2..].iter().all(|v| v.down && v.moved));
     touch(window, cx, 1, Ended, 160.);
@@ -168,7 +284,11 @@ fn exercise(window: &mut Window, cx: &mut App, trace: &Trace) {
     // A real, unconsumed tap is the positive control for the legacy click path.
     touch(window, cx, 2, Started, 80.);
     let start = trace.take(2, Started);
-    assert!(start.iter().all(|v| v.generation == 1 && !v.down));
+    assert!(
+        start
+            .iter()
+            .all(|v| v.generation == 1 && !v.down && !v.expanded)
+    );
     touch(window, cx, 2, Ended, 80.);
     trace.take(2, Ended);
     assert_eq!(trace.clicks.get(), 1);

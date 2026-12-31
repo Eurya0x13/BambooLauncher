@@ -30,7 +30,7 @@ pub fn on_hold_drag(
     menu_hold(id, move |event, window, cx| {
         let phase = match event.phase {
             PressSlide::Open => TouchPhase::Started,
-            PressSlide::Track => TouchPhase::Moved,
+            PressSlide::Follow | PressSlide::Track => TouchPhase::Moved,
             PressSlide::Tap | PressSlide::Release => TouchPhase::Ended,
             PressSlide::Cancel => TouchPhase::Cancelled,
         };

@@ -67,8 +67,13 @@ impl Viewport {
         let limit = root.range();
         if reduced {
             let (offset, rest) = self.distribute(start, dy, cx);
-            let (next, _) = split(offset, limit, rest);
+            let (next, excess) = split(offset, limit, rest);
             root.set_y(next);
+            // There is no edge spring to take over this outward fling.
+            // Stop only after all scrollable ancestors have had their turn.
+            if excess != 0. && phase == TouchPhase::Moved {
+                window.stop_touch_momentum();
+            }
             if next != offset {
                 cx.notify(root.view);
             }

@@ -40,6 +40,15 @@ pub struct SquareSlider {
 }
 
 impl SquareSlider {
+    /// Keep the digit wheels with the slider across row reordering and language changes.
+    pub fn readout(&self, value: String, cx: &App) -> super::content::text::InlineText {
+        let key = ("slider-readout", self.state.entity_id());
+        let fraction = self.state.read(cx).percentage().end.clamp(0., 1.);
+        // Nonnegative float bits preserve ordering, including fractional steps like 0.5 dp.
+        let order = u64::from(fraction.to_bits());
+        super::content::text::InlineText::new(key).number_in("value", value, order)
+    }
+
     pub fn is_disabled(&self) -> bool {
         self.disabled
     }

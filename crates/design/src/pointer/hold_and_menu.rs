@@ -15,15 +15,13 @@ pub enum Trigger {
     Press { up: bool },
     /// A primary click belongs to the underlying action until long press wins.
     Hold,
-    /// Toolbar commands keep mouse press-slide and touch long-press activation.
-    Commands,
     /// A fresh contact inside a long list belongs to its scroll recognizer.
     List { scrollable: bool },
 }
 
 impl Trigger {
-    fn waits(self, touch: bool) -> bool {
-        self == Self::Hold || (self == Self::Commands && touch)
+    fn waits(self) -> bool {
+        self == Self::Hold
     }
 
     fn native_scroll(self, touch: bool) -> bool {
@@ -34,6 +32,8 @@ impl Trigger {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressSlide {
     Open,
+    /// A row can follow the finger before it is allowed to change the selection.
+    Follow,
     Track,
     Tap,
     Release,
@@ -154,12 +154,15 @@ pub fn hold_and_menu(
                 || e.down_consumed()
                 || !window.is_window_active()
                 || (!touch && e.button != Some(MouseButton::Left))
+                // A neighboring action owns the expanded edge. It must not
+                // also arm the card's long press or select a row behind it.
+                || e.has_expanded_target()
                 || trigger.native_scroll(touch)
                 || window.has_active_prompt()
             {
                 return;
             }
-            let waiting = trigger.waits(touch);
+            let waiting = trigger.waits();
             let yield_up = match trigger {
                 Trigger::Press { up } if touch && scroll => Some(up),
                 _ => None,
@@ -210,19 +213,15 @@ pub fn hold_and_menu(
         }
         let ended = event.phase == TouchPhase::Ended;
         let Some(action) = stroke.advance(event.position, ended) else {
+            // Preserve the original row, tap eligibility and scroll arbitration.
+            if matches!(trigger, Trigger::List { .. }) && !cx.reduce_motion() {
+                handle(stroke.event(PressSlide::Follow, event.position), window, cx);
+            }
             return;
         };
         if stroke.waiting {
             active.set(None);
-            // A command's short tap opens its own menu. A context menu
-            // leaves an ordinary click to the underlying control.
-            if trigger == Trigger::Commands
-                && action == PressSlide::Tap
-                && handle(stroke.event(PressSlide::Open, stroke.start), window, cx)
-            {
-                e.consume_down();
-                handle(stroke.event(PressSlide::Tap, event.position), window, cx);
-            }
+            // A context menu leaves a short tap to the original action.
             return;
         }
         if stroke.sliding {
@@ -243,7 +242,7 @@ pub fn hold_and_menu(
 pub fn backdrop(
     hit: &Hitbox,
     window: &mut Window,
-    eligible: impl Fn(Point<Pixels>, &mut Window, &mut App) -> bool + 'static,
+    eligible: impl Fn(&PointerEvent, &mut Window, &mut App) -> bool + 'static,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     let mut pending = None;
@@ -253,15 +252,19 @@ pub fn backdrop(
         }
         if e.phase == TouchPhase::Started {
             if e.button.is_some_and(|b| b != MouseButton::Left)
-                || pending.is_some()
                 || e.down_consumed()
                 || !window.is_window_active()
                 || window.has_active_prompt()
-                || !eligible(e.position, window, cx)
+                || !eligible(e, window, cx)
             {
                 return;
             }
+            // Keep a second outside press off the page underneath, without
+            // replacing the original dismissal or firing it twice.
             e.consume_down();
+            if pending.is_some() {
+                return;
+            }
             if e.kind == PointerKind::Mouse {
                 dismiss(window, cx);
             } else {
@@ -279,7 +282,7 @@ pub fn backdrop(
                 > f64::from(gesture_tuning(window).touch_slop);
         if aborted || e.phase == TouchPhase::Ended {
             pending = None;
-            if !aborted && eligible(e.position, window, cx) {
+            if !aborted && eligible(e, window, cx) {
                 dismiss(window, cx);
             }
         }
@@ -305,13 +308,12 @@ mod tests {
     }
 
     #[test]
-    fn only_explicit_hold_and_touch_commands_wait() {
+    fn only_explicit_context_menus_wait() {
+        assert!(Trigger::Hold.waits());
+        for up in [false, true] {
+            assert!(!Trigger::Press { up }.waits());
+        }
         for touch in [false, true] {
-            assert!(Trigger::Hold.waits(touch));
-            assert_eq!(Trigger::Commands.waits(touch), touch);
-            for up in [false, true] {
-                assert!(!Trigger::Press { up }.waits(touch));
-            }
             assert!(!Trigger::List { scrollable: false }.native_scroll(touch));
             assert_eq!(
                 Trigger::List { scrollable: true }.native_scroll(touch),

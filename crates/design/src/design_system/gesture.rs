@@ -32,9 +32,7 @@ impl TouchThresholds {
     };
 }
 
-/// Register a single-axis control. GPUI gives the parent the original delta
-/// and velocity when a horizontal control yields to a vertical scroll.
-/// Vertical overlays (e.g. the top toast) own their stream until release.
+/// Resolve the first drag direction before GPUI can start a parent pan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AxisDrag {
     Horizontal,
@@ -42,16 +40,34 @@ pub enum AxisDrag {
 }
 
 impl AxisDrag {
+    /// Mouse drag ownership and thumb travel start at the same distance.
+    pub fn mouse_slop(scale: f32) -> Pixels {
+        gpui_kit::px(5. * scale)
+    }
+
+    /// Use the same radius as GPUI. Otherwise a diagonal inside the square
+    /// but outside the circle starts a parent pan before a child can claim it.
     /// Equal displacements favor vertical page scrolling.
     pub fn dominant(delta: gpui_kit::Point<Pixels>, slop: Pixels) -> Option<Self> {
         let x = delta.x.abs();
         let y = delta.y.abs();
-        if x.max(y) <= slop {
+        if delta.magnitude() <= f64::from(slop) {
             None
         } else if x > y {
             Some(Self::Horizontal)
         } else {
             Some(Self::Vertical)
+        }
+    }
+
+    /// Project the radius onto the winning axis once, at the first drag sample.
+    /// Subtracting the full radius would move the thumb backwards on a diagonal.
+    pub(crate) fn horizontal_threshold(dx: f32, dy: f32, slop: f32) -> f32 {
+        let distance = dx.hypot(dy);
+        if distance > slop {
+            slop * (dx.abs() / distance)
+        } else {
+            slop
         }
     }
 }
@@ -62,9 +78,20 @@ mod tests {
     use gpui_kit::{point, px};
 
     #[test]
+    fn diagonal_crosses_the_same_radius_as_the_native_pan() {
+        let direction = |x, y| AxisDrag::dominant(point(px(x), px(y)), px(8.));
+        assert_eq!(direction(6., 5.), None);
+        assert_eq!(direction(7., 5.), Some(AxisDrag::Horizontal));
+        assert_eq!(direction(5., 7.), Some(AxisDrag::Vertical));
+        assert_eq!(direction(-6., -6.), Some(AxisDrag::Vertical));
+        assert!(AxisDrag::horizontal_threshold(-7., 5., 8.) < 7.);
+    }
+
+    #[test]
     fn axis_selection_matches_native_scroll_at_slop_and_ties() {
         let axis = |x, y| AxisDrag::dominant(point(px(x), px(y)), px(11.));
-        assert_eq!(axis(-11., 11.), None);
+        assert_eq!(axis(-11., 0.), None);
+        assert_eq!(axis(-11., 11.), Some(AxisDrag::Vertical));
         assert_eq!(axis(-12., 12.), Some(AxisDrag::Vertical));
         assert_eq!(axis(11., -12.), Some(AxisDrag::Vertical));
         assert_eq!(axis(-13., -12.), Some(AxisDrag::Horizontal));

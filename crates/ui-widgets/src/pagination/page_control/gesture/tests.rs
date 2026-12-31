@@ -143,3 +143,44 @@ fn touch_slop_stays_in_window_pixels_when_ui_scale_changes() {
         assert!(pointer.take().is_none());
     }
 }
+
+#[test]
+fn a_second_pointer_after_repaint_cannot_interrupt_a_hold_or_scrub() {
+    let pointer = Pointer::default();
+    pointer.layout.set((5, false));
+    let first = press(0., true, Instant::now());
+    let second = Contact {
+        id: TouchId(2),
+        ..first
+    };
+    assert!(pointer.start(first));
+    assert!(!pointer.start(second));
+    assert!(pointer.arm_on_move(first, Instant::now()));
+    assert!(!pointer.start(second));
+    assert_eq!(pointer.contact.get().unwrap().id, first.id);
+    assert_eq!(input(&pointer, 200., -100., false), Effect::Select(4, true));
+    assert_eq!(input(&pointer, -200., 100., false), Effect::Select(0, true));
+    assert_eq!(input(&pointer, -200., 100., true), Effect::Release);
+    assert!(pointer.start(second));
+}
+
+#[test]
+fn pre_hold_mouse_drag_yields_at_the_shared_scaled_radius() {
+    for scale in [0.8, 1., 1.5] {
+        let pointer = Pointer::default();
+        let mut p = press(0., false, Instant::now() + MOTION_PAGE_SCRUB_HOLD);
+        p.slop = AxisDrag::mouse_slop(scale);
+        let at = |x| point(px(x * scale), px(0.));
+        assert!(pointer.start(p));
+        assert_eq!(
+            pointer.advance(p, at(5.), false, px(0.), scale, 1.),
+            Effect::Yield
+        );
+        assert!(pointer.contact.get().is_some());
+        assert_eq!(
+            pointer.advance(p, at(6.), false, px(0.), scale, 1.),
+            Effect::Yield
+        );
+        assert!(pointer.contact.get().is_none());
+    }
+}

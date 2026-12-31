@@ -22,6 +22,16 @@ impl Contact {
 }
 
 impl Session {
+    pub(super) fn finish_empty_slide(&mut self, reduced: bool) -> bool {
+        // Empty search results have no row sensor to resolve a released
+        // slide. A short tap must still leave the search field open.
+        if !self.contact.is_some_and(|c| c.phase == PressSlide::Release) {
+            return false;
+        }
+        self.close(false, reduced);
+        true
+    }
+
     fn start_slide(&mut self, event: MenuEvent, open: bool, reduced: bool) -> bool {
         if self.custom || self.contact.is_some() || !self.menu_hit(event.position) {
             return false;
@@ -34,6 +44,20 @@ impl Session {
         true
     }
 
+    fn handle_slide(&mut self, event: MenuEvent, window: &Window, reduced: bool) -> bool {
+        if !self.update_slide(event, reduced) {
+            return false;
+        }
+        if matches!(event.phase, PressSlide::Track | PressSlide::Release)
+            && let Some(list) = &self.current_list
+        {
+            let row = list.row_at(self.drag_bounds, event.position, window);
+            self.drag
+                .track(event.position, row, Instant::now(), reduced);
+        }
+        true
+    }
+
     fn update_slide(&mut self, event: MenuEvent, reduced: bool) -> bool {
         let Some(contact) = self
             .contact
@@ -43,7 +67,7 @@ impl Session {
             return false;
         };
         match event.phase {
-            PressSlide::Open => return false,
+            PressSlide::Open | PressSlide::Follow => return false,
             PressSlide::Cancel => self.close(false, reduced),
             PressSlide::Tap => {
                 self.contact = None;
@@ -65,26 +89,24 @@ impl Session {
 
 impl PointerSession {
     pub(in crate::menu) fn slide(&self, event: MenuEvent, window: &mut Window, cx: &mut App) {
-        if self.0.borrow_mut().update_slide(event, cx.reduce_motion()) {
+        if self
+            .0
+            .borrow_mut()
+            .handle_slide(event, window, cx.reduce_motion())
+        {
             window.refresh();
         }
     }
 }
 
-pub(super) fn observe(
-    state: Shared,
-    open: bool,
-    up: Option<bool>,
-    hit: &Hitbox,
-    window: &mut Window,
-) {
-    let trigger = up.map_or(Trigger::Commands, |up| Trigger::Press { up });
+pub(super) fn observe(state: Shared, open: bool, up: bool, hit: &Hitbox, window: &mut Window) {
+    let trigger = Trigger::Press { up };
     hold_and_menu(hit, trigger, window, move |event, window, cx| {
         let mut session = state.borrow_mut();
         let accepted = if event.phase == PressSlide::Open {
             session.start_slide(event, open, cx.reduce_motion())
         } else {
-            session.update_slide(event, cx.reduce_motion())
+            session.handle_slide(event, window, cx.reduce_motion())
         };
         if accepted {
             window.refresh();
@@ -100,6 +122,7 @@ impl PanelData {
         hit: Hitbox,
         bounds: Bounds<Pixels>,
         window: &mut Window,
+        cx: &mut App,
         scrollable: bool,
     ) {
         // A layout is required even for DOWN/MOVE/UP delivered in one batch.
@@ -114,13 +137,13 @@ impl PanelData {
                 && let Some(at) = s.pointer
             {
                 let row = list.row_at(bounds, at, window);
-                if s.drag.retarget(row) {
+                if !s.drag.dragging() || s.drag.pressed_row() != row {
+                    s.drag.track(at, row, Instant::now(), cx.reduce_motion());
                     window.request_animation_frame();
                 }
                 if contact.phase == PressSlide::Release {
-                    window.request_animation_frame();
                     let panel = self.clone();
-                    window.on_next_frame(move |window, cx| {
+                    window.defer(cx, move |window, cx| {
                         let mut s = panel.state.borrow_mut();
                         if !s
                             .contact
@@ -143,10 +166,10 @@ impl PanelData {
                         panel.end(window, cx);
                     });
                 } else {
-                    list.advance(&mut s, bounds, window);
+                    list.advance(&mut s, bounds, window, cx.reduce_motion());
                 }
             } else {
-                list.advance(&mut s, bounds, window);
+                list.advance(&mut s, bounds, window, cx.reduce_motion());
             }
         }
         hold_and_menu(
@@ -175,7 +198,18 @@ impl PanelData {
                 } else {
                     match event.phase {
                         PressSlide::Cancel => s.close(false, cx.reduce_motion()),
-                        PressSlide::Track => list.track(&mut s, bounds, at, window),
+                        PressSlide::Follow => {
+                            if s.pointer == Some(at) {
+                                return true;
+                            }
+                            s.pointer = Some(at);
+                            s.drag.follow(Instant::now(), Some(at), cx.reduce_motion());
+                        }
+                        PressSlide::Track => {
+                            let row = list.row_at(bounds, at, window);
+                            s.pointer = Some(at);
+                            s.drag.track(at, row, Instant::now(), cx.reduce_motion());
+                        }
                         PressSlide::Tap | PressSlide::Release => {
                             let row = list.row_at(bounds, at, window);
                             let tap = event.phase == PressSlide::Tap && s.drag.pressed_row() == row;
@@ -237,14 +271,34 @@ mod tests {
         assert!(s.start_slide(event(1, PressSlide::Open, 16.), false, false));
         assert!(s.update_slide(event(1, PressSlide::Track, 72.), false));
         assert!(!s.update_slide(event(2, PressSlide::Release, 44.), false));
+        assert!(
+            !s.can_commit(),
+            "an unrelated row click must not bypass the slide"
+        );
         assert_eq!(s.pointer.unwrap().y, px(72.));
         assert!(s.update_slide(event(1, PressSlide::Release, 98.), false));
         assert!(!s.update_slide(event(1, PressSlide::Release, 122.), false));
         assert_eq!(s.pointer.unwrap().y, px(98.));
         assert_eq!(s.contact.unwrap().phase, PressSlide::Release);
+        assert!(!s.can_commit(), "the bound up awaits the final row layout");
         s.drag.retarget(Some(2));
         assert_eq!(s.drag.release(), Some(Some(2)));
         assert_eq!(s.drag.release(), None);
+    }
+
+    #[test]
+    fn empty_results_finish_a_released_slide_without_eating_the_next_tap() {
+        let mut s = picker();
+        assert!(s.start_slide(event(1, PressSlide::Open, 16.), false, true));
+        assert!(!s.finish_empty_slide(true));
+        assert!(s.update_slide(event(1, PressSlide::Release, 72.), true));
+        assert!(s.finish_empty_slide(true));
+        assert!(s.contact.is_none() && s.pointer.is_none());
+        assert!(!s.finish_empty_slide(true));
+        assert!(s.start_slide(event(2, PressSlide::Open, 16.), false, true));
+        assert!(s.update_slide(event(2, PressSlide::Tap, 16.), true));
+        assert!(!s.finish_empty_slide(true));
+        assert!(s.closing.is_none());
     }
 
     #[test]

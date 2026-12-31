@@ -354,7 +354,7 @@ impl<const N: usize> Pager<N> {
         self.gesture.drag.set(Some(drag));
     }
 
-    fn pan(&self, x: f32) {
+    fn pan(&self, x: f32) -> f32 {
         let extent = self
             .gesture
             .drag
@@ -365,6 +365,7 @@ impl<const N: usize> Pager<N> {
         let mut offset = handle.offset();
         offset.x = px(x.clamp((self.slots.viewport - extent).min(0.), 0.));
         handle.set_offset(offset);
+        offset.x.into()
     }
 
     fn update(&self, mut drag: Contact, dx: f32, time_ns: u64) {
@@ -383,7 +384,13 @@ impl<const N: usize> Pager<N> {
 
     fn show(&self, mut drag: Contact) {
         if drag.mode == Mode::Browse {
-            self.pan(drag.offset + drag.dx);
+            // Retire excess travel at either edge. Reversing the mouse should
+            // move the strip immediately, even after dragging outside the row.
+            let target = drag.offset + drag.dx;
+            let shown = self.pan(target);
+            if shown != target {
+                drag.offset = shown - drag.dx;
+            }
         } else {
             drag.position = self.slots.progress(&drag);
         }

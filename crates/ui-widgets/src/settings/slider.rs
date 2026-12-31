@@ -28,10 +28,14 @@ impl SettingRow {
         cx: &App,
     ) -> Div {
         let digits = FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
-        let readout = Self::value(value, cx)
+        let label = TEXT_SETTINGS_BODY.label_group(div(), &value);
+        let readout = TEXT_SETTINGS_BODY
+            .apply(label)
+            .text_color(palette(cx).text_muted)
             .font_features(digits)
             .whitespace_nowrap()
-            .flex_none();
+            .flex_none()
+            .child(slider.readout(value, cx));
         Self::slider_with_control(title, hint, readout, slider, cx)
     }
 

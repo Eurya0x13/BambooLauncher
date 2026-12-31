@@ -3,7 +3,7 @@
 // M3Slider.kt. Adapted the gesture, spring and handle-speed calculations to GPUI frames.
 
 use super::super::{FollowSpring, motion::response::Spring};
-use crate::design_system::{MotionPreset, gesture::TouchThresholds};
+use crate::design_system::{AxisDrag, MotionPreset, gesture::TouchThresholds};
 use gpui_kit::{Pixels, Point};
 #[cfg(test)]
 use std::time::Duration;
@@ -145,11 +145,10 @@ impl Motion {
         };
         let dx = f32::from(at.x - c.start.x) / scale * if rtl { -1. } else { 1. };
         let dy = f32::from(at.y - c.start.y) / scale;
-        let slop = if let Some(touch) = c.touch {
-            f32::from(touch.slop) / scale
-        } else {
-            18.
-        };
+        let radius = c
+            .touch
+            .map_or_else(|| AxisDrag::mouse_slop(scale), |touch| touch.slop);
+        let slop = AxisDrag::horizontal_threshold(dx, dy, f32::from(radius) / scale);
         let base = match c.axis {
             Axis::Drag(base) => base,
             Axis::Pending if dy.abs() > slop && dy.abs() > dx.abs() => {
@@ -273,6 +272,38 @@ mod tests {
         motion.width = 200.;
         motion.begin(at(100., 20.), Some(TouchThresholds::TEST), origin, 50., 8.);
         motion
+    }
+
+    #[test]
+    fn mouse_drag_follows_the_first_pixel_after_axis_takeover() {
+        for scale in [0.8, 1., 1.25] {
+            let mut motion = Motion::new(0.5, Instant::now());
+            motion.width = 200.;
+            motion.begin(at(0., 20.), None, 0.5, 50., 8.);
+            assert_eq!(
+                motion.drag(at(5. * scale, 20.), scale, false, false),
+                Action::Idle
+            );
+            assert_eq!(
+                motion.drag(at(6. * scale, 20.), scale, false, false),
+                Action::Change(0.505)
+            );
+            assert_eq!(motion.end(true), Action::Cancel(50.));
+        }
+    }
+
+    #[test]
+    fn diagonal_drag_keeps_its_axis_when_the_finger_turns() {
+        let mut motion = contact(0.5);
+        let Action::Change(value) = motion.drag(at(107., 25.), 1., false, true) else {
+            panic!("expected the same threshold as the parent pan");
+        };
+        assert!(value > 0.5);
+        assert!(matches!(
+            motion.drag(at(107., 80.), 1., false, true),
+            Action::Change(_)
+        ));
+        assert_eq!(motion.end(true), Action::Cancel(50.));
     }
 
     #[test]

@@ -7,8 +7,6 @@ use crate::design_system::{AxisDrag, VelocityTracker, gesture_tuning};
 use crate::pointer::axis_drag;
 use gpui_kit::PointerKind;
 
-// ComposeSceneMediator.DesktopViewConfiguration uses 18 dp for mouse input.
-const DESKTOP_SLOP: f32 = 18.;
 const FLING: f32 = 300.;
 
 #[derive(Clone, Copy)]
@@ -56,11 +54,8 @@ impl Motion {
         };
         let dx = f32::from(at.x - c.at.x) / scale * if rtl { -1. } else { 1. };
         let dy = f32::from(at.y - c.at.y) / scale;
-        let slop = if let Some(slop) = c.touch_slop {
-            f32::from(slop) / scale
-        } else {
-            DESKTOP_SLOP
-        };
+        let radius = c.touch_slop.unwrap_or_else(|| AxisDrag::mouse_slop(scale));
+        let slop = AxisDrag::horizontal_threshold(dx, dy, f32::from(radius) / scale);
         // GPUI sends Cancelled before dispatching the first vertical scroll.
         // A mouse drag can also leave the control without a scroll gesture.
         if c.base.is_none() && dy.abs() > slop && dy.abs() > dx.abs() {
@@ -137,7 +132,7 @@ impl Gesture {
             .is_some_and(|c| c.touch_slop.is_some() == touch)
     }
 
-    fn end(&self, cancel: bool, claimed: bool, window: &mut Window, cx: &mut App) {
+    fn end(&self, cancel: bool, window: &mut Window, cx: &mut App) {
         let mut state = self.motion.get();
         #[cfg(target_os = "android")]
         let touch = self.active(true);
@@ -145,12 +140,7 @@ impl Gesture {
             state.cancel();
             None
         } else {
-            // A short mouse drag may cross the shared desktop threshold before
-            // the M3 thumb moves. GPUI omits the click once movement is claimed.
-            let short_mouse = claimed && !state.suppress_click && self.active(false);
-            state
-                .release(self.checked)
-                .or(short_mouse.then_some(!self.checked))
+            state.release(self.checked)
         };
         self.motion.set(state);
         if let Some(next) = change {
@@ -215,7 +205,7 @@ pub(super) fn gesture_sensor(
                     if e.phase == TouchPhase::Ended && (touch || state.suppress_click || cancel) {
                         e.consume_down();
                     }
-                    gesture.end(cancel, e.move_consumed(), window, cx);
+                    gesture.end(cancel, window, cx);
                 }
                 cx.notify(view);
                 true

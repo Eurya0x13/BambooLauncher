@@ -18,6 +18,12 @@ impl FollowSpring {
         }
     }
 
+    /// MenuList's contact-follow response for a live finger or mouse.
+    /// Release and scale use the respective component's own springs.
+    pub fn follow_pointer(&mut self, target: f32, dt: f32) -> f32 {
+        self.step(target, dt, 0.16, 0.8)
+    }
+
     pub fn step(&mut self, target: f32, dt: f32, response: f32, damping: f32) -> f32 {
         let dt = dt.clamp(0., 1. / 20.);
         let omega = TAU / response;

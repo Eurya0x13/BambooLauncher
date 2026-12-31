@@ -140,7 +140,14 @@ impl ToastHost {
         self.timer = Some((Instant::now(), task));
     }
 
-    fn input(&mut self, id: u64, phase: TouchPhase, y: f32, slop: f32, cx: &mut Context<Self>) {
+    fn input(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        y: f32,
+        dragging: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.queue.current(id) || self.motion.closing() {
             return;
         }
@@ -153,7 +160,8 @@ impl ToastHost {
         } else if self.motion.held() {
             let height = logical::SPACE_S12;
             if phase != TouchPhase::Cancelled {
-                self.motion.track(y, now, slop, height, cx.reduce_motion());
+                self.motion
+                    .track(y, now, dragging, height, cx.reduce_motion());
             }
             if matches!(phase, TouchPhase::Cancelled | TouchPhase::Ended)
                 && self.motion.release(phase == TouchPhase::Cancelled, height)
@@ -178,31 +186,30 @@ fn input_layer(id: u64, cx: &Context<ToastHost>) -> impl IntoElement + use<> {
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, area, window, _| {
             let unit = f32::from(window.rem_size()) / 16.;
-            let slop = f32::from(super::gesture_tuning(window).touch_slop) / unit;
-            crate::pointer::axis_drag(&area, super::AxisDrag::Vertical, window, move |e, _, cx| {
-                let event = &e.event;
-                host.update(cx, |host, cx| {
-                    if !host.queue.current(id)
-                        || host.motion.closing()
-                        || (event.phase == TouchPhase::Started) == host.motion.held()
-                    {
-                        return false;
-                    }
-                    if event.phase == TouchPhase::Ended {
-                        e.consume_down();
-                    }
-                    let y = f32::from(event.position.y) / unit;
-                    // Only the shared axis recognizer decides when dragging starts.
-                    let threshold = if event.phase == TouchPhase::Moved {
-                        0.
-                    } else {
-                        slop
-                    };
-                    host.input(id, event.phase, y, threshold, cx);
-                    true
-                })
-                .unwrap_or(false)
-            });
+            crate::pointer::axis_drag_with_preview(
+                &area,
+                super::AxisDrag::Vertical,
+                window,
+                move |e, preview, _, cx| {
+                    let event = &e.event;
+                    host.update(cx, |host, cx| {
+                        if !host.queue.current(id)
+                            || host.motion.closing()
+                            || (event.phase == TouchPhase::Started) == host.motion.held()
+                        {
+                            return false;
+                        }
+                        if event.phase == TouchPhase::Ended {
+                            e.consume_down();
+                        }
+                        let y = f32::from(event.position.y) / unit;
+                        let dragging = event.phase == TouchPhase::Moved && !preview;
+                        host.input(id, event.phase, y, dragging, cx);
+                        true
+                    })
+                    .unwrap_or(false)
+                },
+            );
         },
     )
     .absolute()

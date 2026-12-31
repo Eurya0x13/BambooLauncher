@@ -3,7 +3,7 @@
 //! MochiIndexBar.kt (8cecc3d1). Sampling affects the labels, never the pointer map.
 use crate::design_system::{AxisDrag, MotionPreset, MotionSpring, palette, tokens::*};
 use crate::staging::line_width;
-use bamboo_design::pointer::axis_drag;
+use bamboo_design::pointer::axis_drag_with_preview;
 use gpui_kit::{
     App, Bounds, ElementId, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _,
     ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -92,6 +92,16 @@ struct State {
 }
 
 impl State {
+    fn track(&self, mut point: Contact, preview: bool) {
+        // Move the bubble immediately, keeping the original tap target until
+        // the finger actually owns the rail.
+        if preview && let Some(start) = self.contact.get() {
+            point.index = start.index;
+        }
+        self.contact.set(Some(point));
+        self.last.set(Some(point));
+    }
+
     fn lost_focus(&self, window: &Window, cx: &App) -> bool {
         self.contact.get().is_some()
             && (!window.is_window_active()
@@ -230,11 +240,11 @@ impl IndexBar {
                         bar.paint(bounds, geometry, current, scale, window, cx);
                         let view = window.current_view();
                         let state = bar.state;
-                        axis_drag(
+                        axis_drag_with_preview(
                             &hit,
                             AxisDrag::Vertical,
                             window,
-                            move |pointer, window, cx| {
+                            move |pointer, preview, window, cx| {
                                 let e = &pointer.event;
                                 let contact = state.contact.get();
                                 if e.phase == TouchPhase::Started {
@@ -270,8 +280,7 @@ impl IndexBar {
                                             index: current.index(y),
                                             y,
                                         };
-                                        state.contact.set(Some(point));
-                                        state.last.set(Some(point));
+                                        state.track(point, preview);
                                     }
                                     TouchPhase::Ended => {
                                         // Commit the preview, never a fresh row from a stray up.
@@ -400,6 +409,27 @@ fn label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jitter_moves_the_bubble_without_changing_the_year() {
+        let bar = IndexBar::new(["A".into(), "B".into()]);
+        let first = Contact {
+            id: TouchId(1),
+            index: 0,
+            y: 39.,
+        };
+        let next = Contact {
+            index: 1,
+            y: 41.,
+            ..first
+        };
+        bar.state.track(first, false);
+        bar.state.track(next, true);
+        assert_eq!(bar.state.last.get().unwrap().y, 41.);
+        assert_eq!(bar.preview(), Some(0));
+        bar.state.track(next, false);
+        assert_eq!(bar.preview(), Some(1));
+    }
 
     #[test]
     fn sampled_years_keep_both_ends_and_all_hit_bands() {

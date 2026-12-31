@@ -226,6 +226,7 @@ struct State {
 struct Face {
     axes: [FollowSpring; 2],
     lift: FollowSpring,
+    tracking: bool,
     target: [f32; 2],
     size: [f32; 2],
     last: Option<Instant>,
@@ -239,10 +240,23 @@ impl Face {
         if !held && elapsed >= FOLLOW {
             return false;
         }
-        let dt = elapsed.as_secs_f32();
+        // FollowSpring caps one step at 50 ms. Split a late frame so the
+        // button doesn't lose the rest of the interval on a busy UI thread.
+        let mut remaining = elapsed.min(Duration::from_secs(1));
         let goal = f32::from(held);
-        let lift = self.lift.step(goal, dt, 0.26, 0.6);
-        let offset = std::array::from_fn(|i| self.axes[i].step(self.target[i], dt, 0.3, 0.7));
+        while !remaining.is_zero() {
+            let step = remaining.min(Duration::from_millis(50));
+            let dt = step.as_secs_f32();
+            self.lift.step(goal, dt, 0.26, 0.6);
+            for (axis, target) in self.axes.iter_mut().zip(self.target) {
+                if self.tracking {
+                    axis.follow_pointer(target, dt);
+                } else {
+                    axis.step(target, dt, 0.3, 0.7);
+                }
+            }
+            remaining -= step;
+        }
         let moving = !self.lift.settled(goal, 0.5)
             || self
                 .axes
@@ -252,8 +266,8 @@ impl Face {
         self.last = moving.then_some(now);
         if moving || held {
             motion.face_size = self.size;
-            motion.lift = lift;
-            motion.follow = offset;
+            motion.lift = self.lift.position;
+            motion.follow = self.axes.map(|axis| axis.position);
         }
         moving
     }
@@ -326,22 +340,28 @@ impl State {
         let face = self.follow.get_or_insert_with(|| Face {
             axes: [FollowSpring::rest(0.); 2],
             lift: FollowSpring::rest(0.),
+            tracking: true,
             size: [f32::from(bounds.size.width), f32::from(bounds.size.height)],
             last: Some(now),
             target: [0.; 2],
         });
-        let changed = face.target != target;
-        if changed {
-            face.last.get_or_insert(now);
+        if face.target == target {
+            return false;
         }
+        // Multiple MOVE events can arrive between paints. Keep the velocity
+        // from each segment, even if the last sample returns to the center.
+        face.advance(now, true, &mut ButtonMotion::default());
+        face.last = Some(now);
         face.target = target;
-        changed
+        true
     }
 
     fn recenter(&mut self, now: Instant) {
         if let Some(face) = &mut self.follow {
-            face.last.get_or_insert(now);
+            face.advance(now, true, &mut ButtonMotion::default());
+            face.last = Some(now);
             face.target = [0.; 2];
+            face.tracking = false;
         }
     }
 
@@ -411,6 +431,17 @@ impl State {
         if self.grouped {
             self.press = Some(Press::begin(now, None, touch));
             return;
+        }
+        if let Some(face) = &mut self.follow {
+            let held = self
+                .press
+                .is_some_and(|p| p.release.is_none_or(|end| end > now));
+            if !face.advance(now, held, &mut ButtonMotion::default()) && !held {
+                self.follow = None;
+            } else {
+                face.last = Some(now);
+                face.tracking = true;
+            }
         }
         let mut press = Press::begin(now, self.press, touch);
         if !duration.is_zero() {
@@ -885,6 +916,56 @@ mod tests {
             [0.; 2]
         );
         assert!(state.follow.is_none());
+    }
+
+    #[test]
+    fn a_parked_icon_responds_to_a_six_pixel_move_within_two_frames() {
+        let start = Instant::now();
+        let bounds = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(px(38.), px(38.)));
+        let mut state = State::default();
+        state.begin(start, true, MOTION_FAST);
+        state.track(bounds, bounds.center(), start);
+        let parked = start + Duration::from_secs(1);
+        assert!(!state.sample(parked, MOTION_FAST, false).1);
+        state.track(bounds, point(px(25.), px(19.)), parked);
+        let frame = parked + Duration::from_millis(33);
+        let motion = state.sample(frame, MOTION_FAST, false).0;
+        let goal = (6_f32 / 19.).tanh();
+        assert!(motion.follow[0] > 0.4 * goal && motion.follow[0] < goal);
+        assert_eq!(motion.follow[1], 0.);
+        let mut release = state.follow.unwrap().axes[0];
+        state.end(frame, MOTION_FAST);
+        let after = frame + Duration::from_millis(16);
+        let offset = state.sample(after, MOTION_FAST, false).0.follow[0];
+        assert_eq!(offset, release.step(0., 0.016, 0.3, 0.7));
+    }
+
+    #[test]
+    fn a_late_frame_keeps_the_elapsed_motion_and_a_fine_reversal_between_paints() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let bounds = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(px(100.), px(40.)));
+        let mut late = State::default();
+        late.begin(start, true, MOTION_FAST);
+        late.track(bounds, point(px(55.), px(20.)), start);
+        let mut regular = late;
+        for ms in [25, 50, 75] {
+            regular.sample(at(ms), MOTION_FAST, false);
+        }
+        let expected = regular.sample(at(100), MOTION_FAST, false).0;
+        let actual = late.sample(at(100), MOTION_FAST, false).0;
+        assert!((expected.lift - actual.lift).abs() < 0.0001);
+        assert!((expected.follow[0] - actual.follow[0]).abs() < 0.0001);
+
+        late.track(bounds, bounds.center(), at(100));
+        regular.track(bounds, bounds.center(), at(100));
+        regular.sample(at(112), MOTION_FAST, false);
+        for state in [&mut late, &mut regular] {
+            state.track(bounds, point(px(55.), px(20.)), at(112));
+        }
+        let expected = regular.sample(at(120), MOTION_FAST, false).0;
+        let actual = late.sample(at(120), MOTION_FAST, false).0;
+        assert_eq!(expected.follow, actual.follow);
     }
 
     #[test]

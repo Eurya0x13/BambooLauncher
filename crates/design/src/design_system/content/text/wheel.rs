@@ -182,9 +182,12 @@ impl Wheel {
             );
             return;
         }
-        let zoom = 1. - 0.4 * (speed / 30.).min(1.);
-        let motion = smooth(speed / 12.);
-        let blur = f32::from(metrics.width) * 0.25 * motion.min(smooth(7. / 12.));
+        // Mochi caps blur at one step's peak. Our sampler spreads ink over 17
+        // translucent copies of an already scaled glyph. Cap the other losses
+        // at that speed too, without limiting the wheel's physical velocity.
+        let visual_speed = speed.min(7.);
+        let zoom = 1. - 0.4 * visual_speed / 30.;
+        let motion = smooth(visual_speed / 12.);
         let fade = |x: f32| 1. - smooth((x.abs() - 0.5) / (EDGE - 0.5));
         let passed = (pos - self.roll.target) * self.travel > 0.;
         let nearest = pos.round() as i32;
@@ -200,10 +203,13 @@ impl Wheel {
                 continue;
             }
             let sink = 1. - 0.5 * smooth(u.abs());
+            let scale = zoom * sink * angle.cos().sqrt();
+            // Keep the centre legible and soften the receding digits.
+            let blur = f32::from(metrics.width) * (1. - sink) * motion * 0.25;
             let pose = Pose {
                 alpha,
                 blur,
-                scale: zoom * sink * angle.cos().sqrt(),
+                scale,
                 y: metrics.pitch * (arc + shift),
             };
             draw(DIGITS[turn.rem_euclid(10) as usize].into(), pose);
@@ -661,6 +667,26 @@ mod tests {
         assert!(wheel.roll.spring.frame.velocity > 0.);
         assert!(!wheel.advance(Some(8), 0, start + Duration::from_secs(3)));
         assert_eq!(wheel.roll.spring.frame.position, 8.);
+    }
+
+    #[test]
+    fn fast_roll_keeps_the_center_sharp_and_preserves_the_velocity() {
+        let mut wheel = Wheel::new(2, false, Instant::now());
+        wheel.roll.spring.frame.velocity = 80.;
+        let metrics = Metrics {
+            width: px(10.),
+            pitch: px(9.),
+        };
+        let mut center = None;
+        wheel.glyphs(metrics, |digit, pose| {
+            if digit.as_ref() == "2" {
+                center = Some(pose);
+            }
+        });
+        let pose = center.unwrap();
+        assert_eq!(pose.blur, 0.);
+        assert!(pose.alpha > 0.7 && pose.scale >= 0.9);
+        assert_eq!(wheel.speed(), 80.);
     }
 
     #[test]

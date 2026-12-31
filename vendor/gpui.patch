@@ -66,20 +66,24 @@
      pub(crate) fn new(tuning: GestureTuning) -> Self {
          Self {
              tuning,
-@@ -627,7 +671,11 @@
+@@ -627,7 +671,15 @@
          &mut self,
          event: &TouchEvent,
      ) -> SmallVec<[RecognizedTouchGesture; 2]> {
 -        self.handle_event_at(event, Instant::now())
++        self.handle_event_at(event, Self::sample_time())
++    }
++
++    fn sample_time() -> Instant {
 +        #[cfg(target_os = "android")]
-+        let now = SAMPLE_TIME.take().unwrap_or_else(Instant::now);
-+        #[cfg(not(target_os = "android"))]
-+        let now = Instant::now();
-+        self.handle_event_at(event, now)
++        if let Some(time) = SAMPLE_TIME.take() {
++            return time;
++        }
++        Instant::now()
      }
  
      fn handle_event_at(
-@@ -789,6 +837,14 @@
+@@ -789,6 +841,14 @@
              },
              TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
                  TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
@@ -94,7 +98,7 @@
                      let tap_count = match &self.last_tap {
                          Some(tap)
                              if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
-@@ -807,7 +863,7 @@
+@@ -807,7 +867,7 @@
                      recognized.push(RecognizedTouchGesture::Tap {
                          down: MouseDownEvent {
                              button: MouseButton::Left,
@@ -103,7 +107,7 @@
                              modifiers: Modifiers::default(),
                              click_count: tap_count,
                              first_mouse: false,
-@@ -856,7 +912,7 @@
+@@ -856,7 +916,7 @@
                      lock_delta_to_axis(&mut release_delta, axis);
                      if speed >= self.tuning.min_fling_velocity {
                          let direction = point(velocity.x / speed, velocity.y / speed);
@@ -112,7 +116,7 @@
                          let duration = self.tuning.scroll_physics.fling_duration(speed);
                          if !duration.is_zero() {
                              let total_distance =
-@@ -989,18 +1045,17 @@
+@@ -989,18 +1049,17 @@
      }
  
      pub(crate) fn offer_touch_drag(&mut self, id: TouchId) -> Option<RecognizedTouchGesture> {
@@ -142,7 +146,7 @@
          Some(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
              phase: TouchPhase::Started,
              start_position: touch.start_position,
-@@ -1018,9 +1073,32 @@
+@@ -1018,9 +1077,34 @@
                  touch,
                  touch_drag_offered: true,
                  ..
@@ -167,7 +171,9 @@
 +        touch.emitted_position = to.position;
 +        touch.last_movement = Point::default();
 +        touch.velocity_tracker = VelocityTracker::default();
-+        touch.velocity_tracker.push(Instant::now(), to.position);
++        // The first UP and following batched moves share Android's uptime clock.
++        // Using dispatch time here can put the first sample after its successors.
++        touch.velocity_tracker.push(Self::sample_time(), to.position);
 +        true
 +    }
 +
@@ -176,7 +182,7 @@
      }
  
      pub(crate) fn has_momentum(&self) -> bool {
-@@ -1322,7 +1400,8 @@
+@@ -1322,7 +1406,8 @@
              panic!("expected tap, got {recognized:?}");
          };
          assert_eq!(down.click_count, 1);
@@ -186,7 +192,7 @@
          assert_eq!(up.click_count, 1);
      }
  
-@@ -2106,6 +2185,61 @@
+@@ -2106,6 +2191,61 @@
      }
  
      #[test]
@@ -250,7 +256,7 @@
          let touch = TouchId(1);
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -747,6 +747,179 @@
+@@ -747,6 +747,192 @@
  
  type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
  
@@ -311,6 +317,7 @@
 +    pub click_count: usize,
 +    bounds: Cell<Bounds<Pixels>>,
 +    target: Cell<Bounds<Pixels>>,
++    expanded_target: bool,
 +    down: Cell<bool>,
 +    movement: Cell<bool>,
 +}
@@ -341,6 +348,12 @@
 +    /// Includes the clipped minimum touch target but never extends a mouse hit.
 +    pub fn inside_bounds(&self) -> bool {
 +        self.target.get().contains(&self.position)
++    }
++
++    /// Whether the original touch hit an action outside its visual bounds.
++    /// All nodes in that chain retain this result until release or cancellation.
++    pub fn has_expanded_target(&self) -> bool {
++        self.expanded_target
 +    }
 +
 +    /// True after a participant has excluded a normal click.
@@ -378,7 +391,13 @@
 +    callback: Rc<RefCell<PointerCallback>>,
 +}
 +
++pub(crate) enum MousePress {
++    Pending(std::rc::Weak<RefCell<Option<crate::MouseDownEvent>>>),
++    Active(std::rc::Weak<RefCell<crate::ElementClickedState>>),
++}
++
 +struct PointerSession {
++    mouse_presses: Vec<MousePress>,
 +    sample: PointerEvent,
 +    // Physical hitbox ids change every frame. Keep the actual callbacks from
 +    // DOWN, looking up only geometry by the element's stable path on repaint.
@@ -430,7 +449,15 @@
  pub(crate) type AnyMouseListener =
      Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
  
-@@ -775,9 +948,10 @@
+@@ -760,6 +946,7 @@
+ pub(crate) struct HitTest {
+     pub(crate) ids: SmallVec<[HitboxId; 8]>,
+     pub(crate) hover_hitbox_count: usize,
++    expanded_target: bool,
+ }
+ 
+ /// A type of window control area that corresponds to the platform window.
+@@ -775,9 +962,10 @@
      Min,
  }
  
@@ -443,7 +470,7 @@
  
  #[cfg(any(test, feature = "test-support"))]
  impl HitboxId {
-@@ -786,11 +960,15 @@
+@@ -786,11 +974,15 @@
      /// alternative is to make the Hitbox optional but that complicates the
      /// implementation.
      pub const fn placeholder() -> Self {
@@ -460,7 +487,7 @@
      /// Checks if the hitbox with this ID is currently hovered. Returns `false` during keyboard
      /// input modality so that keyboard navigation suppresses hover highlights. Except when handling
      /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-@@ -839,7 +1017,7 @@
+@@ -839,7 +1031,7 @@
      }
  
      pub(crate) fn next(self) -> HitboxId {
@@ -469,7 +496,7 @@
      }
  }
  
-@@ -859,6 +1037,38 @@
+@@ -859,6 +1051,38 @@
  }
  
  impl Hitbox {
@@ -508,7 +535,7 @@
      /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
      /// so that keyboard navigation suppresses hover highlights. Except when handling
      /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-@@ -1056,6 +1266,7 @@
+@@ -1056,6 +1280,7 @@
      pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
      accessed_element_states: Vec<(GlobalElementId, TypeId)>,
      pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
@@ -516,7 +543,7 @@
      pub(crate) dispatch_tree: DispatchTree,
      pub(crate) scene: Scene,
      pub(crate) hitboxes: Vec<Hitbox>,
-@@ -1092,12 +1303,47 @@
+@@ -1092,12 +1317,47 @@
      #[cfg(any(test, feature = "test-support"))]
      debug_bounds_index: usize,
      mouse_listeners_index: usize,
@@ -564,7 +591,7 @@
  }
  
  impl Frame {
-@@ -1114,6 +1360,7 @@
+@@ -1114,6 +1374,7 @@
              element_states: FxHashMap::default(),
              accessed_element_states: Vec::new(),
              mouse_listeners: Vec::new(),
@@ -572,7 +599,7 @@
              dispatch_tree,
              scene: Scene::default(),
              hitboxes: Vec::new(),
-@@ -1142,6 +1389,7 @@
+@@ -1142,6 +1403,7 @@
          self.element_states.clear();
          self.accessed_element_states.clear();
          self.mouse_listeners.clear();
@@ -580,7 +607,7 @@
          self.dispatch_tree.clear();
          self.scene.clear();
          self.input_handlers.clear();
-@@ -1180,6 +1428,18 @@
+@@ -1180,6 +1442,19 @@
                  })),
              })
              .into_inner()
@@ -592,6 +619,7 @@
 +            && !test.ids.contains(&id)
 +        {
 +            // Keep the panel and its scroll ancestors in their original hit-test order.
++            test.expanded_target = true;
 +            test.ids.insert(0, id);
 +            test.hover_hitbox_count += 1;
 +        }
@@ -599,7 +627,7 @@
      }
  
      pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-@@ -1551,6 +1811,7 @@
+@@ -1551,6 +1826,7 @@
      pub(crate) rendered_frame: Frame,
      pub(crate) next_frame: Frame,
      next_hitbox_id: HitboxId,
@@ -607,10 +635,11 @@
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
      pub(crate) next_tooltip_id: TooltipId,
-@@ -1586,6 +1847,11 @@
+@@ -1586,6 +1862,12 @@
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
      touch_gestures: TouchGestureRecognizer,
++    momentum_tick_pending: bool,
 +    scroll_depth: usize,
 +    pointer_sessions: Vec<PointerSession>,
 +    next_mouse_pointer: u64,
@@ -619,7 +648,7 @@
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
      long_press_capture: Option<EntityId>,
-@@ -2521,6 +2787,9 @@
+@@ -2521,6 +2803,9 @@
              move |active| {
                  handle
                      .update(&mut cx, |_, window, cx| {
@@ -629,7 +658,7 @@
                          window.active.set(active);
                          if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                              SystemWindowTabController::sync_tab_group(cx, tabs);
-@@ -2755,7 +3024,8 @@
+@@ -2755,7 +3040,8 @@
              rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame_callbacks,
@@ -639,7 +668,7 @@
              native_views: Vec::new(),
              next_native_view_id: 0,
              next_tooltip_id: TooltipId::default(),
-@@ -2784,6 +3054,11 @@
+@@ -2784,6 +3070,12 @@
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
@@ -648,10 +677,11 @@
 +            next_mouse_pointer: u64::MAX,
 +            touch_generation: 0,
 +            active_touches: 0,
++            momentum_tick_pending: false,
              touch_gestures: TouchGestureRecognizer::new(
                  cx.platform
                      .gestures()
-@@ -4291,6 +4566,7 @@
+@@ -4291,6 +4583,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -659,7 +689,7 @@
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4854,6 +5130,7 @@
+@@ -4854,6 +5147,7 @@
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -667,7 +697,7 @@
              input_handlers_index: self.next_frame.input_handlers.len(),
              cursor_styles_index: self.next_frame.cursor_styles.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-@@ -4889,6 +5166,10 @@
+@@ -4889,6 +5183,10 @@
                  [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
                  .iter_mut()
                  .map(|listener| listener.take()),
@@ -678,7 +708,7 @@
          );
          self.next_frame.accessed_element_states.extend(
              self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-@@ -6282,10 +6563,43 @@
+@@ -6282,10 +6580,43 @@
      ///
      /// This method should only be called as part of the prepaint phase of element drawing.
      pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
@@ -723,7 +753,7 @@
          self.next_hitbox_id = self.next_hitbox_id.next();
          let hitbox = Hitbox {
              id,
-@@ -6740,7 +7054,9 @@
+@@ -6740,7 +7071,9 @@
              PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
          };
  
@@ -734,7 +764,7 @@
              self.dispatch_mouse_event(any_mouse_event, cx);
          } else if let Some(any_key_event) = event.keyboard_event() {
              self.dispatch_key_event(any_key_event, cx);
-@@ -6820,15 +7136,285 @@
+@@ -6820,15 +7153,345 @@
          self.touch_prediction_enabled = enabled;
      }
  
@@ -833,6 +863,7 @@
 +                    session.sample.consume_down();
 +                }
 +                let mut retired = PointerSession {
++                    mouse_presses: Vec::new(),
 +                    sample: session.sample.clone(),
 +                    chain: removed,
 +                    native_scroll: false,
@@ -859,11 +890,61 @@
 +        };
 +        let mut session = self.pointer_sessions.remove(index);
 +        session.cancelled(self, cx);
-+        if session.sample.kind == PointerKind::Touch {
++        if session.sample.button.is_some() {
++            self.cancel_mouse_press(&session);
++        } else {
 +            self.active_touches = self.active_touches.saturating_sub(1);
-+        }
-+        if session.sample.kind == PointerKind::Touch {
 +            self.dispatch_unclaimed_touch(&session.sample.event, cx);
++        }
++    }
++
++    // Only Divs armed by this physical DOWN need cleanup if a drag wins later.
++    pub(crate) fn track_mouse_press(&mut self, button: MouseButton, press: MousePress) {
++        if !self.last_input_was_touch()
++            && let Some(session) = self
++                .pointer_sessions
++                .iter_mut()
++                .find(|s| s.sample.button == Some(button))
++        {
++            session.mouse_presses.push(press);
++        }
++    }
++
++    fn cancel_mouse_press(&mut self, session: &PointerSession) {
++        let mut changed = false;
++        if !self
++            .pointer_sessions
++            .iter()
++            .any(|s| s.sample.button.is_some())
++        {
++            changed = self.captured_hitbox.take().is_some();
++        }
++        for press in &session.mouse_presses {
++            match press {
++                MousePress::Pending(weak) => {
++                    if let Some(cell) = weak.upgrade() {
++                        changed |= cell
++                            .borrow_mut()
++                            .take_if(|down| Some(down.button) == session.sample.button)
++                            .is_some();
++                    }
++                }
++                MousePress::Active(weak) => {
++                    // Another held mouse button may still own this same active style.
++                    let shared = self.pointer_sessions.iter().any(|s| {
++                        s.mouse_presses
++                            .iter()
++                            .any(|p| matches!(p, MousePress::Active(other) if weak.ptr_eq(other)))
++                    });
++                    if !shared && let Some(cell) = weak.upgrade() {
++                        let old = cell.take();
++                        changed |= old.element || old.group;
++                    }
++                }
++            }
++        }
++        if changed {
++            self.refresh();
 +        }
 +    }
 +
@@ -894,6 +975,7 @@
 +            }
 +            PointerSession {
 +                chain,
++                mouse_presses: Vec::new(),
 +                native_scroll: false,
 +                sample: PointerEvent {
 +                    start_position: event.position,
@@ -905,6 +987,7 @@
 +                    time_ns,
 +                    bounds: Cell::default(),
 +                    target: Cell::default(),
++                    expanded_target: hit.expanded_target,
 +                    down: Cell::new(button.is_none() && self.touch_gestures.has_momentum()),
 +                    movement: Cell::new(false),
 +                },
@@ -928,7 +1011,10 @@
 +            {
 +                native.phase = Cancelled;
 +            }
-+            let transferred = sample.phase == Ended && session.native_scroll
++            // Android can reject just the panning finger (POINTER_UP + FLAG_CANCELED).
++            // A stream-wide CANCEL retires each survivor in turn. Its last cancel
++            // still reaches the recognizer, which emits no release or momentum.
++            let transferred = end && session.native_scroll
 +                && self.pointer_sessions.iter_mut().rev().any(|next| {
 +                    if next.sample.kind != PointerKind::Touch
 +                        || next.sample.move_consumed()
@@ -952,11 +1038,15 @@
 +        }
 +        session.deliver(PointerPass::Final, self, cx);
 +        let handled = sample.down_consumed() || sample.move_consumed();
-+        if end && button.is_none() {
-+            self.active_touches = self.active_touches.saturating_sub(1);
-+        }
 +        if !end {
 +            self.pointer_sessions.push(session);
++        } else if button.is_none() {
++            self.active_touches = self.active_touches.saturating_sub(1);
++        } else if handled {
++            self.cancel_mouse_press(&session);
++            if button == Some(MouseButton::Left) && cx.active_drag.take().is_some() {
++                self.refresh();
++            }
 +        }
 +        handled
 +    }
@@ -1020,7 +1110,7 @@
          if event.phase == crate::TouchPhase::Started
              && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
          {
-@@ -6860,6 +7446,7 @@
+@@ -6860,6 +7523,7 @@
          if self.touch_gestures.has_momentum() {
              self.schedule_touch_momentum_tick();
          }
@@ -1028,7 +1118,7 @@
      }
  
      fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
-@@ -6870,9 +7457,10 @@
+@@ -6870,9 +7534,10 @@
                  self.dispatch_mouse_event(&scroll_wheel, cx);
              }
              RecognizedTouchGesture::Tap { down, up } => {
@@ -1040,7 +1130,7 @@
                  cx.propagate_event = true;
                  self.dispatch_mouse_event(&up, cx);
              }
-@@ -6924,6 +7512,11 @@
+@@ -6924,6 +7589,11 @@
              cx.background_executor.timer(duration).await;
              cx.update(move |window, cx| {
                  window.long_press_timer.take();
@@ -1052,7 +1142,22 @@
                  if let Some(gesture) = window.touch_gestures.offer_long_press(touch_id) {
                      window.dispatch_recognized_touch_gesture(gesture, cx);
                  }
-@@ -6950,7 +7543,14 @@
+@@ -6939,7 +7609,14 @@
+     }
+ 
+     fn schedule_touch_momentum_tick(&mut self) {
++        // A second fling can replace the first before its queued tick runs.
++        // That callback reads the latest momentum, so never enqueue a second loop.
++        if self.momentum_tick_pending {
++            return;
++        }
++        self.momentum_tick_pending = true;
+         self.on_next_frame(|window, cx| {
++            window.momentum_tick_pending = false;
+             if let Some(gesture) = window.touch_gestures.tick_momentum() {
+                 window.dispatch_recognized_touch_gesture(gesture, cx);
+             }
+@@ -6950,7 +7627,14 @@
      }
  
      fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
@@ -1068,7 +1173,7 @@
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
-@@ -8901,6 +9501,75 @@
+@@ -8901,6 +9585,78 @@
          Ok(())
      } else {
          ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
@@ -1101,6 +1206,9 @@
 +        frame.hitboxes = vec![background, panel, action(3, 8.)];
 +        let at = point(px(6.), px(20.));
 +        let hit = frame.touch_hit_test(at);
++        assert!(hit.expanded_target);
++        assert!(!frame.hit_test(at).expanded_target);
++        assert!(!frame.touch_hit_test(point(px(12.), px(20.))).expanded_target);
 +        assert_eq!(hit.hover_hitbox_count, 2);
 +        assert_eq!(hit.ids.iter().map(|id| id.0).collect::<Vec<_>>(), [3, 2, 1]);
 +        frame.hitboxes[1].behavior = HitboxBehavior::BlockMouse;
@@ -1144,22 +1252,52 @@
      }
  }
  
+@@ -10782,6 +11538,20 @@
+     }
+ 
+     #[gpui::test]
++    fn replacing_momentum_keeps_only_one_pending_tick(cx: &mut TestAppContext) {
++        let window = cx.add_window(|_, _| EmptyView);
++        window
++            .update(cx, |_, window, _| {
++                let before = window.next_frame_callbacks.borrow().len();
++                window.schedule_touch_momentum_tick();
++                window.stop_touch_momentum();
++                window.schedule_touch_momentum_tick();
++                assert_eq!(window.next_frame_callbacks.borrow().len(), before + 1);
++            })
++            .unwrap();
++    }
++
++    #[gpui::test]
+     fn claimed_touch_drag_receives_movement_and_release(cx: &mut TestAppContext) {
+         let events = Rc::new(RefCell::new(Vec::new()));
+         let window = cx.add_window({
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -791,6 +791,13 @@
- pub trait InteractiveElement: Sized {
+@@ -792,6 +792,13 @@
      /// Retrieve the interactivity state associated with this element
      fn interactivity(&mut self) -> &mut Interactivity;
-+
+ 
 +    /// Grow only the touch target in otherwise unused space. Layout, mouse,
 +    /// scrolling and the event's original coordinates stay unchanged.
 +    fn touch_target_min(mut self, minimum: Pixels) -> Self {
 +        self.interactivity().touch_target_min = minimum;
 +        self
 +    }
- 
++
      /// Assign this element to a group of elements that can be styled together
      fn group(mut self, group: impl Into<SharedString>) -> Self {
+         self.interactivity().group = Some(group.into());
+@@ -2228,7 +2235,7 @@
+     /// was created for the interactive element.
+     pub hovered: Option<bool>,
+     pub(crate) tooltip_id: Option<TooltipId>,
+-    pub(crate) content_size: Size<Pixels>,
++    pub(crate) scroll_max: Point<Pixels>,
+     pub(crate) key_context: Option<KeyContext>,
+     pub(crate) focusable: bool,
+     pub(crate) tracked_focus_handle: Option<FocusHandle>,
 @@ -2276,6 +2283,7 @@
      pub(crate) tooltip_show_delay: Option<Duration>,
      pub(crate) window_control: Option<WindowControlArea>,
@@ -1168,7 +1306,16 @@
      pub(crate) tab_index: Option<isize>,
      pub(crate) tab_group: bool,
      pub(crate) tab_stop: bool,
-@@ -2478,7 +2486,15 @@
+@@ -2399,8 +2407,6 @@
+         cx: &mut App,
+         f: impl FnOnce(&Style, Point<Pixels>, Option<Hitbox>, &mut Window, &mut App) -> R,
+     ) -> R {
+-        self.content_size = content_size;
+-
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         window.with_inspector_state(
+             _inspector_id,
+@@ -2478,7 +2484,15 @@
                          style.overflow_mask(bounds, window.rem_size()),
                          |window| {
                              let hitbox = if self.should_insert_hitbox(&style, window, cx) {
@@ -1185,9 +1332,12 @@
                              } else {
                                  None
                              };
-@@ -2499,7 +2515,9 @@
+@@ -2497,9 +2511,11 @@
+                             }
+ 
                              let scroll_offset =
-                                 self.clamp_scroll_position(bounds, &style, window, cx);
+-                                self.clamp_scroll_position(bounds, &style, window, cx);
++                                self.clamp_scroll_position(bounds, content_size, &style, window);
                              let result = window.with_element_opacity(style.opacity, |window| {
 -                                f(&style, scroll_offset, hitbox, window, cx)
 +                                window.with_touch_target(hitbox, |hitbox, window| {
@@ -1196,7 +1346,34 @@
                              });
                              (result, element_state)
                          },
-@@ -2726,7 +2744,11 @@
+@@ -2538,11 +2554,11 @@
+     }
+ 
+     fn clamp_scroll_position(
+-        &self,
++        &mut self,
+         bounds: Bounds<Pixels>,
++        content_size: Size<Pixels>,
+         style: &Style,
+         window: &mut Window,
+-        _cx: &mut App,
+     ) -> Point<Pixels> {
+         fn round_to_two_decimals(pixels: Pixels) -> Pixels {
+             const ROUNDING_FACTOR: f32 = 100.0;
+@@ -2584,10 +2600,11 @@
+             // 0.00000x pixels. As we generally don't benefit from a precision that
+             // high for the maximum scroll, we round the scroll max to 2 decimal
+             // places here.
+-            let padded_content_size = self.content_size + padding_size;
++            let padded_content_size = content_size + padding_size;
+             let scroll_max = Point::from(padded_content_size - bounds.size)
+                 .map(round_to_two_decimals)
+                 .max(&Default::default());
++            self.scroll_max = scroll_max;
+             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
+             // were removed or the bounds became larger).
+             let mut scroll_offset = scroll_offset.borrow_mut();
+@@ -2726,7 +2743,11 @@
                                              }
                                          }
  
@@ -1209,9 +1386,135 @@
  
                                          if let Some(_hitbox) = hitbox {
                                              #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -3084,6 +3105,12 @@
+                             && hitbox.is_hovered(window)
+                         {
+                             *pending_mouse_down.borrow_mut() = Some(event.clone());
++                            window.track_mouse_press(
++                                event.button,
++                                crate::window::MousePress::Pending(Rc::downgrade(
++                                    &pending_mouse_down,
++                                )),
++                            );
+                             window.refresh();
+                         }
+                     }
+@@ -3209,7 +3236,14 @@
+                         // so that it happens even if another event handler stops
+                         // propagation.
+                         DispatchPhase::Capture => {
++                            captured_mouse_down = None;
+                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
++                            if pending_mouse_down
++                                .as_ref()
++                                .is_some_and(|d| d.button != event.button)
++                            {
++                                return;
++                            }
+                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
+                                 captured_mouse_down = pending_mouse_down.take();
+                                 window.refresh();
+@@ -3377,7 +3411,7 @@
+                     .as_ref()
+                     .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
+                 let hitbox = hitbox.clone();
+-                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _cx| {
++                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
+                     if phase == DispatchPhase::Bubble && !window.default_prevented() {
+                         let group_hovered = active_group_hitbox
+                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
+@@ -3387,6 +3421,10 @@
+                                 group: group_hovered,
+                                 element: element_hovered,
+                             };
++                            window.track_mouse_press(
++                                event.button,
++                                crate::window::MousePress::Active(Rc::downgrade(&active_state)),
++                            );
+                             window.refresh();
+                         }
+                     }
+@@ -3453,6 +3491,7 @@
+         _cx: &mut App,
+     ) {
+         if let Some(scroll_offset) = self.scroll_offset.clone() {
++            let scroll_max = self.scroll_max;
+             let ongoing_scroll = self.ongoing_scroll.clone();
+             let overflow = style.overflow;
+             let allow_concurrent_scroll = style.allow_concurrent_scroll;
+@@ -3502,6 +3541,12 @@
+                     }
+                     scroll_offset.y += delta_y;
+                     scroll_offset.x += delta_x;
++                    // Batched touch samples may reverse before the next prepaint.
++                    // Discard excess now so the reverse step moves immediately.
++                    if event.source == crate::ScrollSource::Touch {
++                        scroll_offset.x = scroll_offset.x.clamp(-scroll_max.x, Pixels::ZERO);
++                        scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, Pixels::ZERO);
++                    }
+                     if *scroll_offset != old_scroll_offset {
+                         cx.notify(current_view);
+                     }
 --- a/src/elements/list.rs
 +++ b/src/elements/list.rs
-@@ -1624,9 +1624,11 @@
+@@ -858,7 +858,7 @@
+ 
+     fn scroll(
+         &mut self,
+-        scroll_top: &ListOffset,
++        painted_top: Option<ListOffset>,
+         height: Pixels,
+         delta: Point<Pixels>,
+         current_view: EntityId,
+@@ -874,7 +874,14 @@
+         let padding = self.last_padding.unwrap_or_default();
+         let scroll_max =
+             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
+-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
++        let scroll_top = painted_top.unwrap_or_else(|| {
++            if self.alignment == ListAlignment::Bottom && self.scroll_anchor.is_none() {
++                self.list_offset_at_y(scroll_max)
++            } else {
++                self.logical_scroll_top()
++            }
++        });
++        let new_scroll_top = (self.scroll_top(&scroll_top) - delta.y)
+             .max(px(0.))
+             .min(scroll_max);
+ 
+@@ -889,7 +896,7 @@
+         }
+ 
+         if let Some(handler) = self.scroll_handler.as_mut() {
+-            let visible_range = Self::visible_range(&self.items, height, scroll_top);
++            let visible_range = Self::visible_range(&self.items, height, &scroll_top);
+             handler(
+                 &ListScrollEvent {
+                     visible_range,
+@@ -1610,12 +1617,18 @@
+         let mut accumulated_scroll_delta = ScrollDelta::default();
+         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+-                accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
+-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
++                // A finger may reverse several times between paints. Coalescing
++                // drops earlier steps on reversal, so advance the live anchor.
++                let (anchor, delta) = if event.source == crate::ScrollSource::Touch {
++                    (None, event.delta)
++                } else {
++                    accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
++                    (Some(scroll_top), accumulated_scroll_delta)
++                };
+                 list_state.0.borrow_mut().scroll(
+-                    &scroll_top,
++                    anchor,
+                     height,
+-                    pixel_delta,
++                    delta.pixel_delta(px(20.)),
+                     current_view,
+                     window,
+                     cx,
+@@ -1624,9 +1637,11 @@
          });
  
          window.with_content_mask(Some(ContentMask { bounds }), |window| {

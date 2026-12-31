@@ -18,7 +18,7 @@ use std::cell::Cell;
 thread_local! {
     // Scoped to the synchronous trigger builder. Some field faces also open
     // ordinary action menus, where they must keep painting their own background.
-    static ANCHOR: Cell<Option<Shared>> = const { Cell::new(None) };
+    static ANCHOR: Cell<Option<(Shared, bool)>> = const { Cell::new(None) };
 }
 
 pub(super) fn trigger<T>(build: impl FnOnce(bool) -> T, open: bool, state: &Shared) -> T {
@@ -26,9 +26,10 @@ pub(super) fn trigger<T>(build: impl FnOnce(bool) -> T, open: bool, state: &Shar
         let mut state = state.borrow_mut();
         state.action_anchor = false;
         state.anchor_fill = None;
+        state.split_width = None;
         state.split_face = None;
     }
-    let previous = ANCHOR.replace(open.then(|| state.clone()));
+    let previous = ANCHOR.replace(Some((state.clone(), open)));
     let face = build(open);
     ANCHOR.set(previous);
     face
@@ -37,7 +38,7 @@ pub(super) fn trigger<T>(build: impl FnOnce(bool) -> T, open: bool, state: &Shar
 /// While the menu owns the background, keep the original button for its ink,
 /// focus and hit box. A second hover fill would outline the join.
 pub(in crate::menu) fn action_button(button: Button) -> Button {
-    let Some(state) = ANCHOR.take() else {
+    let Some((state, true)) = ANCHOR.take() else {
         return button;
     };
     state.borrow_mut().action_anchor = true;
@@ -46,20 +47,22 @@ pub(in crate::menu) fn action_button(button: Button) -> Button {
 
 /// Let the unified surface paint the trigger's live tint behind its sharp ink.
 pub(crate) fn take_anchor_fill() -> Option<impl Fn(Hsla)> {
-    ANCHOR
-        .take()
-        .map(|state| move |color| state.borrow_mut().anchor_fill = Some(color))
+    let (state, true) = ANCHOR.take()? else {
+        return None;
+    };
+    Some(move |color| state.borrow_mut().anchor_fill = Some(color))
 }
 
 /// A split action has one painted face. Use its transform once, instead of
 /// applying the picker's independent pressure scale over the button spring.
 pub(crate) fn take_split_anchor(menu_width: Pixels) -> Option<impl Fn(Hsla, ButtonFace)> {
-    ANCHOR.take().map(|state| {
-        move |fill, face| {
-            let mut state = state.borrow_mut();
-            state.anchor_fill = Some(fill);
-            state.split_face = Some((face, menu_width));
-        }
+    let (state, open) = ANCHOR.take()?;
+    // The very first DOWN needs the divider even with no overlay to paint.
+    state.borrow_mut().split_width = Some(menu_width);
+    open.then_some(move |fill, face| {
+        let mut state = state.borrow_mut();
+        state.anchor_fill = Some(fill);
+        state.split_face = Some(face);
     })
 }
 
@@ -336,7 +339,7 @@ pub(super) fn layer(
             };
             let chip_rect = if !cover && height > 0. && !live.is_empty() {
                 let center = (live.center() - bounds.origin).map(f32::from);
-                if let Some((face, _)) = state.split_face {
+                if let Some(face) = state.split_face {
                     let width = live.size.width + face.outset.x * 2.;
                     let height = live.size.height + face.outset.y * 2.;
                     Bounds::centered_at(

@@ -207,7 +207,7 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
                         version,
                         popup.clone(),
                         move |value, window, cx| {
-                            if session.borrow().closing.is_none() {
+                            if session.borrow().can_commit() {
                                 session.borrow_mut().close(true, cx.reduce_motion());
                                 select(value, window, cx);
                                 window.refresh();
@@ -276,7 +276,8 @@ struct Session {
     action_anchor: bool,
     icon: Option<IconName>,
     anchor_fill: Option<Hsla>,
-    split_face: Option<(crate::design_system::ButtonFace, Pixels)>,
+    split_width: Option<Pixels>,
+    split_face: Option<crate::design_system::ButtonFace>,
     label_span: Option<f32>,
     target: Option<Point<Pixels>>,
     from_button: bool,
@@ -379,7 +380,7 @@ impl Session {
         self.pointer = Some(p);
         self.from_button = from_button;
         self.close_on_tap = false;
-        self.drag.begin(p.x.into(), p.y.into());
+        self.drag.begin();
     }
 
     fn press_anchor(&mut self, p: Point<Pixels>, already_open: bool, reduced: bool) {
@@ -390,11 +391,17 @@ impl Session {
         self.morph.set_pressed(now, true, reduced);
     }
 
+    // A native row click or search confirmation can arrive from another
+    // contact. The bound slide clears its own contact before committing.
+    fn can_commit(&self) -> bool {
+        self.contact.is_none() && self.closing.is_none()
+    }
+
     fn menu_hit(&self, p: Point<Pixels>) -> bool {
         self.anchor.contains(&p)
             && self
-                .split_face
-                .is_none_or(|(_, width)| p.x >= self.anchor.right() - width)
+                .split_width
+                .is_none_or(|width| p.x >= self.anchor.right() - width)
     }
 
     // A new down can still reach the previous frame's capture listener. Only
@@ -454,7 +461,7 @@ impl Session {
     }
 }
 
-fn anchor_sensor(state: Shared, open: bool, slide_up: Option<bool>) -> impl IntoElement {
+fn anchor_sensor(state: Shared, open: bool, slide_up: bool) -> impl IntoElement {
     let placement = state.clone();
     canvas(
         move |bounds, window, _| {
@@ -521,10 +528,7 @@ impl RenderOnce for Picker {
             }
             None => Anchor::TopRight,
         };
-        let slide_up = self
-            .anchor
-            .is_none()
-            .then_some(origin == Anchor::BottomRight);
+        let slide_up = matches!(origin, Anchor::BottomRight | Anchor::BottomLeft);
         let requested = {
             let session = shared.borrow();
             session.from_button && session.popup.is_none() && session.closing.is_none()
@@ -703,7 +707,6 @@ struct List {
     gap: f32,
     count: usize,
     row: f32,
-    scale: f32,
 }
 
 impl List {
@@ -774,31 +777,22 @@ impl List {
         self.hit(bounds, at, window.pixel_snap(projected))
     }
 
-    fn track(
+    fn advance(
         &self,
         state: &mut Session,
         bounds: Bounds<Pixels>,
-        p: Point<Pixels>,
-        window: &Window,
+        window: &mut Window,
+        reduced: bool,
     ) {
-        if state.pointer.is_none() {
-            return;
-        }
-        state.pointer = Some(p);
-        state.drag_bounds = bounds;
-        state
-            .drag
-            .track(p, self.row_at(bounds, p, window), self.scale, window);
-    }
-
-    fn advance(&self, state: &mut Session, bounds: Bounds<Pixels>, window: &mut Window) {
         let Some(at) = state.pointer else { return };
         let scroll = self.scroll.0.borrow().base_handle.clone();
         if state
             .drag
             .scroll_edge(at, bounds, self.extent(), self.row, &scroll, window)
         {
-            self.track(state, bounds, at, window);
+            state
+                .drag
+                .track(at, self.row_at(bounds, at, window), Instant::now(), reduced);
         }
     }
 }
@@ -878,7 +872,7 @@ impl Layout {
 
 impl PanelData {
     fn commit(&self, index: usize, window: &mut Window, cx: &mut App) {
-        if index >= self.count || self.state.borrow().closing.is_some() {
+        if index >= self.count || !self.state.borrow().can_commit() {
             return;
         }
         let item = (self.row)(index);
@@ -921,7 +915,7 @@ impl PanelData {
         let panel = self.clone();
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
-            move |bounds, hit, window, _| {
+            move |bounds, hit, window, cx| {
                 list.listen_wheel(panel.state.clone(), hit.clone(), window);
                 let bounds = target.map_or(bounds, |(estimated, mut bounds)| {
                     // Placement is clamped during prepaint, including the very
@@ -931,7 +925,7 @@ impl PanelData {
                     }
                     bounds
                 });
-                panel.observe_list(list, hit, bounds, window, scrollable);
+                panel.observe_list(list, hit, bounds, window, cx, scrollable);
             },
         )
         .absolute()
@@ -947,6 +941,9 @@ impl PanelData {
 
     fn render(self, requested: Pixels, now: Instant, window: &mut Window, cx: &mut App) -> Div {
         let mut s = self.state.borrow_mut();
+        if self.count == 0 && s.finish_empty_slide(cx.reduce_motion()) {
+            window.request_animation_frame();
+        }
         let retiring = s.closing.is_some();
         let first = s.popup.is_none();
         if first {
@@ -1052,7 +1049,6 @@ impl PanelData {
                 gap,
                 count,
                 row,
-                scale,
             };
             let changed = first || keys.len() != count || *prev != query;
             if changed || retiring || reduced || !overflow {
@@ -1322,7 +1318,6 @@ mod tests {
                 gap: 0.,
                 count: 40,
                 row,
-                scale: 1.,
             };
             let bounds = Bounds::new(origin, size(px(200.), px(row * 2.)));
             let offset = px(-30. * row - 5.);
@@ -1380,6 +1375,22 @@ mod tests {
     }
 
     #[test]
+    fn closed_split_button_reserves_only_the_arrow_before_the_first_press() {
+        use super::{surface, take_split_anchor};
+
+        let state = Shared::default();
+        state.borrow_mut().anchor = Bounds::new(point(px(8.), px(8.)), size(px(120.), px(36.)));
+        surface::trigger(
+            |_| assert!(take_split_anchor(px(36.)).is_none()),
+            false,
+            &state,
+        );
+        assert!(!state.borrow().menu_hit(point(px(91.), px(24.))));
+        assert!(state.borrow().menu_hit(point(px(92.), px(24.))));
+        assert!(state.borrow().split_face.is_none());
+    }
+
+    #[test]
     fn open_split_menu_passes_the_primary_press_through() {
         let face = crate::design_system::ButtonFace {
             offset: point(px(6.), px(1.)),
@@ -1388,7 +1399,8 @@ mod tests {
         };
         let mut session = Session {
             anchor: Bounds::new(point(px(8.), px(8.)), size(px(120.), px(36.))),
-            split_face: Some((face, px(36.))),
+            split_width: Some(px(36.)),
+            split_face: Some(face),
             ..Default::default()
         };
         assert!(!session.menu_hit(point(px(91.), px(24.))));
@@ -1436,7 +1448,6 @@ mod tests {
             gap: 0.,
             count: 13,
             row: 33.,
-            scale: 1.,
         };
         let handle = list.scroll.0.borrow().base_handle.clone();
         handle.set_offset(point(px(0.), px(-7.5)));

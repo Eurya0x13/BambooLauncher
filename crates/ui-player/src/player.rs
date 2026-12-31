@@ -2,7 +2,7 @@ use super::{
     model::{self, Pose},
     skin::{self, Model},
 };
-use bamboo_design::design_system::{spring_phase, tokens::*};
+use bamboo_design::design_system::{gesture_tuning, spring_phase, tokens::*};
 use bamboo_design::pointer::{Transform2d, transform_2d};
 use bamboo_ui_widgets::column;
 use gpui_kit::{
@@ -92,6 +92,27 @@ fn portrait_resolution(side: f32, rem: f32, scale: f32, moving: bool) -> u32 {
     }
 }
 
+struct Rotation {
+    last: Point<Pixels>,
+    slop: Pixels,
+}
+
+impl Rotation {
+    // The canvas also reports a tap's exact UP position. Ignore finger jitter
+    // there, but keep a coalesced first step and every subsequent small delta.
+    fn delta(&mut self, position: Point<Pixels>) -> Option<Point<Pixels>> {
+        let delta = position - self.last;
+        if position == self.last
+            || (self.slop > px(0.) && delta.magnitude() <= f64::from(self.slop))
+        {
+            return None;
+        }
+        self.slop = px(0.);
+        self.last = position;
+        Some(delta)
+    }
+}
+
 pub struct Player {
     atlas: Arc<image::RgbaImage>,
     model: Model,
@@ -104,7 +125,7 @@ pub struct Player {
     render_task: Option<gpui_kit::Task<()>>,
     view: (f32, f32),
     gaze: (f32, f32),
-    drag: Option<Point<Pixels>>,
+    drag: Option<Rotation>,
     frame: Option<Arc<RenderImage>>,
     dirty: bool,
     portrait: f32,
@@ -288,26 +309,26 @@ impl Player {
         self.turn_to(BACK, false, 0.48, cx);
     }
 
-    fn begin_rotation(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn begin_rotation(&mut self, position: Point<Pixels>, slop: Pixels, cx: &mut Context<Self>) {
         self.target = self.view;
         self.finish_motion();
         cx.notify();
         self.look((0., 0.), cx);
-        self.drag = Some(position);
+        self.drag = Some(Rotation {
+            last: position,
+            slop,
+        });
     }
 
     fn rotate_to(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        let Some(last) = self.drag else { return };
-        if position == last {
+        let Some(delta) = self.drag.as_mut().and_then(|drag| drag.delta(position)) else {
             return;
-        }
+        };
 
         let scale = 16. / f32::from(window.rem_size());
-        self.view.0 += f32::from(position.x - last.x) * 0.023 * scale;
-        self.view.1 =
-            (self.view.1 + f32::from(position.y - last.y) * 0.012 * scale).clamp(-0.85, 0.85);
+        self.view.0 += f32::from(delta.x) * 0.023 * scale;
+        self.view.1 = (self.view.1 + f32::from(delta.y) * 0.012 * scale).clamp(-0.85, 0.85);
         self.target = self.view;
-        self.drag = Some(position);
         self.dirty = true;
         cx.notify();
     }
@@ -551,16 +572,27 @@ impl Render for Player {
                             window,
                             cx,
                             move |step, window, cx| {
-                                let (phase, position) = match step {
+                                let (phase, position, first_touch) = match step {
                                     Transform2d::Drag {
-                                        phase, position, ..
-                                    } => (phase, position),
+                                        phase,
+                                        position,
+                                        touch,
+                                        resumed,
+                                        ..
+                                    } => (phase, position, touch && !resumed),
                                     // The portrait has a fixed camera distance. Follow the
                                     // centroid without changing the scale of the model.
-                                    Transform2d::Pinch(e) => (e.phase, e.position),
+                                    Transform2d::Pinch(e) => (e.phase, e.position, false),
                                 };
                                 let _ = motion.update(cx, |this, cx| match phase {
-                                    TouchPhase::Started => this.begin_rotation(position, cx),
+                                    TouchPhase::Started => {
+                                        let slop = if first_touch {
+                                            gesture_tuning(window).touch_slop
+                                        } else {
+                                            px(0.)
+                                        };
+                                        this.begin_rotation(position, slop, cx);
+                                    }
                                     TouchPhase::Moved => this.rotate_to(position, window, cx),
                                     TouchPhase::Ended => {
                                         this.rotate_to(position, window, cx);
@@ -615,6 +647,27 @@ impl Render for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_filters_tap_jitter_but_keeps_coalesced_and_final_motion() {
+        let at = |x| gpui_kit::point(px(x), px(0.));
+        let mut drag = Rotation {
+            last: at(20.),
+            slop: px(8.),
+        };
+        assert_eq!(drag.delta(at(26.)), None);
+        assert_eq!(drag.delta(at(28.)), None);
+        assert_eq!(drag.delta(at(32.)), Some(at(12.)));
+        assert_eq!(drag.delta(at(31.5)), Some(at(-0.5)));
+        assert_eq!(drag.delta(at(31.5)), None);
+
+        // Mouse, pinch and the finger surviving a pinch have no new threshold.
+        let mut direct = Rotation {
+            last: at(20.),
+            slop: px(0.),
+        };
+        assert_eq!(direct.delta(at(21.)), Some(at(1.)));
+    }
 
     #[test]
     fn skin_turn_completes_a_revolution_and_retargets_without_reversing() {

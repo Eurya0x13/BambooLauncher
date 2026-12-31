@@ -21,6 +21,9 @@ pub enum Transform2d {
     Pinch(PinchEvent),
 }
 
+// Same stopped-finger gap as GPUI's touch recognizer and VelocityTracker.
+const STOPPED_GAP: Duration = Duration::from_millis(40);
+
 type At = Point<Pixels>;
 type Finger = (TouchId, At);
 type Listener = Box<dyn FnMut(Transform2d, &mut Window, &mut App)>;
@@ -32,8 +35,10 @@ struct Stroke {
     secondary: bool,
     double: bool,
     resumed: bool,
+    resume_on_move: bool,
     moving: bool,
     start: At,
+    last_motion: Instant,
     trackers: [VelocityTracker; 2],
     cap: f32,
 }
@@ -47,15 +52,19 @@ impl Stroke {
             secondary: event.button == Some(MouseButton::Right),
             double: event.click_count == 2,
             resumed: false,
+            resume_on_move: false,
             moving: false,
             start: event.event.position,
+            last_motion: time,
             trackers: [VelocityTracker::new(time); 2],
             cap,
         }
     }
 
     fn drag(&self, phase: TouchPhase, time: Instant) -> Transform2d {
-        let velocity = if phase == TouchPhase::Ended {
+        let velocity = if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled)
+            && time.saturating_duration_since(self.last_motion) <= STOPPED_GAP
+        {
             self.trackers
                 .map(|axis| axis.velocity().clamp(-self.cap, self.cap))
         } else {
@@ -108,7 +117,10 @@ impl Stroke {
         let second = self.second.is_some_and(|(id, _)| id == event.id);
         if event.phase == Started {
             if !first && self.second.is_none() && self.touch {
-                emit(self.drag(Cancelled, time));
+                if !self.resume_on_move {
+                    emit(self.drag(Cancelled, time));
+                }
+                self.resume_on_move = false;
                 self.moving = true;
                 self.second = Some((event.id, event.position));
                 emit(Self::pinch(Started, self.pair().unwrap().0, 0.));
@@ -118,13 +130,9 @@ impl Stroke {
         if !first && !second {
             return false;
         }
-        if event.phase == Cancelled {
-            emit(self.cancel(time));
-            return true;
-        }
         if let Some((center, old)) = self.pair() {
-            if event.phase == Ended {
-                emit(Self::pinch(Ended, center, 0.));
+            if matches!(event.phase, Ended | Cancelled) {
+                emit(Self::pinch(event.phase, center, 0.));
                 let other = self.second.take().unwrap();
                 if first {
                     self.first = other;
@@ -132,8 +140,14 @@ impl Stroke {
                 self.start = self.first.1;
                 self.resumed = true;
                 self.double = false;
+                self.last_motion = time;
                 self.trackers = [VelocityTracker::new(time); 2];
-                emit(self.drag(Started, time));
+                // A palm rejection cancels one pointer. A focus loss sends
+                // Cancel for each pointer. Only a real move distinguishes them.
+                self.resume_on_move = event.phase == Cancelled;
+                if !self.resume_on_move {
+                    emit(self.drag(Started, time));
+                }
             } else {
                 if first {
                     self.first.1 = event.position;
@@ -150,10 +164,30 @@ impl Stroke {
             return false;
         }
 
-        self.first.1 = event.position;
-        let distance = event.position - self.start;
-        self.trackers[0].push(time, distance.x.into());
-        self.trackers[1].push(time, distance.y.into());
+        if self.resume_on_move {
+            if event.phase != Moved {
+                return true;
+            }
+            if event.position == self.first.1 {
+                return false;
+            }
+            self.resume_on_move = false;
+            emit(self.drag(Started, self.last_motion));
+        }
+        if event.phase == Cancelled {
+            emit(self.cancel(time));
+            return true;
+        }
+
+        // A repeated UP is a timestamp, not a new movement. Fitting it can
+        // reverse a fling. A coalesced UP at a new position is a real sample.
+        if event.position != self.first.1 {
+            self.first.1 = event.position;
+            self.last_motion = time;
+            let distance = event.position - self.start;
+            self.trackers[0].push(time, distance.x.into());
+            self.trackers[1].push(time, distance.y.into());
+        }
         emit(self.drag(event.phase, time));
         event.phase == Ended
     }
@@ -186,7 +220,9 @@ impl Surface {
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut App) {
-        if let Some(stroke) = self.stroke.take() {
+        if let Some(stroke) = self.stroke.take()
+            && !stroke.resume_on_move
+        {
             (self.listener)(stroke.cancel(Instant::now()), window, cx);
         }
         if let Some(at) = self.native.take() {
@@ -198,7 +234,10 @@ impl Surface {
         let event = &e.event;
         let time = self.time(e.kind, e.time_ns);
         if event.phase == TouchPhase::Started {
-            if e.down_consumed()
+            // A floating tool's extended target can include the canvas in its
+            // hit chain. Leave that finger with the tool, even during a drag.
+            if e.has_expanded_target()
+                || e.down_consumed()
                 || e.move_consumed()
                 || !window.is_window_active()
                 || self.native.is_some()
@@ -336,8 +375,10 @@ mod tests {
             secondary: false,
             double: false,
             resumed: false,
+            resume_on_move: false,
             moving: false,
             start: at(20.),
+            last_motion: now,
             trackers: [VelocityTracker::new(now); 2],
             cap: 800.,
         }
@@ -405,13 +446,54 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_ends_both_fingers_without_restarting_a_drag() {
-        let now = Instant::now();
-        let mut state = stroke(now);
-        state.advance(&sample(2, Started, 70.), now, |_| {});
-        let mut steps = Vec::new();
-        assert!(state.advance(&sample(1, Cancelled, 20.), now, |s| steps.push(s)));
-        assert!(matches!(steps.as_slice(), [Transform2d::Pinch(p)] if p.phase == Cancelled));
+    fn full_cancel_or_stationary_release_after_a_palm_rejection_never_restarts_drag() {
+        for terminal in [Cancelled, Ended] {
+            let now = Instant::now();
+            let mut state = stroke(now);
+            state.advance(&sample(2, Started, 70.), now, |_| {});
+            let mut steps = Vec::new();
+            assert!(!state.advance(&sample(1, Cancelled, 20.), now, |s| steps.push(s)));
+            assert!(!state.advance(&sample(2, Moved, 70.), now, |s| steps.push(s)));
+            assert!(state.advance(&sample(2, terminal, 70.), now, |s| steps.push(s)));
+            assert!(matches!(steps.as_slice(), [Transform2d::Pinch(p)] if p.phase == Cancelled));
+        }
+    }
+
+    #[test]
+    fn palm_rejection_keeps_the_other_finger_bound_and_rebases_before_its_next_move() {
+        for (palm, survivor, x) in [(1, 2, 70.), (2, 1, 20.)] {
+            let now = Instant::now();
+            let mut state = stroke(now);
+            state.advance(&sample(2, Started, 70.), now, |_| {});
+            let mut steps = Vec::new();
+            assert!(!state.advance(&sample(palm, Cancelled, 0.), now, |s| steps.push(s)));
+            assert!(!state.advance(&sample(survivor, Moved, x + 5.), now, |s| steps.push(s)));
+            assert!(state.advance(&sample(survivor, Ended, x + 5.), now, |s| steps.push(s)));
+            let [
+                Transform2d::Pinch(cancel),
+                Transform2d::Drag {
+                    phase: Started,
+                    resumed: true,
+                    position: from,
+                    ..
+                },
+                Transform2d::Drag {
+                    phase: Moved,
+                    position: to,
+                    ..
+                },
+                Transform2d::Drag {
+                    phase: Ended,
+                    resumed: true,
+                    ..
+                },
+            ] = steps.as_slice()
+            else {
+                panic!("unexpected palm cancellation sequence")
+            };
+            assert_eq!(cancel.phase, Cancelled);
+            assert_eq!((*from, *to), (at(x), at(x + 5.)));
+        }
     }
 
     #[test]
@@ -434,5 +516,39 @@ mod tests {
             });
         }
         assert_eq!(speed, Some(point(800., 0.)));
+    }
+
+    #[test]
+    fn repeated_release_keeps_fling_direction_until_the_finger_stops() {
+        for touch in [false, true] {
+            for (delay, expected) in [(16, 1000.), (32, 1000.), (80, 0.)] {
+                let now = Instant::now();
+                let at = |ms| now + Duration::from_millis(ms);
+                let mut state = stroke(now);
+                state.touch = touch;
+                state.cap = 8000.;
+                for i in 1..=3 {
+                    let position = 20. + i as f32 * 16.;
+                    state.advance(&sample(1, Moved, position), at(i * 16), |_| {});
+                }
+                state.advance(&sample(1, Moved, 68.), at(52), |_| {});
+                let mut release = None;
+                assert!(
+                    state.advance(&sample(1, Ended, 68.), at(48 + delay), |event| {
+                        release = Some(event);
+                    })
+                );
+                let Some(Transform2d::Drag {
+                    phase: Ended,
+                    velocity,
+                    ..
+                }) = release
+                else {
+                    panic!("missing drag release")
+                };
+                assert!((velocity.x - expected).abs() < 0.01);
+                assert_eq!(velocity.y, 0.);
+            }
+        }
     }
 }

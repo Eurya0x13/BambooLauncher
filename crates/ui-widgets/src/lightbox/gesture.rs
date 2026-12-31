@@ -1,7 +1,7 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::design_system::{VelocityTracker, tokens::SPRING_SETTLE};
+use crate::design_system::tokens::SPRING_SETTLE;
 use bamboo_design::pointer::{Transform2d, transform_2d};
 use gpui_kit::{HitboxBehavior, PinchEvent, Size, TouchPhase, canvas};
 
@@ -12,16 +12,10 @@ const DISMISS_SPEED: f32 = 880.;
 struct Drag {
     start: Point<Pixels>,
     last: Point<Pixels>,
-    tracker: [VelocityTracker; 2],
     moved: bool,
+    caught_rebound: bool,
     double: bool,
     pan: bool,
-}
-
-impl Drag {
-    fn velocity(&self) -> Point<f32> {
-        point(self.tracker[0].velocity(), self.tracker[1].velocity())
-    }
 }
 
 pub(super) struct Motion {
@@ -83,10 +77,11 @@ impl Motion {
         self.tap = None;
         self.stop_coast();
         if let Some(drag) = self.drag.take()
-            && drag.moved
             && !drag.pan
+            && (drag.moved || drag.caught_rebound)
         {
-            self.rebound(drag.velocity(), now, reduce);
+            // A cancellation (including a second finger) has no release velocity.
+            self.rebound(Point::default(), now, reduce);
         }
     }
 
@@ -238,13 +233,20 @@ impl Motion {
                         && now.saturating_duration_since(time) <= tuning.multi_tap_interval
                         && (position - at).magnitude() <= f64::from(tuning.multi_tap_slop)
                 });
+            let pan = event.resumed || self.zoomed() || self.zoom.value() > 1.02;
+            let caught_rebound = !pan && (self.x.running() || self.y.running());
+            if caught_rebound {
+                // Hold the last painted offset until this contact moves or ends.
+                self.x = MotionSpring::rest(self.x.value());
+                self.y = MotionSpring::rest(self.y.value());
+            }
             self.drag = Some(Drag {
+                caught_rebound,
                 start: position,
                 last: position,
-                tracker: [VelocityTracker::new(now); 2],
                 moved: event.resumed,
                 double: !event.resumed && (event.double || double),
-                pan: event.resumed || self.zoomed() || self.zoom.value() > 1.02,
+                pan,
             });
             return None;
         }
@@ -255,8 +257,6 @@ impl Motion {
         }
         let mut drag = self.drag.take()?;
         let distance = position - drag.start;
-        drag.tracker[0].push(now, distance.x.into());
-        drag.tracker[1].push(now, distance.y.into());
         drag.moved |= distance.magnitude() > f64::from(tuning.touch_slop);
         if drag.moved {
             let delta = position - drag.last;
@@ -273,6 +273,10 @@ impl Motion {
             return None;
         }
         if !drag.moved {
+            if drag.caught_rebound {
+                self.rebound(Point::default(), now, reduced);
+                return None;
+            }
             if drag.double {
                 return Some(Action::Zoom(Some(position)));
             }
@@ -283,7 +287,7 @@ impl Motion {
                 self.tap = Some((now, position));
             }
         } else if !drag.pan {
-            let speed = drag.velocity();
+            let speed = event.velocity;
             if closes(
                 self.y.value(),
                 speed.y / event.scale,
@@ -451,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn fling_uses_recent_samples_and_is_limited_to_four_screens_per_second() {
+    fn fling_uses_the_canvas_velocity_and_is_limited_to_four_screens_per_second() {
         let start = Instant::now();
         let mut event = contact();
         let mut state = Motion::default();
@@ -473,6 +477,9 @@ mod tests {
                 _ => TouchPhase::Moved,
             };
             event.position.y = px(100. - 16. * i as f32);
+            if i == 4 {
+                event.velocity = point(0., -1000.);
+            }
             let action = state.step(&event, start + Duration::from_millis(i * 16), false);
             if i == 4 {
                 assert!(matches!(action, Some(Action::Close(Some(v))) if (v + 2.5).abs() < 0.01));
@@ -486,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn rebound_inherits_both_axes_and_reduced_motion_clears_velocity() {
+    fn only_a_normal_release_hands_both_velocity_axes_to_the_rebound() {
         for phase in [TouchPhase::Cancelled, TouchPhase::Ended] {
             let start = Instant::now();
             let mut event = contact();
@@ -498,18 +505,65 @@ mod tests {
                     _ => TouchPhase::Moved,
                 };
                 event.position = point(px(100. - 4. * i as f32), px(100. + 8. * i as f32));
+                if i == 4 {
+                    event.velocity = point(-250., 500.);
+                }
                 assert!(
                     state
                         .step(&event, start + Duration::from_millis(16 * i), false)
                         .is_none()
                 );
             }
-            assert!((state.x.velocity() + 250.).abs() < 0.01);
-            assert!((state.y.velocity() - 500.).abs() < 0.01);
+            if phase == TouchPhase::Cancelled {
+                assert_eq!(state.x.velocity(), 0.);
+                assert_eq!(state.y.velocity(), 0.);
+            } else {
+                assert!((state.x.velocity() + 250.).abs() < 0.01);
+                assert!((state.y.velocity() - 500.).abs() < 0.01);
+            }
             assert!(!state.sample(start + Duration::from_millis(80), true));
             assert_eq!(state.y.value(), 0.);
             assert_eq!(state.y.velocity(), 0.);
             assert!(!state.sample(start + Duration::from_millis(96), false));
+        }
+    }
+
+    #[test]
+    fn catching_a_rebound_holds_the_visible_position_and_never_becomes_a_tap() {
+        use TouchPhase::*;
+        for finish in [Ended, Cancelled, Moved] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut state = Motion::default();
+            let mut e = contact();
+            state.step(&e, start, false);
+            e.phase = Ended;
+            e.position += point(px(30.), px(60.));
+            assert!(state.step(&e, at(80), false).is_none());
+            assert!(state.sample(at(112), false));
+            let held = point(state.x.value(), state.y.value());
+            assert!(held.x > 0. && held.y > 0.);
+
+            e.phase = Started;
+            state.step(&e, at(112), false);
+            assert!(!state.sample(at(200), false));
+            assert_eq!(point(state.x.value(), state.y.value()), held);
+
+            e.phase = finish;
+            if finish == Moved {
+                e.position += point(px(12.), px(-24.));
+                state.step(&e, at(220), false);
+                assert_eq!(
+                    point(state.x.value(), state.y.value()),
+                    held + point(12., -24.)
+                );
+                e.phase = Ended;
+            }
+            assert!(state.step(&e, at(240), false).is_none());
+            assert!(state.tap.is_none());
+            assert!(state.x.running() && state.y.running());
+            assert!(!state.sample(at(2500), false));
+            assert_eq!(point(state.x.value(), state.y.value()), Point::default());
         }
     }
 

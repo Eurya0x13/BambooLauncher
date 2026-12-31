@@ -138,7 +138,10 @@ impl PanelFrame {
                     bamboo_design::pointer::hold_and_menu::backdrop(
                         &hit,
                         window,
-                        move |at, window, cx| {
+                        move |event, window, cx| {
+                            // An expanded target outside the popover may
+                            // belong to the page. Keep the dismissal shield.
+                            let at = event.position;
                             let mut s = check.borrow_mut();
                             if s.closing.is_some() || bounds.contains(&at) {
                                 return false;

@@ -58,7 +58,7 @@ fn scrollable_labels_pan_while_the_underline_is_a_direct_handle() {
     assert_eq!(view.scroll.handle().offset().x, px(-194.));
     let end = view.contact(true, false).unwrap();
     assert_eq!(end.target(1., 20_000_000), None);
-    view.update(end, -42., 16_000_000);
+    view.update(end, -148., 32_000_000);
     assert_eq!(view.scroll.handle().offset().x, px(-42.));
     view.begin(point(start.x, px(42.)), true, Some(bounds(1.)), 0);
     let drag = view.contact(true, true).unwrap();
@@ -256,4 +256,15 @@ fn release_correction_updates_the_page_without_restarting_a_paused_fling() {
     view.release_position(drag, -92.);
     let end = view.contact(false, true).unwrap();
     assert_eq!(end.target(1., now), Some(2));
+}
+
+#[test]
+fn overshooting_either_edge_never_swallows_the_first_reverse_pixel() {
+    let view = pager(220., 1.);
+    view.begin(point(px(107.), px(22.)), false, Some(bounds(1.)), 0);
+    for (dx, shown) in [(-300., -194.), (-299., -193.), (50., 0.), (49., -1.)] {
+        let drag = view.contact(true, false).unwrap();
+        view.update(drag, dx, drag.last + 16_000_000);
+        assert_eq!(view.scroll.handle().offset().x, px(shown));
+    }
 }

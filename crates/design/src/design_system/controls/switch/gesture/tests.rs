@@ -40,8 +40,19 @@ fn only_claimed_touch_taps_need_manual_activation() {
 }
 
 #[test]
+fn diagonal_thumb_drag_does_not_reverse_or_turn_into_a_tap() {
+    let start = Instant::now();
+    let mut state = Motion::new(false);
+    state.begin(pointer(0., 0.), true, start);
+    state.drag(pointer(7., 5.), 1., false, true, at(start, 12));
+    assert!(state.position.position > 0.);
+    assert!(state.suppress_click);
+    assert_eq!(state.release(false), None);
+}
+
+#[test]
 fn one_move_cannot_establish_a_fling_even_when_the_event_is_fast() {
-    let (mut state, _) = desktop_drag(&[(9, 22.)], false);
+    let (mut state, _) = desktop_drag(&[(9, 9.)], false);
     assert!((state.position.position - 0.2).abs() < 0.0001);
     assert_eq!(state.release(false), None);
     assert_eq!(state.position.velocity, 0.);
@@ -51,7 +62,7 @@ fn one_move_cannot_establish_a_fling_even_when_the_event_is_fast() {
 #[test]
 fn reversal_at_release_beats_the_midpoint_and_the_average_direction() {
     for rtl in [false, true] {
-        let (mut state, _) = desktop_drag(&[(16, 33.), (32, 29.)], rtl);
+        let (mut state, _) = desktop_drag(&[(16, 23.25), (32, 16.)], rtl);
         assert!(state.position.position > 0.5);
         let tracker = state.contact.unwrap().tracker;
         assert!((tracker.velocity() + 1406.25).abs() < 0.001);
@@ -64,7 +75,7 @@ fn reversal_at_release_beats_the_midpoint_and_the_average_direction() {
 #[test]
 fn a_fling_uses_the_last_move_and_rejected_changes_return() {
     for (ms, expected) in [(9, Some(true)), (80, None)] {
-        let (mut state, now) = desktop_drag(&[(ms, 11.), (2 * ms, 22.)], false);
+        let (mut state, now) = desktop_drag(&[(ms, 6.), (2 * ms, 12.)], false);
         assert!(state.position.position < 0.5);
         let up = at(now, 120);
         assert_eq!(state.release(false), expected);
@@ -97,7 +108,7 @@ fn pressing_again_keeps_the_pending_direction_until_a_new_drag_wins() {
 
 #[test]
 fn midpoint_and_fling_thresholds_are_strict_and_an_outside_release_is_damped() {
-    let (mut state, _) = desktop_drag(&[(40, 12.), (80, 24.)], false);
+    let (mut state, _) = desktop_drag(&[(20, 6.), (40, 12.)], false);
     assert_eq!(state.contact.unwrap().tracker.velocity(), FLING);
     assert_eq!(state.release(false), None);
 
@@ -113,7 +124,7 @@ fn slop_is_taken_once_even_when_dragging_back_across_the_start() {
     for rtl in [false, true] {
         for scale in [1., 1.25] {
             let pos = |x| pointer(if rtl { -scale * x } else { scale * x }, 0.);
-            for (dx, result) in [(22., None), (28., None), (29., Some(true))] {
+            for (dx, result) in [(9., None), (15., None), (16., Some(true))] {
                 let mut state = Motion::new(false);
                 state.begin(pos(0.), false, start);
                 let now = at(start, 700);
@@ -221,4 +232,14 @@ fn tracker_bounds_the_sample_window_and_coalesces_batched_moves() {
     tracker.push(at(start, 161), 82.);
     tracker.push(at(start, 201), 102.);
     assert_eq!(tracker.velocity(), 500.);
+}
+
+#[test]
+fn six_pixel_mouse_drag_moves_the_thumb_without_toggling_on_release() {
+    for rtl in [false, true] {
+        let (mut state, _) = desktop_drag(&[(16, 6.)], rtl);
+        assert!((state.position.position * TRAVEL - 1.).abs() < 0.0001);
+        assert!(state.suppress_click);
+        assert_eq!(state.release(false), None);
+    }
 }

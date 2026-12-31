@@ -83,10 +83,10 @@ impl Motion {
         });
     }
 
-    pub fn track(&mut self, y: f32, now: Instant, slop: f32, height: f32, reduce: bool) {
+    pub fn track(&mut self, y: f32, now: Instant, dragging: bool, height: f32, reduce: bool) {
         let Some(p) = &mut self.contact else { return };
         let dy = y - p.start;
-        p.moved |= dy.abs() > slop;
+        p.moved |= dragging;
         if now.duration_since(p.sample.0).as_millis() >= 90 {
             p.sample = p.last;
         }
@@ -215,6 +215,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tiny_preview_reverses_immediately_and_cancellation_never_dismisses() {
+        let now = Instant::now();
+        let mut motion = Motion::default();
+        motion.press(20., now);
+        motion.track(22., now, false, 48., false);
+        assert!(motion.drag.frame.position > 0.);
+        motion.track(18., now, false, 48., false);
+        assert_eq!(motion.drag.frame.position, -2.);
+        assert!(!motion.contact.as_ref().unwrap().moved);
+        assert!(!motion.release(true, 48.));
+    }
+
+    #[test]
     fn drag_direction_tap_cancel_and_flick_are_distinct() {
         for (y, ms, cancel, close) in [
             (1., 50, false, true),
@@ -227,7 +240,7 @@ mod tests {
             let now = Instant::now();
             let mut motion = Motion::default();
             motion.press(0., now);
-            motion.track(y, now + Duration::from_millis(ms), 8., 48., false);
+            motion.track(y, now + Duration::from_millis(ms), y.abs() > 8., 48., false);
             assert!(motion.drag.frame.position <= METRIC_TOAST_PULL_LIMIT);
             assert_eq!(motion.release(cancel, 48.), close);
         }
@@ -243,7 +256,7 @@ mod tests {
 
         motion.press(40., now);
         let up = now + Duration::from_millis(60);
-        motion.track(8., up, 8., 48., false);
+        motion.track(8., up, false, 48., false);
         assert!(motion.release(false, 48.));
         motion.replace();
         let inherited = motion.frame(up, 48., false);
@@ -260,7 +273,7 @@ mod tests {
 
         motion.press(20., rest);
         let release = rest + Duration::from_millis(100);
-        motion.track(50., release, 8., 48., false);
+        motion.track(50., release, true, 48., false);
         assert!(!motion.release(false, 48.));
         let resumed = motion.frame(release, 48., false);
         assert!(resumed.ready && resumed.running);
@@ -273,7 +286,7 @@ mod tests {
             let mut motion = Motion::default();
             motion.frame(now, 48., true);
             motion.press(40., now);
-            motion.track(8., now, 8., 48., false);
+            motion.track(8., now, false, 48., false);
             assert!(!motion.release(true, 48.));
             motion.replace();
             let frame = motion.frame(now, 48., reduce);

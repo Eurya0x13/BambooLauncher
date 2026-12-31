@@ -152,7 +152,7 @@ fn cancelled_tap_and_reduced_motion_leave_no_pending_animation() {
 fn stationary_drag_sleeps_and_wakes_on_motion_even_past_the_endpoint() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
-    for x in [28., 65.] {
+    for x in [15., 52.] {
         let mut m = Motion::new(false);
         m.begin(point(px(0.), px(0.)), false, start);
         m.advance(false, false, start);
@@ -163,7 +163,7 @@ fn stationary_drag_sleeps_and_wakes_on_motion_even_past_the_endpoint() {
         assert!(!m.advance(false, false, at(1616)));
         assert!(m.held());
         assert_eq!(m.speed, 0.);
-        assert_eq!(m.jelly.position > 0., x > 38.);
+        assert_eq!(m.jelly.position > 0., x > 25.);
         m.drag(point(px(-20.), px(0.)), 1., false, false, at(2016));
         assert!(m.advance(false, false, at(2016)));
         assert!(m.speed > STRETCH_START);
@@ -208,7 +208,7 @@ fn small_consecutive_drag_steps_accumulate_speed_before_stretching() {
     m.advance(false, false, start);
     for i in 1..=2 {
         let at = start + Duration::from_millis(16 * i);
-        let x = 18. + 0.6 * i as f32;
+        let x = 5. + 0.6 * i as f32;
         m.drag(point(px(x), px(0.)), 1., false, false, at);
         assert!(m.advance(false, false, at));
         assert_eq!(m.speed > STRETCH_START, i == 2);

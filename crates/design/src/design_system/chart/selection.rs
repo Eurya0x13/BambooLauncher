@@ -143,9 +143,8 @@ pub(super) fn interact(
             axis_drag_with_hold(
                 &area,
                 AxisDrag::Horizontal,
-                MOTION_CHART_HOLD,
                 window,
-                move |pointer_event, window, cx| {
+                move |pointer_event, claim, window, cx| {
                     let event = &pointer_event.event;
                     let at = event.position;
                     let touch = pointer_event.kind == PointerKind::Touch;
@@ -178,7 +177,7 @@ pub(super) fn interact(
                                 return;
                             }
                             let _ = cx.update(|window, cx| {
-                                if !active(window) {
+                                if !active(window) || !claim.try_claim(window) {
                                     pending.contact.set(None);
                                     pending.clear.set(None);
                                     return;
@@ -199,8 +198,7 @@ pub(super) fn interact(
                         pointer.cancel(window, cx);
                         return false;
                     }
-                    let slop = tuning.touch_slop;
-                    press.advance(at, slop);
+                    press.advance(at, claim.slop());
                     if event.phase == TouchPhase::Ended {
                         pointer.take();
                         if let Some(index) = press.finish(
@@ -209,6 +207,7 @@ pub(super) fn interact(
                             selected,
                             hit(at, pointer_event.bounds()),
                         ) {
+                            pointer_event.consume_down();
                             select(index, window, cx);
                         }
                         return true;
@@ -247,6 +246,15 @@ mod tests {
         assert_eq!(drag.phase, Phase::Selecting);
         assert_eq!(drag.finish(false, true, Some(1), None), Some(None));
         assert_eq!(drag.finish(true, false, None, Some(1)), Some(Some(1)));
+    }
+
+    #[test]
+    fn a_six_pixel_mouse_drag_stays_selected_after_a_vertical_turn() {
+        let mut press = Contact::new(Location::default(), TouchId(1));
+        let slop = AxisDrag::mouse_slop(1.);
+        press.advance(point(px(6.), px(0.)), slop);
+        press.advance(point(px(6.), px(30.)), slop);
+        assert_eq!(press.phase, Phase::Selecting);
     }
 
     #[test]

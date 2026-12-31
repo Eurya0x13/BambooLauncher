@@ -399,7 +399,10 @@ impl<'a> FormDialog<'a> {
                             crate::pointer::hold_and_menu::backdrop(
                                 &hit,
                                 window,
-                                |_, _, cx| !gpui_kit::base::GlobalState::is_in_deferred_context(cx),
+                                |event, _, cx| {
+                                    !event.has_expanded_target()
+                                        && !gpui_kit::base::GlobalState::is_in_deferred_context(cx)
+                                },
                                 move |window, cx| dismiss(window, cx),
                             );
                         },

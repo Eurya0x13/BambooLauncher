@@ -3,7 +3,7 @@
 //! MochiPageControl.kt (8cecc3d1). The hold only arms the scrub. Movement selects.
 use super::{Pagination, Select, geometry::index_at};
 use crate::design_system::{AxisDrag, tokens::MOTION_PAGE_SCRUB_HOLD};
-use bamboo_design::pointer::axis_drag_with_hold;
+use bamboo_design::pointer::{HoldClaim, axis_drag_with_hold};
 use gpui_kit::{
     App, Div, FocusHandle, HitboxBehavior, InteractiveElement as _, ParentElement as _, Pixels,
     Point, PointerEvent, PointerKind, ScrollEvent, Stateful, StatefulInteractiveElement as _,
@@ -90,9 +90,20 @@ impl Pointer {
         true
     }
 
+    fn start(&self, contact: Contact) -> bool {
+        // After repaint a second finger can hit a fresh listener. Leave the
+        // first finger's pending timer or live scrub alone.
+        if self.contact.get().is_some() {
+            return false;
+        }
+        self.contact.set(Some(contact));
+        true
+    }
+
     fn begin(
         self: &Rc<Self>,
         event: &PointerEvent,
+        claim: HoldClaim,
         focus: &FocusHandle,
         view: gpui_kit::EntityId,
         window: &mut Window,
@@ -101,12 +112,7 @@ impl Pointer {
         if !active(window) || cx.has_active_drag() {
             return false;
         }
-        if self.contact.get().is_some() {
-            self.cancel(window);
-            return false;
-        }
         let touch = event.kind == PointerKind::Touch;
-        focus.focus(window, cx);
         let tuning = bamboo_design::design_system::gesture_tuning(window);
         let delay = if touch {
             tuning.long_press_duration
@@ -114,13 +120,16 @@ impl Pointer {
             MOTION_PAGE_SCRUB_HOLD
         };
         let deadline = Instant::now() + delay;
-        self.contact.set(Some(Contact {
+        if !self.start(Contact {
             id: event.event.id,
             start: event.event.position,
-            slop: tuning.touch_slop,
+            slop: claim.slop(),
             touch,
             phase: Phase::Waiting(deadline),
-        }));
+        }) {
+            return false;
+        }
+        focus.focus(window, cx);
 
         let pending = Rc::downgrade(self);
         let handle = focus.clone();
@@ -135,6 +144,11 @@ impl Pointer {
                 if active(window)
                     && handle.is_focused(window)
                     && !cx.has_active_drag()
+                    && pending
+                        .contact
+                        .get()
+                        .is_some_and(|p| matches!(p.phase, Phase::Waiting(d) if d == deadline))
+                    && claim.try_claim(window)
                     && pending.arm(deadline)
                 {
                     #[cfg(target_os = "android")]
@@ -166,8 +180,7 @@ impl Pointer {
         }
         match p.phase {
             Phase::Waiting(deadline) => {
-                let slop = if p.touch { p.slop } else { p.slop * scale };
-                if (at - p.start).magnitude() > f64::from(f32::from(slop)) {
+                if (at - p.start).magnitude() > f64::from(p.slop) {
                     self.take();
                     // Leave the physical stream to the parent, including the first delta.
                     return Effect::Yield;
@@ -319,12 +332,11 @@ pub(super) fn bind(
             axis_drag_with_hold(
                 &hit,
                 AxisDrag::Horizontal,
-                MOTION_PAGE_SCRUB_HOLD,
                 window,
-                move |event, window, cx| {
+                move |event, claim, window, cx| {
                     let e = &event.event;
                     if e.phase == TouchPhase::Started {
-                        return pointer.begin(event, &focus, view, window, cx);
+                        return pointer.begin(event, claim, &focus, view, window, cx);
                     }
                     let Some(mut p) = pointer.contact.get().filter(|p| p.id == e.id) else {
                         return false;
@@ -339,6 +351,7 @@ pub(super) fn bind(
                     }
                     let end = e.phase == TouchPhase::Ended;
                     if !end && pointer.arm_on_move(p, Instant::now()) {
+                        event.consume_move();
                         #[cfg(target_os = "android")]
                         bamboo_design::android::long_press_feedback(cx);
                         cx.notify(view);
@@ -351,6 +364,9 @@ pub(super) fn bind(
                         Effect::Consume => {}
                         Effect::Select(index, scrub) => choose(&select, index, scrub, window, cx),
                         Effect::Release => cx.notify(view),
+                    }
+                    if end {
+                        event.consume_down();
                     }
                     true
                 },

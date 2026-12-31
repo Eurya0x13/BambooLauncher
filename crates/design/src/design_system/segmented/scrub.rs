@@ -5,7 +5,7 @@
 
 use super::lift::Feedback;
 use crate::design_system::{AxisDrag, gesture::TouchThresholds, tokens::logical};
-use crate::pointer::axis_drag;
+use crate::pointer::axis_drag_with_preview;
 use gpui_kit::{App, Bounds, Hitbox, Pixels, Point, PointerKind, TouchPhase, Window};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -96,13 +96,11 @@ impl Contact {
     fn drag(&mut self, at: Point<Pixels>, track: Bounds<Pixels>) {
         let dx = f32::from(at.x - self.start.x);
         let dy = f32::from(at.y - self.start.y);
-        // The thumb follows before slop. Only committing it and giving a vertical
-        // swipe to the parent require the platform threshold.
-        let slop = if let Some(touch) = self.touch {
-            f32::from(touch.slop)
-        } else {
-            18. * self.scale
-        };
+        // The same radius that hands us the stroke must also permit a drop.
+        let radius = self
+            .touch
+            .map_or_else(|| AxisDrag::mouse_slop(self.scale), |t| t.slop);
+        let slop = AxisDrag::horizontal_threshold(dx, dy, f32::from(radius));
         self.delta = [dx, dy];
         if self.scrolling {
             return;
@@ -368,34 +366,42 @@ impl Scrub {
                 cx.notify(view);
             }
         };
-        axis_drag(&hit, AxisDrag::Horizontal, window, move |e, window, cx| {
-            let touch = e.kind == PointerKind::Touch;
-            if e.phase == TouchPhase::Started {
-                if pointer.contact.get().is_some()
-                    || !start(e.position, touch.then(|| TouchThresholds::new(window)))
+        axis_drag_with_preview(
+            &hit,
+            AxisDrag::Horizontal,
+            window,
+            move |e, preview, window, cx| {
+                let touch = e.kind == PointerKind::Touch;
+                if e.phase == TouchPhase::Started {
+                    if pointer.contact.get().is_some()
+                        || !start(e.position, touch.then(|| TouchThresholds::new(window)))
+                    {
+                        return false;
+                    }
+                } else if !pointer
+                    .contact
+                    .get()
+                    .is_some_and(|c| c.touch.is_some() == touch)
                 {
                     return false;
                 }
-            } else if !pointer
-                .contact
-                .get()
-                .is_some_and(|c| c.touch.is_some() == touch)
-            {
-                return false;
-            }
-            match e.phase {
-                TouchPhase::Started => {}
-                TouchPhase::Moved => update(e.position, e.bounds()),
-                TouchPhase::Ended => {
-                    e.consume_down();
-                    update(e.position, e.bounds());
-                    finish(false, window, cx);
+                if preview && !pointer.contact.get().is_some_and(|c| c.on_thumb) {
+                    return true;
                 }
-                TouchPhase::Cancelled => finish(true, window, cx),
-            }
-            cx.notify(view);
-            true
-        });
+                match e.phase {
+                    TouchPhase::Started => {}
+                    TouchPhase::Moved => update(e.position, e.bounds()),
+                    TouchPhase::Ended => {
+                        e.consume_down();
+                        update(e.position, e.bounds());
+                        finish(false, window, cx);
+                    }
+                    TouchPhase::Cancelled => finish(true, window, cx),
+                }
+                cx.notify(view);
+                true
+            },
+        );
     }
 }
 
@@ -417,6 +423,23 @@ mod tests {
             80.,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tiny_moves_preview_the_thumb_but_cannot_commit_an_in_flight_selection() {
+        let mut press = Contact {
+            origin: 1.49,
+            ..contact()
+        };
+        for dx in [2., -2., 0.] {
+            press.drag(point(px(50. + dx), px(20.)), track());
+            let shown = press.sample(false).unwrap();
+            assert!((shown.offset - (0.49 + dx / 80.)).abs() < 0.0001);
+            assert!(!press.moved);
+            assert_eq!(press.finish(80., false, false), None);
+        }
+        press.drag(point(px(50.), px(40.)), track());
+        assert!(press.sample(false).is_none());
     }
 
     #[test]
@@ -465,6 +488,19 @@ mod tests {
     }
 
     #[test]
+    fn six_pixel_mouse_drag_can_drop_a_thumb_already_moving_between_slots() {
+        let mut press = Contact {
+            touch: None,
+            origin: 1.45,
+            ..contact()
+        };
+        press.drag(point(px(56.), px(20.)), track());
+        assert!(press.moved);
+        assert_eq!(press.finish(80., false, false), Some(2));
+        assert_eq!(press.finish(80., false, true), None);
+    }
+
+    #[test]
     fn memory_mode_uses_the_release_slot_after_a_short_drag_or_reversal() {
         let track = Bounds::new(point(px(0.), px(0.)), size(px(164.), px(36.)));
         for touch in [true, false] {
@@ -490,11 +526,10 @@ mod tests {
             origin: 2.,
             ..contact()
         };
-        let at = point(px(52.), px(32.));
-        press.drag(at, track());
+        press.drag(point(px(52.), px(23.)), track());
         assert_eq!(press.pressed(), Some(2));
         press.touch = Some(TouchThresholds::TEST);
-        press.drag(at, track());
+        press.drag(point(px(52.), px(32.)), track());
         assert_eq!(press.pressed(), None);
         assert_eq!(press.finish(80., false, false), None);
     }
