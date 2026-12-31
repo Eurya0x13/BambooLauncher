@@ -23,9 +23,12 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -82,9 +85,29 @@ public final class LauncherActivity extends BambooGpuiActivity {
     private static native void nativeBackGesture(int phase, float x, float y, float progress,
             boolean fromRight);
 
+    private void guardAccessibilityEvents() {
+        ViewGroup content = findViewById(android.R.id.content);
+        AccessibilityManager manager = getSystemService(AccessibilityManager.class);
+        if (content == null || manager == null || content.getAccessibilityDelegate() != null) {
+            return;
+        }
+
+        // AccessKit posts events from the render thread. The last client may disconnect
+        // before the UI thread delivers them, when Android rejects event dispatch.
+        content.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public boolean onRequestSendAccessibilityEvent(
+                    ViewGroup host, View child, AccessibilityEvent event) {
+                return manager.isEnabled()
+                        && super.onRequestSendAccessibilityEvent(host, child, event);
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        guardAccessibilityEvents();
         if (state == null) handleAction(getIntent());
 
         configureSystemBars();
