@@ -161,6 +161,19 @@ apply_mobile_patches() (
             ;;
     esac
 
+    # Only pristine outputs from retired observer patches can be upgraded.
+    # Other edits remain untouched and must pass the usual patch checks.
+    local window=src/android/window.rs
+    case "$(git hash-object --no-filters "$window")" in
+        d3500c9eef86bb422d995ecbc45736f4b81d52ae|d4e51d79eb36ce81a5c43b9f78649d12495d2caf|\
+        7f76374f11a2559502fad22f042405801f16c0cb|ac6a4e8c8133c0f3034a9ac1a17509a28f0495b2)
+            git restore --worktree --source="$revision" -- "$window"
+            for name in official surface-config inline-ime first-present; do
+                git apply --include="$window" "$gpui_patches/gpui-mobile-$name.patch"
+            done
+            ;;
+    esac
+
     if [[ -n "$release_tag" ]]; then
         export GIT_INDEX_FILE="$staging/gpui-index"
         git read-tree HEAD
@@ -168,22 +181,22 @@ apply_mobile_patches() (
     # Later touch patches replace earlier hunks. Detect the newest applied
     # stage in the working tree, and always replay the complete release index.
     local touch_stage=
-    for name in raw-touch window-touch touch-samples touch-stream; do
+    for name in prediction-batch touch-samples touch-stream; do
         if git apply --reverse --check "$gpui_patches/gpui-mobile-$name.patch" 2>/dev/null; then
             touch_stage="$name"
             break
         fi
     done
     for name in official surface-config inline-ime first-present document-tree \
-            looper-wake system-back touch contact-reset touch-stream touch-samples window-touch \
-            raw-touch prediction-batch; do
+            looper-wake system-back contact-reset touch-stream touch-samples prediction-batch \
+            touch; do
         patch="$gpui_patches/gpui-mobile-$name.patch"
         if [[ -n "$release_tag" ]]; then
             git apply --cached "$patch"
         fi
         if [[ -n "$touch_stage" ]]; then
             case "$name" in
-                touch|contact-reset|touch-stream|touch-samples|window-touch|raw-touch)
+                contact-reset|touch-stream|touch-samples|prediction-batch)
                     if [[ "$name" == "$touch_stage" ]]; then
                         touch_stage=
                     fi

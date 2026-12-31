@@ -12,7 +12,7 @@
 ```sh
 cargo build-platform prepare
 python3 -B scripts/ui/check_design.py
-cargo test --profile fast -p bamboo-design -p bamboo-ui-widgets -p bamboo-launcher
+cargo test --profile fast -p bamboo-design -p bamboo-ui-widgets -p bamboo-ui-home -p bamboo-launcher
 cargo build-platform desktop --profile fast
 cargo build-platform android target/android-validation
 python3 -B -m unittest discover -s test/build-platform
@@ -37,3 +37,24 @@ python3 -B -m unittest discover -s test/build-platform
 预测采样取决于系统对当前设备和输入源的支持。没有预测点时使用实际采样。
 越界实现沿用 GPUI 的裁切和位移，使用 EdgeEffect 的阻尼和速度交接，
 没有调用 Android RenderNode 做非线性像素拉伸。
+
+## 统一指针链的边界回归
+
+使用仓库根目录下的完整检查，包含首页画布和 Linux 无界面窗口集成测试。
+Windows 和 macOS 应分别运行本地构建和鼠标回归，Linux 结果仅代表 Linux。
+
+| 场景 | 复验操作与判据 |
+| --- | --- |
+| 扩展热区 | 资源筛选抽屉内，从排序芯片外沿向外偏 4 个逻辑像素点击。只选中最近的芯片，抽屉保持打开。遮挡层后面的按钮不响应。 |
+| 固定与滚动按压 | 固定按钮下按即反馈。列表行在系统 tap timeout 前起滑不闪，轻点只确认一次，惯性中按停抬手不打开菜单。 |
+| 换指续滑 | 第一指拖动设置页，另一位置落第二指，抬第一指。两次交接时列表静止，第二指移动多少，列表续滑多少，不计两指初始间距。 |
+| 嵌套滚动 | 控件横向锁定后外层不滚，竖向超过阈值交父级。子列表到边只交剩余量，最外层回弹，反向先释放拉伸。新建页版本轮支持拖动、松手惯性和停止吸附。 |
+| 表单取消 | 开关和滑条在滑动时切后台或发 CANCEL，恢复后原值不变。普通轻点没有多余震动。长按确认期间加入第二指必须取消。 |
+| 滑选 | 在短于系统长按阈值的时间内从资源版本入口拖到目标项松手，选择一次。长按命令菜单期间不抬手继续滑选，弹层首帧前松手和重绘后松手都要覆盖。 |
+| 画布 | 对首页、图片查看器、角色预览依次单指拖动、加入第二指、缩放或平移、交替抬指，检查中心、速度基线与无误点。角色预览保留固定相机距离。 |
+| 中断 | 分别注入单联系人取消、全流取消、窗口失焦和切后台。旧 UP 不触发、旧计时器不接管，新手势可立即开始。掌托取消只撤销被系统标记的指针。 |
+| 桌面 | 验证左键按压、右键、滚轮、拖出释放、Tab 焦点、Enter 与 Escape。鼠标悬停范围保持原几何，不扩展到触摸热区。 |
+| 原生返回 | 在筛选抽屉打开和关闭时各执行一轮预测返回，确认顶层优先，取消不丢焦点，提交不多退一层。 |
+
+在每阶段的日志中分开记录真实输入、无界面窗口和独立算法测试。不能通过
+`input swipe` 模拟多指，也不能从屏幕刷新率推断系统启用了 MotionPredictor。

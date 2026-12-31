@@ -1,27 +1,239 @@
 --- a/src/android/window.rs
 +++ b/src/android/window.rs
-@@ -307,4 +307,13 @@
-     pub left: f32,
-     /// Right inset in device pixels (e.g. display cutout on landscape).
-     pub right: f32,
-+}
-+
-+// Raw contact lifetimes include unclaimed releases and platform cancellations.
-+// Forward pinch events before the primary drag, without taking over GPUI's tap recognizer.
-+type TouchObserver = fn(&gpui::TouchEvent) -> Option<gpui::PinchEvent>;
-+static TOUCH_OBSERVER: OnceLock<TouchObserver> = OnceLock::new();
-+
-+pub fn set_touch_observer(observer: TouchObserver) {
-+    let _ = TOUCH_OBSERVER.set(observer);
+@@ -57,9 +57,9 @@
+
+ /// A touch that ends within this distance of where it started is a tap, not a drag.
+ fn is_tap_distance(start: gpui::Point<gpui::Pixels>, end: gpui::Point<gpui::Pixels>) -> bool {
+-    const SLOP: f32 = 10.;
++    let slop = f32::from(super::platform::gesture_tuning().touch_slop);
+     let (dx, dy) = (f32::from(end.x - start.x), f32::from(end.y - start.y));
+-    dx * dx + dy * dy <= SLOP * SLOP
++    dx * dx + dy * dy <= slop * slop
  }
-@@ -1822,6 +1831,10 @@
+
+ /// Whether `position` is on the row of the focused text input, judged by its caret.
+@@ -182,7 +182,7 @@
+ /// OPPO R11s running Android 8.1) — the very devices the downgrade path below exists for.
+ ///
+ /// Reading `ro.build.version.sdk` is available since API 1 and needs no new symbol.
+-fn device_api_level() -> i32 {
++pub(super) fn device_api_level() -> i32 {
+     static LEVEL: OnceLock<i32> = OnceLock::new();
+     *LEVEL.get_or_init(|| {
+         let mut value = [0u8; libc::PROP_VALUE_MAX as usize];
+@@ -1729,17 +1729,23 @@
+         let input_handler = Rc::clone(&self.input_handler);
+         let mut callback = callback;
+         // Where the current single-finger touch started, to tell a tap from a drag.
++        let mut contact_count = 0usize;
+         let mut tap_start: Option<(gpui::TouchId, gpui::Point<gpui::Pixels>)> = None;
+         let callback: Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult> =
+             Box::new(move |event| {
+                 if let gpui::PlatformInput::Touch(touch) = &event {
+                     match touch.phase {
+                         gpui::TouchPhase::Started => {
+-                            // Apply any last IME update to the old input before a tap can
+-                            // change focus. A new native session rejects late IME callbacks.
+-                            super::text_input::drain(&input_handler, &mut callback);
+-                            super::text_input::finish_composition(&input_handler);
+-                            tap_start = Some((touch.id, touch.position));
++                            contact_count += 1;
++                            if contact_count == 1 {
++                                // Finish composition before a tap can move focus.
++                                super::text_input::drain(&input_handler, &mut callback);
++                                super::text_input::finish_composition(&input_handler);
++                                tap_start = Some((touch.id, touch.position));
++                            } else {
++                                // A pinch must never reopen a dismissed keyboard.
++                                tap_start = None;
++                            }
+                         }
+                         gpui::TouchPhase::Moved => {
+                             if tap_start.is_some_and(|(id, start)| {
+@@ -1749,6 +1755,7 @@
+                             }
+                         }
+                         gpui::TouchPhase::Ended => {
++                            contact_count = contact_count.saturating_sub(1);
+                             // The user hid the keyboard with back while the field kept
+                             // focus (see `jni::keyboard_hidden_by_user`): tapping that
+                             // field again must bring the keyboard back, as on a native
+@@ -1761,7 +1768,10 @@
+                                 super::jni::reshow_dismissed_keyboard();
+                             }
+                         }
+-                        gpui::TouchPhase::Cancelled => tap_start = None,
++                        gpui::TouchPhase::Cancelled => {
++                            contact_count = contact_count.saturating_sub(1);
++                            tap_start = None;
++                        }
+                     }
+                 }
+                 callback(event)
+@@ -1779,7 +1789,7 @@
+
+         // Preserve raw contacts so GPUI can arbitrate long presses, claimed
+         // control drags and ordinary pans, including hover suppression and inertia.
+-        // `FlingGuard` keeps a contact that stops a fling from inheriting its axis.
++        // GPUI Caught owns fling interruption, axis choice and no-tap semantics.
+         {
+             let cb = Arc::clone(&input_cb);
+             let window = Arc::downgrade(&self.window);
+@@ -1790,7 +1800,6 @@
+                 id
+             };
+             let mut active_touches = HashMap::new();
+-            let mut fling_guard = crate::fling_guard::FlingGuard::new();
+             self.window.on_touch(move |touch| {
+                 let phase = match touch.action {
+                     0 => gpui::TouchPhase::Started,
+@@ -1818,16 +1827,19 @@
+                     id,
+                     phase,
+                     position: gpui::point(gpui::px(touch.x / scale), gpui::px(touch.y / scale)),
+-                    predicted_position: None,
++                    predicted_position: touch
++                        .predicted_position
++                        .map(|(x, y)| gpui::point(gpui::px(x / scale), gpui::px(y / scale))),
                      force: None,
                  };
-                 let mut cb = cb.lock();
-+                if let Some(pinch) = TOUCH_OBSERVER.get().and_then(|observe| observe(&event)) {
-+                    cb(gpui::PlatformInput::Pinch(pinch));
-+                }
+-                let mut cb = cb.lock();
+-                fling_guard.relay(event, &mut next_touch_id, |event| {
+-                    cb(gpui::PlatformInput::Touch(event));
+-                });
+                 if matches!(phase, gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled) {
+                     active_touches.remove(&touch.id);
+                 }
 +
-                 fling_guard.relay(event, &mut next_touch_id, |event| {
-                     cb(gpui::PlatformInput::Touch(event));
-                 });
++                // GPUI arbitrates pans, pinch and cancellation for the entire window.
++                let mut cb = cb.lock();
++                gpui::set_touch_sample_time_ns(touch.event_time_ns);
++                cb(gpui::PlatformInput::Touch(event));
+             });
+         }
+
+@@ -2279,6 +2291,8 @@
+         });
+
+         w.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: None,
+             id: 1,
+             x: 100.0,
+             y: 200.0,
+@@ -2390,6 +2404,8 @@
+
+     fn send_touch(window: &AndroidWindow, action: u32, y: f32) {
+         window.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: None,
+             id: 1,
+             x: 100.,
+             y,
+@@ -2427,6 +2443,29 @@
+     }
+
+     #[test]
++    fn motion_prediction_is_scaled_and_next_down_has_no_synthetic_contact() {
++        let (window, _platform, events) = touch_input_harness();
++        send_touch(&window, 0, 200.);
++        window.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: Some((108., 260.)),
++            id: 1,
++            x: 100.,
++            y: 240.,
++            action: 2,
++        });
++        send_touch(&window, 1, 240.);
++        send_touch(&window, 0, 240.);
++        let events = events.lock();
++        assert_eq!(events.len(), 4);
++        let gpui::PlatformInput::Touch(sample) = &events[1] else {
++            panic!("expected move");
++        };
++        assert_eq!(sample.position.y, gpui::px(120.));
++        assert_eq!(sample.predicted_position.unwrap().y, gpui::px(130.));
++    }
++
++    #[test]
+     fn touch_cancel_is_forwarded_and_discards_stray_moves() {
+         let (window, _platform, events) = touch_input_harness();
+         send_touch(&window, 0, 200.);
+@@ -2445,12 +2484,6 @@
+     fn touch_pointer_ids_are_not_reused_across_contacts() {
+         let (window, _platform, events) = touch_input_harness();
+         send_touch(&window, 0, 200.);
+-        window.handle_touch(TouchPoint {
+-            id: 2,
+-            x: 120.,
+-            y: 220.,
+-            action: 0,
+-        });
+         send_touch(&window, 1, 200.);
+         send_touch(&window, 0, 200.);
+         let events = events.lock();
+@@ -2463,9 +2496,59 @@
+                 event.id
+             })
+             .collect::<Vec<_>>();
+-        assert_ne!(ids[0], ids[1]);
+-        assert_eq!(ids[0], ids[2]);
+-        assert_ne!(ids[0], ids[3]);
+-        assert_ne!(ids[1], ids[3]);
++        assert_eq!(ids[0], ids[1]);
++        assert_ne!(ids[0], ids[2]);
++    }
++
++    #[test]
++    fn every_pointer_reaches_gpui_with_its_own_identity_and_terminal_phase() {
++        use gpui::TouchPhase::*;
++        for (first_up, action, terminal) in [(1, 1, Ended), (2, 3, Cancelled)] {
++            let (window, _platform, events) = touch_input_harness();
++            let send = |id, action, y| {
++                window.handle_touch(TouchPoint {
++                    event_time_ns: 0,
++                    predicted_position: None,
++                    id,
++                    x: 100.,
++                    y,
++                    action,
++                });
++            };
++            send(1, 0, 200.);
++            send(1, 2, 204.);
++            send(2, 0, 420.);
++            send(first_up, action, 210.);
++            send(first_up, 2, 218.);
++            send(3 - first_up, 2, 225.);
++            send(3 - first_up, 1, 225.);
++            send(1, 0, 300.);
++            send(1, 1, 300.);
++
++            let events = events.lock();
++            let touches: Vec<_> = events
++                .iter()
++                .map(|event| match event {
++                    gpui::PlatformInput::Touch(touch) => touch,
++                    _ => panic!("expected only raw contacts"),
++                })
++                .collect();
++            let phases: Vec<_> = touches.iter().map(|touch| touch.phase).collect();
++            assert_eq!(
++                phases,
++                [
++                    Started, Moved, Started, terminal, Moved, Ended, Started, Ended
++                ]
++            );
++            let a = touches[0].id;
++            let b = touches[2].id;
++            let c = touches[6].id;
++            assert_ne!(a, b);
++            assert_ne!(a, c);
++            assert_ne!(b, c);
++            let (first, last) = if first_up == 1 { (a, b) } else { (b, a) };
++            let ids: Vec<_> = touches.iter().map(|touch| touch.id).collect();
++            assert_eq!(ids, [a, a, b, first, last, last, c, c]);
++        }
+     }
+ }
