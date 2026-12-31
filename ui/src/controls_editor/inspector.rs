@@ -255,7 +255,7 @@ impl Pane<'_, '_> {
             current,
             self.cx.listener(move |view, value, window, cx| {
                 if view.accepts(generation) && *value != current {
-                    let canvas = view.editor_canvas(window);
+                    let canvas = view.sync_viewport(window).area;
                     change(&mut view.model, *value, canvas);
                     cx.notify();
                 }
@@ -452,7 +452,7 @@ impl Pane<'_, '_> {
                 Button::icon_only(id, label, icon)
                     .variant(ButtonVariant::Ghost)
                     .on_click(self.action(move |view, window, _| {
-                        let canvas = view.editor_canvas(window);
+                        let canvas = view.sync_viewport(window).area;
                         view.model.nudge(dx, dy, canvas);
                     })),
             );

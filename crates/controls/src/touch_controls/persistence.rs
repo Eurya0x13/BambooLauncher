@@ -57,6 +57,9 @@ pub fn save_store_if_unchanged(
     store: &TouchControlsStore,
     original: Option<&[u8]>,
 ) -> Result<()> {
+    if let Some(bytes) = original {
+        document(bytes)?;
+    }
     let _lock = lock(path)?;
     let mut sanitized = store.clone();
     sanitized.sanitize("zh-CN");
@@ -85,7 +88,20 @@ impl SensitivityAxis {
     }
 }
 
-fn document(bytes: &[u8]) -> Result<Value> {
+/// Edit exactly the bytes used for conflict detection. A corrupt file is not a
+/// new layout, even when the game can continue running with its defaults.
+pub fn load_editor_store(
+    path: &Path,
+    language: &str,
+) -> Result<(TouchControlsStore, Option<Vec<u8>>)> {
+    let Some(bytes) = read(path)? else {
+        return Ok((load_store(Some(path), language), None));
+    };
+    let (_, store) = document(&bytes)?;
+    Ok((prepare_store(store, language), Some(bytes)))
+}
+
+fn document(bytes: &[u8]) -> Result<(Value, TouchControlsStore)> {
     let raw: Value = serde_json::from_slice(bytes)?;
     ensure!(
         raw["version"].as_u64() == Some(u64::from(SCHEMA_VERSION)),
@@ -117,8 +133,7 @@ fn document(bytes: &[u8]) -> Result<Value> {
         "Invalid active profile"
     );
     // Check field types without serializing the typed structure back over unknown data.
-    serde_json::from_slice::<TouchControlsStore>(bytes)?;
-    Ok(raw)
+    Ok((raw, serde_json::from_slice(bytes)?))
 }
 
 /// Patch only the selected axis of the live profile. The global selection and
@@ -134,7 +149,7 @@ pub fn save_sensitivity(
     let _lock = lock(path)?;
     let before = read(path)?;
     let mut raw = match &before {
-        Some(bytes) => document(bytes)?,
+        Some(bytes) => document(bytes)?.0,
         None => {
             let store = load_store(Some(path), language);
             ensure!(

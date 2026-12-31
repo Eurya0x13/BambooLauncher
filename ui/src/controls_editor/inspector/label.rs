@@ -19,6 +19,7 @@ impl ControlsEditor {
         let Some(widget) = self.model.selected_widget() else {
             return;
         };
+        self.cancel_touch();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(widget.label));
         let focus = cx.focus_handle().tab_stop(false);
         let previous = window.focused(cx);

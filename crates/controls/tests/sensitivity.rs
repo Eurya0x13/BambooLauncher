@@ -1,6 +1,7 @@
 use bamboo_controls::touch_controls::{
     SensitivityAxis::{Horizontal, Vertical},
-    TouchControlsStore, load_store, save_sensitivity, save_store, save_store_if_unchanged,
+    TouchControlsStore, load_editor_store, load_store, save_sensitivity, save_store,
+    save_store_if_unchanged,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -65,9 +66,34 @@ fn invalid_data_cannot_be_replaced_by_defaults() {
         serde_json::to_vec(&wrong_version).unwrap(),
     ] {
         fs::write(&path, &bad).unwrap();
+        assert!(load_editor_store(&path, "zh-CN").is_err());
+        assert!(save_store_if_unchanged(&path, &store, Some(&bad)).is_err());
         assert!(save_sensitivity(&path, "zh-CN", store.active(), Horizontal, 125).is_err());
         assert_eq!(fs::read(&path).unwrap(), bad);
     }
+}
+
+#[test]
+fn editor_uses_the_opened_bytes_and_keeps_undo_history_when_saving_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("controls.json");
+    let (initial, original) = load_editor_store(&path, "en-US").unwrap();
+    assert!(original.is_none() && !path.exists());
+    save_store_if_unchanged(&path, &initial, None).unwrap();
+
+    let (store, original) = load_editor_store(&path, "en-US").unwrap();
+    assert_eq!(original.as_ref().unwrap(), &fs::read(&path).unwrap());
+    let mut editor = bamboo_controls::editor::Editor::new(store, "en-US");
+    assert!(editor.rename_profile("draft"));
+    let lock = fs::File::open(path.with_added_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(save_store_if_unchanged(&path, editor.store(), original.as_deref()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), *original.as_ref().unwrap());
+    assert!(editor.undo() && !editor.dirty());
+    assert!(editor.redo() && editor.dirty());
+    drop(lock);
+    save_store_if_unchanged(&path, editor.store(), original.as_deref()).unwrap();
+    assert_eq!(load_store(Some(&path), "en-US").active().name, "draft");
 }
 
 #[test]

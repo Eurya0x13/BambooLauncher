@@ -62,6 +62,10 @@ impl ControlsEditor {
                 self.cancel_touch();
             } else if self.model.begin_drag(x, y, area) {
                 self.contact = Some(id);
+            } else {
+                // The empty playfield cannot scroll. A native fling here would
+                // consume the next control press just to stop its momentum.
+                event.consume_move();
             }
             return true;
         }
@@ -86,7 +90,8 @@ impl ControlsEditor {
         true
     }
 
-    pub(super) fn board(&self, area: Canvas, cx: &Context<Self>) -> Div {
+    pub(super) fn board(&self, viewport: EditorViewport, cx: &Context<Self>) -> Div {
+        let area = viewport.area;
         let colors = palette(cx);
         let model = self.inspector.preview(&self.model);
         let owner = cx.weak_entity();
@@ -100,7 +105,10 @@ impl ControlsEditor {
                         return;
                     }
                     let _ = owner.update(cx, |view, cx| {
-                        if view.contact(event, bounds, area, window) {
+                        // The pointer session retains the DOWN callback across redraws.
+                        if view.sync_viewport(window) != viewport
+                            || view.contact(event, bounds, area, window)
+                        {
                             cx.notify();
                         }
                     });

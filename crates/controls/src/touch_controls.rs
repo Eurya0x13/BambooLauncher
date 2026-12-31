@@ -550,13 +550,7 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
 
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<TouchControlsStore>(&text) {
-            Ok(mut store) => {
-                store.sanitize(language);
-                for profile in &mut store.profiles {
-                    presets::upgrade_defaults(profile, language.starts_with("zh"));
-                }
-                store
-            }
+            Ok(store) => prepare_store(store, language),
             Err(error) => {
                 eprintln!(
                     "Invalid touch-controls.json at {}, falling back to defaults: {error}",
@@ -614,9 +608,19 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
     }
 }
 
+fn prepare_store(mut store: TouchControlsStore, language: &str) -> TouchControlsStore {
+    store.sanitize(language);
+    for profile in &mut store.profiles {
+        presets::upgrade_defaults(profile, language.starts_with("zh"));
+    }
+    store
+}
+
 mod persistence;
 
-pub use persistence::{SensitivityAxis, save_sensitivity, save_store, save_store_if_unchanged};
+pub use persistence::{
+    SensitivityAxis, load_editor_store, save_sensitivity, save_store, save_store_if_unchanged,
+};
 
 /// Produce the JSON payload consumed by Android `GameActivity` (`ControlProfile.parse`).
 pub fn layout_for_instance(

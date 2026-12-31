@@ -13,7 +13,9 @@ use crate::design_system::{
 };
 use bamboo_core::{
     editor::{Canvas, Editor, Layer, Target},
-    touch_controls::{PresetKind, WidgetKind, load_store, save_store_if_unchanged},
+    touch_controls::{
+        PresetKind, TouchControlsStore, WidgetKind, load_editor_store, save_store_if_unchanged,
+    },
 };
 use bamboo_ui_widgets::{menu, row, settings::Select, staging::units};
 use gpui_kit::{
@@ -36,15 +38,25 @@ struct GameDraft {
     global: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct EditorViewport {
+    left: Pixels,
+    top: Pixels,
+    area: Canvas,
+    scale: f32,
+}
+
 pub(crate) struct ControlsEditor {
     #[cfg(target_os = "android")]
     game: Option<GameDraft>,
     model: Editor,
     path: PathBuf,
     original: Option<Vec<u8>>,
+    open_error: Option<&'static str>,
     inspector: inspector::Inspector,
     hidden: bool,
     contact: Option<u64>,
+    viewport: Option<EditorViewport>,
     focus: FocusHandle,
     dialog: FocusHandle,
     prompt: Option<Prompt>,
@@ -69,17 +81,28 @@ impl ControlsEditor {
             }
         })
         .detach();
-        let original = std::fs::read(&path).ok();
-        let store = load_store(Some(&path), &language);
+        let (store, original, open_error) = match load_editor_store(&path, &language) {
+            Ok((store, bytes)) => (store, bytes, None),
+            Err(error) => {
+                log::warn!("Cannot open touch layout: {error:#}");
+                (
+                    TouchControlsStore::default_for_language(&language),
+                    None,
+                    Some(tr!("无法读取按键布局。请检查文件后重新打开编辑器。")),
+                )
+            }
+        };
         Self {
             #[cfg(target_os = "android")]
             game: None,
             model: Editor::new(store, &language),
             path,
             original,
+            open_error,
             inspector: Default::default(),
             hidden: false,
             contact: None,
+            viewport: None,
             focus,
             dialog: cx.focus_handle(),
             prompt: None,
@@ -99,14 +122,20 @@ impl ControlsEditor {
     ) {
         let mut store = self.model.store().clone();
         let global = bound.then(|| store.active_profile_id.clone());
+        self.game = Some(GameDraft { session, global });
+        if self.open_error.is_some() {
+            return;
+        }
         if store.profiles.iter().any(|p| p.id == profile.id) {
             store.active_profile_id = profile.id.clone();
         } else if store.profiles.len() < bamboo_core::touch_controls::MAX_PROFILES {
             store.profiles.push(profile.clone());
             store.active_profile_id = profile.id.clone();
+        } else {
+            self.open_error = Some(tr!("当前游戏的布局已不存在，且方案数量已达上限。"));
+            return;
         }
         self.model = Editor::new(store, language);
-        self.game = Some(GameDraft { session, global });
     }
 
     fn in_game(&self) -> bool {
@@ -145,6 +174,9 @@ impl ControlsEditor {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_error.is_some() {
+            return;
+        }
         // A running game can edit the same file. Do not silently clobber a newer profile.
         let current = match std::fs::read(&self.path) {
             Ok(bytes) => Some(bytes),
@@ -175,6 +207,7 @@ impl ControlsEditor {
     }
 
     fn fail(&mut self, error: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_touch();
         self.error = Some(error);
         self.dialog.focus(window, cx);
         cx.notify();
@@ -196,6 +229,10 @@ impl ControlsEditor {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_error.is_some() {
+            self.finish(false, window, cx);
+            return;
+        }
         self.prompt = None;
         self.error = None;
         self.focus.focus(window, cx);
@@ -203,7 +240,7 @@ impl ControlsEditor {
     }
 
     pub(crate) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.prompt.is_some() || self.error.is_some() {
+        if self.open_error.is_some() || self.prompt.is_some() || self.error.is_some() {
             self.dismiss(window, cx);
         } else if self.contact.is_some() {
             self.cancel_touch();
@@ -247,7 +284,11 @@ impl ControlsEditor {
                 tr!("替换当前方案中的游戏按键和菜单按键。"),
                 tr!("载入"),
             ),
-            None => (tr!("操作失败"), self.error.as_deref()?, tr!("知道了")),
+            None => (
+                tr!("操作失败"),
+                self.open_error.or(self.error.as_deref())?,
+                tr!("知道了"),
+            ),
         };
         let cancel = Button::new("editor-cancel", tr!("取消"))
             .variant(ButtonVariant::Tonal)
@@ -305,23 +346,44 @@ impl ControlsEditor {
         }
     }
 
-    fn editor_canvas(&self, window: &Window) -> Canvas {
+    fn sync_viewport(&mut self, window: &Window) -> EditorViewport {
         let space = window.viewport_size();
         let safe = Self::safe(window);
-        Canvas::new(
-            (space.width - safe.left - safe.right).into(),
-            (space.height - safe.top - safe.bottom).into(),
-            1.,
-        )
+        let viewport = EditorViewport {
+            left: safe.left,
+            top: safe.top,
+            area: Canvas::new(
+                (space.width - safe.left - safe.right).into(),
+                (space.height - safe.top - safe.bottom).into(),
+                1.,
+            ),
+            scale: window.scale_factor(),
+        };
+        // An inset can move the origin without resizing the board. Cancel the preview
+        // before it can be committed in another coordinate space, even without a MOVE.
+        if self
+            .viewport
+            .replace(viewport)
+            .is_some_and(|old| old != viewport)
+        {
+            self.cancel_touch();
+        }
+        viewport
     }
 }
 
 impl Render for ControlsEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.open_error.is_some() {
+            return div()
+                .id("controls-editor")
+                .size_full()
+                .children(self.confirmation(window, cx));
+        }
+        let viewport = self.sync_viewport(window);
         self.inspector.sync(&self.model, window, cx);
         let colors = palette(cx);
-        let area = self.editor_canvas(window);
-        let safe = Self::safe(window);
+        let area = viewport.area;
         let scale = f32::from(window.rem_size()) / 16.;
         let width = area.width / scale;
         let dragging = self.model.dragging();
@@ -338,7 +400,7 @@ impl Render for ControlsEditor {
             .justify_center()
             .text_color(colors.text_muted)
             .child(crate::design_system::icon(IconName::Plus));
-        let board = self.board(area, cx);
+        let board = self.board(viewport, cx);
         let toolbar = (!dragging).then(|| self.toolbar(area, scale, cx));
         let inspector = dock.map(|rect| {
             let span = (width * 0.4)
@@ -361,8 +423,8 @@ impl Render for ControlsEditor {
         });
         let content = div()
             .absolute()
-            .left(safe.left)
-            .top(safe.top)
+            .left(viewport.left)
+            .top(viewport.top)
             .w(px(area.width))
             .h(px(area.height))
             .child(board)

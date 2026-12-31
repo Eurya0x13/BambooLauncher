@@ -86,6 +86,7 @@ public final class ControlOverlayView extends View {
     private final long[] pDownTime = new long[MAX_POINTERS];
     private final long[] pLastTime = new long[MAX_POINTERS];
     private final boolean[] pDragged = new boolean[MAX_POINTERS];
+    private final boolean[] pSwipeRelocated = new boolean[MAX_POINTERS];
     private final float[] pAccumDist = new float[MAX_POINTERS];
 
     // Joystick runtime state.
@@ -241,6 +242,11 @@ public final class ControlOverlayView extends View {
     }
 
     public void releaseAllInputs() {
+        // UP posts host actions outside pointer dispatch. A profile, capture or
+        // Surface change can retire their owning input stream before that post runs.
+        if (settingsAction != null) removeCallbacks(settingsAction);
+        if (inputAction != null) removeCallbacks(inputAction);
+
         boolean menuLayer = !captured;
         for (int i = 0; i < MAX_POINTERS; i++) {
             if (pRole[i] == ROLE_MENU_PASS && sink != null) {
@@ -295,6 +301,17 @@ public final class ControlOverlayView extends View {
             // Keep each pointer's owner and the joystick origin until UP or CANCEL.
             updateSafeInsets(insets);
             recomputeLayout();
+            for (int i = 0; i < MAX_POINTERS; i++) {
+                if (pRole[i] != ROLE_SWIPE_BUTTON) continue;
+
+                // A stationary finger also receives MOVE when another finger moves,
+                // and UP includes a final move sample. Only resume sliding after
+                // this finger moves away from its position at the layout change.
+                pSwipeRelocated[i] =
+                        hitTestWidget(pLastX[i], pLastY[i], captured, true) != pWidget[i];
+                pDownX[i] = pLastX[i];
+                pDownY[i] = pLastY[i];
+            }
         }
 
         return super.onApplyWindowInsets(insets);
@@ -523,6 +540,7 @@ public final class ControlOverlayView extends View {
         pDownX[slot] = pLastX[slot] = x;
         pDownY[slot] = pLastY[slot] = y;
         pDownTime[slot] = pLastTime[slot] = timeNs;
+        pSwipeRelocated[slot] = false;
         pDragged[slot] = false;
         pAccumDist[slot] = 0f;
         pWidget[slot] = -1;
@@ -578,7 +596,8 @@ public final class ControlOverlayView extends View {
         // The floating joystick owns unhandled touches on the left half so the left thumb
         // cannot take over the camera.
         int floatingJoy = findFloatingJoystickIndex();
-        if (floatingJoy >= 0 && joystickPointerSlot < 0 && x < getWidth() * 0.48f) {
+        if (floatingJoy >= 0 && joystickPointerSlot < 0 && x < getWidth() * 0.48f
+                && insideControls(x, y)) {
             assignJoystick(slot, floatingJoy, x, y);
             return;
         }
@@ -632,6 +651,12 @@ public final class ControlOverlayView extends View {
                 emitLookDelta(slot, x, y, dx, dy, dtNs);
                 break;
             case ROLE_SWIPE_BUTTON: {
+                if (pSwipeRelocated[slot]) {
+                    float mx = x - pDownX[slot], my = y - pDownY[slot];
+                    if (mx * mx + my * my <= 64f * density * density) break;
+                    pSwipeRelocated[slot] = false;
+                }
+
                 int current = pWidget[slot];
                 int next = hitTestWidget(x, y, captured, true);
 
@@ -657,8 +682,11 @@ public final class ControlOverlayView extends View {
 
         int role = pRole[slot];
         int widgetIdx = pWidget[slot];
-        boolean hostTap = role == ROLE_BUTTON && widgetIdx >= profile.widgets.size() && completed &&
-                !pDragged[slot] && Math.hypot(x - pDownX[slot], y - pDownY[slot]) <= 8f * density;
+        // Insets may move the host buttons even while a finger stays still.
+        // Recheck the original target, including its normal touch padding.
+        boolean hostTap = role == ROLE_BUTTON && widgetIdx >= profile.widgets.size() && completed
+                && !pDragged[slot] && Math.hypot(x - pDownX[slot], y - pDownY[slot]) <= 8f * density
+                && hitTestWidget(x, y, captured, false) == widgetIdx;
 
         pId[slot] = MotionEvent.INVALID_POINTER_ID;
         pRole[slot] = ROLE_NONE;
@@ -924,7 +952,16 @@ public final class ControlOverlayView extends View {
         return !widget.isJoystick() && widget.swipeThrough && "hold".equals(widget.trigger);
     }
 
+    private boolean insideControls(float x, float y) {
+        return x >= safeLeft && x < getWidth() - safeRight
+                && y >= safeTop && y < getHeight() - safeBottom;
+    }
+
     private int hitTestWidget(float x, float y, boolean captured, boolean swipeOnly) {
+        // Clip expanded hitboxes only. Camera, menu passthrough and existing
+        // pointer owners must still receive motion and terminal events.
+        if (!insideControls(x, y)) return -1;
+
         int best = -1;
         boolean bestInside = false;
         float bestDistance = Float.POSITIVE_INFINITY;

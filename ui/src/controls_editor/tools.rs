@@ -8,6 +8,10 @@ enum Action {
     Load(PresetKind),
     Choose(Target),
     Profile(usize),
+    SwitchLayer,
+    Test,
+    Show,
+    Close,
     Grid,
     Snap,
     Hide,
@@ -62,7 +66,21 @@ fn toolbar_lane(editor: &Editor, area: Canvas, scale: f32) -> (f32, f32) {
 impl ControlsEditor {
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         use Action::*;
+        // A second finger can activate a tool while the board still owns a press.
+        // A dialog or trial mode can consume its UP before the editor sees it.
+        self.cancel_touch();
         match action {
+            SwitchLayer => self.model.set_layer(if self.model.layer() == Layer::Game {
+                Layer::Menu
+            } else {
+                Layer::Game
+            }),
+            Test => self.model.set_testing(true),
+            Show => {
+                self.hidden = false;
+                self.model.set_testing(false);
+            }
+            Close => return self.close(window, cx),
             Add(kind) => {
                 if self.model.add(kind) {
                     self.inspector.open_details(&self.model);
@@ -162,9 +180,9 @@ impl ControlsEditor {
             active.name.clone().into(),
             choices,
             active.id.clone(),
-            cx.listener(|v, id: &String, _, cx| {
-                if v.model.select_profile(id) {
-                    cx.notify();
+            cx.listener(|v, id: &String, w, cx| {
+                if let Some(i) = v.model.store().profiles.iter().position(|p| p.id == *id) {
+                    v.act(Action::Profile(i), w, cx);
                 }
             }),
         )
@@ -305,11 +323,7 @@ impl ControlsEditor {
                 div().occlude().child(
                     Button::labeled_icon("editor-show", label, IconName::Eye)
                         .variant(ButtonVariant::Primary)
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.hidden = false;
-                            v.model.set_testing(false);
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|v, _, w, cx| v.act(Action::Show, w, cx))),
                 ),
             );
         }
@@ -319,7 +333,7 @@ impl ControlsEditor {
                 + logical::SPACE_S8;
         let close = Button::icon_only("editor-exit", tr!("关闭"), IconName::X)
             .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|v, _, w, cx| v.close(w, cx)));
+            .on_click(cx.listener(|v, _, w, cx| v.act(Action::Close, w, cx)));
         let history = (!compact).then(|| {
             [
                 (
@@ -348,20 +362,10 @@ impl ControlsEditor {
         let switch = Button::icon_only("editor-layer", tr!("切换游戏与菜单图层"), IconName::Layers)
             .variant(ButtonVariant::Ghost)
             .selected(layer == Layer::Menu)
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.model.set_layer(if v.model.layer() == Layer::Game {
-                    Layer::Menu
-                } else {
-                    Layer::Game
-                });
-                cx.notify();
-            }));
+            .on_click(cx.listener(|v, _, w, cx| v.act(Action::SwitchLayer, w, cx)));
         let play = Button::icon_only("editor-test", tr!("试按"), IconName::Play)
             .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.model.set_testing(true);
-                cx.notify();
-            }));
+            .on_click(cx.listener(|v, _, w, cx| v.act(Action::Test, w, cx)));
         let save = if compact {
             Button::icon_only("editor-save", tr!("保存"), IconName::Save)
         } else {

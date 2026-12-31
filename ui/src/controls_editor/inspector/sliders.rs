@@ -118,7 +118,7 @@ impl Field {
             let Some(before) = view.model.selected_widget() else {
                 return;
             };
-            let canvas = view.editor_canvas(window);
+            let canvas = view.sync_viewport(window).area;
             let previous = view.inspector.preview.take();
             match event {
                 SliderEvent::Change(value) => {
