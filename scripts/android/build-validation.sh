@@ -175,7 +175,8 @@ apply_mobile_patches() (
         fi
     done
     for name in official surface-config inline-ime first-present document-tree \
-            looper-wake system-back touch contact-reset touch-stream touch-samples window-touch; do
+            looper-wake system-back touch contact-reset touch-stream touch-samples window-touch \
+            prediction-batch; do
         patch="$gpui_patches/gpui-mobile-$name.patch"
         if [[ -n "$release_tag" ]]; then
             git apply --cached "$patch"

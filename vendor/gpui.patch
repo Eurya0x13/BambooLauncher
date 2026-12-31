@@ -496,24 +496,26 @@
          self.dispatch_tree.clear();
          self.scene.clear();
          self.input_handlers.clear();
-@@ -1180,6 +1308,16 @@
+@@ -1180,6 +1308,18 @@
                  })),
              })
              .into_inner()
 +    }
 +
 +    fn touch_hit_test(&self, position: Point<Pixels>) -> HitTest {
-+        if let Some(id) = extra_touch_target(&self.hitboxes, position) {
-+            let mut test = HitTest::default();
-+            test.ids.push(id);
-+            test.hover_hitbox_count = 1;
-+            return test;
++        let mut test = self.hit_test(position);
++        if let Some(id) = extra_touch_target(&self.hitboxes, position)
++            && !test.ids.contains(&id)
++        {
++            // Keep the panel and its scroll ancestors in their original hit-test order.
++            test.ids.insert(0, id);
++            test.hover_hitbox_count += 1;
 +        }
-+        self.hit_test(position)
++        test
      }
  
      pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-@@ -1551,6 +1689,7 @@
+@@ -1551,6 +1691,7 @@
      pub(crate) rendered_frame: Frame,
      pub(crate) next_frame: Frame,
      next_hitbox_id: HitboxId,
@@ -521,7 +523,7 @@
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
      pub(crate) next_tooltip_id: TooltipId,
-@@ -1586,6 +1725,8 @@
+@@ -1586,6 +1727,8 @@
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
      touch_gestures: TouchGestureRecognizer,
@@ -530,7 +532,7 @@
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
      long_press_capture: Option<EntityId>,
-@@ -2755,7 +2896,8 @@
+@@ -2755,7 +2898,8 @@
              rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame_callbacks,
@@ -540,7 +542,7 @@
              native_views: Vec::new(),
              next_native_view_id: 0,
              next_tooltip_id: TooltipId::default(),
-@@ -2784,6 +2926,8 @@
+@@ -2784,6 +2928,8 @@
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
@@ -549,7 +551,7 @@
              touch_gestures: TouchGestureRecognizer::new(
                  cx.platform
                      .gestures()
-@@ -4854,6 +4998,7 @@
+@@ -4854,6 +5000,7 @@
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -557,7 +559,7 @@
              input_handlers_index: self.next_frame.input_handlers.len(),
              cursor_styles_index: self.next_frame.cursor_styles.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-@@ -4887,6 +5032,12 @@
+@@ -4887,6 +5034,12 @@
          self.next_frame.mouse_listeners.extend(
              self.rendered_frame.mouse_listeners
                  [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
@@ -570,7 +572,7 @@
                  .iter_mut()
                  .map(|listener| listener.take()),
          );
-@@ -6282,10 +6433,43 @@
+@@ -6282,10 +6435,43 @@
      ///
      /// This method should only be called as part of the prepaint phase of element drawing.
      pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
@@ -615,7 +617,7 @@
          self.next_hitbox_id = self.next_hitbox_id.next();
          let hitbox = Hitbox {
              id,
-@@ -6820,6 +7004,61 @@
+@@ -6820,6 +7006,61 @@
          self.touch_prediction_enabled = enabled;
      }
  
@@ -677,7 +679,7 @@
      /// Runs the portable gesture recognizer over a raw touch event and
      /// dispatches whatever it resolves (scroll steps, synthesized taps)
      /// through the ordinary mouse-event path.
-@@ -6828,7 +7067,28 @@
+@@ -6828,7 +7069,28 @@
          if !self.touch_prediction_enabled {
              event.predicted_position = None;
          }
@@ -706,7 +708,7 @@
          if event.phase == crate::TouchPhase::Started
              && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
          {
-@@ -6844,6 +7104,14 @@
+@@ -6844,6 +7106,14 @@
              tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
              self.dispatch_recognized_touch_gesture(gesture, cx);
          }
@@ -721,7 +723,7 @@
          if event.phase == crate::TouchPhase::Started {
              self.schedule_long_press_timer(cx);
          } else if self.touch_gestures.pending_long_press().is_none() {
-@@ -6870,9 +7138,10 @@
+@@ -6870,9 +7140,10 @@
                  self.dispatch_mouse_event(&scroll_wheel, cx);
              }
              RecognizedTouchGesture::Tap { down, up } => {
@@ -733,7 +735,7 @@
                  cx.propagate_event = true;
                  self.dispatch_mouse_event(&up, cx);
              }
-@@ -6926,6 +7195,20 @@
+@@ -6926,6 +7197,20 @@
                  window.long_press_timer.take();
                  if let Some(gesture) = window.touch_gestures.offer_long_press(touch_id) {
                      window.dispatch_recognized_touch_gesture(gesture, cx);
@@ -754,7 +756,7 @@
                  }
              })
              .with_context(|| {
-@@ -6950,7 +7233,14 @@
+@@ -6950,7 +7235,14 @@
      }
  
      fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
@@ -770,7 +772,7 @@
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
-@@ -8901,6 +9191,55 @@
+@@ -8901,6 +9193,75 @@
          Ok(())
      } else {
          ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
@@ -790,6 +792,26 @@
 +            },
 +            behavior: HitboxBehavior::Normal,
 +        }
++    }
++
++    #[test]
++    fn extended_hit_keeps_panel_hover_and_only_scroll_below_it() {
++        let mut frame = Frame::new(DispatchTree::new(Default::default(), Default::default()));
++        let mut background = action(1, 0.);
++        background.id.1 = None;
++        let mut panel = action(2, 0.);
++        panel.id.1 = None;
++        panel.behavior = HitboxBehavior::BlockMouseExceptScroll;
++        frame.hitboxes = vec![background, panel, action(3, 8.)];
++        let at = point(px(6.), px(20.));
++        let hit = frame.touch_hit_test(at);
++        assert_eq!(hit.hover_hitbox_count, 2);
++        assert_eq!(hit.ids.iter().map(|id| id.0).collect::<Vec<_>>(), [3, 2, 1]);
++        frame.hitboxes[1].behavior = HitboxBehavior::BlockMouse;
++        let hit = frame.touch_hit_test(at);
++        assert_eq!(hit.hover_hitbox_count, 2);
++        assert_eq!(hit.ids.iter().map(|id| id.0).collect::<Vec<_>>(), [3, 2]);
++        assert_eq!(frame.hit_test(at).ids.len(), 1);
 +    }
 +
 +    #[test]

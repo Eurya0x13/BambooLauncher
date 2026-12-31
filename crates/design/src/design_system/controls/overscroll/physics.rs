@@ -83,7 +83,9 @@ impl Motion {
         let speed = step / dt;
         if let Some(stretch) = self.stretch {
             let fraction = (excess / step).clamp(0., 1.);
-            let edge_time = now - Duration::from_secs_f32(dt * fraction);
+            let edge_time = now
+                .checked_sub(Duration::from_secs_f32(dt * fraction))
+                .unwrap_or(now);
             self.launch(edge_time, stretch.absorb(speed));
         } else {
             self.launch(now, speed.clamp(-8000., 8000.));
