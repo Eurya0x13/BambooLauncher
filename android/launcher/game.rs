@@ -214,3 +214,17 @@ extern "system" fn Java_dev_bamboo_game_GameWindow_validInputSlots(
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_bamboo_game_FrameRateHud_nativeSample(
+    _: *mut JNIEnv,
+    _: jclass,
+    session: jlong,
+    mask: jint,
+    rates: jlong,
+    cpu: jint,
+    rss: jlong,
+    temperature: jint,
+) {
+    game::publish_hud(session, mask, rates, cpu, rss, temperature);
+}

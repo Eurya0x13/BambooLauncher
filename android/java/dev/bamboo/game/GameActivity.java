@@ -746,10 +746,6 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         if (settingsWindow != null) {
             applyOverlayRefreshRate(settingsWindow.getContentView(), modeId, rate);
         }
-
-        if (frameRateHud != null) {
-            frameRateHud.syncDisplayMode(modeId, rate);
-        }
     }
 
     private void publishDisplayModes(
@@ -995,21 +991,17 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         if (performance != null) performance.sceneChanged(nativeGameScene());
 
         long session = nativePadSession();
-        if (session == 0) {
-            dismissControlOverlay();
-            uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
-            return;
-        }
-
-        // The popup keeps game focus for rendering, but owns the IME. Do not consume
-        // a pending game text request until the panel has surrendered its keyboard.
         boolean captured = (session & 1L) != 0;
-        if (settingsWindow == null && textInput != null) textInput.cursorChanged(captured);
-        if (settingsWindow != null || (textInput != null && textInput.isOpen())) {
+        if (session != 0 && settingsWindow == null && textInput != null) {
+            textInput.cursorChanged(captured);
+        }
+        boolean inputs = session != 0 && (textInput == null || !textInput.isOpen());
+        if (settingsWindow != null || (!inputs && !hudOptions.enabled)) {
             dismissControlOverlay();
             uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
             return;
         }
+        if (!inputs) session = 0;
 
         if (controlOverlay != null && controlSession != session) {
             controlOverlay.releaseAllInputs();
@@ -1018,6 +1010,13 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         external.session(session);
         controlSession = session;
         ensureControlOverlay(decor);
+        // Retain a read-only HUD above the game while chat owns the IME. The entire
+        // popup must pass through touches, including on the old button locations.
+        if (livePanel != null && controlOverlayWindow.isTouchable() != inputs) {
+            livePanel.showHudOnly(!inputs);
+            controlOverlayWindow.setTouchable(inputs);
+            controlOverlayWindow.update();
+        }
         if (gyroscope != null) gyroscope.sync();
 
         if (controlOverlay != null) {
@@ -1125,6 +1124,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         try {
             window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
             livePanel = panel;
+            if (frameRateHud != null) frameRateHud.publish(panel);
             controlOverlay = view;
             controlOverlayWindow = window;
             applyOverlayRefreshRate(view, appliedPreferredModeId, appliedPreferredRefreshRate);
@@ -1375,6 +1375,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         return path == null || path.isEmpty() ? null : new File(path);
     }
 
+    void publishHud(FrameRateHud source) {
+        if (frameRateHud == source) source.publish(livePanel);
+    }
+
     private void refreshFrameRates() {
         View decor = getWindow().getDecorView();
         if (hudOptions == null || !hudOptions.enabled || settingsWindow != null ||
@@ -1385,11 +1389,9 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         }
 
         if (frameRateHud == null) {
-            FrameRateHud hud = new FrameRateHud(this, decor, hudOptions, controlProfile);
-            if (!hud.isShowing()) return;
-
-            frameRateHud = hud;
+            frameRateHud = new FrameRateHud(this, hudOptions);
             nativeShowFrameRates(hudOptions.needsFrames());
+            frameRateHud.publish(livePanel);
         } else {
             frameRateHud.update(hudOptions.needsFrames()
                     ? nativeFrameRates(nativeGameScene() == GamePerformanceManager.WORLD) : -1L);
@@ -1405,7 +1407,6 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
 
         if (frameRateHud != null) {
             nativeShowFrameRates(false);
-            frameRateHud.dismiss();
             frameRateHud = null;
         }
     }

@@ -345,6 +345,9 @@ fn label_scale(label: &str, rect: Rect, round: bool, window: &Window) -> f32 {
 mod live;
 
 #[cfg(target_os = "android")]
+pub(crate) use live::hud_room;
+
+#[cfg(target_os = "android")]
 pub(crate) fn live_board(
     profile: &bamboo_core::touch_controls::TouchProfile,
     data: &[f32],

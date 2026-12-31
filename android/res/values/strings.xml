@@ -24,18 +24,6 @@
     <string name="startup_window_ready">Game frame ready</string>
     <string name="game_debug_key" translatable="false">F3</string>
     <string name="game_debug_hud">Minecraft debug screen (F3)</string>
-    <string name="game_cpu" translatable="false">CPU</string>
-    <string name="game_rss">RSS</string>
-    <string name="game_battery_temperature">Battery</string>
-    <string name="game_percent" translatable="false">%1$d%%</string>
-    <string name="game_rss_gib" translatable="false">%1$.2f GiB</string>
-    <string name="game_temperature_celsius" translatable="false">%1$.1f°C</string>
-    <string name="game_fps_submit">Submit FPS</string>
-    <string name="game_fps_present">Display FPS</string>
-    <string name="game_frame_time_present">Frame</string>
-    <string name="game_frame_time_ms" translatable="false">%1$s ms</string>
-    <string name="game_fps_unavailable" translatable="false">—</string>
-    <string name="game_fps_estimated" translatable="false">≈%1$s</string>
     <string name="game_move_forward">Move forward (W)</string>
     <string name="game_move_left">Move left (A)</string>
     <string name="game_move_back">Move backward (S)</string>
@@ -54,10 +42,6 @@
     <string name="game_performance">Show performance overlay</string>
     <string name="game_metrics">Displayed metrics</string>
     <string name="game_metric_count">%1$d of %2$d selected</string>
-    <string name="game_battery_label">Battery temperature</string>
-    <string name="game_memory_label">Game memory (RSS)</string>
-    <string name="game_cpu_label">Game CPU usage</string>
-    <string name="game_time_label">Display frame time</string>
     <string name="game_current_layout">Active layout</string>
     <string name="game_sensitivity_x">Horizontal sensitivity</string>
     <string name="game_sensitivity_y">Vertical sensitivity</string>

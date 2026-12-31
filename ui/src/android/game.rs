@@ -1,5 +1,6 @@
 //! One embedded GPUI window per game process. Popup sessions own their views and drafts.
 use super::*;
+mod hud;
 use crate::{
     controls_editor::ControlsEditor,
     design_system::{
@@ -68,6 +69,8 @@ impl Options {
 enum Event {
     Open(Box<Options>),
     Frame,
+    Hud(hud::Sample),
+    HudOnly(bool),
     Back,
     Edited(Option<Box<TouchProfile>>),
     Close,
@@ -92,6 +95,17 @@ static LATEST: std::sync::Mutex<Pending> = std::sync::Mutex::new(Pending {
     session: None,
     values: Vec::new(),
 });
+
+pub fn publish_hud(session: i64, mask: i32, rates: i64, cpu: i32, rss: i64, temperature: i32) {
+    let sample = hud::Sample {
+        mask,
+        rates,
+        cpu,
+        rss,
+        temperature,
+    };
+    let _ = EVENTS.0.try_send((session, Event::Hud(sample)));
+}
 
 pub fn display(session: i64, values: &[f32]) {
     let mut pending = LATEST.lock().unwrap_or_else(|error| error.into_inner());
@@ -122,6 +136,7 @@ pub fn input(id: i64, action: i32) {
     let event = match action {
         0 => Event::Back,
         3 => Event::Close,
+        5 | 6 => Event::HudOnly(action == 5),
         _ => return,
     };
     let _ = EVENTS.0.try_send((id, event));
@@ -235,6 +250,8 @@ struct Settings {
     focus: FocusHandle,
     fields: Vec<Range>,
     frame: Vec<f32>,
+    hud: hud::Bar,
+    hud_only: bool,
     saving: bool,
     close_after_save: bool,
 }
@@ -261,6 +278,8 @@ impl Settings {
             focus,
             fields: Vec::new(),
             frame: Vec::new(),
+            hud: hud::Bar::default(),
+            hud_only: false,
             saving: false,
             close_after_save: false,
         };
@@ -400,6 +419,8 @@ impl Settings {
 
     fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Event::Hud(sample) if self.options.live => self.hud.update(sample, window),
+            Event::HudOnly(only) if self.options.live => self.hud_only = only,
             Event::Frame if self.options.live => {
                 let mut next = LATEST.lock().unwrap_or_else(|error| error.into_inner());
                 if next.session != Some(self.session) {
@@ -683,12 +704,12 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::InteractiveElement as _;
         if self.options.live {
-            return crate::controls_editor::live_board(
-                &self.options.profile,
-                &self.frame,
-                window,
-                cx,
-            );
+            let board = if self.hud_only {
+                div().relative().size_full()
+            } else {
+                crate::controls_editor::live_board(&self.options.profile, &self.frame, window, cx)
+            };
+            return board.children(self.hud.draw(&self.frame, window));
         }
         if let Some(editor) = &self.editor {
             return div().size_full().child(editor.clone());

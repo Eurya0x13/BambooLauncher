@@ -2214,6 +2214,9 @@ The game will start. Enter your world and choose Open to LAN to invite friends."
 "设备没有可用的陀螺仪。" = "No gyroscope available on this device."
 "陀螺仪灵敏度" = "Gyro sensitivity"
 
+"帧时间" = "Frame"
+"电池" = "Battery"
+
 [formats]
 "查看 {} 个实例" = "Show {} instances"
 "{} 个实例" = "{} instances"

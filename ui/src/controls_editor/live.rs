@@ -4,11 +4,28 @@ use super::*;
 #[cfg(target_os = "android")]
 use bamboo_core::touch_controls::TouchProfile;
 
-#[cfg(target_os = "android")]
 const STRIDE: usize = 11;
 // Same hit geometry as ControlOverlayView.SPRINT_TARGET_DP, independent of text scale.
 #[cfg(target_os = "android")]
 const SPRINT_TARGET_DP: f32 = 13.;
+
+// Reserve controls from both layers so the counter stays put when opening a menu.
+pub(crate) fn hud_room(data: &[f32], density: f32, width: f32, bottom: f32, usable: f32) -> f32 {
+    let center = width * 0.5;
+    let mut room = usable;
+    for rect in data.chunks_exact(STRIDE) {
+        if rect[2] >= bottom * density || rect[3] <= 0. {
+            continue;
+        }
+        let left = rect[1] / density;
+        let right = (rect[1] + rect[3]) / density;
+        let gap = (left - center).max(center - right) - logical::SPACE_S1;
+        if gap > 0. {
+            room = room.min(2. * gap);
+        }
+    }
+    room
+}
 
 struct Sample {
     face: Face,
@@ -168,6 +185,17 @@ fn sprint_target(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hud_reserves_hidden_menu_buttons_only_at_the_top() {
+        let mut frame = [0.; STRIDE * 2];
+        frame[1..4].copy_from_slice(&[1800., 0., 150.]);
+        frame[STRIDE + 1..STRIDE + 4].copy_from_slice(&[900., 120., 120.]);
+        assert_eq!(hud_room(&frame, 3., 800., 24., 740.), 392.);
+        frame[0] = 1.;
+        assert_eq!(hud_room(&frame, 3., 800., 24., 740.), 392.);
+        assert_eq!(hud_room(&[], 3., 800., 24., 740.), 740.);
+    }
+
     use super::*;
 
     #[test]

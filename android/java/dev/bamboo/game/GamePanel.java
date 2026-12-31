@@ -114,6 +114,10 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         if (controls != null) controls.setVisibility(VISIBLE);
     }
 
+    void showHudOnly(boolean only) {
+        if (!closed) nativeInput(session, only ? 5 : 6);
+    }
+
     void back() {
         if (closed) return;
         cancel();
