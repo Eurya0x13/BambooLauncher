@@ -511,6 +511,9 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
         Ok(text) => match serde_json::from_str::<TouchControlsStore>(&text) {
             Ok(mut store) => {
                 store.sanitize(language);
+                for profile in &mut store.profiles {
+                    presets::upgrade_defaults(profile, language.starts_with("zh"));
+                }
                 store
             }
             Err(error) => {
