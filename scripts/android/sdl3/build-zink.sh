@@ -1,16 +1,45 @@
 #!/usr/bin/env bash
-# Use the verified Mesa archive and NDK cross file prepared for Turnip.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 project="$here/../../../android/third_party/zink"
-work="$1"
+source "$here/../toolchain.sh"
+work="$1/mesa-26.3.1"
 ndk="$2"
 dest="$3"
 src="$work/zink-source"
 build="$work/zink-build"
-bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-# Keep upstream Turnip pristine. Reapply changes to fresh sources when the
-# adapter changes, without touching unrelated sources in an incremental build.
+bin="$ndk/toolchains/llvm/prebuilt/$BAMBOO_ANDROID_HOST_TAG/bin"
+archive="$work.tar.xz"
+digest=4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
+bamboo_fetch_verified "https://archive.mesa3d.org/${archive##*/}" "$digest" "$archive" 600
+if [[ ! -f "$work/source/.extracted" ]]; then
+    mkdir -p "$work/source"
+    tar -xJf "$archive" -C "$work/source" --strip-components=1
+    touch "$work/source/.extracted"
+fi
+
+cat > "$work/android.ini.new" <<INI
+[binaries]
+c = '$bin/aarch64-linux-android29-clang'
+cpp = '$bin/aarch64-linux-android29-clang++'
+ar = '$bin/llvm-ar'
+strip = '$bin/llvm-strip'
+pkg-config = ['env', 'PKG_CONFIG_LIBDIR=/nonexistent', 'pkg-config']
+
+[built-in options]
+c_link_args = ['-static-libstdc++']
+cpp_link_args = ['-static-libstdc++']
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'armv8'
+endian = 'little'
+INI
+install -C -m 644 "$work/android.ini.new" "$work/android.ini"
+rm "$work/android.ini.new"
+
+# Keep the original files for incremental WSI patch updates.
 if [[ ! -f "$src/.extracted" ]]; then
     mkdir -p "$src"
     cp -a "$work/source/." "$src/"

@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 
 CONFIG = Path(__file__).resolve().parents[3] / "scripts/android/sdl3/vulkan-driver.sh"
@@ -51,6 +52,61 @@ class VulkanDriverPackageTest(unittest.TestCase):
                 (directory / f"libvulkan_{name}.so").write_bytes(b"driver")
 
             self.assertNotEqual(self.resolve(directory).returncode, 0)
+
+    def unpack(self, archive, kind):
+        return subprocess.run(
+            ["bash", "-euc", '''
+                source "$1"
+                unpack_vulkan_driver "$2" "$3" "$4"
+                vulkan_driver_package "$4"
+                echo "$driver_kind $archive_name $driver_library $driver_url $driver_sha256"
+            ''', "test", str(CONFIG), kind, str(archive), str(archive.parent)],
+            text=True, capture_output=True,
+        )
+
+    def test_turnip_keeps_apk_name_and_uses_local_notice(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            archive = directory / "driver.zip"
+            with ZipFile(archive, "w") as package:
+                package.writestr("libvulkan_freedreno.so", b"turnip")
+                package.writestr("NOTICE.txt", "unexpected upstream notice")
+
+            result = self.unpack(archive, "turnip")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            kind, filename, library, url, digest = result.stdout.split()
+            self.assertEqual(kind, "turnip")
+            self.assertEqual(library, "libvulkan_turnip.so")
+            self.assertTrue(filename.endswith(".zip"))
+            self.assertTrue(url.endswith("/" + filename))
+            self.assertEqual((directory / library).read_bytes(), b"turnip")
+            self.assertFalse((directory / "libvulkan_freedreno.so").exists())
+            notice = (directory / "TURNIP-NOTICE").read_text()
+            self.assertIn("Turnip and Freedreno contributors", notice)
+            self.assertNotIn("unexpected upstream notice", notice)
+            self.assertIn(url, notice)
+            self.assertIn(digest, notice)
+
+    def test_panvk_keeps_its_archive_notice(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            archive = directory / "driver.zip"
+            with ZipFile(archive, "w") as package:
+                package.writestr("libvulkan_panfrost.so", b"panvk")
+                package.writestr("NOTICE.txt", "upstream notice")
+
+            result = self.unpack(archive, "panvk")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((directory / "libvulkan_panfrost.so").read_bytes(), b"panvk")
+            self.assertTrue((directory / "PANVK-NOTICE").read_text().startswith("upstream notice"))
+
+    def test_missing_or_empty_turnip_payload_fails(self):
+        for name in ["libvulkan_turnip.so", "libvulkan_freedreno.so"]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                archive = Path(temp) / "driver.zip"
+                with ZipFile(archive, "w") as package:
+                    package.writestr(name, b"" if name == "libvulkan_freedreno.so" else b"wrong")
+                self.assertNotEqual(self.unpack(archive, "turnip").returncode, 0)
 
     def test_launcher_stages_distinct_loaders_and_one_shared_runtime(self):
         with tempfile.TemporaryDirectory() as temp:

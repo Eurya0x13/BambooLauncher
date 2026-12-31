@@ -159,9 +159,16 @@ OpenGL 默认使用 MobileGL。选用 Zink 时，游戏仍使用 OpenGL，Mesa �
 Zink 在游戏进程用离屏上下文检查驱动，不依赖游戏原生 Vulkan 的扩展清单。所有候选失败时回退到 MobileGL。
 启动日志记录探测结果和所选驱动。以下命令供单驱动验证包和独立探针使用。
 
-**Adreno / KGSL** 使用 [Mesa Turnip](https://docs.mesa3d.org/drivers/freedreno.html)。
-脚本校验 [Mesa 26.3.1 源码](https://docs.mesa3d.org/relnotes/26.3.1.html)。完整包从同一份源码构建 Turnip 和 Zink。构建机需 Meson 1.5+、Ninja、Bison、Flex、glslangValidator 12.2+
-及 Python 的 Mako、PyYAML、packaging 和 ply。NDK 目标为 API 29，Turnip 的 Mesa 平台配置为 35，以便枚举 Zink 需要的 `VK_KHR_maintenance5`。
+**Adreno / KGSL** 使用 [nihui 发布的 Mesa Turnip 26.3.1](https://github.com/nihui/mesa-turnip-android-driver/releases/tag/26.3.1)。
+[驱动配置](../../scripts/android/sdl3/vulkan-driver.sh)固定下载地址和 ZIP 的 SHA-256。
+构建脚本将 `libvulkan_freedreno.so` 提取为 `libvulkan_turnip.so`，沿用启动器的加载器，
+仅对打包副本剥离符号。
+包内的 `assets/licenses/vulkan/TURNIP-NOTICE` 记录许可、发行包地址和校验值。
+
+独立准备 Turnip 仅构建加载器和共享的 adrenotools 组件。完整 APK 仍从
+[Mesa 26.3.1 源码](https://docs.mesa3d.org/relnotes/26.3.1.html)构建带 Android WSI 补丁的 Zink，
+需要 Meson 1.5+、Ninja、Bison、Flex、glslangValidator 12.2+ 及 Python 的 Mako、
+PyYAML、packaging 和 ply。
 
 ```sh
 bash scripts/android/sdl3/build-vulkan-probe-driver.sh target/android-turnip turnip

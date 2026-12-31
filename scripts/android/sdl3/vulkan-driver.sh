@@ -9,6 +9,7 @@ vulkan_driver_config() {
             driver_library=libvulkan_panfrost.so
             driver_notice=PANVK-NOTICE
             archive_name=jmvk.zip
+            driver_entry=$driver_library
             driver_url=https://github.com/JimVulkan/mali-panvk/releases/download/v1.7.0
             driver_url+=/mali-panvk-27.0.0-devel-r11.zip
             driver_sha256=fb2ddaa2456988e458fc39ece5ede507729c22f138477f481e185d38596b8dc3
@@ -17,13 +18,34 @@ vulkan_driver_config() {
             driver_id=VK_DRIVER_ID_MESA_TURNIP
             driver_library=libvulkan_turnip.so
             driver_notice=TURNIP-NOTICE
-            archive_name=mesa-26.3.1.tar.xz
-            driver_url=https://archive.mesa3d.org/$archive_name
-            driver_sha256=4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
+            archive_name=mesa-turnip-android-26.3.1.zip
+            driver_entry=libvulkan_freedreno.so
+            driver_url=https://github.com/nihui/mesa-turnip-android-driver/releases/download
+            driver_url+=/26.3.1/$archive_name
+            driver_sha256=9f38529b5f5f6640c1d600a398cc5218cdf7706066e68e8d2fbc7cbde644a8c0
             ;;
         *) printf 'Unknown Vulkan driver: %s\n' "$1" >&2; return 2 ;;
     esac
     driver_loader="libbamboo_vulkan_$1.so"
+}
+
+# The Turnip archive contains only the HAL. Its license travels with the launcher.
+unpack_vulkan_driver() {
+    local kind=$1 archive=$2 package=$3 notices
+    vulkan_driver_config "$kind" || return
+    unzip -p "$archive" "$driver_entry" > "$package/$driver_library" || return
+    if [[ ! -s "$package/$driver_library" ]]; then
+        echo "Empty $driver_entry in $archive" >&2
+        return 1
+    fi
+    if [[ "$kind" == turnip ]]; then
+        notices="$(dirname "${BASH_SOURCE[0]}")/../../../android/third_party/$kind"
+        install -m 644 "$notices/$driver_notice" "$package/$driver_notice" || return
+    else
+        unzip -p "$archive" NOTICE.txt > "$package/$driver_notice" || return
+    fi
+    printf '\nSource package: %s\nSHA-256: %s\n' \
+        "$driver_url" "$driver_sha256" >> "$package/$driver_notice"
 }
 
 vulkan_driver_package() {

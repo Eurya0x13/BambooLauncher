@@ -258,9 +258,8 @@ if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
                 "$turnip_cache" turnip
             timed probe.vulkan bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" \
                 "$turnip_cache" panvk
-            vulkan_driver_config turnip
             timed probe.zink bash "$script_dir/sdl3/build-zink.sh" \
-                "$turnip_cache/${archive_name%.tar.xz}" "$ndk" "$products"
+                "$turnip_cache" "$ndk" "$products"
             for driver_dir in "${vulkan_driver_dirs[@]}"; do
                 stage_vulkan_driver "$driver_dir" "$products"
             done
@@ -272,7 +271,7 @@ if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
                 --prepare-sources
         fi
         cached_stage drivers build_drivers "${native_inputs[@]}" "$script_dir/sdl3" \
-            "$third_party/zink" "$game_dir/sdl3/vulkan_loader.c" \
+            "$third_party/turnip" "$third_party/zink" "$game_dir/sdl3/vulkan_loader.c" \
             "$project_dir/test/android/native/c/zink_wsi_test.c" \
             "$turnip_cache/libadrenotools"
         stage_files "$products" "$native"
