@@ -30,6 +30,7 @@ pub fn icon_button(
             .when_some(ink, |face, color| face.text_color(color))
             .child(sized_icon(glyph, ICON_INLINE))
     })
+    .touch_target()
 }
 
 pub struct Destination {

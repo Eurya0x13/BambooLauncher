@@ -215,6 +215,7 @@ impl Ink {
                     action_glyph(icon, ICON_INLINE * scale, f)
                 })
         })
+        .touch_target()
         .focus_inside(Curve::Control)
     }
 }

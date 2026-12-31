@@ -46,7 +46,7 @@ pub use fields::{
 };
 pub use follow::FollowSpring;
 pub use form_dialog::{FormBody, FormDialog};
-pub use gesture::gesture_tuning;
+pub use gesture::{AxisDrag, gesture_tuning};
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::{LayoutDirection, TOP_PRIORITY as ALERT_PRIORITY};
 pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};

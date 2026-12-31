@@ -4,9 +4,9 @@
 //! GPUI turns unclaimed finger movement into a pan even over a fixed footer.
 //! Only a button with its own activation may claim this gesture.
 use super::*;
-#[cfg(target_os = "android")]
-use gpui_kit::TouchClickEvent;
 use gpui_kit::{ClickEvent, FocusHandle, Hitbox, MouseClickEvent};
+#[cfg(target_os = "android")]
+use gpui_kit::{TouchClickEvent, TouchDragEvent, TouchPhase};
 
 #[derive(Clone, Copy)]
 pub(in crate::design_system) enum FixedButton {

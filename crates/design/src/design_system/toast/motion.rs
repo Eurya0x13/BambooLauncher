@@ -55,6 +55,10 @@ impl Motion {
         self.contact.is_some()
     }
 
+    pub fn dragging(&self) -> bool {
+        self.contact.as_ref().is_some_and(|c| c.moved)
+    }
+
     pub fn closing(&self) -> bool {
         self.closing.is_some()
     }

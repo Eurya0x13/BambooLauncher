@@ -39,6 +39,7 @@ pub(crate) fn choice(
             press,
         },
     )
+    .touch_target()
     .size(ControlSize::Small)
     .focus_curve(Curve::Pill)
     .selected_in_content(selected)

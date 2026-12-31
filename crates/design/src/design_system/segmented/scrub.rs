@@ -7,7 +7,7 @@ use super::lift::Feedback;
 use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press, tokens::logical};
 use gpui_kit::{
     App, Bounds, Hitbox, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, TouchDragEvent, TouchPhase, Window,
+    Pixels, Point, TouchPhase, Window,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -425,26 +425,14 @@ impl Scrub {
             }
         });
 
-        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-            if !phase.bubble() {
-                return;
-            }
+        crate::design_system::AxisDrag::Horizontal.observe(hit, window, move |e, window, cx| {
             if e.phase == TouchPhase::Started {
-                if window.default_prevented()
-                    || !hit.is_hovered(window)
-                    || !start(e.start_position, Some(TouchThresholds::new(window)))
-                {
-                    return;
+                if !start(e.start_position, Some(TouchThresholds::new(window))) {
+                    return false;
                 }
             } else if !pointer.contact.get().is_some_and(|c| c.touch.is_some()) {
-                return;
+                return false;
             }
-            if e.phase == TouchPhase::Started {
-                window.claim_horizontal_touch_drag();
-            } else {
-                window.prevent_default();
-            }
-            cx.stop_propagation();
             match e.phase {
                 TouchPhase::Started => {}
                 TouchPhase::Moved => update(e.position),
@@ -455,6 +443,7 @@ impl Scrub {
                 TouchPhase::Cancelled => finish(true, window, cx),
             }
             cx.notify(view);
+            true
         });
     }
 }

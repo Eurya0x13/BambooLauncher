@@ -8,7 +8,7 @@ use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press};
 use gpui_kit::base::slider::{SliderEvent, SliderValue};
 use gpui_kit::{
     HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Point, TouchDragEvent, TouchPhase,
+    Point, TouchPhase,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -155,27 +155,20 @@ pub(super) fn sensor(
                     cx.notify(view);
                 }
             });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                if e.phase == TouchPhase::Started {
-                    if window.default_prevented() || !hit.is_hovered(window) {
-                        return;
+            crate::design_system::AxisDrag::Horizontal.observe(
+                hit,
+                window,
+                move |e, window, cx| {
+                    if e.phase == TouchPhase::Started {
+                        gesture.begin(e.start_position, Some(TouchThresholds::new(window)), cx);
+                    } else if !gesture.motion.get().active(true) {
+                        return false;
                     }
-                    gesture.begin(e.start_position, Some(TouchThresholds::new(window)), cx);
-                } else if !gesture.motion.get().active(true) {
-                    return;
-                }
-                if e.phase == TouchPhase::Started {
-                    window.claim_horizontal_touch_drag();
-                } else {
-                    window.prevent_default();
-                }
-                cx.stop_propagation();
-                gesture.update(e.position, e.phase, window, cx);
-                cx.notify(view);
-            });
+                    gesture.update(e.position, e.phase, window, cx);
+                    cx.notify(view);
+                    true
+                },
+            );
         },
     )
     .absolute()

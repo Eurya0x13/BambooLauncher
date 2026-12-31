@@ -2,6 +2,7 @@
 //! value, including a release while the pointer is still entering the button.
 mod action;
 mod keyboard;
+mod touch;
 pub(super) use action::{FixedAction, FixedButton};
 
 use std::{
@@ -11,12 +12,9 @@ use std::{
 };
 
 use gpui_kit::{
-    App, Bounds, Div, ElementId, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Styled, Window,
-    canvas, point, px,
+    App, Bounds, Div, ElementId, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Styled, Window, canvas, point, px,
 };
-#[cfg(target_os = "android")]
-use gpui_kit::{TouchDragEvent, TouchPhase};
 
 use super::{
     FollowSpring, Spring,
@@ -217,6 +215,7 @@ const TINT: Duration = Duration::from_millis(260);
 
 #[derive(Clone, Copy, Default)]
 struct State {
+    contact: Option<touch::Contact>,
     key: Option<gpui_kit::KeyboardButton>,
     press: Option<Press>,
     hover: Option<Hover>,
@@ -410,6 +409,7 @@ impl State {
 
     fn begin(&mut self, now: Instant, touch: bool, duration: Duration) {
         self.key = None;
+        self.contact = None;
         if self.grouped {
             self.press = Some(Press::begin(now, None, touch));
             return;
@@ -452,7 +452,6 @@ impl State {
         true
     }
 
-    #[cfg(any(test, target_os = "android"))]
     fn finish_touch(&mut self, now: Instant, duration: Duration, cancelled: bool) -> bool {
         let Some(press) = &mut self.press else {
             return false;
@@ -637,12 +636,13 @@ pub(super) fn input_feedback(
     }
 
     let observer = canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        |bounds, window, _| window.insert_touch_observer(bounds),
         move |bounds, hitbox, window, _| {
             let view = window.current_view();
             if let Some(area) = key_bounds {
                 area.set(bounds);
             }
+            let fixed_action = fixed.is_some();
             if let Some(action) = fixed {
                 action.observe(state.clone(), hitbox.clone(), duration, window);
             }
@@ -720,7 +720,10 @@ pub(super) fn input_feedback(
             let up = state.clone();
             let hit = hitbox.clone();
             window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && e.button == MouseButton::Left {
+                if phase.capture()
+                    && e.button == MouseButton::Left
+                    && !window.last_input_was_touch()
+                {
                     let mut current = up.get();
                     if current.key.is_some()
                         || current.press.is_none_or(|press| press.release.is_some())
@@ -729,7 +732,7 @@ pub(super) fn input_feedback(
                     }
 
                     let now = Instant::now();
-                    let changed = if !window.last_input_was_touch() && !hit.is_hovered(window) {
+                    let changed = if !hit.is_hovered(window) {
                         current.pointer(false, false, now, duration)
                     } else {
                         current.end(now, duration)
@@ -752,93 +755,7 @@ pub(super) fn input_feedback(
                 });
             }
 
-            #[cfg(target_os = "android")]
-            {
-                let start = state.clone();
-                window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                    // GPUI can cancel a claimed control before raw finger-up.
-                    // Retire icons and other stationary faces as well as followers.
-                    if phase.capture()
-                        && (e.phase == TouchPhase::Cancelled
-                            || (grouped
-                                && e.phase == TouchPhase::Moved
-                                && !bounds.contains(&e.position)))
-                    {
-                        let mut current = start.get();
-                        if current.finish_touch(Instant::now(), duration, true) {
-                            start.set(current);
-                            cx.notify(view);
-                        }
-                        return;
-                    }
-                    if phase.capture() && follow && e.phase != TouchPhase::Started {
-                        let mut current = start.get();
-                        if current
-                            .press
-                            .is_some_and(|p| p.touch && p.release.is_none())
-                        {
-                            let now = Instant::now();
-                            let changed = if e.phase == TouchPhase::Ended {
-                                current.finish_touch(now, duration, false)
-                            } else {
-                                current.track(bounds, e.position, now)
-                            };
-                            if changed {
-                                start.set(current);
-                                cx.notify(view);
-                            }
-                        }
-                        return;
-                    }
-                    if !phase.capture()
-                        || e.phase != TouchPhase::Started
-                        || !hitbox.is_hovered(window)
-                    {
-                        return;
-                    }
-
-                    // Observe without claiming the scroll, tap or long press.
-                    let Some(release) = crate::touch::until_up() else {
-                        return;
-                    };
-                    let at = Instant::now();
-                    let mut current = start.get();
-                    current.begin(at, true, duration);
-                    if grouped && let Some(press) = &mut current.press {
-                        press.row_delay = super::gesture_tuning(window).tap_timeout;
-                    }
-                    if follow {
-                        current.track(bounds, e.start_position, at);
-                    }
-                    start.set(current);
-                    cx.notify(view);
-
-                    let active = start.clone();
-                    cx.spawn(async move |cx| {
-                        if let Ok((end, phase)) = release.recv().await {
-                            let mut current = active.get();
-                            if current.press.is_some_and(|p| p.started == at)
-                                && current.finish_touch(
-                                    end,
-                                    duration,
-                                    phase == TouchPhase::Cancelled,
-                                )
-                            {
-                                active.set(current);
-                                cx.update(|cx| cx.notify(view));
-                            }
-                        }
-                    })
-                    .detach();
-                });
-                window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
-                    let mut current = state.get();
-                    if phase.capture() && current.finish_touch(Instant::now(), duration, true) {
-                        state.set(current);
-                        cx.notify(view);
-                    }
-                });
-            }
+            touch::observe(state, hitbox, duration, follow, fixed_action, window);
         },
     )
     .absolute()

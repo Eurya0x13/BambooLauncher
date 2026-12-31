@@ -242,38 +242,26 @@ pub(super) fn gesture_sensor(
                     cx.notify(view);
                 }
             });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                if e.phase == TouchPhase::Started {
-                    if window.default_prevented() || !hit.is_hovered(window) {
-                        return;
+            crate::design_system::AxisDrag::Horizontal.observe(
+                hit,
+                window,
+                move |e, window, cx| {
+                    if e.phase == TouchPhase::Started {
+                        let slop = crate::design_system::gesture_tuning(window).touch_slop;
+                        gesture.begin(e.start_position, Some(slop));
+                    } else if !gesture.active(true) {
+                        return false;
                     }
-                    let slop = crate::design_system::gesture_tuning(window).touch_slop;
-                    gesture.begin(e.start_position, Some(slop));
-                } else if !gesture.active(true) {
-                    return;
-                } else if window.default_prevented() {
-                    gesture.end(true, window, cx);
+                    match e.phase {
+                        TouchPhase::Started => {}
+                        TouchPhase::Moved => gesture.move_to(e.position, window),
+                        TouchPhase::Cancelled => gesture.end(true, window, cx),
+                        TouchPhase::Ended => gesture.release(e.position, window, cx),
+                    }
                     cx.notify(view);
-                    return;
-                }
-
-                if e.phase == TouchPhase::Started {
-                    window.claim_horizontal_touch_drag();
-                } else {
-                    window.prevent_default();
-                }
-                cx.stop_propagation();
-                match e.phase {
-                    TouchPhase::Started => {}
-                    TouchPhase::Moved => gesture.move_to(e.position, window),
-                    TouchPhase::Cancelled => gesture.end(true, window, cx),
-                    TouchPhase::Ended => gesture.release(e.position, window, cx),
-                }
-                cx.notify(view);
-            });
+                    true
+                },
+            );
         },
     )
     .absolute()

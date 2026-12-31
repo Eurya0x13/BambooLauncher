@@ -1,13 +1,10 @@
-//! GPUI only reports drag completion to its owner. Passive button feedback also
-//! needs the actual end of a finger contact, including Android ACTION_CANCEL.
+//! Pinch tracking is local to the platform window that owns both contacts.
 use gpui_kit::{PinchEvent, Pixels, Point, TouchEvent, TouchId, TouchPhase};
 
 #[derive(Default)]
 struct Contacts {
     primary: Option<(TouchId, Point<Pixels>)>,
     secondary: Option<(TouchId, Point<Pixels>)>,
-    #[cfg(target_os = "android")]
-    waiting: Vec<async_channel::Sender<(std::time::Instant, TouchPhase)>>,
 }
 
 impl Contacts {
@@ -19,32 +16,11 @@ impl Contacts {
         Some(((a + b) * 0.5, distance.max(4.)))
     }
 
-    // Only a clean primary up is a release. The second finger takes over for
-    // pinch, so a passive list highlight must retire as a cancellation.
-    fn contact_end(&self, event: &TouchEvent) -> Option<TouchPhase> {
-        let (id, _) = self.primary?;
-        match event.phase {
-            TouchPhase::Started if event.id != id && self.secondary.is_none() => {
-                Some(TouchPhase::Cancelled)
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled if event.id == id => Some(event.phase),
-            _ => None,
-        }
-    }
-
     fn input(&mut self, event: &TouchEvent) -> Option<PinchEvent> {
         let before = self.pair();
         let contact = (event.id, event.position);
         let primary = self.primary.is_some_and(|(id, _)| id == event.id);
         let secondary = self.secondary.is_some_and(|(id, _)| id == event.id);
-
-        #[cfg(target_os = "android")]
-        if let Some(phase) = self.contact_end(event) {
-            let end = (std::time::Instant::now(), phase);
-            for listener in self.waiting.drain(..) {
-                let _ = listener.try_send(end);
-            }
-        }
 
         match event.phase {
             TouchPhase::Started if self.primary.is_none() => {
@@ -81,26 +57,9 @@ impl Contacts {
 }
 
 #[cfg(target_os = "android")]
-thread_local! {
-    static CONTACTS: std::cell::RefCell<Contacts> = Default::default();
-}
-
-#[cfg(target_os = "android")]
-pub fn observe_touch(event: &TouchEvent) -> Option<PinchEvent> {
-    CONTACTS.with_borrow_mut(|contacts| contacts.input(event))
-}
-
-#[cfg(target_os = "android")]
-pub(crate) fn until_up() -> Option<async_channel::Receiver<(std::time::Instant, TouchPhase)>> {
-    CONTACTS.with_borrow_mut(|contacts| {
-        if contacts.primary.is_none() || contacts.secondary.is_some() {
-            return None;
-        }
-
-        let (tx, rx) = async_channel::bounded(1);
-        contacts.waiting.push(tx);
-        Some(rx)
-    })
+pub fn observe_touch() -> Box<dyn FnMut(&TouchEvent) -> Option<PinchEvent> + Send> {
+    let mut contacts = Contacts::default();
+    Box::new(move |event| contacts.input(event))
 }
 
 #[cfg(test)]
@@ -116,21 +75,6 @@ mod tests {
             predicted_position: None,
             force: None,
         }
-    }
-
-    #[test]
-    fn passive_feedback_distinguishes_release_cancel_and_pinch_takeover() {
-        use TouchPhase::*;
-        let mut state = Contacts::default();
-        state.input(&finger(1, 20., Started));
-        assert_eq!(state.contact_end(&finger(1, 20., Moved)), None);
-        assert_eq!(state.contact_end(&finger(1, 20., Ended)), Some(Ended));
-        assert_eq!(
-            state.contact_end(&finger(1, 20., Cancelled)),
-            Some(Cancelled)
-        );
-        assert_eq!(state.contact_end(&finger(2, 70., Started)), Some(Cancelled));
-        assert_eq!(state.contact_end(&finger(2, 70., Ended)), None);
     }
 
     #[test]

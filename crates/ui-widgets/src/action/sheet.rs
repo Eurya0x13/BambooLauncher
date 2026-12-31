@@ -26,5 +26,6 @@ pub fn dismiss(id: &'static str, label: &'static str, c: Palette) -> Button {
             .text_color(c.text.blend(c.accent_ink.opacity(f.tint)))
             .child(glyph(IconName::X, 19., 90. * f.icon_hover, f.icon_scale()))
     })
+    .touch_target()
     .layout_scale(0.89)
 }

@@ -133,6 +133,15 @@
                      let tap_count = match &self.last_tap {
                          Some(tap)
                              if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
+@@ -807,7 +881,7 @@
+                     recognized.push(RecognizedTouchGesture::Tap {
+                         down: MouseDownEvent {
+                             button: MouseButton::Left,
+-                            position: event.position,
++                            position: touch.start_position,
+                             modifiers: Modifiers::default(),
+                             click_count: tap_count,
+                             first_mouse: false,
 @@ -856,7 +930,7 @@
                      lock_delta_to_axis(&mut release_delta, axis);
                      if speed >= self.tuning.min_fling_velocity {
@@ -206,7 +215,7 @@
      }
  
      pub(crate) fn resolve_touch_drag(&mut self, claimed: bool) {
-@@ -1018,7 +1110,8 @@
+@@ -1018,9 +1110,14 @@
                  touch,
                  touch_drag_offered: true,
                  ..
@@ -215,8 +224,24 @@
 +            | TouchGestureState::Caught(touch) => TouchGestureState::TouchDragging(touch),
              other => other,
          };
++    }
++
++    pub(crate) fn stop_momentum(&mut self) {
++        self.momentum.take();
      }
-@@ -2106,6 +2199,42 @@
+ 
+     pub(crate) fn has_momentum(&self) -> bool {
+@@ -1322,7 +1419,8 @@
+             panic!("expected tap, got {recognized:?}");
+         };
+         assert_eq!(down.click_count, 1);
+-        assert_eq!(down.position, point(px(12.), px(11.)));
++        assert_eq!(down.position, point(px(10.), px(10.)));
++        assert_eq!(up.position, point(px(12.), px(11.)));
+         assert_eq!(up.click_count, 1);
+     }
+ 
+@@ -2106,6 +2204,42 @@
      }
  
      #[test]
@@ -261,10 +286,382 @@
          let touch = TouchId(1);
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -6820,6 +6820,18 @@
+@@ -747,6 +747,59 @@
+ 
+ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
+ 
++/// Touch observers run parent-first, then child-first, then see the final outcome.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum TouchPass {
++    /// Parent to child, before gesture recognition.
++    Initial,
++    /// Child to parent, for claiming the physical sample.
++    Main,
++    /// Parent to child, after gesture recognition and consumption.
++    Final,
++}
++
++/// Why a press lost ownership of its original pointer.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum TouchCancelReason {
++    /// The platform ended the stream, including a second pointer or focus loss.
++    Platform,
++    /// A native pan took ownership, including stopping a fling.
++    Scroll,
++    /// A long-press handler claimed the gesture.
++    LongPress,
++    /// A raw pointer handler consumed the gesture.
++    Consumed,
++}
++
++/// A single physical sample. Observers share consumption through all three passes.
++pub struct TouchContact {
++    /// Physical position, pointer identity and contact phase.
++    pub event: TouchEvent,
++    /// Why passive feedback must retire without generating a tap.
++    pub cancel_reason: Option<TouchCancelReason>,
++    consumed: std::cell::Cell<bool>,
++}
++
++impl TouchContact {
++    /// Consume the stream before native recognition without hiding it from observers.
++    pub fn consume(&self) {
++        self.consumed.set(true);
++    }
++
++    /// Whether a listener or a recognizer already claimed the sample.
++    pub fn is_consumed(&self) -> bool {
++        self.consumed.get()
++    }
++
++    fn cancel(&mut self, reason: TouchCancelReason) {
++        self.event.phase = crate::TouchPhase::Cancelled;
++        self.cancel_reason = Some(reason);
++        self.consume();
++    }
++}
++
++type ContactListener = Box<dyn FnMut(&TouchContact, TouchPass, &mut Window, &mut App)>;
++
+ pub(crate) type AnyMouseListener =
+     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
+ 
+@@ -775,9 +828,10 @@
+     Min,
+ }
+ 
+-/// An identifier for a [Hitbox] which also includes [HitboxBehavior].
++/// An identifier for a [Hitbox] carrying its optional minimum touch size.
++/// None denotes a passive layer, zero reserves the exact action rectangle.
+ #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+-pub struct HitboxId(u64);
++pub struct HitboxId(u64, Option<Pixels>);
+ 
+ #[cfg(any(test, feature = "test-support"))]
+ impl HitboxId {
+@@ -786,11 +840,15 @@
+     /// alternative is to make the Hitbox optional but that complicates the
+     /// implementation.
+     pub const fn placeholder() -> Self {
+-        Self(0)
++        Self(0, None)
+     }
+ }
+ 
+ impl HitboxId {
++    fn touch_min(self) -> Option<Pixels> {
++        self.1
++    }
++
+     /// Checks if the hitbox with this ID is currently hovered. Returns `false` during keyboard
+     /// input modality so that keyboard navigation suppresses hover highlights. Except when handling
+     /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
+@@ -839,7 +897,7 @@
+     }
+ 
+     pub(crate) fn next(self) -> HitboxId {
+-        HitboxId(self.0.wrapping_add(1))
++        HitboxId(self.0.wrapping_add(1), None)
+     }
+ }
+ 
+@@ -859,6 +917,38 @@
+ }
+ 
+ impl Hitbox {
++    fn touch_distance(&self, position: Point<Pixels>) -> Option<f32> {
++        let min = self.id.touch_min()?;
++        if min <= Pixels::ZERO || !self.content_mask.bounds.contains(&position) {
++            return None;
++        }
++        let visible = self.bounds.intersect(&self.content_mask.bounds);
++        if visible.is_empty() {
++            return None;
++        }
++        let center = self.bounds.center();
++        let dx = (position.x - center.x).abs();
++        let dy = (position.y - center.y).abs();
++        let width = self.bounds.size.width.max(min);
++        let height = self.bounds.size.height.max(min);
++        let expanded = Bounds::new(center - point(width * 0.5, height * 0.5), size(width, height));
++        if !expanded.contains(&position) {
++            return None;
++        }
++        let x = f32::from((dx - self.bounds.size.width * 0.5).max(Pixels::ZERO));
++        let y = f32::from((dy - self.bounds.size.height * 0.5).max(Pixels::ZERO));
++        Some(x * x + y * y)
++    }
++
++    /// Test a raw touch against the same non-overlapping target as touch taps.
++    pub fn is_touch_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
++        if !self.bounds.contains(&position) && self.touch_distance(position).is_none() {
++            return false;
++        }
++        let test = window.rendered_frame.touch_hit_test(position);
++        test.ids[..test.hover_hitbox_count].contains(&self.id)
++    }
++
+     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
+     /// so that keyboard navigation suppresses hover highlights. Except when handling
+     /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
+@@ -1056,6 +1146,7 @@
+     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
+     accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
++    contact_listeners: Vec<Option<ContactListener>>,
+     pub(crate) dispatch_tree: DispatchTree,
+     pub(crate) scene: Scene,
+     pub(crate) hitboxes: Vec<Hitbox>,
+@@ -1092,12 +1183,47 @@
+     #[cfg(any(test, feature = "test-support"))]
+     debug_bounds_index: usize,
+     mouse_listeners_index: usize,
++    contact_listeners_index: usize,
+     input_handlers_index: usize,
+     cursor_styles_index: usize,
+     accessed_element_states_index: usize,
+     tab_handle_index: usize,
+     line_layout_index: LineLayoutIndex,
+     painted_images_index: usize,
++}
++
++// Preserve exact hits, including disabled actions. Share only the empty gap
++// between targets, nearest edge first. Equal distances favor the front layer.
++fn extra_touch_target(hitboxes: &[Hitbox], position: Point<Pixels>) -> Option<HitboxId> {
++    let mut nearest = None;
++    let mut best = f32::INFINITY;
++    for (index, hit) in hitboxes.iter().enumerate().rev() {
++        if hit.bounds.contains(&position) && hit.content_mask.bounds.contains(&position) {
++            if hit.id.touch_min().is_some() {
++                return None;
++            }
++            if hit.behavior != HitboxBehavior::Normal {
++                break;
++            }
++        } else if let Some(distance) = hit.touch_distance(position)
++            && distance < best
++        {
++            nearest = Some((index, hit));
++            best = distance;
++        }
++    }
++
++    let (index, hit) = nearest?;
++    // A covered button must not leak through the outside edge of an overlay.
++    let center = hit.bounds.intersect(&hit.content_mask.bounds).center();
++    if hitboxes[index + 1..].iter().any(|above| {
++        above.behavior != HitboxBehavior::Normal
++            && above.bounds.contains(&center)
++            && above.content_mask.bounds.contains(&center)
++    }) {
++        return None;
++    }
++    Some(hit.id)
+ }
+ 
+ impl Frame {
+@@ -1114,6 +1240,7 @@
+             element_states: FxHashMap::default(),
+             accessed_element_states: Vec::new(),
+             mouse_listeners: Vec::new(),
++            contact_listeners: Vec::new(),
+             dispatch_tree,
+             scene: Scene::default(),
+             hitboxes: Vec::new(),
+@@ -1142,6 +1269,7 @@
+         self.element_states.clear();
+         self.accessed_element_states.clear();
+         self.mouse_listeners.clear();
++        self.contact_listeners.clear();
+         self.dispatch_tree.clear();
+         self.scene.clear();
+         self.input_handlers.clear();
+@@ -1180,6 +1308,16 @@
+                 })),
+             })
+             .into_inner()
++    }
++
++    fn touch_hit_test(&self, position: Point<Pixels>) -> HitTest {
++        if let Some(id) = extra_touch_target(&self.hitboxes, position) {
++            let mut test = HitTest::default();
++            test.ids.push(id);
++            test.hover_hitbox_count = 1;
++            return test;
++        }
++        self.hit_test(position)
+     }
+ 
+     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
+@@ -1551,6 +1689,7 @@
+     pub(crate) rendered_frame: Frame,
+     pub(crate) next_frame: Frame,
+     next_hitbox_id: HitboxId,
++    touch_target: Option<Hitbox>,
+     native_views: Vec<std::rc::Weak<NativeViewState>>,
+     next_native_view_id: u64,
+     pub(crate) next_tooltip_id: TooltipId,
+@@ -1586,6 +1725,8 @@
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     last_input_modality: InputModality,
+     touch_gestures: TouchGestureRecognizer,
++    scroll_depth: usize,
++    consumed_touch: Option<crate::TouchId>,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+     long_press_capture: Option<EntityId>,
+@@ -2755,7 +2896,8 @@
+             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame_callbacks,
+-            next_hitbox_id: HitboxId(0),
++            next_hitbox_id: HitboxId(0, None),
++            touch_target: None,
+             native_views: Vec::new(),
+             next_native_view_id: 0,
+             next_tooltip_id: TooltipId::default(),
+@@ -2784,6 +2926,8 @@
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
++            scroll_depth: 0,
++            consumed_touch: None,
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -4854,6 +4998,7 @@
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
++            contact_listeners_index: self.next_frame.contact_listeners.len(),
+             input_handlers_index: self.next_frame.input_handlers.len(),
+             cursor_styles_index: self.next_frame.cursor_styles.len(),
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+@@ -4887,6 +5032,12 @@
+         self.next_frame.mouse_listeners.extend(
+             self.rendered_frame.mouse_listeners
+                 [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
++                .iter_mut()
++                .map(|listener| listener.take()),
++        );
++        self.next_frame.contact_listeners.extend(
++            self.rendered_frame.contact_listeners
++                [range.start.contact_listeners_index..range.end.contact_listeners_index]
+                 .iter_mut()
+                 .map(|listener| listener.take()),
+         );
+@@ -6282,10 +6433,43 @@
+     ///
+     /// This method should only be called as part of the prepaint phase of element drawing.
+     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
++        self.insert_action_hitbox(bounds, behavior, None)
++    }
++
++    /// A press observer inside an expanded action shares its touch target.
++    /// Ordinary observers keep their independent geometric hitbox.
++    pub fn insert_touch_observer(&mut self, bounds: Bounds<Pixels>) -> Hitbox {
++        if let Some(target) = &self.touch_target {
++            return target.clone();
++        }
++        self.insert_hitbox(bounds, HitboxBehavior::Normal)
++    }
++
++    pub(crate) fn with_touch_target<R>(
++        &mut self,
++        hit: Option<Hitbox>,
++        f: impl FnOnce(Option<Hitbox>, &mut Self) -> R,
++    ) -> R {
++        let Some(min) = hit.as_ref().and_then(|hit| hit.id.touch_min()) else {
++            return f(hit, self);
++        };
++        let target = if min > Pixels::ZERO { hit.clone() } else { None };
++        let old = std::mem::replace(&mut self.touch_target, target);
++        let result = f(hit, self);
++        self.touch_target = old;
++        result
++    }
++
++    pub(crate) fn insert_action_hitbox(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        behavior: HitboxBehavior,
++        touch_min: Option<Pixels>,
++    ) -> Hitbox {
+         self.invalidator.debug_assert_prepaint();
+ 
+         let content_mask = self.content_mask();
+-        let id = self.next_hitbox_id;
++        let id = HitboxId(self.next_hitbox_id.0, touch_min);
+         self.next_hitbox_id = self.next_hitbox_id.next();
+         let hitbox = Hitbox {
+             id,
+@@ -6820,6 +7004,61 @@
          self.touch_prediction_enabled = enabled;
      }
  
++    /// End the native fling when the edge spring has taken over its velocity.
++    pub fn stop_touch_momentum(&mut self) {
++        self.touch_gestures.stop_momentum();
++    }
++
++    /// Whether an ancestor currently painting its children owns scrolling.
++    pub fn in_scroll_container(&self) -> bool {
++        self.scroll_depth != 0
++    }
++
++    pub(crate) fn paint_scroll_scope(&mut self, scroll: bool, paint: impl FnOnce(&mut Self)) {
++        self.scroll_depth += usize::from(scroll);
++        paint(self);
++        self.scroll_depth -= usize::from(scroll);
++    }
++
++    /// Listen during paint. As with mouse events, a cached subtree retains its listeners.
++    pub fn on_touch_contact(
++        &mut self,
++        listener: impl FnMut(&TouchContact, TouchPass, &mut Window, &mut App) + 'static,
++    ) {
++        self.invalidator.debug_assert_paint();
++        self.next_frame.contact_listeners.push(Some(Box::new(listener)));
++    }
++
++    fn notify_contact(&mut self, contact: &TouchContact, pass: TouchPass, cx: &mut App) {
++        let mut listeners = mem::take(&mut self.rendered_frame.contact_listeners);
++        let propagate = cx.propagate_event;
++        let prevented = self.default_prevented;
++        if pass == TouchPass::Main {
++            for listener in listeners.iter_mut().rev().flatten() {
++                listener(contact, pass, self, cx);
++            }
++        } else {
++            for listener in listeners.iter_mut().flatten() {
++                listener(contact, pass, self, cx);
++            }
++        }
++        self.rendered_frame.contact_listeners = listeners;
++        cx.propagate_event = propagate;
++        self.default_prevented = prevented;
++    }
++
 +    /// Gesture distances use logical window pixels, independent of UI zoom.
 +    pub fn gesture_tuning(&self) -> GestureTuning {
 +        self.touch_gestures.tuning()
@@ -280,3 +677,234 @@
      /// Runs the portable gesture recognizer over a raw touch event and
      /// dispatches whatever it resolves (scroll steps, synthesized taps)
      /// through the ordinary mouse-event path.
+@@ -6828,7 +7067,28 @@
+         if !self.touch_prediction_enabled {
+             event.predicted_position = None;
+         }
++        let mut contact = TouchContact {
++            event: event.clone(),
++            cancel_reason: (event.phase == crate::TouchPhase::Cancelled)
++                .then_some(TouchCancelReason::Platform),
++            consumed: std::cell::Cell::new(self.consumed_touch == Some(event.id)),
++        };
++        self.notify_contact(&contact, TouchPass::Initial, cx);
++        self.notify_contact(&contact, TouchPass::Main, cx);
++        if contact.is_consumed() {
++            self.consumed_touch = Some(event.id);
++            event.phase = crate::TouchPhase::Cancelled;
++        }
++        if matches!(contact.event.phase, crate::TouchPhase::Ended | crate::TouchPhase::Cancelled)
++            && self.consumed_touch == Some(event.id)
++        {
++            self.consumed_touch = None;
++        }
+         let recognized_gestures = self.touch_gestures.handle_event(&event);
++        let scroll = recognized_gestures.iter().any(|gesture| {
++            matches!(gesture, RecognizedTouchGesture::Scroll(e)
++                if e.touch_phase == crate::TouchPhase::Started)
++        });
+         if event.phase == crate::TouchPhase::Started
+             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+         {
+@@ -6844,6 +7104,14 @@
+             tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+             self.dispatch_recognized_touch_gesture(gesture, cx);
+         }
++        if scroll {
++            contact.cancel(TouchCancelReason::Scroll);
++        } else if contact.is_consumed() && event.phase != contact.event.phase {
++            contact.cancel_reason = Some(TouchCancelReason::Consumed);
++        } else if !tapped && self.default_prevented {
++            contact.consume();
++        }
++        self.notify_contact(&contact, TouchPass::Final, cx);
+         if event.phase == crate::TouchPhase::Started {
+             self.schedule_long_press_timer(cx);
+         } else if self.touch_gestures.pending_long_press().is_none() {
+@@ -6870,9 +7138,10 @@
+                 self.dispatch_mouse_event(&scroll_wheel, cx);
+             }
+             RecognizedTouchGesture::Tap { down, up } => {
+-                self.mouse_position = up.position;
++                self.mouse_position = down.position;
+                 cx.propagate_event = true;
+                 self.dispatch_mouse_event(&down, cx);
++                self.mouse_position = up.position;
+                 cx.propagate_event = true;
+                 self.dispatch_mouse_event(&up, cx);
+             }
+@@ -6926,6 +7195,20 @@
+                 window.long_press_timer.take();
+                 if let Some(gesture) = window.touch_gestures.offer_long_press(touch_id) {
+                     window.dispatch_recognized_touch_gesture(gesture, cx);
++                    if window.default_prevented {
++                        let contact = TouchContact {
++                            event: TouchEvent {
++                                id: touch_id,
++                                phase: crate::TouchPhase::Cancelled,
++                                position: window.mouse_position(),
++                                predicted_position: None,
++                                force: None,
++                            },
++                            cancel_reason: Some(TouchCancelReason::LongPress),
++                            consumed: std::cell::Cell::new(true),
++                        };
++                        window.notify_contact(&contact, TouchPass::Final, cx);
++                    }
+                 }
+             })
+             .with_context(|| {
+@@ -6950,7 +7233,14 @@
+     }
+ 
+     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
++        let touch = event.is::<crate::TouchDragEvent>()
++            || (self.last_input_was_touch()
++                && (event.is::<crate::MouseDownEvent>() || event.is::<MouseUpEvent>()));
++        self.mouse_hit_test = if touch {
++            self.rendered_frame.touch_hit_test(self.mouse_position())
++        } else {
++            self.rendered_frame.hit_test(self.mouse_position())
++        };
+ 
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         if self.is_inspector_picking(cx) {
+@@ -8901,6 +9191,55 @@
+         Ok(())
+     } else {
+         ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
++    }
++}
++
++#[cfg(test)]
++mod touch_target_tests {
++    use super::*;
++
++    fn action(id: u64, x: f32) -> Hitbox {
++        Hitbox {
++            id: HitboxId(id, Some(px(48.))),
++            bounds: Bounds::new(point(px(x), px(8.)), size(px(32.), px(32.))),
++            content_mask: ContentMask {
++                bounds: Bounds::new(point(px(0.), px(0.)), size(px(100.), px(64.))),
++            },
++            behavior: HitboxBehavior::Normal,
++        }
++    }
++
++    #[test]
++    fn direct_hits_win_and_only_one_neighbor_receives_the_gap() {
++        let mut pair = [action(1, 8.), action(2, 44.)];
++        let pick = |hits: &[Hitbox], x| {
++            extra_touch_target(hits, point(px(x), px(20.))).map(|id| id.0)
++        };
++        assert_eq!(pick(&pair, 0.), Some(1));
++        assert_eq!(pick(&pair, 39.), None);
++        assert_eq!(pick(&pair, 41.), Some(1));
++        assert_eq!(pick(&pair, 42.), Some(2));
++        assert_eq!(pick(&pair, 43.), Some(2));
++        assert_eq!(pick(&pair, 44.), None);
++        pair[1].id.1 = Some(Pixels::ZERO);
++        assert_eq!(pick(&pair, 45.), None);
++        assert_eq!(pick(&pair, 85.), None);
++    }
++
++    #[test]
++    fn clipping_and_occlusion_limit_extra_touch_area() {
++        let mut target = action(1, 8.);
++        let at = point(px(6.), px(20.));
++        target.content_mask.bounds.origin.x = px(7.);
++        assert_eq!(extra_touch_target(&[target], at), None);
++        for behavior in [HitboxBehavior::BlockMouse, HitboxBehavior::BlockMouseExceptScroll] {
++            let mut cover = action(2, 8.);
++            cover.id.1 = None;
++            cover.behavior = behavior;
++            assert_eq!(extra_touch_target(&[action(1, 8.), cover.clone()], at), None);
++            cover.bounds.origin.x = px(0.);
++            assert_eq!(extra_touch_target(&[action(1, 8.), cover], at), None);
++        }
+     }
+ }
+ 
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -791,6 +791,13 @@
+ pub trait InteractiveElement: Sized {
+     /// Retrieve the interactivity state associated with this element
+     fn interactivity(&mut self) -> &mut Interactivity;
++
++    /// Grow only the touch target in otherwise unused space. Layout, mouse,
++    /// scrolling and the event's original coordinates stay unchanged.
++    fn touch_target_min(mut self, minimum: Pixels) -> Self {
++        self.interactivity().touch_target_min = minimum;
++        self
++    }
+ 
+     /// Assign this element to a group of elements that can be styled together
+     fn group(mut self, group: impl Into<SharedString>) -> Self {
+@@ -2276,6 +2283,7 @@
+     pub(crate) tooltip_show_delay: Option<Duration>,
+     pub(crate) window_control: Option<WindowControlArea>,
+     pub(crate) hitbox_behavior: HitboxBehavior,
++    pub(crate) touch_target_min: Pixels,
+     pub(crate) tab_index: Option<isize>,
+     pub(crate) tab_group: bool,
+     pub(crate) tab_stop: bool,
+@@ -2478,7 +2486,15 @@
+                         style.overflow_mask(bounds, window.rem_size()),
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
++                                let action = !self.click_listeners.is_empty()
++                                    || !self.mouse_down_listeners.is_empty()
++                                    || !self.mouse_up_listeners.is_empty()
++                                    || self.drag_listener.is_some();
++                                Some(window.insert_action_hitbox(
++                                    bounds,
++                                    self.hitbox_behavior,
++                                    action.then_some(self.touch_target_min),
++                                ))
+                             } else {
+                                 None
+                             };
+@@ -2499,7 +2515,9 @@
+                             let scroll_offset =
+                                 self.clamp_scroll_position(bounds, &style, window, cx);
+                             let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
++                                window.with_touch_target(hitbox, |hitbox, window| {
++                                    f(&style, scroll_offset, hitbox, window, cx)
++                                })
+                             });
+                             (result, element_state)
+                         },
+@@ -2726,7 +2744,11 @@
+                                             }
+                                         }
+ 
+-                                        f(&style, window, cx);
++                                        let scroll = style.overflow.x == Overflow::Scroll
++                                            || style.overflow.y == Overflow::Scroll;
++                                        window.paint_scroll_scope(scroll, |window| {
++                                            f(&style, window, cx);
++                                        });
+ 
+                                         if let Some(_hitbox) = hitbox {
+                                             #[cfg(any(feature = "inspector", debug_assertions))]
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -1624,9 +1624,11 @@
+         });
+ 
+         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+-            for item in &mut prepaint.layout.item_layouts {
+-                item.element.paint(window, cx);
+-            }
++            window.paint_scroll_scope(true, |window| {
++                for item in &mut prepaint.layout.item_layouts {
++                    item.element.paint(window, cx);
++                }
++            });
+         });
+     }
+ }

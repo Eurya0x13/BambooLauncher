@@ -19,8 +19,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Context, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchDragEvent, TouchPhase,
-    TruncateFrom, Window, canvas, component::tooltip::Tooltip, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchPhase, TruncateFrom,
+    Window, canvas, component::tooltip::Tooltip, div, px,
 };
 use motion::Motion;
 
@@ -223,23 +223,26 @@ fn input_layer(id: u64, cx: &Context<ToastHost>) -> impl IntoElement + use<> {
                     cancel(TouchPhase::Cancelled, e.position.y, cx);
                 }
             });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                if e.phase == TouchPhase::Started {
-                    if !area.is_hovered(window) || window.default_prevented() {
-                        return;
+            crate::design_system::AxisDrag::Vertical.observe(area, window, move |e, window, cx| {
+                let mut phase = e.phase;
+                if phase != TouchPhase::Started {
+                    let Some(view) = touch.upgrade() else {
+                        return false;
+                    };
+                    let motion = &view.read(cx).motion;
+                    if !motion.held() {
+                        return false;
                     }
-                } else if !touch
-                    .upgrade()
-                    .is_some_and(|view| view.read(cx).motion.held())
-                {
-                    return;
+                    let axis = super::AxisDrag::dominant(
+                        e.position - e.start_position,
+                        super::gesture_tuning(window).touch_slop,
+                    );
+                    if !motion.dragging() && axis == Some(super::AxisDrag::Horizontal) {
+                        phase = TouchPhase::Cancelled;
+                    }
                 }
-                window.prevent_default();
-                cx.stop_propagation();
-                send(e.phase, e.position.y, cx);
+                send(phase, e.position.y, cx);
+                true
             });
         },
     )

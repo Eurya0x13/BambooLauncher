@@ -284,6 +284,7 @@ struct Session {
     pointer: Option<Point<Pixels>>,
     drag_bounds: Bounds<Pixels>,
     early_release: Option<Point<Pixels>>,
+    open_on_hold: bool,
 }
 
 type Shared = Rc<RefCell<Session>>;
@@ -383,15 +384,20 @@ impl Session {
         self.morph.set_pressed(now, true, reduced);
     }
 
+    fn menu_hit(&self, p: Point<Pixels>) -> bool {
+        self.anchor.contains(&p)
+            && self
+                .split_face
+                .is_none_or(|(_, width)| p.x >= self.anchor.right() - width)
+    }
+
     // A new down can still reach the previous frame's capture listener. Only
     // consume the original dismissal, or a press that reverses our own trigger.
     fn outside_press(&mut self, p: Point<Pixels>, button: MouseButton, reduced: bool) -> bool {
         if button == MouseButton::Left && self.anchor.contains(&p) {
             // The menu captures a second press only on the arrow side.
             // Dismiss it without swallowing a fresh primary click.
-            if let Some((_, width)) = self.split_face
-                && p.x < self.anchor.right() - width
-            {
+            if !self.menu_hit(p) {
                 if self.closing.is_none() {
                     self.close(false, reduced);
                 }
@@ -414,6 +420,7 @@ impl Session {
     }
 
     fn close(&mut self, selected: bool, reduced: bool) {
+        self.open_on_hold = false;
         self.early_release = None;
         self.pointer = None;
         self.drag.cancel();
@@ -449,8 +456,40 @@ fn anchor_sensor(state: Shared, open: bool) -> impl IntoElement {
                 window.request_animation_frame();
             }
             session.anchor = bounds;
+            window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
         },
-        move |_, _, window, _| {
+        move |_, hit, window, _| {
+            // GPUI synthesizes mouse-down only after a tap ends. Leave the
+            // pending touch alone so a quick pan can still scroll the page.
+            let held = state.clone();
+            window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                if open || !phase.bubble() || window.default_prevented() {
+                    return;
+                }
+                let mut s = held.borrow_mut();
+                if e.phase == TouchPhase::Started {
+                    if s.custom || !hit.is_hovered(window) || !s.menu_hit(e.start_position) {
+                        return;
+                    }
+                    s.morph.begin_overlay();
+                    s.press_anchor(e.start_position, false, cx.reduce_motion());
+                    s.open_on_hold = true;
+                    #[cfg(target_os = "android")]
+                    bamboo_design::android::long_press_feedback(cx);
+                } else if s.open_on_hold {
+                    // A quick release can beat the panel's first paint.
+                    match e.phase {
+                        TouchPhase::Ended => s.early_release = Some(e.position),
+                        TouchPhase::Cancelled => s.reset(),
+                        _ => {}
+                    }
+                } else {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                window.refresh();
+            });
             // A short tap can finish before the first panel sensor is painted.
             // Once the panel is live, let it resolve the final drag position.
             window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
@@ -527,7 +566,9 @@ impl RenderOnce for Picker {
             }
             None => Anchor::TopRight,
         };
+        let held = std::mem::take(&mut shared.borrow_mut().open_on_hold);
         let host = Popover::new(self.id)
+            .when(held, |host| host.open(true))
             .anchor(origin)
             .offset(if cover {
                 -anchor_bounds.size.height
@@ -910,7 +951,7 @@ impl PanelData {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
             move |bounds, hit, window, _| {
-                list.listen_wheel(panel.state.clone(), hit, window);
+                list.listen_wheel(panel.state.clone(), hit.clone(), window);
                 let bounds = target.unwrap_or(bounds);
                 let early = panel.state.borrow_mut().early_release.take();
                 if let Some(at) = early {
@@ -985,29 +1026,48 @@ impl PanelData {
                         return;
                     }
                     let mut s = panel.state.borrow_mut();
-                    if e.phase == TouchPhase::Started && bounds.contains(&e.start_position) {
-                        s.wheel.reset();
-                        if list.extent() <= f32::from(bounds.size.height) + 0.5 {
-                            s.begin(e.start_position, false);
-                        }
-                    }
-                    if s.pointer.is_none() {
+                    if s.closing.is_some() {
                         return;
                     }
+                    let row_at = |p, window: &Window| {
+                        let offset = list.scroll.0.borrow().base_handle.offset().y;
+                        list.hit(bounds, p, window.pixel_snap(offset))
+                    };
+                    if e.phase == TouchPhase::Started {
+                        if !hit.is_hovered(window) || !bounds.contains(&e.start_position) {
+                            return;
+                        }
+                        s.wheel.reset();
+                        // A long list needs native scrolling. Sliding from its
+                        // trigger is handled by the long-press stream above.
+                        if list.extent() > f32::from(bounds.size.height) + 0.5 {
+                            return;
+                        }
+                        s.begin(e.start_position, false);
+                        s.drag.press_row(row_at(e.start_position, window));
+                    } else if s.pointer.is_none() || s.from_button {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
                     match e.phase {
-                        TouchPhase::Started => return,
+                        TouchPhase::Started => {}
                         TouchPhase::Moved => list.track(&mut s, bounds, e.position, window),
                         TouchPhase::Cancelled => s.close(false, cx.reduce_motion()),
                         TouchPhase::Ended => {
                             list.track(&mut s, bounds, e.position, window);
+                            let tap = !s.drag.dragging();
+                            let row = row_at(e.position, window);
                             drop(s);
                             panel.end(window, cx);
+                            if tap
+                                && let Some(index) = row
+                                && row_at(e.start_position, window) == Some(index)
+                            {
+                                panel.commit(index, window, cx);
+                            }
                             return;
                         }
-                    }
-                    if s.drag.dragging() {
-                        window.prevent_default();
-                        cx.stop_propagation();
                     }
                     window.refresh();
                 });
@@ -1435,6 +1495,20 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_hold_cannot_reopen_or_select_after_the_next_paint() {
+        let mut session = Session::default();
+        let at = point(px(11.), px(31.));
+        session.press_anchor(at, false, false);
+        session.open_on_hold = true;
+        session.early_release = Some(at);
+        session.close(false, false);
+        assert!(!session.open_on_hold);
+        assert!(session.pointer.is_none());
+        assert!(session.early_release.is_none());
+        assert_eq!(session.drag.release(), None);
+    }
+
+    #[test]
     fn selecting_releases_rows_and_other_triggers_before_the_exit_delay() {
         let state = Shared::default();
         let elsewhere = point(px(180.), px(160.));
@@ -1464,6 +1538,9 @@ mod tests {
             split_face: Some((face, px(36.))),
             ..Default::default()
         };
+        assert!(!session.menu_hit(point(px(91.), px(24.))));
+        assert!(session.menu_hit(point(px(92.), px(24.))));
+        assert!(!session.menu_hit(point(px(100.), px(48.))));
         session.open(Instant::now(), true);
         assert!(!session.outside_press(point(px(91.), px(24.)), MouseButton::Left, false));
         assert!(session.closing.is_some());

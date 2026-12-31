@@ -12,7 +12,7 @@ use animation::Motion;
 use gesture::{Contact, gesture_sensor};
 use gpui_kit::{
     ClickEvent, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Point, TouchDragEvent, TouchPhase,
+    MouseUpEvent, Point, TouchPhase,
 };
 pub(super) use paint::subtle_stroke;
 

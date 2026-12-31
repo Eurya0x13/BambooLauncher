@@ -283,6 +283,7 @@ pub struct Button {
     surface_opacity: f32,
     tile: bool,
     grouped: bool,
+    touch_target: bool,
     variant: ButtonVariant,
     size: ControlSize,
     state: ButtonState,
@@ -312,6 +313,13 @@ impl Button {
     pub fn split_action(mut self, menu_width: Pixels) -> Self {
         self.menu_width = Some(menu_width);
         self.fixed = Some(FixedButton::Hero);
+        self
+    }
+
+    /// Opt a custom icon or chip into the same touch target as an icon button.
+    /// The face and the keyboard focus outline retain their layout bounds.
+    pub fn touch_target(mut self) -> Self {
+        self.touch_target = true;
         self
     }
 
@@ -354,6 +362,7 @@ impl Button {
             surface_opacity: 1.0,
             tile: false,
             grouped: false,
+            touch_target: false,
             variant: ButtonVariant::default(),
             size: ControlSize::default(),
             state: ButtonState::default(),
@@ -695,6 +704,7 @@ impl RenderOnce for Button {
             row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
         let still = if compact { list_row } else { flush || row };
         let icon_only = matches!(self.content, ButtonContent::Icon(_));
+        let safe_icon = icon_only && !matches!(self.content, ButtonContent::Icon(IconName::Trash));
         let pointer_icon = icon_only && !touch;
         let elastic_icon = icon_only && curved && !still;
         let action = matches!(
@@ -1080,7 +1090,18 @@ impl RenderOnce for Button {
             }
         };
 
+        let expand = (self.touch_target || safe_icon)
+            && on_click.is_some()
+            && self.fixed.is_none()
+            && self.joined.is_none()
+            && !matches!(
+                self.variant,
+                ButtonVariant::Danger | ButtonVariant::DangerOutline | ButtonVariant::Warning
+            );
         let button = BaseButton::new(self.id.clone())
+            .when(expand, |button| {
+                button.touch_target_min(super::tokens::CONTROL_TOUCH_MIN_TARGET)
+            })
             .track_focus(&focus)
             .when_some(keys, |button, keys| keys.bind(button, window))
             .accessibility_label(self.spoken.unwrap_or_else(|| self.label.clone()))

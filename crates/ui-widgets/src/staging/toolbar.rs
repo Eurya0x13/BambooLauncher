@@ -132,6 +132,7 @@ pub fn clearable_filter<T: Clone + PartialEq + 'static>(
             .text_color(c.text_muted.blend(c.text.opacity(f.tint)))
             .child(animated_icon(IconName::X, ICON_INLINE, f))
     })
+    .touch_target()
     .focus_inside(Curve::Right)
     .on_click(move |event, window, cx| {
         // The clear button disappears. Keep shortcuts routed to the visible page.
