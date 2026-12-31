@@ -1,10 +1,10 @@
 //! The inspector edits only the host's draft. A slider draws from a detached
 //! preview until release, so a cancelled gesture cannot add an undo entry.
-mod binding;
 mod label;
 mod sliders;
 
 use super::ControlsEditor;
+use crate::control_binding as binding;
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, Continuous as _, ControlSize, Curve, IconName,
     palette, scrollable, toggle, tokens::*,

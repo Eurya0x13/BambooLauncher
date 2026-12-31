@@ -58,13 +58,13 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
                 .put("live", controls != null)
                 .put("zh", zh).put("reduce", reduce).put("bound", bound)
                 .put("file", file.getAbsolutePath()).put("profile", profile.toJson());
-        if (controls == null) appendSettings(owner, config, zh, hud);
+        if (controls == null) appendSettings(owner, config, hud);
         if (!nativeOpen(owner, owner.getFilesDir().getAbsolutePath(), session, config.toString())) {
             throw new IllegalStateException("Cannot open GPUI game panel");
         }
     }
 
-    private static void appendSettings(GameActivity owner, JSONObject config, boolean zh,
+    private static void appendSettings(GameActivity owner, JSONObject config,
             FrameRateHud.Options hud) throws JSONException {
         SharedPreferences prefs = owner.getSharedPreferences(ExternalInput.PREFS,
                 Context.MODE_PRIVATE);
@@ -75,10 +75,6 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
             buttons.put(new JSONArray().put(key).put(name)
                     .put(prefs.getInt("button." + key, GameInputKeys.pad(key))));
         }
-        JSONArray bindings = new JSONArray();
-        for (ControlProfile.BindingChoice choice : ControlProfile.BINDING_CHOICES) {
-            bindings.put(new JSONArray().put(choice.code).put(choice.display(zh)));
-        }
         Display display = owner.getWindow().getDecorView().getDisplay();
         String screen = display == null ? "" : display.getMode().getPhysicalWidth() + " × "
                 + display.getMode().getPhysicalHeight() + " · "
@@ -87,7 +83,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
                 .put("gyro_enabled", owner.gyroEnabled())
                 .put("gyro_sensitivity", owner.gyroSensitivity())
                 .put("enabled", hud.enabled).put("metrics", hud.mask)
-                .put("buttons", buttons).put("bindings", bindings)
+                .put("buttons", buttons)
                 .put("deadzone", prefs.getInt("deadzone", 18))
                 .put("speed", prefs.getInt("speed", 100))
                 .put("device", Build.MODEL).put("screen", screen)

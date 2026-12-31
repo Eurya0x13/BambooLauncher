@@ -1,4 +1,4 @@
-//! Keep the same GLFW and mouse codes as the game-side ControlProfile.
+//! GLFW and mouse bindings shared by the layout editor and the Android gamepad.
 use crate::{design_system::Choice, i18n::Locale};
 use bamboo_core::touch_controls::{
     BINDING_MOUSE_LEFT, BINDING_MOUSE_MIDDLE, BINDING_MOUSE_RIGHT, KEY_ESCAPE, KEY_F1, KEY_F3,
@@ -40,14 +40,14 @@ fn keys() -> [(i32, &'static str, &'static str); 30] {
     ]
 }
 
-pub(super) fn choices() -> Vec<Choice<i32>> {
+pub(crate) fn choices() -> Vec<Choice<i32>> {
     keys()
         .into_iter()
         .map(|(code, label, _)| Choice::new(code, label))
         .collect()
 }
 
-pub(super) fn name(code: i32) -> String {
+pub(crate) fn name(code: i32) -> String {
     if let Some((_, label, _)) = keys().into_iter().find(|k| k.0 == code) {
         return label.into();
     }
@@ -62,7 +62,7 @@ pub(super) fn name(code: i32) -> String {
     tr!("无绑定").into()
 }
 
-pub(super) fn bind(widget: &mut TouchWidget, code: i32) {
+pub(crate) fn bind(widget: &mut TouchWidget, code: i32) {
     let Some((_, label, short)) = keys().into_iter().find(|k| k.0 == code) else {
         return;
     };

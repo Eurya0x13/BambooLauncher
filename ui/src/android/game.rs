@@ -39,7 +39,6 @@ struct Options {
     gyro_enabled: bool,
     gyro_sensitivity: i32,
     buttons: Vec<(i32, String, i32)>,
-    bindings: Vec<(i32, String)>,
     deadzone: i32,
     speed: i32,
     device: String,
@@ -478,23 +477,18 @@ impl Settings {
                     cx.notify();
                 }),
             );
-            let label = opts
-                .bindings
+            let choices = crate::control_binding::choices();
+            let label = choices
                 .iter()
-                .find(|(id, _)| id == selected)
-                .map(|(_, name)| name.clone())
-                .unwrap_or_else(|| selected.to_string());
-            let choices = opts
-                .bindings
-                .iter()
-                .map(|(id, name)| Choice::new(*id, name.clone()))
-                .collect::<Vec<_>>();
+                .find(|choice| choice.value == *selected)
+                .map(Choice::text)
+                .unwrap_or_else(|| selected.to_string().into());
             let key = *key;
             let binding = Select::picker(
                 room,
                 "binding",
                 tr!("绑定按键"),
-                label.into(),
+                label,
                 choices,
                 *selected,
                 cx.listener(move |view, value, _, cx| {

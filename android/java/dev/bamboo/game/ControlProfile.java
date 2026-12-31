@@ -18,72 +18,8 @@ public final class ControlProfile {
     public static final int MAX_WIDGETS = 48;
 
     public static final int BINDING_NONE = 0;
-    public static final int BINDING_MOUSE_LEFT = -1;
-    public static final int BINDING_MOUSE_RIGHT = -2;
-    public static final int BINDING_MOUSE_MIDDLE = -3;
-
-    public static final int KEY_SPACE = 32;
-    public static final int KEY_ESCAPE = 256;
-    public static final int KEY_ENTER = 257;
-    public static final int KEY_TAB = 258;
-    public static final int KEY_BACKSPACE = 259;
-    public static final int KEY_F1 = 290;
     public static final int KEY_F3 = 292;
-    public static final int KEY_F5 = 294;
-    public static final int KEY_LEFT_SHIFT = 340;
-    public static final int KEY_LEFT_CONTROL = 341;
-    public static final int KEY_LEFT_ALT = 342;
-
-    public static final class BindingChoice {
-        public final int code;
-        public final String zhLabel;
-        public final String enLabel;
-        public final String shortName;
-
-        BindingChoice(int code, String zhLabel, String enLabel, String shortName) {
-            this.code = code;
-            this.zhLabel = zhLabel;
-            this.enLabel = enLabel;
-            this.shortName = shortName;
-        }
-
-        public String display(boolean zh) {
-            return zh ? zhLabel : enLabel;
-        }
-    }
-
-    public static final BindingChoice[] BINDING_CHOICES = new BindingChoice[]{
-            new BindingChoice(BINDING_MOUSE_LEFT, "鼠标左键（挖掘/攻击）", "Left Click (Dig/Attack)", "挖"),
-            new BindingChoice(BINDING_MOUSE_RIGHT, "鼠标右键（放置/使用）", "Right Click (Use/Place)", "放"),
-            new BindingChoice(BINDING_MOUSE_MIDDLE, "鼠标中键（选取方块）", "Middle Click (Pick)", "取"),
-            new BindingChoice(KEY_SPACE, "空格（跳跃）", "Space (Jump)", "跳"),
-            new BindingChoice(KEY_LEFT_SHIFT, "Left Shift（潜行/快捷转移）", "Left Shift (Sneak)", "蹲"),
-            new BindingChoice(KEY_LEFT_CONTROL, "Left Ctrl（疾跑）", "Left Ctrl (Sprint)", "跑"),
-            new BindingChoice('E', "E（背包）", "E (Inventory)", "包"),
-            new BindingChoice('Q', "Q（丢弃）", "Q (Drop)", "丢"),
-            new BindingChoice('F', "F（副手切换）", "F (Swap Offhand)", "副"),
-            new BindingChoice('W', "W（前进）", "W (Forward)", "W"),
-            new BindingChoice('A', "A（向左）", "A (Left)", "A"),
-            new BindingChoice('S', "S（后退）", "S (Backward)", "S"),
-            new BindingChoice('D', "D（向右）", "D (Right)", "D"),
-            new BindingChoice(KEY_ESCAPE, "Esc（菜单/返回）", "Esc (Pause/Back)", "Esc"),
-            new BindingChoice(KEY_TAB, "Tab（玩家列表）", "Tab (Player List)", "Tab"),
-            new BindingChoice('T', "T（聊天）", "T (Chat)", "聊"),
-            new BindingChoice('C', "C（缩放/自定义）", "C (Zoom/Custom)", "C"),
-            new BindingChoice('R', "R（自定义）", "R (Custom)", "R"),
-            new BindingChoice(KEY_F1, "F1（隐藏 HUD）", "F1 (Hide HUD)", "F1"),
-            new BindingChoice(KEY_F3, "F3（调试信息）", "F3 (Debug HUD)", "F3"),
-            new BindingChoice(KEY_F5, "F5（切换视角）", "F5 (Perspective)", "F5"),
-            new BindingChoice('1', "快捷栏 1", "Hotbar 1", "1"),
-            new BindingChoice('2', "快捷栏 2", "Hotbar 2", "2"),
-            new BindingChoice('3', "快捷栏 3", "Hotbar 3", "3"),
-            new BindingChoice('4', "快捷栏 4", "Hotbar 4", "4"),
-            new BindingChoice('5', "快捷栏 5", "Hotbar 5", "5"),
-            new BindingChoice('6', "快捷栏 6", "Hotbar 6", "6"),
-            new BindingChoice('7', "快捷栏 7", "Hotbar 7", "7"),
-            new BindingChoice('8', "快捷栏 8", "Hotbar 8", "8"),
-            new BindingChoice('9', "快捷栏 9", "Hotbar 9", "9"),
-    };
+    private static final int KEY_LEFT_CONTROL = 341;
 
     public static final class LookSettings {
         public float sensitivityX = 1.0f;
