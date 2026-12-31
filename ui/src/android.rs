@@ -54,7 +54,7 @@ impl KeyboardReveal {
     }
 }
 
-pub use bamboo_design::android::{Navigation, StartupAppearance, set_can_handle_back};
+pub use bamboo_design::android::{Haptic, Navigation, StartupAppearance, set_can_handle_back};
 pub use bamboo_design::touch::observe_touch;
 pub use bamboo_ui_home::stage::island::{bind_island_motion, island_pose};
 
@@ -118,14 +118,48 @@ pub(crate) fn pending_shortcuts(cx: &App) -> (async_channel::Receiver<i64>, fn(i
     (PINS.1.clone(), cx.global::<Shortcuts>().resolve)
 }
 
-static BACK: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
-    std::sync::LazyLock::new(|| async_channel::bounded(4));
-
-pub fn back() {
-    let _ = BACK.0.try_send(());
+pub(crate) enum BackInput {
+    Invoke,
+    Gesture {
+        event: gpui_kit::BackGestureEvent,
+        from_right: bool,
+    },
 }
 
-pub(crate) fn pending_back() -> async_channel::Receiver<()> {
+// Progress arrives at most once per display frame. A bounded try_send could
+// lose a cancellation or commit while the render thread is busy.
+static BACK: std::sync::LazyLock<(
+    async_channel::Sender<BackInput>,
+    async_channel::Receiver<BackInput>,
+)> = std::sync::LazyLock::new(async_channel::unbounded);
+
+pub fn back() {
+    let _ = BACK.0.try_send(BackInput::Invoke);
+}
+
+pub fn back_gesture(phase: i32, x: f32, y: f32, progress: f32, from_right: bool) {
+    use gpui_kit::{BackGestureEvent, BackGesturePhase, point};
+
+    let phase = match phase {
+        0 => BackGesturePhase::Started,
+        1 => BackGesturePhase::Progressed,
+        2 => BackGesturePhase::Committed,
+        3 => BackGesturePhase::Cancelled,
+        _ => return,
+    };
+    let event = BackGestureEvent {
+        phase,
+        start_position: point(px(x), px(y)),
+        progress: if progress.is_finite() {
+            progress.clamp(0., 1.)
+        } else {
+            0.
+        },
+    };
+    let _ = BACK.0.try_send(BackInput::Gesture { event, from_right });
+}
+
+pub(crate) fn pending_back() -> async_channel::Receiver<BackInput> {
     BACK.1.clone()
 }
 

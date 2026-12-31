@@ -74,7 +74,8 @@ public final class LauncherActivity extends GpuiInputActivity {
     private float startupPadding;
     private float startupTrackHeight;
     private boolean lightNavigationBar;
-    private volatile boolean canHandleBack;
+    private boolean canHandleBack;
+    private Runnable invalidateBack = () -> {};
     private Object backCallback;
     private boolean backCallbackRegistered;
 
@@ -87,6 +88,9 @@ public final class LauncherActivity extends GpuiInputActivity {
     private static native void nativeLauncherSurfaceCreated(long surface);
 
     private static native void nativeBack();
+
+    private static native void nativeBackGesture(int phase, float x, float y, float progress,
+            boolean fromRight);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -113,7 +117,8 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            OnBackInvokedCallback callback = this::handleBack;
+            OnBackInvokedCallback callback = Build.VERSION.SDK_INT >= 34
+                    ? Api34.create(this) : this::handleBack;
             backCallback = callback;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
@@ -193,6 +198,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (!focused) invalidateBack.run();
         updateIslandMotion();
 
         if (focused) {
@@ -206,11 +212,121 @@ public final class LauncherActivity extends GpuiInputActivity {
         handleBack();
     }
 
-    public void bambooHapticFeedback(boolean longPress) {
-        runOnUiThread(() -> {
-            if (hasWindowFocus() && !isFinishing() && !isDestroyed()) {
-                int kind = longPress ? HapticFeedbackConstants.LONG_PRESS
+    private static final class Api34 {
+        static OnBackInvokedCallback create(LauncherActivity owner) {
+            PredictiveBack callback = owner.new PredictiveBack();
+            owner.invalidateBack = callback::invalidate;
+            return callback;
+        }
+    }
+
+    // This class is loaded only after the Android 14 API check. Back events and
+    // invalidation run on the Activity thread, never on GPUI's render thread.
+    private final class PredictiveBack implements android.window.OnBackAnimationCallback {
+        private static final int STARTED = 0;
+        private static final int PROGRESSED = 1;
+        private static final int COMMITTED = 2;
+        private static final int CANCELLED = 3;
+
+        private boolean started;
+        private boolean preview;
+        private boolean invalid;
+        private float startX;
+        private float startY;
+        private boolean fromRight;
+
+        @Override
+        public void onBackStarted(android.window.BackEvent event) {
+            invalidate();
+            started = true;
+            invalid = false;
+            preview = canHandleBack;
+            if (!preview) return;
+
+            float density = getResources().getDisplayMetrics().density;
+            startX = event.getTouchX() / density;
+            startY = event.getTouchY() / density;
+            fromRight = event.getSwipeEdge() == android.window.BackEvent.EDGE_RIGHT;
+            nativeBackGesture(STARTED, startX, startY, event.getProgress(), fromRight);
+        }
+
+        @Override
+        public void onBackProgressed(android.window.BackEvent event) {
+            if (preview) {
+                nativeBackGesture(PROGRESSED, startX, startY, event.getProgress(), fromRight);
+            }
+        }
+
+        void invalidate() {
+            if (!started) return;
+            invalid = true;
+            if (preview) {
+                preview = false;
+                nativeBackGesture(CANCELLED, startX, startY, 0f, fromRight);
+            }
+        }
+
+        @Override
+        public void onBackCancelled() {
+            invalidate();
+            started = false;
+        }
+
+        @Override
+        public void onBackInvoked() {
+            // Key and accessibility invocations need not have a preceding start.
+            if (!started) {
+                handleBack();
+                return;
+            }
+            started = false;
+            if (invalid) return;
+            if (preview) {
+                preview = false;
+                nativeBackGesture(COMMITTED, startX, startY, 1f, fromRight);
+            } else {
+                handleBack();
+            }
+        }
+    }
+
+    // Values match bamboo_design::android::Haptic. Use performHapticFeedback
+    // without override flags so both system and view preferences are respected.
+    private static int hapticKind(int semantic) {
+        switch (semantic) {
+            case 0:
+                return HapticFeedbackConstants.CLOCK_TICK;
+            case 1:
+                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.SEGMENT_TICK
                         : HapticFeedbackConstants.CLOCK_TICK;
+            case 2:
+                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_ON
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 3:
+                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_OFF
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 4:
+                return HapticFeedbackConstants.LONG_PRESS;
+            case 5:
+                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 6:
+                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 7:
+                return Build.VERSION.SDK_INT >= 34
+                        ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            default:
+                return -1;
+        }
+    }
+
+    public void bambooHapticFeedback(int semantic) {
+        int kind = hapticKind(semantic);
+        if (kind < 0) return;
+        runOnUiThread(() -> {
+            if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
                 getWindow().getDecorView().performHapticFeedback(kind);
             }
         });
@@ -218,6 +334,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override
     protected void onDestroy() {
+        invalidateBack.run();
         resumed = false;
         islandMotion.stop();
         unregisterReceiver(screenPower);
@@ -251,7 +368,11 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     public void bambooSetCanHandleBack(boolean enabled) {
-        canHandleBack = enabled;
+        runOnUiThread(() -> {
+            if (canHandleBack == enabled) return;
+            invalidateBack.run();
+            canHandleBack = enabled;
+        });
     }
 
     private void handleBack() {
@@ -681,6 +802,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override
     protected void onPause() {
+        invalidateBack.run();
         resumed = false;
         islandMotion.stop();
         hideLauncherCover();

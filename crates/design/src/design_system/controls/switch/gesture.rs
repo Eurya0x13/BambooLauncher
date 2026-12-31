@@ -157,6 +157,8 @@ impl Gesture {
 
     fn end(&self, cancel: bool, window: &mut Window, cx: &mut App) {
         let mut state = self.motion.get();
+        #[cfg(target_os = "android")]
+        let touch = self.active(true);
         let change = if cancel {
             state.cancel();
             None
@@ -165,6 +167,16 @@ impl Gesture {
         };
         self.motion.set(state);
         if let Some(next) = change {
+            #[cfg(target_os = "android")]
+            if touch {
+                use crate::android::{Haptic, feedback};
+                let kind = if next {
+                    Haptic::ToggleOn
+                } else {
+                    Haptic::ToggleOff
+                };
+                feedback(cx, kind);
+            }
             (self.change)(&next, window, cx);
         }
     }

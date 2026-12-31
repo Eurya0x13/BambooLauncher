@@ -239,6 +239,15 @@ impl FilterSheet {
         let state = window.use_keyed_state(id, cx, |_, _| Cell::new(Spring::rest(0., now)));
         let state = state.read(cx);
         let mut track = state.get();
+        #[cfg(target_os = "android")]
+        if open {
+            let back = crate::design_system::BackPreview::current(window, cx).drawer;
+            if back > 0. {
+                let amount = 1. - back * 0.5;
+                state.set(Spring::rest(amount, now));
+                return Some(Self { amount, open });
+            }
+        }
         let frame = Self::sample(&mut track, open, now, cx.reduce_motion());
         state.set(track);
         if track.moving(now) {

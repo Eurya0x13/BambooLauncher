@@ -193,6 +193,7 @@ impl Input {
     fn begin(&mut self, start: Point<Pixels>, touch: bool) {
         self.motion.hold(Instant::now());
         self.momentum = false;
+        self.bounced = false;
         self.contact = Some(Contact {
             start,
             touch,
@@ -331,6 +332,14 @@ impl Viewport {
             let elapsed = input.tick.replace(now).map(|last| now.duration_since(last));
             if event.touch_phase == TouchPhase::Started {
                 input.motion.hold(now);
+                if cfg!(target_os = "android") && !wheel {
+                    let tuning = crate::design_system::gesture_tuning(window);
+                    input.motion.android_touch(
+                        area.hit.size.height.into(),
+                        tuning.max_fling_velocity,
+                        window.scale_factor(),
+                    );
+                }
                 input.momentum = false;
                 input.bounced = false;
             }
@@ -339,14 +348,20 @@ impl Viewport {
                 // velocity launches the spring. Later ticks must not push it again.
                 let target = start + dy;
                 let limit = area.range();
-                if target > 0. || target < -limit {
+                let clamped = target.clamp(-limit, 0.);
+                if target != clamped && dy != 0. {
                     if !input.bounced {
-                        let dt = elapsed.map_or(1. / 60., |d| d.as_secs_f32());
-                        let speed = dy / dt.clamp(1. / 240., 0.05);
-                        input.motion.launch(now, speed.clamp(-8000., 8000.));
+                        let dt = elapsed.unwrap_or(std::time::Duration::from_secs_f32(1. / 60.));
+                        input.motion.impact(now, dt, dy, target - clamped);
                         input.bounced = true;
                     }
-                    area.set_y(target.clamp(-limit, 0.));
+                    if cfg!(target_os = "android") {
+                        // The viewport consumed the outward fling. GPUI must
+                        // not keep scheduling ticks or catch the next tap.
+                        window.stop_touch_momentum();
+                        input.momentum = false;
+                    }
+                    area.set_y(clamped);
                     cx.notify(view);
                     cx.stop_propagation();
                 }
@@ -358,7 +373,7 @@ impl Viewport {
                 input
                     .motion
                     .release(now, wheel || event.touch_phase == TouchPhase::Cancelled);
-                input.momentum = !wheel;
+                input.momentum = !wheel && event.touch_phase == TouchPhase::Ended;
                 input.bounced = input.motion.displaced();
             }
             if displaced || input.motion.displaced() {
@@ -415,7 +430,7 @@ impl Viewport {
             if e.phase == TouchPhase::Started {
                 if window.default_prevented()
                     || !touch.hit.is_hovered(window)
-                    || !touch.input.borrow().motion.displaced()
+                    || !touch.input.borrow().motion.catching()
                 {
                     return;
                 }
@@ -546,7 +561,7 @@ impl Element for Elastic {
                 viewport.set_y(y);
             }
             let offset = input.motion.frame(now, height, false);
-            if input.motion.active() {
+            if input.motion.active() && window.is_visible() && window.is_window_active() {
                 window.request_animation_frame();
             }
             offset

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // MochiOverscroll.kt and OffsetOverscrollEffect.kt (Nevodev/Cresto, Kyant & Nevoit).
 // Distances are logical pixels in GPUI's scroll coordinates, positive at the top.
+#[path = "stretch.rs"]
+mod stretch;
+
 use std::time::{Duration, Instant};
+use stretch::Stretch;
 
 pub(super) const RESIDUE: f32 = 0.01;
 const RUBBER: f32 = 0.65;
@@ -54,6 +58,7 @@ struct Return {
 
 #[derive(Default)]
 pub(super) struct Motion {
+    stretch: Option<Stretch>,
     raw: f32,
     wheel: Option<Wheel>,
     spring: Option<Return>,
@@ -63,6 +68,32 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn android_touch(&mut self, height: f32, max_speed: f32, density: f32) {
+        self.stretch = Some(Stretch::new(height, max_speed, density));
+        self.raw = self.raw.clamp(-height.max(1.), height.max(1.));
+    }
+
+    /// Convert only the part of the elapsed interval spent beyond the edge
+    /// into spring travel. The rest was consumed by ordinary scrolling.
+    pub(super) fn impact(&mut self, now: Instant, elapsed: Duration, step: f32, excess: f32) {
+        if !step.is_finite() || !excess.is_finite() || step * excess <= 0. {
+            return;
+        }
+        let dt = elapsed.as_secs_f32().clamp(1. / 240., 0.05);
+        let speed = step / dt;
+        if let Some(stretch) = self.stretch {
+            let fraction = (excess / step).clamp(0., 1.);
+            let edge_time = now - Duration::from_secs_f32(dt * fraction);
+            self.launch(edge_time, stretch.absorb(speed));
+        } else {
+            self.launch(now, speed.clamp(-8000., 8000.));
+        }
+    }
+
+    pub(super) fn catching(&self) -> bool {
+        self.displaced() || (self.stretch.is_some() && self.spring.is_some())
+    }
+
     pub(super) fn active(&self) -> bool {
         self.wheel.is_some() || self.spring.is_some() || self.wheel_end.is_some()
     }
@@ -186,14 +217,25 @@ impl Motion {
         if let Some(last) = self.last {
             let dt = now.saturating_duration_since(last).as_secs_f32();
             if dt >= 0.001 {
-                self.speed = (dy / dt).clamp(-8000., 8000.);
+                let limit = self.stretch.map_or(8000., |s| s.max_speed);
+                self.speed = (dy / dt).clamp(-limit, limit);
             }
         }
         self.last = Some(now);
         if self.raw * dy < 0. {
-            let remaining = visible(self.raw, height) + dy;
+            // EdgeEffect consumes pull distance, not the much smaller
+            // damped displacement painted at the edge.
+            let remaining = if self.stretch.is_some() {
+                self.raw + dy
+            } else {
+                visible(self.raw, height) + dy
+            };
             if self.raw * remaining > 0. {
-                self.raw = inverse(remaining, height);
+                self.raw = if self.stretch.is_some() {
+                    remaining
+                } else {
+                    inverse(remaining, height)
+                };
                 dy = 0.;
             } else {
                 self.raw = 0.;
@@ -205,6 +247,9 @@ impl Motion {
         let excess = target - next;
         if excess.is_finite() && excess.abs() >= RESIDUE {
             self.raw += excess;
+            if self.stretch.is_some() {
+                self.raw = self.raw.clamp(-height, height);
+            }
         }
         self.wheel_end = (wheel && self.displaced()).then_some(now + WHEEL_IDLE);
         if let Some(wheel) = &mut self.wheel {
@@ -219,9 +264,18 @@ impl Motion {
         {
             self.launch(end, 0.);
         }
-        let Some(returning) = &self.spring else {
+        let Some(returning) = &mut self.spring else {
             return;
         };
+        if let Some(stretch) = self.stretch {
+            if let Some(raw) = stretch.sample(returning, now) {
+                self.raw = raw;
+            } else {
+                self.raw = 0.;
+                self.spring = None;
+            }
+            return;
+        }
         // Analytic critically damped spring. Sample in raw space, then apply resistance.
         let t = now.saturating_duration_since(returning.start).as_secs_f32();
         let omega = STIFFNESS.sqrt();
@@ -240,8 +294,14 @@ impl Motion {
             *self = Self::default();
             return 0.;
         }
+        if let Some(stretch) = &mut self.stretch {
+            stretch.height = height;
+            self.raw = self.raw.clamp(-height, height);
+        }
         self.sample(now);
-        let y = visible(self.raw, height);
+        let y = self
+            .stretch
+            .map_or_else(|| visible(self.raw, height), |s| s.visible(self.raw));
         if y.abs() < 0.05 { 0. } else { y }
     }
 }
@@ -439,5 +499,104 @@ mod tests {
         m.launch(t, -800.);
         assert!(m.frame(t + Duration::from_millis(60), 400., false) < 0.);
         near(m.frame(t + Duration::from_secs(1), 400., false), 0.);
+    }
+}
+
+#[cfg(test)]
+mod android_tests {
+    use super::*;
+
+    fn motion() -> Motion {
+        let mut m = Motion::default();
+        m.android_touch(400., 6000., 3.);
+        m
+    }
+
+    #[test]
+    fn stretch_is_symmetric_bounded_and_releases_pull_before_displacing_the_list() {
+        for sign in [-1., 1.] {
+            let mut m = motion();
+            let now = Instant::now();
+            let edge = if sign > 0. { 0. } else { -800. };
+            let mut last = 0.;
+            let mut gain = f32::MAX;
+            for _ in 0..10 {
+                assert_eq!(m.pan(edge, 800., 400., sign * 40., now, false), edge);
+                let distance = m.frame(now, 400., false) * sign;
+                assert!(distance > last && distance - last < gain);
+                gain = distance - last;
+                last = distance;
+            }
+            assert!(last < 400. * 0.032);
+            m.pan(edge, 800., 400., sign * 300., now, false);
+            assert_eq!(m.frame(now, 400., false) * sign, last);
+            assert!(!m.active());
+            assert_eq!(m.pan(edge, 800., 400., -sign * 300., now, false), edge);
+            let offset = m.pan(edge, 800., 400., -sign * 140., now, false);
+            assert_eq!(offset, edge - sign * 40.);
+            assert!(!m.displaced());
+        }
+    }
+
+    #[test]
+    fn collision_absorbs_only_the_elapsed_fraction_outside_the_range() {
+        let t = Instant::now();
+        let dt = Duration::from_millis(16);
+        let mut full = motion();
+        let mut late = motion();
+        full.impact(t, dt, -12., -12.);
+        late.impact(t, dt, -12., -3.);
+        let actual = late.frame(t, 400., false);
+        let expected = full.frame(t - Duration::from_millis(12), 400., false);
+        assert!((actual - expected).abs() < 0.001 && actual < 0.);
+        let mut none = motion();
+        for (step, excess) in [(0., 0.), (30., 0.), (30., -1.), (f32::NAN, 1.)] {
+            none.impact(t, dt, step, excess);
+            assert!(!none.active());
+        }
+    }
+
+    #[test]
+    fn impact_velocity_is_capped_and_the_next_finger_catches_without_teleporting() {
+        let t = Instant::now();
+        let dt = Duration::from_millis(10);
+        let mut m = motion();
+        let mut capped = motion();
+        m.impact(t, dt, 180., 180.);
+        capped.impact(t, dt, 60., 60.);
+        assert!(m.catching());
+        let before = m.frame(t, 400., false);
+        assert_eq!(before, capped.frame(t, 400., false));
+        m.hold(t);
+        assert!(!m.active());
+        assert_eq!(m.frame(t + dt, 400., false), before);
+        m.release(t + dt, true);
+        let mut last = before;
+        for i in 1..=50 {
+            let y = m.frame(t + dt * (i + 1), 400., false);
+            assert!(y >= 0. && y <= last);
+            last = y;
+        }
+        assert!(!m.active() && !m.catching());
+    }
+
+    #[test]
+    fn dropped_frames_keep_the_same_curve_and_reduce_motion_clears_it() {
+        let t = Instant::now();
+        let mut a = motion();
+        let mut b = motion();
+        for m in [&mut a, &mut b] {
+            m.impact(t, Duration::from_millis(8), 48., 48.);
+        }
+        let end = t + Duration::from_millis(96);
+        for i in 1..12 {
+            a.frame(t + Duration::from_millis(i * 8), 400., false);
+        }
+        let dense = a.frame(end, 400., false);
+        let sparse = b.frame(end, 400., false);
+        assert!((dense - sparse).abs() < 0.001);
+        assert_eq!(a.frame(end, 400., true), 0.);
+        assert_eq!(b.frame(t + Duration::from_secs(5), 400., false), 0.);
+        assert!(!a.active() && !b.active());
     }
 }

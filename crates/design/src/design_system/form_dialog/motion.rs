@@ -73,6 +73,8 @@ impl Segment {
 struct Presence {
     progress: MotionSpring,
     segment: Segment,
+    #[cfg(target_os = "android")]
+    back: f32,
 }
 
 impl Presence {
@@ -82,6 +84,8 @@ impl Presence {
         Self {
             progress,
             segment: Segment::ENTER,
+            #[cfg(target_os = "android")]
+            back: 0.,
         }
     }
 
@@ -94,7 +98,7 @@ impl Presence {
                 Segment {
                     closing,
                     progress,
-                    from: self.segment.sample(progress),
+                    from: self.pose(),
                 }
             };
         }
@@ -115,7 +119,13 @@ impl Presence {
     }
 
     fn pose(self) -> Pose {
-        self.segment.sample(self.progress.value())
+        let pose = self.segment.sample(self.progress.value());
+        #[cfg(target_os = "android")]
+        let pose = Pose {
+            scale: pose.scale * (1. - (1. - END.scale) * self.back),
+            alpha: pose.alpha,
+        };
+        pose
     }
 }
 
@@ -148,6 +158,16 @@ impl RenderOnce for Surface {
             self.closing,
             self.force_end || cx.reduce_motion() || window.is_a11y_active(),
         );
+        // Capture the previous scaled pose in the exit segment before
+        // removing the interactive preview on commit.
+        #[cfg(target_os = "android")]
+        {
+            motion.back = if self.closing {
+                0.
+            } else {
+                crate::design_system::BackPreview::current(window, cx).dialog
+            };
+        }
         state.set(motion);
         if moving {
             window.request_animation_frame();

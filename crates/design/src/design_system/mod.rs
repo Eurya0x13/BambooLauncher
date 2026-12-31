@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod back_preview;
 mod brand;
 mod button;
 pub mod chart;
@@ -25,6 +27,8 @@ mod theme;
 mod toast;
 pub mod tokens;
 
+#[cfg(target_os = "android")]
+pub use back_preview::BackPreview;
 pub use brand::{bamboo_mark, scaled_bamboo_mark};
 pub use button::{
     Button, ButtonState, ButtonVariant, ControlSize, ICON_HOVER_DEGREES, ICON_HOVER_MS,

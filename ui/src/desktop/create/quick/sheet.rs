@@ -393,6 +393,9 @@ impl AppShell {
             })
             .child(panel);
 
+        #[cfg(target_os = "android")]
+        let modal = modal.left(crate::design_system::BackPreview::current(window, cx).composer);
+
         let dialog = Dialog::new(cx)
             .accessibility_label(title)
             .focus_handle(sheet.focus.clone())

@@ -26,6 +26,16 @@ fn quantize(p: f32, min: f32, max: f32, step: f32) -> f32 {
     }
 }
 
+// A cancellation can write the initial value back. Only crossing a real
+// detent or tapping another stop should tick, never a rollback or key edit.
+#[cfg(any(test, target_os = "android"))]
+fn tick(touch: bool, action: Action, step: f32) -> bool {
+    touch
+        && step.is_finite()
+        && step > 0.
+        && matches!(action, Action::Change(_) | Action::Release(Some(_)))
+}
+
 struct Gesture {
     state: Entity<SliderState>,
     motion: Rc<Cell<Motion>>,
@@ -55,6 +65,8 @@ impl Gesture {
 
     fn update(&self, at: Point<Pixels>, phase: TouchPhase, window: &mut Window, cx: &mut App) {
         let mut motion = self.motion.get();
+        #[cfg(target_os = "android")]
+        let touch = motion.active(true);
         let action = match phase {
             TouchPhase::Started => return,
             TouchPhase::Moved => motion.drag(at, self.scale, self.rtl, self.reduce),
@@ -79,6 +91,10 @@ impl Gesture {
                 SliderValue::Range(start, _) => SliderValue::Range(start, next.max(start)),
             };
             if old != value {
+                #[cfg(target_os = "android")]
+                if tick(touch, action, state.step_value()) {
+                    crate::android::feedback(cx, crate::android::Haptic::SegmentTick);
+                }
                 state.set_value(value, window, cx);
                 cx.emit(SliderEvent::Change(value));
             }
@@ -203,6 +219,19 @@ mod tests {
             assert_eq!(motion.end(false), Action::Release(None));
             assert_eq!(motion.end(false), Action::Idle);
         }
+    }
+
+    #[test]
+    fn haptic_ticks_require_a_discrete_touch_change_and_never_fire_on_rollback() {
+        assert!(tick(true, Action::Change(0.75), 512.));
+        assert!(tick(true, Action::Release(Some(0.25)), 1.));
+        for action in [Action::Idle, Action::Cancel(512.), Action::Release(None)] {
+            assert!(!tick(true, action, 512.));
+        }
+        for step in [0., -1., f32::NAN, f32::INFINITY] {
+            assert!(!tick(true, Action::Change(0.75), step));
+        }
+        assert!(!tick(false, Action::Change(0.75), 512.));
     }
 
     #[test]

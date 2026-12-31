@@ -394,6 +394,8 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                 state.release(Source::Mouse, now);
                 hold.set(state);
             }
+            #[cfg(target_os = "android")]
+            let touch = matches!(state.phase, Phase::Holding(Source::Touch, _));
             if window.is_window_active() && focus.is_focused(window) && state.complete(now, false) {
                 hold.set(state);
                 let pending = Rc::downgrade(&hold);
@@ -405,6 +407,10 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                             |h| matches!(h.get().phase, Phase::Confirmed(at) if at == now),
                         )
                     {
+                        #[cfg(target_os = "android")]
+                        if touch {
+                            crate::android::feedback(cx, crate::android::Haptic::GestureThreshold);
+                        }
                         confirm(window, cx);
                     }
                 });

@@ -34,6 +34,8 @@ pub(in crate::desktop) struct ResourcesView {
     pub(in crate::desktop) staged: bool,
     pub(in crate::desktop) backdrop: bool,
     pub(in crate::desktop) blocked: bool,
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) preview: crate::design_system::BackPreview,
     pub(super) detail: Option<stage::ProjectDialog>,
     pub(super) page_focus: FocusHandle,
     busy: Option<ItemId>,
@@ -43,6 +45,11 @@ pub(in crate::desktop) struct ResourcesView {
 }
 
 impl ResourcesView {
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn back_layer(&self) -> (bool, bool) {
+        (self.detail.is_some(), self.resources.filters_expanded)
+    }
+
     pub(in crate::desktop) fn new(
         stage_title: crate::desktop::staging::StageTitle,
         window: &mut Window,
@@ -60,6 +67,8 @@ impl ResourcesView {
             staged: false,
             backdrop: false,
             blocked: false,
+            #[cfg(target_os = "android")]
+            preview: Default::default(),
             library: Library::default(),
             isolation: Isolation::default(),
             #[cfg(not(target_os = "android"))]

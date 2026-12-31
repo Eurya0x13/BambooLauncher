@@ -360,6 +360,10 @@ impl Scrub {
                 if let Some(contact) = pointer.record(None, Instant::now()) {
                     if let Some(target) = contact.finish(pitch, self.rtl, cancelled) {
                         pointer.released(contact, target);
+                        #[cfg(target_os = "android")]
+                        if contact.touch.is_some() {
+                            crate::android::feedback(cx, crate::android::Haptic::SegmentTick);
+                        }
                         (self.select)(&target, window, cx);
                     }
                 }

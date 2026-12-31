@@ -348,6 +348,9 @@ impl AppShell {
     }
 
     fn submit_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        use bamboo_design::android::{Haptic, feedback};
+
         let Some(editor) = &mut self.accounts.editor else {
             return;
         };
@@ -358,6 +361,8 @@ impl AppShell {
 
         let name = editor.name.read(cx).value().trim().to_owned();
         if let Some(error) = account_name_error(&self.library.accounts, &name, None) {
+            #[cfg(target_os = "android")]
+            feedback(cx, Haptic::Reject);
             editor.error = Some(error);
             focus_text_or_container(&editor.name, &editor.focus, window, cx);
             cx.notify();
@@ -366,6 +371,8 @@ impl AppShell {
 
         match store::update_accounts(|accounts| accounts.add(&name)) {
             Ok((saved, uuid)) => {
+                #[cfg(target_os = "android")]
+                feedback(cx, Haptic::Confirm);
                 let selected = saved.active == Some(uuid);
                 self.accounts.editor = None;
                 self.restore_accounts(saved, cx);
@@ -380,6 +387,8 @@ impl AppShell {
                 );
             }
             Err(error) => {
+                #[cfg(target_os = "android")]
+                feedback(cx, Haptic::Reject);
                 editor.error = Some(tr!("无法保存离线账户。"));
                 focus_text_or_container(&editor.name, &editor.focus, window, cx);
                 cx.notify();

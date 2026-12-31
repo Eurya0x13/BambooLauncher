@@ -8,11 +8,11 @@ use std::{
 use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
 use bamboo_core::{android::HostHooks, i18n::Locale, tr};
-use bamboo_ui::android::{Host, Installer, Navigation, StartupAppearance};
+use bamboo_ui::android::{Haptic, Host, Installer, Navigation, StartupAppearance};
 use gpui_mobile::android::{jni as activity, window};
 use jni::{
     objects::{JObject, JValue},
-    sys::{JNIEnv, jclass, jfloat, jint, jlong},
+    sys::{JNIEnv, jboolean, jclass, jfloat, jint, jlong},
 };
 
 // Matches `UpdateInstaller` status codes in Java.
@@ -86,8 +86,7 @@ fn android_main(app: AndroidApp) {
             native_appearance: set_native_appearance,
             navigation: Navigation {
                 publish_back: set_can_handle_back,
-                long_press: || haptic_feedback(true),
-                tick: || haptic_feedback(false),
+                haptic: haptic_feedback,
             },
             set_masked_input_provider: activity::set_masked_input_provider,
         },
@@ -102,13 +101,26 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBac
     bamboo_ui::android::back();
 }
 
-fn haptic_feedback(long_press: bool) {
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBackGesture(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    phase: jint,
+    x: jfloat,
+    y: jfloat,
+    progress: jfloat,
+    from_right: jboolean,
+) {
+    bamboo_ui::android::back_gesture(phase, x, y, progress, from_right);
+}
+
+fn haptic_feedback(kind: Haptic) {
     call_activity_void("Android haptic feedback", |env, activity| {
         env.call_method(
             activity,
             jni::jni_str!("bambooHapticFeedback"),
-            jni::jni_sig!("(Z)V"),
-            &[JValue::Bool(long_press.into())],
+            jni::jni_sig!("(I)V"),
+            &[JValue::Int(kind as i32)],
         )?;
         Ok(())
     });

@@ -3,6 +3,8 @@ mod dev;
 
 mod navigation;
 mod notice;
+#[cfg(any(target_os = "android", test))]
+mod predictive;
 mod relay;
 mod render;
 
@@ -34,6 +36,8 @@ pub(super) use bamboo_ui_model::Route;
 pub(crate) struct AppShell {
     #[cfg(target_os = "android")]
     keyboard_reveal: crate::android::KeyboardReveal,
+    #[cfg(target_os = "android")]
+    back: Option<predictive::Track<predictive::Target>>,
     pub(super) route: Route,
     pub(super) relay: relay::Relay,
     pub(super) stage_title: super::staging::StageTitle,
@@ -177,10 +181,9 @@ impl AppShell {
         .detach();
         #[cfg(target_os = "android")]
         cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active()
-                && view.route == Route::Settings
-                && view.settings_tab == SettingsTab::Controls
-            {
+            if !window.is_window_active() {
+                view.reset_preview(cx);
+            } else if view.route == Route::Settings && view.settings_tab == SettingsTab::Controls {
                 view.open_settings_tab(window, cx);
             }
         })
@@ -190,6 +193,8 @@ impl AppShell {
         let mut view = Self {
             #[cfg(target_os = "android")]
             keyboard_reveal: Default::default(),
+            #[cfg(target_os = "android")]
+            back: None,
             route: Route::Home,
             library,
             instance_list,
@@ -279,14 +284,18 @@ impl AppShell {
                 }
             })
             .detach();
+            cx.observe_window_visibility(window, |view, visibility, _, cx| {
+                if !visibility.is_visible() {
+                    view.reset_preview(cx);
+                }
+            })
+            .detach();
             let pending_back = crate::android::pending_back();
             cx.spawn_in(window, async move |view, cx| {
-                while pending_back.recv().await.is_ok() {
-                    if view
-                        .update_in(cx, |view, window, cx| {
-                            view.handle_back(window, cx);
-                        })
-                        .is_err()
+                while let Ok(input) = pending_back.recv().await {
+                    if !cx
+                        .update(|window, cx| Self::dispatch_back(&view, input, window, cx))
+                        .unwrap_or(false)
                     {
                         break;
                     }

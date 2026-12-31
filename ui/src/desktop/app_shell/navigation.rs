@@ -45,9 +45,13 @@ impl AppShell {
         }
     }
 
+    pub(super) fn menu_handles_back(window: &Window, cx: &gpui_kit::App) -> bool {
+        GlobalState::is_in_deferred_context(cx) && window.is_action_available(&Cancel, cx)
+    }
+
     pub(super) fn handle_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Popovers own their focus and dismiss handlers, including long-press menus.
-        if GlobalState::is_in_deferred_context(cx) && window.is_action_available(&Cancel, cx) {
+        if Self::menu_handles_back(window, cx) {
             window.dispatch_action(Box::new(Cancel), cx);
             return true;
         }
@@ -161,6 +165,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.route != route {
+            #[cfg(target_os = "android")]
+            self.reset_preview(cx);
             self.flush_instance_edits(window, cx);
             self.instance_list.reveal_home = self.route == Route::Home && route == Route::Instances;
             if route == Route::Instances && self.route.is_main_page() {

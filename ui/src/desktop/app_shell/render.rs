@@ -189,6 +189,12 @@ impl Render for AppShell {
             let enabled = self.can_handle_android_back(cx);
             crate::android::set_can_handle_back(cx, enabled);
         }
+        #[cfg(target_os = "android")]
+        let preview = self.preview(window, cx);
+        #[cfg(target_os = "android")]
+        let shift = preview.page;
+        #[cfg(not(target_os = "android"))]
+        let shift = Pixels::ZERO;
         let layout = WorkspaceLayout::new(
             safe_width,
             safe_height,
@@ -413,6 +419,7 @@ impl Render for AppShell {
             .when_some(page, |sheet, page| {
                 sheet.child(workspace_body(
                     Self::workspace_id(self.route),
+                    shift,
                     transition,
                     self.surfacing() * content,
                     (compact || content > 0.).then_some(page),
@@ -445,6 +452,7 @@ impl Render for AppShell {
         #[cfg(not(target_os = "android"))]
         let lift = px(0.);
         let workspace = Workspace {
+            shift,
             origin: point(frame.left, frame.top - lift),
             size: gpui_kit::size(safe_width, safe_height),
             chrome,
@@ -462,7 +470,13 @@ impl Render for AppShell {
             self.resources.update(cx, |view, cx| {
                 // A scene or keyboard can move the sheet without a shell state change.
                 let placement = |(frame, _, exposure): (Workspace, Wings, PageExposure)| {
-                    (frame.origin, frame.size, frame.opacity, exposure)
+                    (
+                        frame.origin,
+                        frame.size,
+                        frame.opacity,
+                        frame.shift,
+                        exposure,
+                    )
                 };
                 let blocked = dialogs_open || hidden;
                 let moved =
@@ -473,12 +487,21 @@ impl Render for AppShell {
                 view.staged = staged;
                 view.backdrop = self.appearance.has_backdrop();
                 view.blocked = blocked;
+                #[cfg(target_os = "android")]
+                let moved = moved || view.preview != preview;
+                #[cfg(target_os = "android")]
+                {
+                    view.preview = preview;
+                }
                 if moved {
                     cx.notify();
                 }
             });
         }
-        self.monitor.update(cx, |monitor, _| {
+        self.monitor.update(cx, |monitor, cx| {
+            if monitor.page.is_some_and(|old| old.shift != shift) {
+                cx.notify();
+            }
             monitor.sidebar =
                 live_bar.map(|bar| (bar, window_height, point(system.left, system.top - lift)));
             monitor.page = match self.route {
@@ -514,6 +537,7 @@ impl Render for AppShell {
 // as inline pages. This also keeps the Android keyboard translation outside them.
 #[derive(Clone, Copy)]
 pub(in crate::desktop) struct Workspace {
+    shift: Pixels,
     origin: gpui_kit::Point<Pixels>,
     size: gpui_kit::Size<Pixels>,
     pub chrome: bamboo_ui_home::layout::Layout,
@@ -552,6 +576,7 @@ impl Workspace {
                 .child(div().flex_none().h(px(self.chrome.header)))
                 .child(workspace_body(
                     "workspace",
+                    self.shift,
                     self.transition,
                     self.opacity,
                     Some(page),
@@ -563,6 +588,7 @@ impl Workspace {
 
 fn workspace_body(
     id: &'static str,
+    shift: Pixels,
     transition: PageTransition,
     opacity: f32,
     page: Option<impl IntoElement>,
@@ -581,6 +607,7 @@ fn workspace_body(
                     .min_w_0()
                     .min_h_0()
                     .relative()
+                    .when(shift != Pixels::ZERO, |body| body.left(shift))
                     .opacity(opacity)
                     .children(page),
             ),
