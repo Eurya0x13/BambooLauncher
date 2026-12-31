@@ -1,9 +1,5 @@
 //! FPS-style Android touch control profiles, presets, and persistence.
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::Path,
-};
+use std::{fs, io::ErrorKind, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -573,21 +569,9 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
     }
 }
 
-pub fn save_store(path: &Path, store: &TouchControlsStore) -> Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-    let mut sanitized = store.clone();
-    sanitized.sanitize("zh-CN");
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(&serde_json::to_vec_pretty(&sanitized)?)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
+mod persistence;
 
-    Ok(())
-}
+pub use persistence::{SensitivityAxis, save_sensitivity, save_store, save_store_if_unchanged};
 
 /// Produce the JSON payload consumed by Android `GameActivity` (`ControlProfile.parse`).
 pub fn layout_for_instance(

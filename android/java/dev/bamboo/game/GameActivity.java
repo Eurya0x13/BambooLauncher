@@ -1223,21 +1223,9 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                         controlProfile = ControlProfile.Profile.fromJson(
                                 new org.json.JSONObject(data));
                         break;
-                    case "x":
-                    case "y":
-                        boolean x = "x".equals(action);
-                        float before = x ? controlProfile.look.sensitivityX
-                                : controlProfile.look.sensitivityY;
-                        if (x) controlProfile.look.sensitivityX = value / 100f;
-                        else controlProfile.look.sensitivityY = value / 100f;
-                        if (!ControlProfile.saveSensitivity(controlsFile(), controlProfile,
-                                chinese(), x)) {
-                            if (x) controlProfile.look.sensitivityX = before;
-                            else controlProfile.look.sensitivityY = before;
-                            panel.resetSensitivity(controlProfile);
-                            android.widget.Toast.makeText(strings, R.string.game_sensitivity_failed,
-                                    android.widget.Toast.LENGTH_SHORT).show();
-                        }
+                    case "sensitivity_failed":
+                        android.widget.Toast.makeText(strings, R.string.game_sensitivity_failed,
+                                android.widget.Toast.LENGTH_SHORT).show();
                         break;
                     case "gyro_enabled":
                         setGyroEnabled(value != 0);

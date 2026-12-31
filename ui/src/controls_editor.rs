@@ -12,7 +12,7 @@ use crate::design_system::{
 };
 use bamboo_core::{
     editor::{Canvas, Editor, Layer, Target},
-    touch_controls::{PresetKind, WidgetKind, load_store, save_store},
+    touch_controls::{PresetKind, WidgetKind, load_store, save_store_if_unchanged},
 };
 use bamboo_ui_widgets::{menu, row, settings::Select, staging::units};
 use gpui_kit::{
@@ -166,7 +166,7 @@ impl ControlsEditor {
         if let Some(id) = self.game.as_ref().and_then(|game| game.global.as_ref()) {
             store.active_profile_id.clone_from(id);
         }
-        if let Err(error) = save_store(&self.path, &store) {
+        if let Err(error) = save_store_if_unchanged(&self.path, &store, self.original.as_deref()) {
             self.fail(error.to_string(), window, cx);
             return;
         }

@@ -3,12 +3,12 @@ use super::*;
 use crate::{
     controls_editor::ControlsEditor,
     design_system::{
-        Button, ButtonVariant, Choice, SliderEvent, SliderState, palette, scrollable, segmented,
-        square_slider, toggle, tokens::*,
+        Button, ButtonState, ButtonVariant, Choice, SliderEvent, SliderState, palette, scrollable,
+        segmented, square_slider, toggle, tokens::*,
     },
     desktop::editor_appearance,
 };
-use bamboo_core::touch_controls::TouchProfile;
+use bamboo_core::touch_controls::{SensitivityAxis, TouchProfile, save_sensitivity};
 use bamboo_ui_widgets::{
     column, row,
     settings::{Panel, Select, SettingRow},
@@ -66,7 +66,6 @@ enum Event {
     Frame,
     Back,
     Log(String),
-    Restore(Box<TouchProfile>),
     Edited(Option<Box<TouchProfile>>),
     Close,
 }
@@ -120,10 +119,6 @@ pub fn input(id: i64, action: i32, text: String) {
     let event = match action {
         0 => Event::Back,
         1 => Event::Log(text),
-        2 => match serde_json::from_str(&text) {
-            Ok(profile) => Event::Restore(profile),
-            Err(_) => return,
-        },
         3 => Event::Close,
         _ => return,
     };
@@ -238,6 +233,8 @@ struct Settings {
     focus: FocusHandle,
     fields: Vec<Range>,
     frame: Vec<f32>,
+    saving: bool,
+    close_after_save: bool,
 }
 
 impl Settings {
@@ -262,6 +259,8 @@ impl Settings {
             focus,
             fields: Vec::new(),
             frame: Vec::new(),
+            saving: false,
+            close_after_save: false,
         };
         if !view.options.live {
             view.ranges(window, cx);
@@ -293,7 +292,7 @@ impl Settings {
                     .step(step)
                     .default_value(value)
             });
-            cx.subscribe_in(&state, window, move |view, source, event, _, cx| {
+            cx.subscribe_in(&state, window, move |view, source, event, window, cx| {
                 let Some(field) = view.fields.iter_mut().find(|f| f.state == *source) else {
                     return;
                 };
@@ -302,8 +301,11 @@ impl Settings {
                     if value != field.committed {
                         field.committed = value;
                         match action {
-                            "x" => view.options.profile.look.sensitivity_x = value / 100.,
-                            "y" => view.options.profile.look.sensitivity_y = value / 100.,
+                            "x" | "y" => {
+                                view.flush_sensitivity(window, cx);
+                                cx.notify();
+                                return;
+                            }
                             "deadzone" => view.options.deadzone = value as i32,
                             "gyro_sensitivity" => view.options.gyro_sensitivity = value as i32,
                             _ => view.options.speed = value as i32,
@@ -319,6 +321,64 @@ impl Settings {
                 focus: cx.focus_handle(),
                 committed: value,
             });
+        }
+    }
+
+    // A release updates the desired slider value. Serialize writes for both axes
+    // and coalesce additional releases while the previous fsync runs off-thread.
+    fn flush_sensitivity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let axes = [SensitivityAxis::Horizontal, SensitivityAxis::Vertical];
+        let next = axes.into_iter().enumerate().find(|&(index, axis)| {
+            self.fields[index].committed != (axis.value(&self.options.profile) * 100.).round()
+        });
+        let Some((index, axis)) = next else {
+            if self.close_after_save {
+                (self.send)(self.session, "close", 0, "");
+            }
+            return;
+        };
+
+        self.saving = true;
+        let path = self.options.file.clone();
+        let live = self.options.profile.clone();
+        let language = self.options.language();
+        let desired = self.fields[index].committed;
+        let job = cx
+            .background_executor()
+            .spawn(async move { save_sensitivity(&path, language, &live, axis, desired as u16) });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.saving = false;
+                match result {
+                    Ok(profile) => view.apply_profile(profile),
+                    Err(error) => {
+                        log::warn!("Cannot save touch sensitivity: {error:#}");
+                        let field = &mut view.fields[index];
+                        if field.committed == desired {
+                            let saved = (axis.value(&view.options.profile) * 100.).round();
+                            field.committed = saved;
+                            field
+                                .state
+                                .update(cx, |state, cx| state.set_value(saved, window, cx));
+                        }
+                        (view.send)(view.session, "sensitivity_failed", 0, "");
+                    }
+                }
+                view.flush_sensitivity(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_profile(&mut self, profile: TouchProfile) {
+        self.options.profile = profile;
+        if let Ok(json) = serde_json::to_string(&self.options.profile) {
+            (self.send)(self.session, "profile", 0, &json);
         }
     }
 
@@ -339,7 +399,11 @@ impl Settings {
                 if let Some(editor) = &self.editor {
                     editor.update(cx, |view, cx| view.back(window, cx));
                 } else if self.log.take().is_none() {
-                    (self.send)(self.session, "close", 0, "");
+                    if self.saving {
+                        self.close_after_save = true;
+                    } else {
+                        (self.send)(self.session, "close", 0, "");
+                    }
                 }
             }
             Event::Log(text) if self.log.is_some() => self.log = Some(text),
@@ -347,16 +411,9 @@ impl Settings {
                 self.editor = None;
                 self.focus.focus(window, cx);
                 if let Some(profile) = profile {
-                    self.options.profile = *profile;
-                    if let Ok(json) = serde_json::to_string(&self.options.profile) {
-                        (self.send)(self.session, "profile", 0, &json);
-                    }
+                    self.apply_profile(*profile);
                     self.ranges(window, cx);
                 }
-            }
-            Event::Restore(profile) => {
-                self.options.profile = *profile;
-                self.ranges(window, cx);
             }
             _ => {}
         }
@@ -374,7 +431,11 @@ impl Settings {
     fn controls(&self, room: f32, cx: &Context<Self>) -> Div {
         let edit = Button::new("edit", tr!("编辑布局"))
             .variant(ButtonVariant::Tonal)
+            .state(ButtonState::disabled_if(self.saving))
             .on_click(cx.listener(|view, _, window, cx| {
+                if view.saving {
+                    return;
+                }
                 let opts = &view.options;
                 view.editor = Some(cx.new(|cx| {
                     let language = opts.language();
@@ -556,8 +617,12 @@ impl Settings {
             } else {
                 tr!("填入")
             };
-            let button = Button::new(("game-tool", i), label).on_click(cx.listener(
-                move |view, _, _, cx| {
+            let button = Button::new(("game-tool", i), label)
+                .state(ButtonState::disabled_if(self.saving))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.saving {
+                        return;
+                    }
                     if key == 0 && draft.is_empty() {
                         view.log = Some(tr!("正在加载…").into());
                         (view.send)(view.session, "log", 0, "");
@@ -565,8 +630,7 @@ impl Settings {
                     } else {
                         (view.send)(view.session, "tool", key, draft);
                     }
-                },
-            ));
+                }));
             tools = tools.child(SettingRow::control(name, draft, button, cx));
         }
         let opts = &self.options;

@@ -157,8 +157,8 @@ public final class ControlProfile {
 
         public JSONObject toJson() throws JSONException {
             JSONObject obj = new JSONObject();
-            obj.put("sensitivity_x", round2(sensitivityX));
-            obj.put("sensitivity_y", round2(sensitivityY));
+            obj.put("sensitivity_x", sensitivityX);
+            obj.put("sensitivity_y", sensitivityY);
             obj.put("accel_mode", accelMode);
             obj.put("invert_y", invertY);
             obj.put("slop_dp", round2(slopDp));
@@ -558,63 +558,6 @@ public final class ControlProfile {
             return writeStore(file, store.toJson());
         } catch (JSONException e) {
             Log.w(TAG, "Unable to encode touch controls", e);
-            return false;
-        }
-    }
-
-    // Change only the edited axis of the live profile. Preserve custom controls and all other
-    // profiles.
-    static boolean saveSensitivity(File file, Profile live, boolean zh, boolean xAxis) {
-        if (file == null) return false;
-        try {
-            boolean exists = file.isFile();
-            JSONObject raw = null;
-            if (exists) {
-                try {
-                    raw = readStore(file);
-                } catch (JSONException corrupt) {
-                    exists = false;
-                }
-            }
-
-            JSONArray profiles = raw != null ? raw.optJSONArray("profiles") : null;
-            if (profiles == null) {
-                exists = false;
-                raw = defaultStore(zh).toJson();
-                profiles = raw.getJSONArray("profiles");
-            }
-
-            for (int i = 0; i < profiles.length(); i++) {
-                JSONObject entry = profiles.optJSONObject(i);
-                if (entry == null || !live.id.equals(entry.optString("id"))) continue;
-                if (!exists) {
-                    profiles.put(i, live.toJson());
-                    raw.put("active_profile_id", live.id);
-                } else {
-                    JSONObject look = entry.optJSONObject("look");
-                    if (look == null) look = new JSONObject();
-
-                    if (xAxis) {
-                        look.put("sensitivity_x", round2(live.look.sensitivityX));
-                    } else {
-                        look.put("sensitivity_y", round2(live.look.sensitivityY));
-                    }
-
-                    entry.put("look", look);
-                }
-
-                return writeStore(file, raw);
-            }
-
-            // A migrated layout may exist only in the launch request.
-            if (profiles.length() >= MAX_PROFILES) return false;
-
-            profiles.put(live.toJson());
-            raw.put("active_profile_id", live.id);
-
-            return writeStore(file, raw);
-        } catch (IOException | JSONException e) {
-            Log.w(TAG, "Unable to update touch sensitivity", e);
             return false;
         }
     }

@@ -102,10 +102,6 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         if (!closed) nativeInput(session, 1, content);
     }
 
-    void resetSensitivity(ControlProfile.Profile profile) throws JSONException {
-        if (!closed) nativeInput(session, 2, profile.toJson().toString());
-    }
-
     void close() {
         if (closed) return;
         closed = true;
