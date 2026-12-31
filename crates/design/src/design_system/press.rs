@@ -3,7 +3,7 @@
 mod action;
 mod keyboard;
 mod touch;
-pub(super) use action::{FixedAction, FixedButton};
+pub(super) use action::{FixedButton, PressAction};
 
 use std::{
     cell::Cell,
@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui_kit::{
-    App, Bounds, Div, ElementId, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Styled, Window, canvas, point, px,
+    App, Bounds, Div, ElementId, IntoElement, MouseButton, MouseExitEvent, MouseMoveEvent, Pixels,
+    Point, ScrollEvent, Styled, Window, canvas, point, px,
 };
 
 use super::{
@@ -114,7 +114,6 @@ const REBOUND: Duration = Duration::from_millis(280);
 struct Press {
     started: Instant,
     row_delay: Duration,
-    origin: Option<Point<Pixels>>,
     indicating: bool,
     release: Option<Instant>,
     from: f32,
@@ -130,7 +129,6 @@ impl Press {
         Self {
             started: now,
             row_delay: ROW_DELAY,
-            origin: None,
             indicating: true,
             release: None,
             from: previous.map_or(0., |p| p.value(now)),
@@ -579,7 +577,7 @@ pub(super) fn button_feedback(
     reduce: bool,
     follow: bool,
     grouped: bool,
-    fixed: Option<FixedAction>,
+    fixed: Option<PressAction>,
     window: &mut Window,
     cx: &mut App,
 ) -> (ButtonMotion, impl IntoElement + use<>) {
@@ -595,7 +593,7 @@ pub(super) fn input_feedback(
     reduce: bool,
     follow: bool,
     grouped: bool,
-    fixed: Option<FixedAction>,
+    fixed: Option<PressAction>,
     focused: bool,
     window: &mut Window,
     cx: &mut App,
@@ -641,10 +639,6 @@ pub(super) fn input_feedback(
             let view = window.current_view();
             if let Some(area) = key_bounds {
                 area.set(bounds);
-            }
-            let fixed_action = fixed.is_some();
-            if let Some(action) = fixed {
-                action.observe(state.clone(), hitbox.clone(), duration, window);
             }
             if !duration.is_zero() {
                 // GPUI recomputes the hit test before paint even when the mouse
@@ -698,52 +692,6 @@ pub(super) fn input_feedback(
                 });
             }
 
-            let down = state.clone();
-            let hit = hitbox.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.capture()
-                    && e.button == MouseButton::Left
-                    && hit.is_hovered(window)
-                    && !window.last_input_was_touch()
-                {
-                    let mut current = down.get();
-                    let now = Instant::now();
-                    current.begin(now, false, duration);
-                    if follow {
-                        current.track(bounds, e.position, now);
-                    }
-                    down.set(current);
-                    cx.notify(view);
-                }
-            });
-
-            let up = state.clone();
-            let hit = hitbox.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture()
-                    && e.button == MouseButton::Left
-                    && !window.last_input_was_touch()
-                {
-                    let mut current = up.get();
-                    if current.key.is_some()
-                        || current.press.is_none_or(|press| press.release.is_some())
-                    {
-                        return;
-                    }
-
-                    let now = Instant::now();
-                    let changed = if !hit.is_hovered(window) {
-                        current.pointer(false, false, now, duration)
-                    } else {
-                        current.end(now, duration)
-                    };
-                    if changed {
-                        up.set(current);
-                        cx.notify(view);
-                    }
-                }
-            });
-
             if grouped {
                 let scroll = state.clone();
                 window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
@@ -755,7 +703,7 @@ pub(super) fn input_feedback(
                 });
             }
 
-            touch::observe(state, hitbox, duration, follow, fixed_action, window);
+            touch::observe(state, hitbox, duration, follow, fixed, window);
         },
     )
     .absolute()

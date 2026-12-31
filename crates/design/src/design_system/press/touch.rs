@@ -1,8 +1,8 @@
-//! Passive contact feedback. GPUI owns clicks, drag claims, scroll and long press.
+//! Press animation and activation share one bound pointer.
 //! A pending scrollable press has no painted state and no animation frame loop.
 use super::*;
 use crate::design_system::{AxisDrag, gesture::TouchThresholds};
-use gpui_kit::{Hitbox, TouchContact, TouchEvent, TouchId, TouchPass, TouchPhase};
+use gpui_kit::{Hitbox, PointerKind, TouchEvent, TouchId, TouchPass, TouchPhase};
 
 #[derive(Clone, Copy)]
 enum Policy {
@@ -112,7 +112,7 @@ pub(super) fn observe(
     hit: Hitbox,
     duration: Duration,
     follow: bool,
-    fixed_action: bool,
+    action: Option<PressAction>,
     window: &mut Window,
 ) {
     let view = window.current_view();
@@ -121,18 +121,35 @@ pub(super) fn observe(
         follow,
         duration,
     };
-    let in_scroll = !fixed_action && (state.get().grouped || window.in_scroll_container());
-    window.on_touch_contact(move |event: &TouchContact, pass: TouchPass, window, cx| {
+    let fixed = action.as_ref().is_some_and(PressAction::fixed);
+    let scale = f32::from(window.rem_size()) / 16.;
+    let in_scroll = !fixed && (state.get().grouped || window.in_scroll_container());
+    crate::pointer::tap_and_press(&hit, window, move |event, pass, window, cx| {
         let e = &event.event;
+        let mouse = event.kind == PointerKind::Mouse;
         let mut current = state.get();
+        let feedback = Feedback {
+            bounds: event.bounds(),
+            ..feedback
+        };
         match pass {
             TouchPass::Initial if e.phase == TouchPhase::Started => {
-                if current.contact.is_some()
+                if event.down_consumed()
+                    || current.contact.is_some()
                     || current.key.is_some()
                     || current.mouse_held()
                     || !window.is_window_active()
-                    || !hit.is_touch_hovered_at(e.position, window)
                 {
+                    return;
+                }
+                if mouse {
+                    let now = Instant::now();
+                    current.begin(now, false, duration);
+                    if follow {
+                        current.track(event.bounds(), e.position, now);
+                    }
+                    state.set(current);
+                    cx.notify(view);
                     return;
                 }
                 let policy = if in_scroll {
@@ -169,23 +186,51 @@ pub(super) fn observe(
                     cx.notify(view);
                 }
             }
-            TouchPass::Final => {
+            TouchPass::Main if e.phase == TouchPhase::Ended => {
+                if event.down_consumed() || event.move_consumed() || !window.is_window_active() {
+                    return;
+                }
+                let Some(action) = &action else { return };
+                let margin = action.accepts(event.bounds(), e.position, scale);
+                if mouse {
+                    if !event.bounds().contains(&e.position) && margin && current.mouse_held() {
+                        action.tap(event, window, cx);
+                    }
+                    return;
+                }
                 let Some(contact) = current.contact.filter(|c| c.id == e.id) else {
                     return;
                 };
-                // The fixed action claims its own drag on DOWN. Only that owner
-                // may ignore consumption; cancellation always wins.
-                let own = fixed_action
-                    && current
-                        .press
-                        .is_some_and(|p| p.touch && p.origin == Some(contact.start));
-                let outside = !own
-                    && matches!(e.phase, TouchPhase::Moved | TouchPhase::Ended)
-                    && !hit.is_touch_hovered_at(e.position, window);
-                let cancelled = outside
-                    || event.cancel_reason.is_some()
-                    || (event.is_consumed() && !own)
-                    || !window.is_window_active();
+                if !contact.escaped(event.bounds(), e.position)
+                    && (margin || (!fixed && event.inside_bounds()))
+                {
+                    feedback.finish(&mut current, e, false, Instant::now());
+                    state.set(current);
+                    cx.notify(view);
+                    event.consume_down();
+                    action.tap(event, window, cx);
+                }
+            }
+            TouchPass::Final if mouse => {
+                let now = Instant::now();
+                let changed = if event.move_consumed()
+                    || e.phase == TouchPhase::Cancelled
+                    || !event.bounds().contains(&e.position)
+                {
+                    current.pointer(false, false, now, duration)
+                } else {
+                    e.phase == TouchPhase::Ended && current.end(now, duration)
+                };
+                if changed {
+                    state.set(current);
+                    cx.notify(view);
+                }
+            }
+            TouchPass::Final => {
+                let cancelled = event.down_consumed()
+                    || event.move_consumed()
+                    || !window.is_window_active()
+                    || (!fixed && !event.inside_bounds());
                 let changed = feedback.finish(&mut current, e, cancelled, Instant::now());
                 state.set(current);
                 if changed {

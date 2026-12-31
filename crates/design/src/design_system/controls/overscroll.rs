@@ -1,33 +1,18 @@
 //! Elastic vertical overflow. Keep GPUI's measured range and scrollbar stationary,
 //! moving the painted viewport and its input geometry together inside the original clip.
+mod nested;
 mod physics;
 
-use crate::design_system::motion::lost_mouse_press;
 use gpui_kit::base::ScrollbarHandle;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Div, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ListState, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
-    ScrollEvent, ScrollHandle, ScrollSource, Stateful, StatefulInteractiveElement as _,
-    TouchDragEvent, TouchPhase, UniformListScrollHandle, Window, point, px,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ListState, MouseButton, Pixels,
+    Point, PointerKind, RenderOnce, ScrollEvent, ScrollHandle, ScrollSource, Stateful,
+    StatefulInteractiveElement as _, TouchPass, TouchPhase, UniformListScrollHandle, Window, point,
+    px,
 };
 use physics::Motion;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Instant,
-};
-
-// Paint visits parents before their children. Short content can stretch on a
-// standalone page, but an empty inner viewport must defer to its parent.
-fn with_viewport(range: f32, paint: impl FnOnce(bool)) {
-    thread_local! {
-        static INSIDE_VIEWPORT: Cell<bool> = const { Cell::new(false) };
-    }
-    let nested = INSIDE_VIEWPORT.replace(true);
-    paint(!nested || range > 0.);
-    INSIDE_VIEWPORT.set(nested);
-}
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 /// Attach a persistent scroll handle without adding a layout node.
 pub fn elastic_viewport(content: Stateful<Div>) -> impl Element {
@@ -240,6 +225,8 @@ impl Input {
 }
 
 struct Viewport {
+    parent: Option<Rc<Viewport>>,
+    view: gpui_kit::EntityId,
     input: Rc<RefCell<Input>>,
     scroll: Rc<dyn ScrollbarHandle>,
     hit: Hitbox,
@@ -296,6 +283,11 @@ impl Viewport {
             if delta.x.abs() > delta.y.abs() || !dy.is_finite() {
                 return;
             }
+            if event.source == ScrollSource::Touch {
+                area.touch_scroll(start, dy, event.touch_phase, reduced, window, cx);
+                cx.stop_propagation();
+                return;
+            }
             // GPUI scrolls every hovered ancestor unless the inner viewport
             // consumes the event. Contain even in-range and momentum steps.
             if dy != 0. && area.range() > 0. {
@@ -328,53 +320,13 @@ impl Viewport {
                 return;
             }
             input.motion.interrupt_wheel();
-            let wheel = event.source == ScrollSource::Pointer;
-            let elapsed = input.tick.replace(now).map(|last| now.duration_since(last));
             if event.touch_phase == TouchPhase::Started {
                 input.motion.hold(now);
-                if cfg!(target_os = "android") && !wheel {
-                    let tuning = crate::design_system::gesture_tuning(window);
-                    input.motion.android_touch(
-                        area.hit.size.height.into(),
-                        tuning.max_fling_velocity,
-                        window.scale_factor(),
-                    );
-                }
-                input.momentum = false;
-                input.bounced = false;
-            }
-            if !wheel && input.momentum {
-                // GPUI emits momentum after Ended. Only the first unconsumed
-                // velocity launches the spring. Later ticks must not push it again.
-                let target = start + dy;
-                let limit = area.range();
-                let clamped = target.clamp(-limit, 0.);
-                if target != clamped && dy != 0. {
-                    if !input.bounced {
-                        let dt = elapsed.unwrap_or(std::time::Duration::from_secs_f32(1. / 60.));
-                        input.motion.impact(now, dt, dy, target - clamped);
-                        input.bounced = true;
-                    }
-                    if cfg!(target_os = "android") {
-                        // The viewport consumed the outward fling. GPUI must
-                        // not keep scheduling ticks or catch the next tap.
-                        window.stop_touch_momentum();
-                        input.momentum = false;
-                    }
-                    area.set_y(clamped);
-                    cx.notify(view);
-                    cx.stop_propagation();
-                }
-                return;
             }
             let displaced = input.motion.displaced();
-            area.pan(&mut input, start, dy, now, wheel);
+            area.pan(&mut input, start, dy, now, true);
             if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                input
-                    .motion
-                    .release(now, wheel || event.touch_phase == TouchPhase::Cancelled);
-                input.momentum = !wheel && event.touch_phase == TouchPhase::Ended;
-                input.bounced = input.motion.displaced();
+                input.motion.release(now, true);
             }
             if displaced || input.motion.displaced() {
                 cx.notify(view);
@@ -386,74 +338,56 @@ impl Viewport {
             return;
         }
 
-        let down = self.clone();
-        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
-            if phase.bubble()
-                && e.button == MouseButton::Left
-                && !window.last_input_was_touch()
-                && down.hit.is_hovered(window)
-                // GPUI focusable rows prevent the default on down to keep focus.
-                // Only a pointer capture reserves the following movement.
-                && window.captured_hitbox().is_none()
-            {
-                down.input.borrow_mut().begin(e.position, false);
+        let area = self.clone();
+        let mut owned = None;
+        let mut pulling = false;
+        window.on_pointer(&self.hit, move |e, pass, window, cx| {
+            let touch = e.kind == PointerKind::Touch;
+            if e.phase == TouchPhase::Started {
+                if owned.is_some() || e.down_consumed() || area.input.borrow().contact.is_some() {
+                    return;
+                }
+                if touch && pass == TouchPass::Initial {
+                    // Catch only the edge spring. GPUI owns new scroll samples,
+                    // including finger handoff and velocity measurement.
+                    if !area.input.borrow().motion.catching() {
+                        return;
+                    }
+                    e.consume_down();
+                } else if touch
+                    || pass != TouchPass::Main
+                    || e.button != Some(MouseButton::Left)
+                    || window.captured_hitbox().is_some()
+                {
+                    return;
+                }
+                area.input.borrow_mut().begin(e.position, touch);
+                owned = Some(e.id);
+                pulling = false;
+                return;
             }
-        });
-        let moving = self.clone();
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-            // Up may have gone to another window. A free move on return cancels a
-            // mouse pull, but must never release the spring held by a finger.
-            if e.pressed_button != Some(MouseButton::Left) {
-                if phase.capture() && moving.input.borrow_mut().end(false, true) {
+            if pass != TouchPass::Main || owned != Some(e.id) {
+                return;
+            }
+            let cancel = e.phase == TouchPhase::Cancelled
+                || !window.is_window_active()
+                || (!pulling && e.move_consumed());
+            if cancel || e.phase == TouchPhase::Ended {
+                owned = None;
+                if area.input.borrow_mut().end(touch, cancel || touch) {
                     cx.notify(view);
                 }
                 return;
             }
-            if phase.bubble()
+            if !touch
                 && !cx.has_active_drag()
                 && window.captured_hitbox().is_none()
-                && !window.default_prevented()
-                && moving.drag(e.position, false)
+                && area.drag(e.position, false)
             {
+                pulling = true;
+                e.consume_move();
                 cx.notify(view);
-                cx.stop_propagation();
             }
-        });
-
-        // Normal touch panning belongs to GPUI. Only intercept a new down when
-        // it catches a moving spring, so tapping to stop cannot activate a row.
-        let touch = self.clone();
-        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-            if !phase.bubble() {
-                return;
-            }
-            if e.phase == TouchPhase::Started {
-                if window.default_prevented()
-                    || !touch.hit.is_hovered(window)
-                    || !touch.input.borrow().motion.catching()
-                {
-                    return;
-                }
-                touch.input.borrow_mut().begin(e.position, true);
-            } else if !touch
-                .input
-                .borrow()
-                .contact
-                .as_ref()
-                .is_some_and(|p| p.touch)
-            {
-                return;
-            } else if e.phase == TouchPhase::Moved {
-                touch.drag(e.position, true);
-            } else {
-                touch
-                    .input
-                    .borrow_mut()
-                    .end(true, e.phase == TouchPhase::Cancelled);
-            }
-            window.prevent_default();
-            cx.stop_propagation();
-            cx.notify(view);
         });
     }
 
@@ -465,33 +399,6 @@ impl Viewport {
         };
         self.pan(&mut input, start, dy, Instant::now(), false);
         true
-    }
-
-    fn finish(self: &Rc<Self>, window: &mut Window) {
-        let view = window.current_view();
-        let up = self.clone();
-        let mut claimed = false;
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-            if e.button != MouseButton::Left {
-                return;
-            }
-            if phase.capture() {
-                claimed = up.input.borrow_mut().end(false, false);
-                if claimed || up.input.borrow().motion.active() {
-                    cx.notify(view);
-                }
-            } else if claimed {
-                // Child controls cleared their pressed state in capture. Do not
-                // turn a completed pull into a click when the row follows it.
-                cx.stop_propagation();
-            }
-        });
-        let exit = self.clone();
-        window.on_mouse_event(move |e: &MouseExitEvent, phase, _, cx| {
-            if phase.capture() && lost_mouse_press(e) && exit.input.borrow_mut().end(false, true) {
-                cx.notify(view);
-            }
-        });
     }
 }
 
@@ -545,6 +452,8 @@ impl Element for Elastic {
             input.end(true, true);
         }
         let viewport = Rc::new(Viewport {
+            parent: nested::parent(),
+            view: window.current_view(),
             input: state.clone(),
             scroll: self.scroll.clone(),
             hit: window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -568,7 +477,9 @@ impl Element for Elastic {
         };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.with_element_offset(point(px(0.), px(offset)), |window| {
-                self.content.prepaint(window, cx);
+                nested::with_parent(viewport.clone(), || {
+                    self.content.prepaint(window, cx);
+                });
             });
         });
         viewport
@@ -585,18 +496,13 @@ impl Element for Elastic {
         cx: &mut App,
     ) {
         let reduced = cx.reduce_motion();
-        with_viewport(viewport.range(), |owns_scroll| {
-            if owns_scroll {
-                viewport.listen(window, reduced, self.wheel.is_some());
-            } else {
-                *viewport.input.borrow_mut() = Input::default();
-            }
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                self.content.paint(window, cx);
-            });
-            if owns_scroll && !reduced {
-                viewport.finish(window);
-            }
+        if viewport.parent.is_none() || viewport.range() > 0. {
+            viewport.listen(window, reduced, self.wheel.is_some());
+        } else {
+            *viewport.input.borrow_mut() = Input::default();
+        }
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            self.content.paint(window, cx);
         });
     }
 }
@@ -604,20 +510,6 @@ impl Element for Elastic {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_scrollable_children_take_over_the_parent_gesture() {
-        with_viewport(120., |page| {
-            assert!(page);
-            with_viewport(0., |short| assert!(!short));
-            with_viewport(32., |results| {
-                assert!(results);
-                with_viewport(0., |empty| assert!(!empty));
-            });
-            with_viewport(0., |sibling| assert!(!sibling));
-        });
-        with_viewport(0., |standalone| assert!(standalone));
-    }
 
     #[test]
     fn mouse_pull_starts_outward_at_either_edge_then_tracks_the_reversal() {

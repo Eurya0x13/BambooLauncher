@@ -212,6 +212,19 @@ impl Drag {
         self.hit = None;
     }
 
+    pub(super) fn pressed_row(&self) -> Option<usize> {
+        self.hit
+    }
+
+    pub(super) fn retarget(&mut self, row: Option<usize>) -> bool {
+        self.moved = true;
+        if self.hit == row {
+            return false;
+        }
+        self.hit = row;
+        true
+    }
+
     #[cfg(test)]
     fn hovered(&self) -> Option<usize> {
         self.hit

@@ -175,7 +175,8 @@ impl AppShell {
             input.update(cx, |input, cx| input.select_all(window, cx));
         }
 
-        cx.subscribe_in(&input, window, |view, source, event, window, cx| {
+        let identity = focus.clone();
+        cx.subscribe_in(&input, window, move |view, source, event, window, cx| {
             // An input can emit a final event after its dialog has been replaced.
             let Some(DialogBody::Prompt {
                 input,
@@ -201,7 +202,7 @@ impl AppShell {
                     secondary: false,
                     shift: false,
                 } if fields.is_none() => {
-                    view.submit_overlay(None, window, cx);
+                    view.submit_overlay(&identity, false, window, cx);
                 }
                 _ => {}
             }
@@ -275,9 +276,21 @@ impl AppShell {
         }
     }
 
+    fn cancel_overlay(
+        &mut self,
+        identity: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overlay.as_ref().is_some_and(|d| &d.focus == identity) {
+            self.close_overlay(window, cx);
+        }
+    }
+
     fn submit_overlay(
         &mut self,
-        held: Option<&FocusHandle>,
+        identity: &FocusHandle,
+        held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -285,7 +298,7 @@ impl AppShell {
         if self
             .overlay
             .as_ref()
-            .is_none_or(|d| d.closing.is_some() || d.hold.then_some(&d.focus) != held)
+            .is_none_or(|d| d.closing.is_some() || &d.focus != identity || d.hold != held)
         {
             return;
         }
@@ -388,14 +401,14 @@ impl AppShell {
                     .children(fields.as_ref().map(|fields| fields(cx)))
                     .into_any_element(),
             };
+        let identity = dialog.focus.clone();
         let submit = if dialog.hold {
             let owner = cx.weak_entity();
-            let identity = dialog.focus.clone();
             HoldButton::new(&dialog.focus, dialog.button)
                 .disabled(dialog.closing.is_some())
                 .on_confirm(move |window, cx| {
                     let _ = owner.update(cx, |view, cx| {
-                        view.submit_overlay(Some(&identity), window, cx);
+                        view.submit_overlay(&identity, true, window, cx);
                     });
                 })
                 .into_any_element()
@@ -403,9 +416,12 @@ impl AppShell {
             Button::new("submit-dialog", dialog.button)
                 .tile()
                 .variant(dialog.variant)
-                .on_click(cx.listener(|view, _, window, cx| view.submit_overlay(None, window, cx)))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.submit_overlay(&identity, false, window, cx);
+                }))
                 .into_any_element()
         };
+        let cancel = dialog.focus.clone();
         let body = column().min_h_0().gap(SPACE_S6).child(content).child(
             row()
                 .flex_shrink_0()
@@ -415,13 +431,14 @@ impl AppShell {
                         .tile()
                         .variant(ButtonVariant::Outline)
                         .track_focus(&dialog.cancel_focus)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.close_overlay(window, cx)),
-                        ),
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.cancel_overlay(&cancel, window, cx)
+                        })),
                 )
                 .child(submit),
         );
         let owner = cx.weak_entity();
+        let identity = dialog.focus.clone();
         let exit = dialog.closing.map_or(0., |started| {
             let progress = motion_progress(started, Instant::now(), MOTION_FAST);
             if progress < 1. {
@@ -444,7 +461,8 @@ impl AppShell {
                 .render(
                     body,
                     move |window, cx| {
-                        let _ = owner.update(cx, |view, cx| view.close_overlay(window, cx));
+                        let _ =
+                            owner.update(cx, |view, cx| view.cancel_overlay(&identity, window, cx));
                     },
                     window,
                     cx,

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::motion::selection_amount;
-use super::press::{FixedAction, FixedButton};
+use super::press::{FixedButton, PressAction};
 use super::theme::palette;
 use super::tokens::{
     BUTTON_MEDIUM, BUTTON_MIN_WIDTH_MEDIUM, BUTTON_MIN_WIDTH_SMALL, BUTTON_PADDING, BUTTON_SMALL,
@@ -745,10 +745,9 @@ impl RenderOnce for Button {
             }
             (handler, _) => handler,
         };
-        let fixed = self
-            .fixed
-            .zip(on_click.as_ref())
-            .map(|(kind, handler)| FixedAction::new(kind, focus.clone(), handler.clone()));
+        let fixed = on_click
+            .as_ref()
+            .map(|handler| PressAction::new(self.fixed, focus.clone(), handler.clone()));
         let (motion, observer, keys) = if ready && (!reduce || custom || curved || fixed.is_some())
         {
             let follow = !reduce

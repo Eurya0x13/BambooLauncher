@@ -384,12 +384,35 @@ impl<'a> FormDialog<'a> {
                 panel.child(header).child(body).children(footer)
             }
         };
-        let scrim = div().size_full().bg(colors.scrim);
+        let on_cancel = std::rc::Rc::new(on_cancel);
+        let scrim = div()
+            .size_full()
+            .bg(colors.scrim)
+            .when(self.picker && !closing, |scrim| {
+                let dismiss = on_cancel.clone();
+                scrim.child(
+                    gpui_kit::canvas(
+                        |bounds, window, _| {
+                            window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
+                        },
+                        move |_, hit, window, _| {
+                            crate::pointer::hold_and_menu::backdrop(
+                                &hit,
+                                window,
+                                |_, _, cx| !gpui_kit::base::GlobalState::is_in_deferred_context(cx),
+                                move |window, cx| dismiss(window, cx),
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            });
         let dialog = Dialog::new(cx)
             .accessibility_label(self.title.clone())
             .focus_handle(self.focus.clone())
             .close_on_escape(!closing)
-            .close_on_backdrop_press(self.picker && !closing)
+            .close_on_backdrop_press(false)
             // The active control owns Enter.
             .on_ok(move |_, _, cx| {
                 if !closing {
@@ -415,8 +438,7 @@ impl<'a> FormDialog<'a> {
             after_exit: self.after_exit,
         };
 
-        // GPUI defers the dialog. Shield the page beneath it, leaving the
-        // backdrop itself available to the host's picker dismissal handler.
+        // GPUI defers the dialog. Shield the page until the last exit frame.
         div().absolute().inset_0().occlude().child(dialog)
     }
 }

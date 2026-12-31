@@ -1,6 +1,7 @@
 //! Item actions share a surface. Only explicit overflow buttons anchor to a control.
 use super::{Panel, picker::PointerSession};
-use crate::{design_system::tokens::*, on_hold};
+use crate::{design_system::tokens::*, hold::menu_hold};
+use bamboo_design::pointer::hold_and_menu::PressSlide;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ElementId, Focusable as _, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role,
@@ -60,12 +61,18 @@ impl RenderOnce for PointerMenu {
 
             move |event, window, cx| {
                 cx.stop_propagation();
-                show(event.position, false, window, cx);
+                show(event.position, None, window, cx);
             }
         });
         let trigger = if actions.hold {
-            trigger.child(on_hold((actions.id, "hold"), move |at, window, cx| {
-                show(at, true, window, cx);
+            let bound = origin.clone();
+            trigger.child(menu_hold((actions.id, "hold"), move |e, window, cx| {
+                if e.phase == PressSlide::Open {
+                    show(e.position, Some(e.id), window, cx);
+                } else {
+                    let session = bound.read(cx).menu.clone();
+                    session.slide(e, window, cx);
+                }
             }))
         } else {
             trigger

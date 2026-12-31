@@ -126,7 +126,52 @@ impl PanelFrame {
             return root;
         }
         let outside = state.clone();
+        let guard = state.clone();
+        let root = root.child(
+            canvas(
+                |_, window, _| {
+                    let bounds = Bounds::new(Point::default(), window.viewport_size());
+                    window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
+                },
+                move |bounds, hit, window, _| {
+                    let check = guard.clone();
+                    bamboo_design::pointer::hold_and_menu::backdrop(
+                        &hit,
+                        window,
+                        move |at, window, cx| {
+                            let mut s = check.borrow_mut();
+                            if s.closing.is_some() || bounds.contains(&at) {
+                                return false;
+                            }
+                            // The primary side of a split action gets its
+                            // original press even when the menu is showing.
+                            if s.anchor.contains(&at) {
+                                if !s.menu_hit(at) {
+                                    s.close(false, cx.reduce_motion());
+                                    window.refresh();
+                                }
+                                return false;
+                            }
+                            true
+                        },
+                        move |window, cx| {
+                            let mut s = guard.borrow_mut();
+                            if s.closing.is_none() {
+                                s.close(false, cx.reduce_motion());
+                                window.refresh();
+                            }
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
         root.on_mouse_down_out(move |e, window, cx| {
+            // Only secondary buttons still use native outside presses.
+            if e.button == MouseButton::Left {
+                return;
+            }
             let consumed =
                 outside
                     .borrow_mut()

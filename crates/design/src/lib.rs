@@ -8,5 +8,6 @@ pub mod android_insets;
 pub mod design_system;
 pub mod i18n;
 pub mod page_scaffold;
+pub mod pointer;
 #[cfg(any(test, target_os = "android"))]
 pub mod touch;

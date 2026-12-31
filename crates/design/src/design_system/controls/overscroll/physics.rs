@@ -199,6 +199,35 @@ impl Motion {
         next
     }
 
+    /// Consume reverse travel before any descendant can move. A fresh
+    /// reversal must not reuse the prior outward release velocity.
+    pub(super) fn unwind(&mut self, height: f32, mut dy: f32) -> f32 {
+        if self.raw * dy < 0. {
+            if self.speed * dy < 0. {
+                self.speed = 0.;
+            }
+            // EdgeEffect consumes pull distance, not the much smaller
+            // damped displacement painted at the edge.
+            let remaining = if self.stretch.is_some() {
+                self.raw + dy
+            } else {
+                visible(self.raw, height) + dy
+            };
+            if self.raw * remaining > 0. {
+                self.raw = if self.stretch.is_some() {
+                    remaining
+                } else {
+                    inverse(remaining, height)
+                };
+                dy = 0.;
+            } else {
+                self.raw = 0.;
+                dy = remaining;
+            }
+        }
+        dy
+    }
+
     /// Consume the visible stretch before handing the remainder back to normal scrolling.
     pub(super) fn pan(
         &mut self,
@@ -224,26 +253,7 @@ impl Motion {
             }
         }
         self.last = Some(now);
-        if self.raw * dy < 0. {
-            // EdgeEffect consumes pull distance, not the much smaller
-            // damped displacement painted at the edge.
-            let remaining = if self.stretch.is_some() {
-                self.raw + dy
-            } else {
-                visible(self.raw, height) + dy
-            };
-            if self.raw * remaining > 0. {
-                self.raw = if self.stretch.is_some() {
-                    remaining
-                } else {
-                    inverse(remaining, height)
-                };
-                dy = 0.;
-            } else {
-                self.raw = 0.;
-                dy = remaining;
-            }
-        }
+        dy = self.unwind(height, dy);
         let target = offset + dy;
         let next = target.clamp(-limit, 0.);
         let excess = target - next;
