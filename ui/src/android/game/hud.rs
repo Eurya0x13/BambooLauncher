@@ -33,6 +33,11 @@ impl Sample {
     }
 }
 
+// One separator between adjacent enabled metrics. Strokes do not shrink with text.
+fn content_room(width: f32, count: usize, border: f32, divider: f32) -> f32 {
+    (width - 2. * border - count.saturating_sub(1) as f32 * divider).max(0.)
+}
+
 #[cfg(target_os = "android")]
 pub(super) use view::Bar;
 
@@ -105,6 +110,16 @@ mod view {
                 f32::from(safe.top + height),
                 usable,
             );
+            let available = |w| {
+                super::content_room(
+                    w,
+                    self.cells.len(),
+                    f32::from(STROKE_CONTROL),
+                    f32::from(STROKE_DIVIDER),
+                )
+            };
+            let room = available(room);
+            let usable = available(usable);
             let n = self.cells.len() as f32;
             let padding = |gap| self.width + n * 2. * gap;
             let gap = if padding(logical::SPACE_S2) <= room {
@@ -123,7 +138,16 @@ mod view {
                 .bg(colors.canvas.opacity(0.85))
                 .border(STROKE_CONTROL)
                 .border_color(colors.border);
-            for cell in &self.cells {
+            for (position, cell) in self.cells.iter().enumerate() {
+                if position != 0 {
+                    bar = bar.child(
+                        div()
+                            .flex_none()
+                            .w(STROKE_DIVIDER)
+                            .h(TEXT_CAPTION.size * scale)
+                            .bg(colors.border_control.opacity(0.65)),
+                    );
+                }
                 let ink = match cell.index {
                     1 | 2 => colors.accent_ink,
                     5 => colors.warning,
@@ -162,6 +186,14 @@ mod view {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separators_only_reserve_space_between_visible_metrics() {
+        assert_eq!(content_room(100., 6, 1., 1.), 93.);
+        assert_eq!(content_room(100., 2, 1., 1.), 97.);
+        assert_eq!(content_room(100., 1, 1., 1.), 98.);
+        assert_eq!(content_room(0., 0, 1., 1.), 0.);
+    }
 
     #[test]
     fn packed_fields_and_unavailable_values_are_independent() {
