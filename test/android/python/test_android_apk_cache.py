@@ -1,3 +1,4 @@
+from hashlib import sha256
 import runpy
 from pathlib import Path
 import tempfile
@@ -14,6 +15,18 @@ class ApkCacheTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(dir=ROOT / "target")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_guest_library_must_match_the_runtime_catalog_after_strip(self):
+        library = self.root / "libguest_loader.so"
+        library.write_bytes(b"original")
+        digest = sha256(library.read_bytes()).hexdigest()
+        worker = self.root / "worker.jar"
+        with ZipFile(worker, "w") as archive:
+            archive.writestr("bamboo-glibc/glibc-libs.tsv", f"ld.so\t{library.name}\t{digest}\n")
+        APK["verify_guest_images"](worker, self.root)
+        library.write_bytes(b"stripped")
+        with self.assertRaisesRegex(ValueError, "libguest_loader"):
+            APK["verify_guest_images"](worker, self.root)
 
     def test_fast_alignment_after_compressed_and_stored_entries(self):
         apk = self.root / "app.apk"

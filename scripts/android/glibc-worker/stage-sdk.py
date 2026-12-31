@@ -46,6 +46,7 @@ def stage(sdk, native, resources):
             or aliases.get("ld-linux-aarch64.so.1") != "libguest_loader.so"):
         raise ValueError("Missing or mismatched GNU runtime aliases")
 
+    # Guest images remain byte-identical through the final APK strip pass.
     for image in [*aliases.values(), "libguest_service.so", "libguest_dispatch.so"]:
         with (sdk / image).open("rb") as library:
             if hashlib.file_digest(library, "sha256").hexdigest() != domain["sha256"][image]:

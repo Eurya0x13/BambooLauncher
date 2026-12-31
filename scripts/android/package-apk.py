@@ -14,6 +14,15 @@ from build_cache import digest
 from build_timing import finish
 
 
+def verify_guest_images(worker, native):
+    with ZipFile(worker) as archive:
+        rows = archive.read("bamboo-glibc/glibc-libs.tsv").decode("ascii").splitlines()
+    for row in rows:
+        _, name, expected = row.split("\t")
+        if Path(name).name != name or sha256((native / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Guest library does not match SDK catalog: {name}")
+
+
 def payload(staging, project, game_assets, baseline, frame_timeline):
     files = []
 
@@ -24,6 +33,7 @@ def payload(staging, project, game_assets, baseline, frame_timeline):
     native_lib = "lib/arm64-v8a/libbamboo_launcher.so"
     native = staging / "lib/arm64-v8a"
 
+    verify_guest_images(staging / "glibc-worker-native.jar", native)
     add(staging / "classes.dex", "classes.dex")
     add(staging / native_lib, native_lib)
 

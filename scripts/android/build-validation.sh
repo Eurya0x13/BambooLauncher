@@ -390,8 +390,6 @@ fi
 build_bridge() {
     timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" \
         "$glibc_worker_source" "$game_assets" "$products" "$ndk_dir" "$probe"
-    timed llvm-strip.bridge "$ndk_bin/llvm-strip" --strip-unneeded \
-        "$products/lib/arm64-v8a/"*.so
     rm -rf "$products"/{borrowed,glibc-worker-native-classes,glibc-worker-native-host}
 }
 if [[ -n ${BAMBOO_FAST_CACHE:-} \
@@ -410,8 +408,6 @@ else
     bridge_stage="$staging/bridge"
     timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" \
         "$glibc_worker_source" "$game_assets" "$bridge_stage" "$ndk_dir" "$probe"
-    timed llvm-strip.bridge "$ndk_bin/llvm-strip" --strip-unneeded \
-        "$bridge_stage/lib/arm64-v8a/"*.so
     stage_files "$bridge_stage/lib/arm64-v8a" "$staging/lib/arm64-v8a"
     ln -s "$bridge_stage/"{glibc-licenses,glibc-worker-native.jar} "$staging/"
     if [[ -f "$bridge_stage/glibc-worker-probe.jar" ]]; then
@@ -496,6 +492,10 @@ strip_bin, native_dir = sys.argv[1], Path(sys.argv[2])
 
 
 def needs_strip(path):
+    # GuestLibraries verifies these exact SDK bytes against glibc-libs.tsv on the phone.
+    if path.name.startswith("libguest_"):
+        return False
+
     with path.open("rb") as f:
         hdr = f.read(64)
         if len(hdr) < 64 or hdr[:4] != b"\x7fELF" or hdr[4] != 2 or hdr[5] != 1:
