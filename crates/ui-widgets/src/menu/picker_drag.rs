@@ -141,11 +141,11 @@ impl Drag {
         window: &Window,
     ) {
         let slop = if window.last_input_was_touch() {
-            8.
+            f32::from(bamboo_design::design_system::gesture_tuning(window).touch_slop)
         } else {
-            18.
+            18. * scale
         };
-        self.move_to(point.x.into(), point.y.into(), slop * scale, hit);
+        self.move_to(point.x.into(), point.y.into(), slop, hit);
     }
 
     /// An item or a divider can pass under a stationary finger at the list edge.

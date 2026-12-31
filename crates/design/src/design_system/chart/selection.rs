@@ -9,9 +9,9 @@ use crate::design_system::{
     tokens::MOTION_CHART_HOLD,
 };
 use gpui_kit::{
-    App, Bounds, Div, GestureTuning, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Stateful, Styled as _, Task,
-    TouchDragEvent, TouchPhase, Window, canvas,
+    App, Bounds, Div, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Stateful, Styled as _, Task, TouchDragEvent,
+    TouchPhase, Window, canvas,
 };
 
 type Location = Point<Pixels>;
@@ -50,7 +50,7 @@ impl Contact {
         }
         let dx = (at.x - self.start.x).abs();
         let dy = (at.y - self.start.y).abs();
-        if dy > slop && dy > dx {
+        if dy > slop && (dy > dx || (self.touch && dy == dx)) {
             self.phase = Phase::Scrolling;
         } else if dx > slop {
             self.phase = Phase::Selecting;
@@ -155,7 +155,9 @@ pub(super) fn interact(
             (pointer.read(cx).0.clone(), area)
         },
         move |bounds, (pointer, area), window, _| {
-            let slop = GestureTuning::default().touch_slop * (f32::from(window.rem_size()) / 16.);
+            let tuning = crate::design_system::gesture_tuning(window);
+            let touch_slop = tuning.touch_slop;
+            let mouse_slop = touch_slop * (f32::from(window.rem_size()) / 16.);
             let hit = Rc::new(move |at| hit(at, bounds));
             let select: Select = Rc::new(select);
             let down = {
@@ -171,8 +173,13 @@ pub(super) fn interact(
                     let pending = Rc::downgrade(&pointer);
                     let select = select.clone();
                     let hit = hit.clone();
+                    let delay = if touch {
+                        tuning.long_press_duration
+                    } else {
+                        MOTION_CHART_HOLD
+                    };
                     let hold = window.spawn(cx, async move |cx| {
-                        cx.background_executor().timer(MOTION_CHART_HOLD).await;
+                        cx.background_executor().timer(delay).await;
                         let Some(pending) = pending.upgrade() else {
                             return;
                         };
@@ -205,7 +212,7 @@ pub(super) fn interact(
                         return;
                     };
                     let was = p;
-                    p.advance(at, slop);
+                    p.advance(at, if p.touch { touch_slop } else { mouse_slop });
                     pointer.contact.set(Some(p));
                     if was.phase == Phase::Pending && p.phase != Phase::Pending {
                         pointer.hold.set(None);
@@ -334,6 +341,18 @@ mod tests {
         assert_eq!(drag.phase, Phase::Selecting);
         assert_eq!(drag.finish(false, true, Some(1), None), Some(None));
         assert_eq!(drag.finish(true, false, None, Some(1)), Some(Some(1)));
+    }
+
+    #[test]
+    fn diagonal_touch_yields_to_the_page_unless_a_hold_already_won() {
+        let at = point(px(12.), px(12.));
+        let mut press = Contact::new(Location::default(), true);
+        let mut held = press;
+        held.phase = Phase::Selecting;
+        press.advance(at, px(8.));
+        held.advance(at, px(8.));
+        assert_eq!(press.phase, Phase::Scrolling);
+        assert_eq!(held.phase, Phase::Selecting);
     }
 
     #[test]

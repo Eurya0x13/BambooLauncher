@@ -11,6 +11,29 @@ use super::tokens::{Palette, RADIUS_NONE, TEXT_BODY};
 const UI_FONT: &str = "Google Sans";
 const MONO_FONT: &str = "Google Sans Code";
 
+#[cfg(target_os = "android")]
+pub fn init_android_theme(cx: &mut App) {
+    use gpui_kit::component::ThemeRegistry;
+
+    // Kit probes its desktop mono family during init, before Appearance::apply.
+    // Android may have none of GPUI's fallback families, so seed both fonts first.
+    register_fonts(cx);
+    let mut theme = Theme::default();
+    theme.font_family = UI_FONT.into();
+    theme.mono_font_family = MONO_FONT.into();
+    cx.set_global(theme);
+    gpui_kit::init(cx);
+
+    // Pre-seeding skips the registry defaults normally installed by Theme::change.
+    let registry = ThemeRegistry::global(cx);
+    let light = registry.default_light_theme().clone();
+    let dark = registry.default_dark_theme().clone();
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = light;
+    theme.dark_theme = dark;
+    Appearance::Dark.apply(cx);
+}
+
 pub fn register_fonts(cx: &App) {
     cx.text_system()
         .add_fonts(vec![

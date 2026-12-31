@@ -4,7 +4,7 @@
 
 use super::motion::{Action, Motion};
 use super::*;
-use crate::design_system::motion::lost_mouse_press;
+use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press};
 use gpui_kit::base::slider::{SliderEvent, SliderValue};
 use gpui_kit::{
     HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
@@ -36,7 +36,7 @@ struct Gesture {
 }
 
 impl Gesture {
-    fn begin(&self, at: Point<Pixels>, touch: bool, cx: &App) {
+    fn begin(&self, at: Point<Pixels>, touch: Option<TouchThresholds>, cx: &App) {
         let mut motion = self.motion.get();
         let start = f32::from(at.x - self.bounds.left()) / self.scale;
         let inset = f32::from(SLIDER_HANDLE_WIDTH) / 2.;
@@ -55,8 +55,6 @@ impl Gesture {
 
     fn update(&self, at: Point<Pixels>, phase: TouchPhase, window: &mut Window, cx: &mut App) {
         let mut motion = self.motion.get();
-        let touch = motion.active(true);
-        let start = motion.start();
         let action = match phase {
             TouchPhase::Started => return,
             TouchPhase::Moved => motion.drag(at, self.scale, self.rtl, self.reduce),
@@ -64,12 +62,6 @@ impl Gesture {
             TouchPhase::Cancelled => motion.end(true),
         };
         self.motion.set(motion);
-        if let Action::Scroll(touch_phase, dy) = action {
-            if touch {
-                super::super::motion::forward_pan(start, touch_phase, dy, window, cx);
-            }
-            return;
-        }
         if matches!(action, Action::Idle) {
             return;
         }
@@ -131,7 +123,7 @@ pub(super) fn sensor(
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                 if phase.bubble() && e.button == MouseButton::Left && area.is_hovered(window) {
                     focus.focus(window, cx);
-                    down.begin(e.position, false, cx);
+                    down.begin(e.position, None, cx);
                     cx.stop_propagation();
                     cx.notify(view);
                 }
@@ -171,11 +163,15 @@ pub(super) fn sensor(
                     if window.default_prevented() || !hit.is_hovered(window) {
                         return;
                     }
-                    gesture.begin(e.start_position, true, cx);
+                    gesture.begin(e.start_position, Some(TouchThresholds::new(window)), cx);
                 } else if !gesture.motion.get().active(true) {
                     return;
                 }
-                window.prevent_default();
+                if e.phase == TouchPhase::Started {
+                    window.claim_horizontal_touch_drag();
+                } else {
+                    window.prevent_default();
+                }
                 cx.stop_propagation();
                 gesture.update(e.position, e.phase, window, cx);
                 cx.notify(view);
@@ -197,7 +193,13 @@ mod tests {
         for touch in [false, true] {
             let mut motion = Motion::new(0.5, Instant::now());
             motion.width = 200.;
-            motion.begin(at(100., 20.), touch, 0.5, 50., 8.);
+            motion.begin(
+                at(100., 20.),
+                touch.then_some(TouchThresholds::TEST),
+                0.5,
+                50.,
+                8.,
+            );
             let first = motion.drag(at(132., 20.), 1., false, false);
             assert!(matches!(first, Action::Change(_)));
             let over = motion.drag(at(500., -800.), 1., false, false);

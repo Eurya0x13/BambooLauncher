@@ -2,12 +2,12 @@ use std::rc::Rc;
 
 use gpui_kit::component::{WindowExt as _, input::AnyInputState};
 use gpui_kit::{
-    App, AppContext as _, Application, FocusId, Global, Pixels, Window, WindowOptions, init,
-    open_window, px,
+    App, AppContext as _, Application, FocusId, Global, Pixels, Window, WindowOptions, open_window,
+    px,
 };
 
 use crate::{
-    design_system::{Appearance, register_fonts},
+    design_system::init_android_theme,
     desktop::{AppShell, LauncherAssets},
 };
 
@@ -167,10 +167,8 @@ pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
             publish: publish_downloads,
         });
         bamboo_design::android::register(cx, navigation, native_appearance);
-        init(cx);
+        init_android_theme(cx);
         cx.set_reduce_motion(system_reduce_motion);
-        register_fonts(cx);
-        Appearance::Dark.apply(cx);
         let opening = open_window(WindowOptions::default(), cx, move |window, cx| {
             let window_context = window.to_async(cx);
             set_masked_input_provider(Rc::new(move |focus| {

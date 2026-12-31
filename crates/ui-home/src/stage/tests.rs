@@ -248,3 +248,24 @@ fn panorama_fits_short_home_without_shrinking_tall_home() {
     assert!((anchor[0] - 0.24 / fit).abs() < 1e-6);
     assert!((anchor[1] - (1. - fit) * 0.12 / fit).abs() < 1e-6);
 }
+
+#[test]
+fn stationary_touch_release_keeps_the_last_camera_motion_and_its_age() {
+    let start = gpui_kit::point(px(10.), px(20.));
+    let now = Instant::now();
+    let mut drag = Drag {
+        start,
+        last: start,
+        stamp: now,
+        pan: false,
+        moved: false,
+        shot: None,
+    };
+    let at = |ms| now + Duration::from_millis(ms);
+    let moved = gpui_kit::point(px(40.), px(20.));
+    assert_eq!(drag.sample(moved, at(20)), Some((moved - start, 0.02)));
+    assert_eq!(drag.sample(moved, at(24)), None);
+    assert_eq!(drag.sample(moved, at(150)), None);
+    assert_eq!(drag.stamp, at(20));
+    assert_eq!(drag.sample(start, at(170)), Some((start - moved, 0.15)));
+}

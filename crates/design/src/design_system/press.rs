@@ -115,6 +115,7 @@ const REBOUND: Duration = Duration::from_millis(280);
 #[derive(Clone, Copy)]
 struct Press {
     started: Instant,
+    row_delay: Duration,
     origin: Option<Point<Pixels>>,
     indicating: bool,
     release: Option<Instant>,
@@ -130,6 +131,7 @@ impl Press {
     fn begin(now: Instant, previous: Option<Self>, touch: bool) -> Self {
         Self {
             started: now,
+            row_delay: ROW_DELAY,
             origin: None,
             indicating: true,
             release: None,
@@ -270,7 +272,7 @@ const ROW_CANCEL: Duration = Duration::from_millis(120);
 
 impl Press {
     fn row_value(self, now: Instant, reduce: bool) -> (f32, bool) {
-        let lit = self.started + ROW_DELAY;
+        let lit = self.started + self.row_delay;
         let Some(release) = self.release else {
             return (f32::from(now >= lit), now < lit);
         };
@@ -452,17 +454,17 @@ impl State {
 
     #[cfg(any(test, target_os = "android"))]
     fn finish_touch(&mut self, now: Instant, duration: Duration, cancelled: bool) -> bool {
-        if !cancelled {
-            return self.end(now, duration);
-        }
-        if self.grouped {
-            return self.cancel_row(now);
-        }
         let Some(press) = &mut self.press else {
             return false;
         };
         if !press.touch || press.release.is_some() {
             return false;
+        }
+        if !cancelled {
+            return self.end(now, duration);
+        }
+        if self.grouped {
+            return self.cancel_row(now);
         }
         // A system cancellation has no tap pulse or successful-release rebound.
         press.shape = Some(Spring::rest(press.value(now), now));
@@ -754,13 +756,16 @@ pub(super) fn input_feedback(
             {
                 let start = state.clone();
                 window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                    if grouped
-                        && phase.capture()
+                    // GPUI can cancel a claimed control before raw finger-up.
+                    // Retire icons and other stationary faces as well as followers.
+                    if phase.capture()
                         && (e.phase == TouchPhase::Cancelled
-                            || (e.phase == TouchPhase::Moved && !bounds.contains(&e.position)))
+                            || (grouped
+                                && e.phase == TouchPhase::Moved
+                                && !bounds.contains(&e.position)))
                     {
                         let mut current = start.get();
-                        if current.cancel_row(Instant::now()) {
+                        if current.finish_touch(Instant::now(), duration, true) {
                             start.set(current);
                             cx.notify(view);
                         }
@@ -773,16 +778,11 @@ pub(super) fn input_feedback(
                             .is_some_and(|p| p.touch && p.release.is_none())
                         {
                             let now = Instant::now();
-                            let changed =
-                                if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                                    current.finish_touch(
-                                        now,
-                                        duration,
-                                        e.phase == TouchPhase::Cancelled,
-                                    )
-                                } else {
-                                    current.track(bounds, e.position, now)
-                                };
+                            let changed = if e.phase == TouchPhase::Ended {
+                                current.finish_touch(now, duration, false)
+                            } else {
+                                current.track(bounds, e.position, now)
+                            };
                             if changed {
                                 start.set(current);
                                 cx.notify(view);
@@ -804,6 +804,9 @@ pub(super) fn input_feedback(
                     let at = Instant::now();
                     let mut current = start.get();
                     current.begin(at, true, duration);
+                    if grouped && let Some(press) = &mut current.press {
+                        press.row_delay = super::gesture_tuning(window).tap_timeout;
+                    }
                     if follow {
                         current.track(bounds, e.start_position, at);
                     }
@@ -891,6 +894,21 @@ mod tests {
                 assert!(!state.move_mouse(true, true, mid, MOTION_FAST));
             }
             assert!(state.sample(mid, MOTION_FAST, false).0.contact.is_none());
+        }
+    }
+
+    #[test]
+    fn late_touch_terminal_events_do_not_retire_a_new_mouse_press() {
+        let now = Instant::now();
+        for grouped in [true, false] {
+            let mut state = State {
+                grouped,
+                ..State::default()
+            };
+            state.begin(now, false, MOTION_FAST);
+            assert!(!state.finish_touch(now, MOTION_FAST, true));
+            assert!(!state.finish_touch(now, MOTION_FAST, false));
+            assert!(state.end(now, MOTION_FAST));
         }
     }
 

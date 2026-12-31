@@ -3,9 +3,11 @@
 // M3Slider.kt. Adapted the gesture, spring and handle-speed calculations to GPUI frames.
 
 use super::super::{FollowSpring, motion::response::Spring};
-use crate::design_system::MotionPreset;
-use gpui_kit::{Pixels, Point, TouchPhase};
-use std::time::{Duration, Instant};
+use crate::design_system::{MotionPreset, gesture::TouchThresholds};
+use gpui_kit::{Pixels, Point};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Action {
@@ -13,20 +15,18 @@ pub(super) enum Action {
     Change(f32),
     Release(Option<f32>),
     Cancel(f32),
-    Scroll(TouchPhase, Pixels),
 }
 
 #[derive(Clone, Copy)]
 enum Axis {
     Pending,
     Drag(f32),
-    Scroll(Pixels),
 }
 
 #[derive(Clone, Copy)]
 struct Contact {
     start: Point<Pixels>,
-    touch: bool,
+    touch: Option<TouchThresholds>,
     since: Instant,
     hit: bool,
     origin: f32,
@@ -100,17 +100,9 @@ impl Motion {
         self.interrupt()
     }
 
-    // A page pan still needs its ending event. A pending tap or preview
-    // must not emit Release if the pointer comes back after interruption.
+    // A pending tap or preview must not emit Release after interruption.
     pub fn interrupt(&mut self) -> bool {
-        if self
-            .contact
-            .is_some_and(|c| !matches!(c.axis, Axis::Scroll(_)))
-        {
-            self.contact = None;
-            return true;
-        }
-        false
+        self.contact.take().is_some()
     }
 
     // Live sliders keep their last written value. Delayed settings may only
@@ -122,18 +114,14 @@ impl Motion {
         committed.filter(|value| !editing && value.is_finite() && *value != current)
     }
 
-    pub fn start(self) -> Point<Pixels> {
-        self.contact.map(|c| c.start).unwrap_or_default()
-    }
-
     pub fn active(self, touch: bool) -> bool {
-        self.contact.is_some_and(|c| c.touch == touch)
+        self.contact.is_some_and(|c| c.touch.is_some() == touch)
     }
 
     pub fn begin(
         &mut self,
         start: Point<Pixels>,
-        touch: bool,
+        touch: Option<TouchThresholds>,
         origin: f32,
         initial: f32,
         hit_radius: f32,
@@ -157,20 +145,16 @@ impl Motion {
         };
         let dx = f32::from(at.x - c.start.x) / scale * if rtl { -1. } else { 1. };
         let dy = f32::from(at.y - c.start.y) / scale;
-        let slop = if c.touch {
-            f32::from(gpui_kit::GestureTuning::default().touch_slop)
+        let slop = if let Some(touch) = c.touch {
+            f32::from(touch.slop) / scale
         } else {
             18.
         };
         let base = match c.axis {
-            Axis::Scroll(y) => {
-                c.axis = Axis::Scroll(at.y);
-                return Action::Scroll(TouchPhase::Moved, at.y - y);
-            }
             Axis::Drag(base) => base,
             Axis::Pending if dy.abs() > slop && dy.abs() > dx.abs() => {
-                c.axis = Axis::Scroll(at.y);
-                return Action::Scroll(TouchPhase::Started, at.y - c.start.y);
+                self.interrupt();
+                return Action::Idle;
             }
             Axis::Pending if dx.abs() <= slop => return Action::Idle,
             Axis::Pending => {
@@ -199,14 +183,6 @@ impl Motion {
             return Action::Idle;
         };
         match c.axis {
-            Axis::Scroll(_) => {
-                let phase = if cancelled {
-                    TouchPhase::Cancelled
-                } else {
-                    TouchPhase::Ended
-                };
-                Action::Scroll(phase, Pixels::ZERO)
-            }
             Axis::Drag(_) if cancelled => Action::Cancel(c.initial),
             Axis::Pending if cancelled => Action::Idle,
             Axis::Pending if !c.hit => Action::Release(Some(c.origin)),
@@ -223,9 +199,9 @@ impl Motion {
         let axis = self.contact.map(|c| c.axis);
         let dragging = matches!(axis, Some(Axis::Drag(_)));
         let waiting = self.contact.is_some_and(|c| {
-            c.touch
-                && matches!(c.axis, Axis::Pending)
-                && now.saturating_duration_since(c.since) < Duration::from_millis(100)
+            matches!(c.axis, Axis::Pending)
+                && c.touch
+                    .is_some_and(|touch| now.saturating_duration_since(c.since) < touch.tap_timeout)
         });
         let held = f32::from(!waiting && matches!(axis, Some(Axis::Pending | Axis::Drag(_))));
         if reduce {
@@ -295,7 +271,7 @@ mod tests {
     fn contact(origin: f32) -> Motion {
         let mut motion = Motion::new(0.5, Instant::now());
         motion.width = 200.;
-        motion.begin(at(100., 20.), true, origin, 50., 8.);
+        motion.begin(at(100., 20.), Some(TouchThresholds::TEST), origin, 50., 8.);
         motion
     }
 
@@ -307,6 +283,43 @@ mod tests {
         assert_eq!(track.end(false), Action::Idle);
         assert_eq!(contact(0.51).end(false), Action::Release(None));
         assert_eq!(contact(0.2).end(true), Action::Idle);
+    }
+
+    #[test]
+    fn contact_uses_the_platform_delay_and_slop_without_layout_scaling() {
+        let touch = TouchThresholds {
+            slop: px(12.),
+            tap_timeout: Duration::from_millis(64),
+        };
+        let mut motion = Motion::new(0.5, Instant::now());
+        motion.width = 200.;
+        motion.begin(at(100., 20.), Some(touch), 0.5, 50., 8.);
+        let deadline = motion.last + touch.tap_timeout;
+        assert!(motion.advance(0.5, deadline - Duration::from_millis(1), true));
+        assert_eq!(motion.pose(false).depth, 0.);
+        assert!(!motion.advance(0.5, deadline, true));
+        assert_eq!(motion.pose(false).depth, 1.);
+        assert_eq!(motion.drag(at(112., 20.), 0.8, false, true), Action::Idle);
+        assert!(matches!(
+            motion.drag(at(113., 20.), 0.8, false, true),
+            Action::Change(_)
+        ));
+    }
+
+    #[test]
+    fn touch_slop_stays_in_window_pixels_at_non_default_density() {
+        for scale in [0.8, 1.25] {
+            let mut motion = contact(0.5);
+            assert_eq!(
+                motion.drag(at(107., 20.), scale, false, false),
+                Action::Idle
+            );
+            assert!(matches!(
+                motion.drag(at(109., 20.), scale, false, false),
+                Action::Change(_)
+            ));
+            assert_eq!(motion.end(true), Action::Cancel(50.));
+        }
     }
 
     #[test]
@@ -322,20 +335,13 @@ mod tests {
     }
 
     #[test]
-    fn a_vertical_pan_forwards_each_increment_and_never_changes_the_value() {
+    fn native_pan_cancel_retires_the_pending_tap_without_changing_the_value() {
         let mut motion = contact(0.2);
-        assert_eq!(
-            motion.drag(at(103., 9.), 1., false, false),
-            Action::Scroll(TouchPhase::Started, px(-11.))
-        );
-        assert_eq!(
-            motion.drag(at(180., 7.), 1., false, false),
-            Action::Scroll(TouchPhase::Moved, px(-2.))
-        );
-        assert_eq!(
-            motion.end(true),
-            Action::Scroll(TouchPhase::Cancelled, px(0.))
-        );
+        assert_eq!(motion.drag(at(103., 16.), 1., false, false), Action::Idle);
+        assert_eq!(motion.end(true), Action::Idle);
+        assert!(!motion.active(true));
+        assert_eq!(motion.drag(at(180., 7.), 1., false, false), Action::Idle);
+        assert_eq!(motion.end(false), Action::Idle);
         assert_eq!(motion.pose(false).position, 0.5);
     }
 
@@ -384,7 +390,7 @@ mod tests {
         motion.advance(0.75, now, false);
         motion.advance(0.75, now + Duration::from_millis(48), false);
         let painted = motion.pose(false).position;
-        motion.begin(at(100., 20.), true, painted, 75., 8.);
+        motion.begin(at(100., 20.), Some(TouchThresholds::TEST), painted, 75., 8.);
         motion.drag(at(133., 20.), 1., false, false);
         let dragged = motion.pose(false).position;
         assert!((dragged - painted - 0.125).abs() < 1e-6);
@@ -423,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_track_interrupts_a_drag_but_preserves_a_forwarded_pan() {
+    fn changing_the_track_interrupts_a_drag_and_ignores_a_retired_pan() {
         let mut motion = contact(0.5);
         motion.drag(at(133., 20.), 1., false, false);
         assert!(!motion.layout(200., 1., false, 0.));
@@ -434,7 +440,7 @@ mod tests {
         let mut pan = contact(0.5);
         pan.drag(at(103., 9.), 1., false, false);
         assert!(!pan.layout(300., 1., false, 0.));
-        assert_eq!(pan.end(false), Action::Scroll(TouchPhase::Ended, px(0.)));
+        assert_eq!(pan.end(false), Action::Idle);
     }
 
     #[test]

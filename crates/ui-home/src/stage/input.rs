@@ -9,6 +9,30 @@ use crate::{
 
 use super::{Command, Drag, Signal, Stage, panorama_anchor};
 
+impl Drag {
+    pub(super) fn sample(
+        &mut self,
+        p: Point<Pixels>,
+        now: Instant,
+    ) -> Option<(Point<Pixels>, f32)> {
+        // Android often repeats the last move on lift. Neither zero the camera
+        // velocity nor restart the release timeout on a stationary sample.
+        if self.last == p {
+            return None;
+        }
+        self.moved |= (p - self.start).magnitude() > 5.;
+        if !self.moved {
+            return None;
+        }
+
+        let delta = p - self.last;
+        let elapsed = now.duration_since(self.stamp).as_secs_f32();
+        self.last = p;
+        self.stamp = now;
+        Some((delta, elapsed))
+    }
+}
+
 impl Stage {
     fn local(&self, p: Point<Pixels>) -> [f32; 2] {
         [
@@ -53,19 +77,12 @@ impl Stage {
     pub(super) fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         let slot = self.slot();
         let Some(drag) = &mut self.drag else { return };
-        let distance = f32::from(p.x - drag.start.x).hypot(f32::from(p.y - drag.start.y));
-        drag.moved |= distance > 5.;
-        if !drag.moved {
+        let Some((delta, elapsed)) = drag.sample(p, Instant::now()) else {
             return;
-        }
-        let delta = p - drag.last;
-        let speed = self.rig.drag(
-            delta.x.into(),
-            delta.y.into(),
-            drag.pan,
-            slot,
-            drag.stamp.elapsed().as_secs_f32(),
-        );
+        };
+        let speed = self
+            .rig
+            .drag(delta.x.into(), delta.y.into(), drag.pan, slot, elapsed);
         if drag.pan && self.placement.overview_only {
             self.rig.constrain_overview(slot, self.placement.phone_home);
         }
@@ -75,8 +92,6 @@ impl Stage {
             self.swirl_impulse = self.swirl_impulse.max(impulse);
         }
 
-        drag.last = p;
-        drag.stamp = Instant::now();
         self.interrupt();
         self.dirty = true;
         self.hot = None;

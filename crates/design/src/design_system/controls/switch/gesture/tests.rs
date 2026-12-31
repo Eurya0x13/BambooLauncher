@@ -16,7 +16,7 @@ fn desktop_drag(samples: &[(u64, f32)], rtl: bool) -> (Motion, Instant) {
     for &(ms, x) in samples {
         now = at(start, ms);
         let pos = pointer(if rtl { -x } else { x }, 0.);
-        assert_eq!(motion.drag(pos, 1., rtl, false, now), None);
+        motion.drag(pos, 1., rtl, false, now);
     }
     (motion, now)
 }
@@ -160,32 +160,18 @@ fn crossing_slop_interrupts_the_live_animation_and_cancel_returns_to_checked() {
 }
 
 #[test]
-fn vertical_pan_keeps_the_down_point_and_forwards_every_phase_in_window_pixels() {
+fn native_pan_cancel_prevents_late_release_and_preserves_the_value() {
     let now = Instant::now();
-    let start = pointer(25., 100.);
-    for cancel in [false, true] {
-        let mut state = Motion::new(false);
-        state.begin(start, true, now);
-        let pan = |phase, dy| Some(Pan { start, phase, dy });
-        assert_eq!(
-            state.drag(pointer(26., 82.), 1.25, false, false, at(now, 16)),
-            pan(TouchPhase::Started, px(-18.))
-        );
+    for checked in [false, true] {
+        let mut state = Motion::new(checked);
+        state.begin(pointer(25., 100.), true, now);
+        state.drag(pointer(26., 97.), 1.25, false, false, at(now, 8));
+        state.cancel();
         assert!(!state.held());
         assert!(state.suppress_click);
-        assert_eq!(
-            state.drag(pointer(65., 90.), 1.25, false, false, at(now, 32)),
-            pan(TouchPhase::Moved, px(8.))
-        );
-        let phase = if cancel {
-            TouchPhase::Cancelled
-        } else {
-            TouchPhase::Ended
-        };
-        assert_eq!(state.end_pan(cancel), pan(phase, Pixels::ZERO));
-        assert!(state.contact.is_none());
-        assert_eq!(state.release(false), None);
-        assert_eq!(state.position.position, 0.);
+        state.drag(pointer(65., 90.), 1.25, false, false, at(now, 32));
+        assert_eq!(state.release(checked), None);
+        assert_eq!(state.position.position, f32::from(checked));
     }
 }
 
@@ -202,8 +188,13 @@ fn compact_hit_target_preserves_track_scale_and_reduced_motion_clamps_at_the_end
     assert!((scale - SHORT_LANDSCAPE_DENSITY).abs() < 0.0001);
     let now = Instant::now();
     let mut state = Motion::new(false);
-    state.begin(pointer(0., 0.), true, now);
-    state.drag(pointer(18. * scale, 0.), scale, false, true, at(now, 10));
+    let slop = 13.;
+    state.start(pointer(0., 0.), Some(px(slop)), now);
+    // The native slop is in window pixels. Only thumb travel scales with the UI.
+    state.drag(pointer(slop, 0.), scale, false, true, at(now, 5));
+    assert_eq!(state.position.position, 0.);
+    let midpoint = slop + TRAVEL * scale / 2.;
+    state.drag(pointer(midpoint, 0.), scale, false, true, at(now, 10));
     assert!((state.position.position - 0.5).abs() < 0.0001);
     state.drag(pointer(52., 48.), scale, false, true, at(now, 20));
     assert_eq!(state.position.position, 1.);

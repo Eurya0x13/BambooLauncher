@@ -114,6 +114,7 @@ wgpu = { version = "31.0.1", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [patch.crates-io]
+gpui = { path = "target/vendor/sources/gpui" }
 # Keep the Linux font catalog and per-face weight cache on GPUI's normal startup path.
 cosmic-text = { path = "target/vendor/sources/cosmic-text" }
 # Expose zero-copy external wgpu::Texture slots on GPUI's shared wgpu device.

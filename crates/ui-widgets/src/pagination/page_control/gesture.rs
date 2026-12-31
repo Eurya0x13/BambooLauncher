@@ -4,10 +4,10 @@
 use super::{Pagination, Select, geometry::index_at};
 use crate::design_system::{forward_pan, lost_mouse_press, tokens::MOTION_PAGE_SCRUB_HOLD};
 use gpui_kit::{
-    App, Div, FocusHandle, GestureTuning, HitboxBehavior, InteractiveElement as _, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent,
-    Pixels, Point, ScrollEvent, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
-    TouchDragEvent, TouchPhase, Window, accesskit::Action, canvas,
+    App, Div, FocusHandle, HitboxBehavior, InteractiveElement as _, MouseButton, MouseDownEvent,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point,
+    ScrollEvent, Stateful, StatefulInteractiveElement as _, Styled as _, Task, TouchDragEvent,
+    TouchPhase, Window, accesskit::Action, canvas,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -26,6 +26,7 @@ enum Phase {
 #[derive(Clone, Copy)]
 struct Contact {
     start: Location,
+    slop: Pixels,
     touch: bool,
     phase: Phase,
 }
@@ -110,12 +111,16 @@ impl Pointer {
             return;
         }
         focus.focus(window, cx);
-        let delay = GestureTuning::default()
-            .long_press_duration
-            .min(MOTION_PAGE_SCRUB_HOLD);
+        let tuning = bamboo_design::design_system::gesture_tuning(window);
+        let delay = if touch {
+            tuning.long_press_duration
+        } else {
+            tuning.long_press_duration.min(MOTION_PAGE_SCRUB_HOLD)
+        };
         let deadline = Instant::now() + delay;
         self.contact.set(Some(Contact {
             start,
+            slop: tuning.touch_slop,
             touch,
             phase: Phase::Waiting(deadline),
         }));
@@ -165,7 +170,7 @@ impl Pointer {
         }
         match p.phase {
             Phase::Waiting(deadline) => {
-                let slop = GestureTuning::default().touch_slop * scale;
+                let slop = if p.touch { p.slop } else { p.slop * scale };
                 if (at - p.start).magnitude() > f64::from(f32::from(slop)) {
                     self.take();
                     if !p.touch || end {

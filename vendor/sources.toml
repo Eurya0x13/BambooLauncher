@@ -12,3 +12,8 @@ patch = "gpui_renderer_d3d11.patch"
 version = "0.3.0"
 sha256 = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
 patch = "gpui_renderer_wgpu.patch"
+
+[gpui]
+version = "0.3.0"
+sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
+patch = "gpui.patch"

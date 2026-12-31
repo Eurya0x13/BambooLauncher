@@ -373,6 +373,21 @@ impl<const N: usize> Pager<N> {
         true
     }
 
+    fn update_touch(&self, mut drag: Contact, delta: Point<Pixels>, phase: TouchPhase) -> bool {
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            // GPUI corrects predicted position on lift. Keep the corrected page
+            // without treating that correction as a new flick after a pause.
+            if drag.active && phase == TouchPhase::Ended {
+                drag.dx += f32::from(delta.x);
+                drag.position = self.slots.progress(&drag);
+                self.gesture.drag.set(Some(drag));
+            }
+            return drag.active;
+        }
+
+        self.update(drag, drag.dx + f32::from(delta.x), delta.y.into())
+    }
+
     fn finish(&self, cancel: bool, window: &mut Window, cx: &mut App) -> bool {
         let Some(drag) = self.gesture.drag.take() else {
             return false;
@@ -549,7 +564,7 @@ impl<const N: usize> Pager<N> {
                         self.gesture.clear();
                         return;
                     }
-                    let active = self.update(drag, drag.dx + f32::from(delta.x), delta.y.into());
+                    let active = self.update_touch(drag, delta, e.touch_phase);
                     if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                         self.finish(e.touch_phase == TouchPhase::Cancelled, window, cx);
                     }

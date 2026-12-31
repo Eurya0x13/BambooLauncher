@@ -167,7 +167,7 @@ impl Motion {
 
     fn step(&mut self, event: &Contact, now: Instant, reduced: bool) -> Option<Action> {
         let position = event.position;
-        let tuning = GestureTuning::default();
+        let tuning = &event.tuning;
         if event.phase == TouchPhase::Started {
             let double = self.tap.take().is_some_and(|(time, at)| {
                 event.touch
@@ -235,6 +235,7 @@ impl Motion {
 }
 
 struct Contact {
+    tuning: GestureTuning,
     touch: bool,
     double: bool,
     phase: TouchPhase,
@@ -268,6 +269,7 @@ pub(super) fn surface(
                             return;
                         }
                         let event = Contact {
+                            tuning: bamboo_design::design_system::gesture_tuning(window),
                             touch,
                             double,
                             phase,
@@ -357,6 +359,7 @@ mod tests {
     fn contact() -> Contact {
         let view = size(px(800.), px(400.));
         Contact {
+            tuning: Default::default(),
             touch: true,
             double: false,
             phase: TouchPhase::Started,
@@ -494,6 +497,29 @@ mod tests {
         event.position.y += px(160.);
         assert!(state.step(&event, now, false).is_none());
         assert_eq!(state.y.value(), 0.);
+    }
+
+    #[test]
+    fn window_slop_and_tap_interval_control_touch_zoom() {
+        for (interval, zooms) in [(90, false), (110, true)] {
+            let mut state = Motion::default();
+            let mut event = contact();
+            event.tuning.touch_slop = px(14.);
+            event.tuning.multi_tap_interval = Duration::from_millis(interval);
+            let now = Instant::now();
+            assert!(state.step(&event, now, false).is_none());
+            event.phase = TouchPhase::Ended;
+            event.position.x += px(12.);
+            assert!(state.step(&event, now, false).is_none());
+            assert!(state.tap.is_some());
+
+            let second = now + Duration::from_millis(100);
+            event.phase = TouchPhase::Started;
+            assert!(state.step(&event, second, false).is_none());
+            event.phase = TouchPhase::Ended;
+            let action = state.step(&event, second, false);
+            assert_eq!(matches!(action, Some(Action::Zoom(Some(_)))), zooms);
+        }
     }
 
     #[test]

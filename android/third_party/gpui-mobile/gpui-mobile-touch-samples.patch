@@ -1,0 +1,568 @@
+--- a/src/android/platform.rs
++++ b/src/android/platform.rs
+@@ -1080,20 +1080,66 @@
+ /// the platform.
+ struct AndroidGestures;
+
++static TUNING: std::sync::OnceLock<GestureTuning> = std::sync::OnceLock::new();
++
++pub(super) fn gesture_tuning() -> GestureTuning {
++    *TUNING.get_or_init(|| {
++        let config = super::jni::with_env(|env| {
++            let activity = super::jni::activity(env)?;
++            let mut values = [0; 8];
++            env.call_method(
++                &activity,
++                jni::jni_str!("gpuiGestureConfiguration"),
++                jni::jni_sig!("()[I"),
++                &[],
++            )
++            .and_then(|value| value.l())
++            .and_then(|array| env.cast_local::<jni::objects::JIntArray>(array))
++            .and_then(|array| array.get_region(env, 0, &mut values))
++            .map_err(|error| {
++                env.exception_clear();
++                error.to_string()
++            })?;
++            Ok(values)
++        });
++        match config {
++            Ok([dpi, slop, double_slop, min, max, tap, long, double])
++                if dpi > 0
++                    && slop > 0
++                    && min > 0
++                    && max >= min
++                    && tap > 0
++                    && long > 0
++                    && double > 0 =>
++            {
++                let scale = dpi as f32 / 160.;
++                let tuning = GestureTuning {
++                    touch_slop: gpui::px(slop as f32 / scale),
++                    multi_tap_slop: gpui::px(double_slop as f32 / scale),
++                    min_fling_velocity: min as f32 / scale,
++                    max_fling_velocity: max as f32 / scale,
++                    tap_timeout: std::time::Duration::from_millis(tap as u64),
++                    long_press_duration: std::time::Duration::from_millis(long as u64),
++                    multi_tap_interval: std::time::Duration::from_millis(double as u64),
++                    scroll_physics: ScrollPhysics::android(),
++                };
++                log::info!("Android ViewConfiguration density={scale} {tuning:?}");
++                tuning
++            }
++            invalid => {
++                log::warn!("Unavailable Android ViewConfiguration: {invalid:?}");
++                GestureTuning {
++                    scroll_physics: ScrollPhysics::android(),
++                    ..GestureTuning::default()
++                }
++            }
++        }
++    })
++}
++
+ impl PlatformGestures for AndroidGestures {
+     fn tuning(&self) -> GestureTuning {
+-        GestureTuning {
+-            // AOSP's `OverScroller` friction spline. GPUI flings in logical
+-            // pixels, and this window's scale factor is Android's display
+-            // density, so logical pixels are density-independent pixels and
+-            // the nominal 160 dpi pairing this constructor documents is the
+-            // right one.
+-            scroll_physics: ScrollPhysics::android(),
+-            // The rest of `ViewConfiguration` (touch slop, tap timeouts) is
+-            // close enough to GPUI's defaults to leave alone; reading the real
+-            // values over JNI is a separate change.
+-            ..GestureTuning::default()
+-        }
++        gesture_tuning()
+     }
+ }
+
+--- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -16,12 +16,102 @@
+ import android.view.inputmethod.InputConnection;
+ import android.view.inputmethod.InputConnectionWrapper;
+ import android.view.inputmethod.InputMethodManager;
++import android.view.MotionEvent;
+ import android.widget.EditText;
+
+ /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
+ public class GpuiInputActivity extends NativeActivity {
+     private InputProxy input;
+
++    // Read once on the native input thread. Keep pixels and milliseconds integral
++    // until the host converts them to the same logical coordinates as TouchEvent.
++    public int[] gpuiGestureConfiguration() {
++        android.view.ViewConfiguration config = android.view.ViewConfiguration.get(this);
++        return new int[] {
++            getResources().getDisplayMetrics().densityDpi,
++            config.getScaledTouchSlop(),
++            config.getScaledDoubleTapSlop(),
++            config.getScaledMinimumFlingVelocity(),
++            config.getScaledMaximumFlingVelocity(),
++            android.view.ViewConfiguration.getTapTimeout(),
++            android.view.ViewConfiguration.getLongPressTimeout(),
++            android.view.ViewConfiguration.getDoubleTapTimeout()
++        };
++    }
++
++    // Keep API 34 classes out of the verification path on earlier releases.
++    private Prediction prediction;
++
++    public long gpuiPredict(int device, int source, int tool, int id, int action,
++            long downNs, long eventNs, float x, float y, float pressure, float orientation,
++            float tilt, boolean latest) {
++        if (Build.VERSION.SDK_INT < 34) return -1L;
++        // CANCEL, focus loss and multi-touch can end a stroke on the native side.
++        if (prediction == null || (action == MotionEvent.ACTION_DOWN && prediction.recording)) {
++            prediction = new Prediction(this);
++        }
++        return prediction.sample(this, device, source, tool, id, action, downNs, eventNs,
++                x, y, pressure, orientation, tilt, latest);
++    }
++
++    private static final class Prediction {
++        private static final long NO_POINT = 0x7fc000007fc00000L;
++        private final android.view.MotionPredictor predictor;
++        private final MotionEvent.PointerProperties[] properties = {
++            new MotionEvent.PointerProperties()
++        };
++        private final MotionEvent.PointerCoords[] coords = { new MotionEvent.PointerCoords() };
++        private long intervalNs;
++        private boolean recording;
++
++        Prediction(GpuiInputActivity activity) {
++            predictor = new android.view.MotionPredictor(activity);
++        }
++
++        long sample(GpuiInputActivity activity, int device, int source, int tool, int id,
++                int action, long downNs, long eventNs, float x, float y, float pressure,
++                float orientation, float tilt, boolean latest) {
++            if (action == MotionEvent.ACTION_DOWN) {
++                if (!predictor.isPredictionAvailable(device, source)) return -1L;
++                float hz = activity.getDisplay().getRefreshRate();
++                intervalNs = (long) (1_000_000_000d / hz);
++            }
++
++            // NativeActivity owns the original event. MotionEvent.obtain uses
++            // uptime milliseconds, whereas GPUI and predict() retain nanoseconds.
++            properties[0].id = id;
++            properties[0].toolType = tool;
++            coords[0].x = x;
++            coords[0].y = y;
++            coords[0].pressure = pressure;
++            coords[0].orientation = orientation;
++            coords[0].setAxisValue(MotionEvent.AXIS_TILT, tilt);
++            MotionEvent input = MotionEvent.obtain(downNs / 1_000_000L, eventNs / 1_000_000L,
++                    action, 1, properties, coords, 0, 0, 1f, 1f, device, 0, source, 0);
++            try {
++                predictor.record(input);
++                recording = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE;
++            } finally {
++                input.recycle();
++            }
++
++            if (!latest || action != MotionEvent.ACTION_MOVE) return NO_POINT;
++            long target = eventNs + intervalNs;
++            if (target <= System.nanoTime()) return NO_POINT;
++            MotionEvent future = predictor.predict(target);
++            if (future == null) return NO_POINT;
++            try {
++                if (future.getPointerId(0) != id || future.getEventTimeNanos() <= eventNs) {
++                    return NO_POINT;
++                }
++                return ((long) Float.floatToRawIntBits(future.getX()) << 32)
++                        | (Float.floatToRawIntBits(future.getY()) & 0xffffffffL);
++            } finally {
++                future.recycle();
++            }
++        }
++    }
++
+     @Override protected void onCreate(Bundle state) {
+         // NativeActivity's dlopen alone does not register JNI native methods.
+         try {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -72,7 +72,8 @@
+ // ── shared modules ───────────────────────────────────────────────────────────
+
+ pub mod components;
+-#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
++#[cfg(not(target_os = "android"))]
++#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+ pub(crate) mod fling_guard;
+ #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+ pub(crate) mod frame_demand;
+--- a/src/android/mod.rs
++++ b/src/android/mod.rs
+@@ -236,6 +236,10 @@
+     pub y: f32,
+     /// `AMOTION_EVENT_ACTION_*` action masked to a single pointer.
+     pub action: u32,
++    /// Native event uptime in nanoseconds. Zero when the host has no hardware sample.
++    pub event_time_ns: i64,
++    /// A future physical position for the current MOVE only, never used for velocity.
++    pub predicted_position: Option<(f32, f32)>,
+ }
+
+ // ── shared logging helper ─────────────────────────────────────────────────────
+--- a/src/android/host.rs
++++ b/src/android/host.rs
+@@ -723,6 +723,8 @@
+             _ => continue,
+         };
+         post(Command::Touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: None,
+             id: pointer.id,
+             x: pointer.x,
+             y: pointer.y,
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -57,9 +57,9 @@
+
+ /// A touch that ends within this distance of where it started is a tap, not a drag.
+ fn is_tap_distance(start: gpui::Point<gpui::Pixels>, end: gpui::Point<gpui::Pixels>) -> bool {
+-    const SLOP: f32 = 10.;
++    let slop = f32::from(super::platform::gesture_tuning().touch_slop);
+     let (dx, dy) = (f32::from(end.x - start.x), f32::from(end.y - start.y));
+-    dx * dx + dy * dy <= SLOP * SLOP
++    dx * dx + dy * dy <= slop * slop
+ }
+
+ /// Whether `position` is on the row of the focused text input, judged by its caret.
+@@ -182,7 +182,7 @@
+ /// OPPO R11s running Android 8.1) — the very devices the downgrade path below exists for.
+ ///
+ /// Reading `ro.build.version.sdk` is available since API 1 and needs no new symbol.
+-fn device_api_level() -> i32 {
++pub(super) fn device_api_level() -> i32 {
+     static LEVEL: OnceLock<i32> = OnceLock::new();
+     *LEVEL.get_or_init(|| {
+         let mut value = [0u8; libc::PROP_VALUE_MAX as usize];
+@@ -1788,7 +1788,7 @@
+
+         // Preserve raw contacts so GPUI can arbitrate long presses, claimed
+         // control drags and ordinary pans, including hover suppression and inertia.
+-        // `FlingGuard` keeps a contact that stops a fling from inheriting its axis.
++        // GPUI Caught owns fling interruption, axis choice and no-tap semantics.
+         {
+             let cb = Arc::clone(&input_cb);
+             let window = Arc::downgrade(&self.window);
+@@ -1800,7 +1800,6 @@
+             };
+             let mut active_touches = HashMap::new();
+             let mut single: Option<gpui::TouchEvent> = None;
+-            let mut fling_guard = crate::fling_guard::FlingGuard::new();
+             self.window.on_touch(move |touch| {
+                 let phase = match touch.action {
+                     0 => gpui::TouchPhase::Started,
+@@ -1828,7 +1827,9 @@
+                     id,
+                     phase,
+                     position: gpui::point(gpui::px(touch.x / scale), gpui::px(touch.y / scale)),
+-                    predicted_position: None,
++                    predicted_position: touch
++                        .predicted_position
++                        .map(|(x, y)| gpui::point(gpui::px(x / scale), gpui::px(y / scale))),
+                     force: None,
+                 };
+                 let mut cb = cb.lock();
+@@ -1848,6 +1849,7 @@
+                         return;
+                     };
+                     previous.phase = gpui::TouchPhase::Cancelled;
++                    previous.predicted_position = None;
+                     previous
+                 } else {
+                     if phase != gpui::TouchPhase::Started && single.is_none() {
+@@ -1857,9 +1859,8 @@
+                     event
+                 };
+
+-                fling_guard.relay(event, &mut next_touch_id, |event| {
+-                    cb(gpui::PlatformInput::Touch(event));
+-                });
++                gpui::set_touch_sample_time_ns(touch.event_time_ns);
++                cb(gpui::PlatformInput::Touch(event));
+             });
+         }
+
+@@ -2311,6 +2312,8 @@
+         });
+
+         w.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: None,
+             id: 1,
+             x: 100.0,
+             y: 200.0,
+@@ -2422,6 +2425,8 @@
+
+     fn send_touch(window: &AndroidWindow, action: u32, y: f32) {
+         window.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: None,
+             id: 1,
+             x: 100.,
+             y,
+@@ -2459,6 +2464,29 @@
+     }
+
+     #[test]
++    fn motion_prediction_is_scaled_and_next_down_has_no_synthetic_contact() {
++        let (window, _platform, events) = touch_input_harness();
++        send_touch(&window, 0, 200.);
++        window.handle_touch(TouchPoint {
++            event_time_ns: 0,
++            predicted_position: Some((108., 260.)),
++            id: 1,
++            x: 100.,
++            y: 240.,
++            action: 2,
++        });
++        send_touch(&window, 1, 240.);
++        send_touch(&window, 0, 240.);
++        let events = events.lock();
++        assert_eq!(events.len(), 4);
++        let gpui::PlatformInput::Touch(sample) = &events[1] else {
++            panic!("expected move");
++        };
++        assert_eq!(sample.position.y, gpui::px(120.));
++        assert_eq!(sample.predicted_position.unwrap().y, gpui::px(130.));
++    }
++
++    #[test]
+     fn touch_cancel_is_forwarded_and_discards_stray_moves() {
+         let (window, _platform, events) = touch_input_harness();
+         send_touch(&window, 0, 200.);
+@@ -2500,6 +2528,8 @@
+             let (window, _platform, events) = touch_input_harness();
+             let send = |id, action, y| {
+                 window.handle_touch(TouchPoint {
++                    event_time_ns: 0,
++                    predicted_position: None,
+                     id,
+                     x: 100.,
+                     y,
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -674,10 +674,12 @@
+     };
+ }
+
+-fn cancel_contacts(win: &super::AndroidWindow) {
++fn cancel_contacts(win: &super::AndroidWindow, event_time_ns: i64) {
+     let contacts = CONTACTS.with_borrow_mut(std::mem::take);
+     for mut touch in contacts {
+         touch.action = AMOTION_EVENT_ACTION_CANCEL;
++        touch.event_time_ns = event_time_ns;
++        touch.predicted_position = None;
+         win.handle_touch(touch);
+     }
+ }
+@@ -711,6 +713,121 @@
+     }
+ }
+
++// The NDK queue is consumed on one native thread. Probe availability on DOWN
++// only and never cross JNI for unsupported sources during a MOVE batch.
++thread_local! {
++    static UNSUPPORTED: std::cell::Cell<Option<(i32, u32)>> = const { std::cell::Cell::new(None) };
++    static PREDICTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++fn predict(
++    motion: &android_activity::input::MotionEvent<'_>,
++    touch: &super::TouchPoint,
++    axes: impl FnOnce() -> [f32; 3],
++    latest: bool,
++) -> Option<(f32, f32)> {
++    let start = touch.action == AMOTION_EVENT_ACTION_DOWN;
++    if motion.pointer_count() != 1 {
++        PREDICTING.set(false);
++        return None;
++    }
++    if !start && !PREDICTING.get() {
++        return None;
++    }
++    if start && super::window::device_api_level() < 34 {
++        return None;
++    }
++
++    let device = (motion.device_id(), u32::from(motion.source()));
++    if start && UNSUPPORTED.get() == Some(device) {
++        PREDICTING.set(false);
++        return None;
++    }
++
++    let [pressure, orientation, tilt] = axes();
++    let result = with_env(|env| {
++        let host = activity(env)?;
++        let tool = u32::from(motion.pointer_at_index(0).tool_type());
++        env.call_method(
++            &host,
++            jni::jni_str!("gpuiPredict"),
++            jni::jni_sig!("(IIIIIJJFFFFFZ)J"),
++            &[
++                JValue::Int(device.0),
++                JValue::Int(device.1 as i32),
++                JValue::Int(tool as i32),
++                JValue::Int(touch.id),
++                JValue::Int(touch.action as i32),
++                JValue::Long(motion.down_time()),
++                JValue::Long(touch.event_time_ns),
++                JValue::Float(touch.x),
++                JValue::Float(touch.y),
++                JValue::Float(pressure),
++                JValue::Float(orientation),
++                JValue::Float(tilt),
++                JValue::Bool(latest),
++            ],
++        )
++        .and_then(|value| value.j())
++        .map_err(|error| {
++            env.exception_clear();
++            error.to_string()
++        })
++    });
++    if start && matches!(result, Ok(-1)) {
++        UNSUPPORTED.set(Some(device));
++    }
++    let packed = result.unwrap_or(-1);
++    PREDICTING.set(packed != -1 && (start || touch.action == AMOTION_EVENT_ACTION_MOVE));
++    let x = f32::from_bits((packed >> 32) as u32);
++    let y = f32::from_bits(packed as u32);
++    (x.is_finite() && y.is_finite()).then_some((x, y))
++}
++
++fn dispatch_history(win: &super::AndroidWindow, motion: &android_activity::input::MotionEvent<'_>) {
++    use android_activity::input::{Axis, HistoricalPointer};
++    let dispatch = |point: HistoricalPointer<'_>| {
++        let touch = super::TouchPoint {
++            id: motion.pointer_at_index(point.pointer_index()).pointer_id(),
++            x: point.x(),
++            y: point.y(),
++            action: AMOTION_EVENT_ACTION_MOVE,
++            event_time_ns: point.event_time(),
++            predicted_position: None,
++        };
++        let _ = predict(
++            motion,
++            &touch,
++            || {
++                [
++                    point.pressure(),
++                    point.orientation(),
++                    point.axis_value(Axis::Tilt),
++                ]
++            },
++            false,
++        );
++        dispatch_contact(win, touch);
++    };
++
++    // Pointer::history wraps AMotionEvent_getHistoricalEventTime/AxisValue.
++    // Keep the single-pointer fast path allocation free. For a pinch, interleave
++    // all pointers at the same timestamp before advancing to the next sample.
++    if motion.pointer_count() == 1 {
++        motion.pointer_at_index(0).history().for_each(dispatch);
++    } else {
++        let pointers: Vec<_> = motion.pointers().collect();
++        let mut histories: Vec<_> = pointers.iter().map(|p| p.history()).collect();
++        while histories.first().is_some_and(|history| history.len() > 0) {
++            for history in &mut histories {
++                if let Some(point) = history.next() {
++                    dispatch(point);
++                }
++            }
++        }
++    }
++}
++
+ /// Process input events from the `AndroidApp` and dispatch them to the window.
+ fn process_input_events(app: &AndroidApp) {
+     let platform = match PLATFORM.get() {
+@@ -763,11 +880,11 @@
+                                 if CONTACTS.with_borrow(Vec::is_empty) {
+                                     return android_activity::InputStatus::Unhandled;
+                                 }
+-                                cancel_contacts(&win);
++                                cancel_contacts(&win, motion_event.event_time());
+                                 return android_activity::InputStatus::Handled;
+                             }
+                             if matches!(action, MotionAction::Down) {
+-                                cancel_contacts(&win);
++                                cancel_contacts(&win, motion_event.event_time());
+                             }
+
+                             // Check if this touch lands on a platform view.
+@@ -810,6 +927,10 @@
+                                 return android_activity::InputStatus::Unhandled;
+                             }
+
++                            if matches!(action, MotionAction::Move) {
++                                dispatch_history(&win, &motion_event);
++                            }
++
+                             for i in 0..pointer_count {
+                                 let pointer = motion_event.pointer_at_index(i);
+
+@@ -834,12 +955,27 @@
+                                     _ => continue,
+                                 };
+
+-                                let touch = crate::android::TouchPoint {
++                                let mut touch = crate::android::TouchPoint {
+                                     id: pointer.pointer_id(),
+                                     x: pointer.x(),
+                                     y: pointer.y(),
+                                     action: touch_action,
++                                    event_time_ns: motion_event.event_time(),
++                                    predicted_position: None,
+                                 };
++                                touch.predicted_position = predict(
++                                    &motion_event,
++                                    &touch,
++                                    || {
++                                        use android_activity::input::Axis;
++                                        [
++                                            pointer.pressure(),
++                                            pointer.orientation(),
++                                            pointer.axis_value(Axis::Tilt),
++                                        ]
++                                    },
++                                    true,
++                                );
+
+                                 log::debug!(
+                                     "process_input_events: dispatching touch id={} x={:.0} y={:.0} action={}",
+@@ -1011,7 +1147,7 @@
+             *LAST_CHROME_STYLE.lock().unwrap() = None;
+             if let Some(platform) = PLATFORM.get() {
+                 if let Some(win) = platform.primary_window() {
+-                    cancel_contacts(&win);
++                    cancel_contacts(&win, 0);
+                     win.term_window();
+                 }
+             }
+@@ -1106,7 +1242,7 @@
+             if let Some(platform) = PLATFORM.get() {
+                 platform.did_enter_background();
+                 if let Some(win) = platform.primary_window() {
+-                    cancel_contacts(&win);
++                    cancel_contacts(&win, 0);
+                     win.set_active(false);
+                 }
+             }
+@@ -1426,6 +1562,7 @@
+ pub fn init_platform(app: &AndroidApp) -> &'static Arc<AndroidPlatform> {
+     let _ = ANDROID_APP.set(app.clone());
+     log::info!("init_platform: stored AndroidApp");
++    super::platform::gesture_tuning();
+
+     let platform = Arc::new(AndroidPlatform::new(false));
+     log::info!("init_platform: AndroidPlatform created");

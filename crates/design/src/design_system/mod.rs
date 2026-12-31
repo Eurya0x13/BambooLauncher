@@ -11,6 +11,7 @@ pub mod dev;
 mod fields;
 mod follow;
 mod form_dialog;
+mod gesture;
 mod hold_button;
 mod icon_motion;
 mod motion;
@@ -45,6 +46,7 @@ pub use fields::{
 };
 pub use follow::FollowSpring;
 pub use form_dialog::{FormBody, FormDialog};
+pub use gesture::gesture_tuning;
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::{LayoutDirection, TOP_PRIORITY as ALERT_PRIORITY};
 pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -65,5 +67,7 @@ pub use scaled_panel::scaled_panel;
 pub use segmented::{Indicator, PickerBar, segmented};
 pub use slider::{SquareSlider, square_slider};
 pub use spring::{Spring, spring_phase, spring_progress, spring_step};
+#[cfg(target_os = "android")]
+pub use theme::init_android_theme;
 pub use theme::{Appearance, luminance, palette, panel_selection_fill, register_fonts};
 pub use toast::ToastHost;

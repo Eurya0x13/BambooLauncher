@@ -35,7 +35,11 @@ impl AppShell {
 
                 move |event, window, cx| {
                     if let ClickEvent::Mouse(click) = event
-                        && bamboo_ui_widgets::dragged(click.down.position, click.up.position)
+                        && bamboo_ui_widgets::dragged(
+                            click.down.position,
+                            click.up.position,
+                            bamboo_design::design_system::gesture_tuning(window).touch_slop,
+                        )
                     {
                         return;
                     }

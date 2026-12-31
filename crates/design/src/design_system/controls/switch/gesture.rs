@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::design_system::VelocityTracker;
-use crate::design_system::motion::{forward_pan, lost_mouse_press};
+use crate::design_system::motion::lost_mouse_press;
 
 // ComposeSceneMediator.DesktopViewConfiguration uses 18 dp for mouse input.
 const DESKTOP_SLOP: f32 = 18.;
@@ -14,35 +14,29 @@ const FLING: f32 = 300.;
 pub(super) struct Contact {
     at: Point<Pixels>,
     pub(super) base: Option<f32>,
-    pub(super) touch: bool,
-    scroll_y: Option<Pixels>,
+    touch_slop: Option<Pixels>,
     tracker: VelocityTracker,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Pan {
-    start: Point<Pixels>,
-    phase: TouchPhase,
-    dy: Pixels,
-}
-
-impl Pan {
-    fn forward(self, window: &mut Window, cx: &mut App) {
-        forward_pan(self.start, self.phase, self.dy, window, cx);
-    }
 }
 
 impl Motion {
     pub(super) fn held(&self) -> bool {
-        self.contact.as_ref().is_some_and(|c| c.scroll_y.is_none())
+        self.contact.is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn begin(&mut self, at: Point<Pixels>, touch: bool, now: Instant) {
+        self.start(
+            at,
+            touch.then_some(crate::design_system::gesture::TouchThresholds::TEST.slop),
+            now,
+        );
+    }
+
+    fn start(&mut self, at: Point<Pixels>, touch_slop: Option<Pixels>, now: Instant) {
         self.contact = Some(Contact {
             at,
             base: None,
-            touch,
-            scroll_y: None,
+            touch_slop,
             tracker: VelocityTracker::new(now),
         });
         self.suppress_click = false;
@@ -55,46 +49,27 @@ impl Motion {
         rtl: bool,
         reduce: bool,
         now: Instant,
-    ) -> Option<Pan> {
-        let c = self.contact.as_mut()?;
-        if let Some(y) = &mut c.scroll_y {
-            let dy = at.y - *y;
-            *y = at.y;
-            return Some(Pan {
-                start: c.at,
-                phase: TouchPhase::Moved,
-                dy,
-            });
-        }
-
+    ) {
+        let Some(c) = self.contact.as_mut() else {
+            return;
+        };
         let dx = f32::from(at.x - c.at.x) / scale * if rtl { -1. } else { 1. };
         let dy = f32::from(at.y - c.at.y) / scale;
-        let slop = if c.touch {
-            f32::from(gpui_kit::GestureTuning::default().touch_slop)
+        let slop = if let Some(slop) = c.touch_slop {
+            f32::from(slop) / scale
         } else {
             DESKTOP_SLOP
         };
+        // GPUI sends Cancelled before dispatching the first vertical scroll.
+        // A mouse drag can also leave the control without a scroll gesture.
         if c.base.is_none() && dy.abs() > slop && dy.abs() > dx.abs() {
-            if !c.touch {
-                self.cancel();
-                return None;
-            }
-
-            // A claimed GPUI touch cannot revert to a native pan. Forward the
-            // full initial delta, then keep sending window pixels at the down point.
-            let start = c.at;
-            c.scroll_y = Some(at.y);
-            self.suppress_click = true;
-            return Some(Pan {
-                start,
-                phase: TouchPhase::Started,
-                dy: at.y - start.y,
-            });
+            self.cancel();
+            return;
         }
 
         c.tracker.push(now, dx);
         if c.base.is_none() && dx.abs() <= slop {
-            return None;
+            return;
         }
 
         // Take the live thumb position when the drag wins. Keep the original
@@ -109,23 +84,6 @@ impl Motion {
             drag_progress(raw)
         });
         self.suppress_click = true;
-        None
-    }
-
-    fn end_pan(&mut self, cancel: bool) -> Option<Pan> {
-        let c = self.contact.as_ref()?;
-        c.scroll_y?;
-        let start = c.at;
-        self.contact = None;
-        Some(Pan {
-            start,
-            phase: if cancel {
-                TouchPhase::Cancelled
-            } else {
-                TouchPhase::Ended
-            },
-            dy: Pixels::ZERO,
-        })
     }
 
     pub(super) fn cancel(&mut self) {
@@ -135,13 +93,9 @@ impl Motion {
 
     pub(super) fn release(&mut self, checked: bool) -> Option<bool> {
         let c = self.contact.take()?;
-        if c.scroll_y.is_some() {
-            return None;
-        }
-
         if c.base.is_none() {
             // GPUI's Switch owns desktop clicks, keyboard and accessibility.
-            return c.touch.then_some(!checked);
+            return c.touch_slop.is_some().then_some(!checked);
         }
 
         // M3 samples down and move only. The up event never adds a stationary
@@ -179,35 +133,30 @@ struct Gesture {
 
 impl Gesture {
     fn active(&self, touch: bool) -> bool {
-        self.motion.get().contact.is_some_and(|c| c.touch == touch)
+        self.motion
+            .get()
+            .contact
+            .is_some_and(|c| c.touch_slop.is_some() == touch)
     }
 
-    fn begin(&self, at: Point<Pixels>, touch: bool) {
+    fn begin(&self, at: Point<Pixels>, touch_slop: Option<Pixels>) {
         let mut state = self.motion.get();
-        state.begin(at, touch, Instant::now());
+        state.start(at, touch_slop, Instant::now());
         self.motion.set(state);
     }
 
-    fn move_to(&self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    fn move_to(&self, at: Point<Pixels>, window: &mut Window) {
         let mut state = self.motion.get();
         let scale = self.track.size.width / SWITCH_TRACK_WIDTH;
-        let pan = state.drag(at, scale, self.rtl, self.reduce, Instant::now());
+        state.drag(at, scale, self.rtl, self.reduce, Instant::now());
         self.motion.set(state);
-        if let Some(pan) = pan {
-            pan.forward(window, cx);
-        } else if state.contact.is_some_and(|c| c.base.is_some()) {
+        if state.contact.is_some_and(|c| c.base.is_some()) {
             window.prevent_default();
         }
     }
 
     fn end(&self, cancel: bool, window: &mut Window, cx: &mut App) {
         let mut state = self.motion.get();
-        if let Some(pan) = state.end_pan(cancel) {
-            self.motion.set(state);
-            pan.forward(window, cx);
-            return;
-        }
-
         let change = if cancel {
             state.cancel();
             None
@@ -257,7 +206,7 @@ pub(super) fn gesture_sensor(
                     && area.is_hovered(window)
                     && !down.active(true)
                 {
-                    down.begin(e.position, false);
+                    down.begin(e.position, None);
                     cx.notify(view);
                 }
             });
@@ -268,7 +217,7 @@ pub(super) fn gesture_sensor(
                         && !window.default_prevented()
                         && !cx.has_active_drag()
                     {
-                        moving.move_to(e.position, window, cx);
+                        moving.move_to(e.position, window);
                     } else {
                         moving.end(true, window, cx);
                     }
@@ -301,7 +250,8 @@ pub(super) fn gesture_sensor(
                     if window.default_prevented() || !hit.is_hovered(window) {
                         return;
                     }
-                    gesture.begin(e.start_position, true);
+                    let slop = crate::design_system::gesture_tuning(window).touch_slop;
+                    gesture.begin(e.start_position, Some(slop));
                 } else if !gesture.active(true) {
                     return;
                 } else if window.default_prevented() {
@@ -310,11 +260,15 @@ pub(super) fn gesture_sensor(
                     return;
                 }
 
-                window.prevent_default();
+                if e.phase == TouchPhase::Started {
+                    window.claim_horizontal_touch_drag();
+                } else {
+                    window.prevent_default();
+                }
                 cx.stop_propagation();
                 match e.phase {
                     TouchPhase::Started => {}
-                    TouchPhase::Moved => gesture.move_to(e.position, window, cx),
+                    TouchPhase::Moved => gesture.move_to(e.position, window),
                     TouchPhase::Cancelled => gesture.end(true, window, cx),
                     TouchPhase::Ended => gesture.release(e.position, window, cx),
                 }

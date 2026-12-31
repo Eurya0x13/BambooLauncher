@@ -165,14 +165,33 @@ apply_mobile_patches() (
         export GIT_INDEX_FILE="$staging/gpui-index"
         git read-tree HEAD
     fi
-    for name in official surface-config inline-ime first-present document-tree \
-            looper-wake system-back touch; do
-        patch="$gpui_patches/gpui-mobile-$name.patch"
-        if ! git apply --reverse --check "$patch" 2>/dev/null; then
-            git apply "$patch"
+    # Later touch patches replace earlier hunks. Detect the newest applied
+    # stage in the working tree, and always replay the complete release index.
+    local touch_stage=
+    for name in touch-samples touch-stream; do
+        if git apply --reverse --check "$gpui_patches/gpui-mobile-$name.patch" 2>/dev/null; then
+            touch_stage="$name"
+            break
         fi
+    done
+    for name in official surface-config inline-ime first-present document-tree \
+            looper-wake system-back touch contact-reset touch-stream touch-samples; do
+        patch="$gpui_patches/gpui-mobile-$name.patch"
         if [[ -n "$release_tag" ]]; then
             git apply --cached "$patch"
+        fi
+        if [[ -n "$touch_stage" ]]; then
+            case "$name" in
+                touch|contact-reset|touch-stream|touch-samples)
+                    if [[ "$name" == "$touch_stage" ]]; then
+                        touch_stage=
+                    fi
+                    continue
+                    ;;
+            esac
+        fi
+        if ! git apply --reverse --check "$patch" 2>/dev/null; then
+            git apply "$patch"
         fi
     done
 

@@ -31,6 +31,7 @@
 | 依赖 | 本地修改 | 上游许可 |
 | --- | --- | --- |
 | [cosmic-text](../vendor/cosmic-text.patch) | Linux Fontconfig 索引与字重缓存 | [MIT](licenses/cosmic-text-LICENSE-MIT) 或 [Apache-2.0](licenses/cosmic-text-LICENSE-APACHE) |
+| [gpui](../vendor/gpui.patch) | 横向控件与页面竖滑的手势交接 | [Apache-2.0](licenses/gpui-renderers-LICENSE-APACHE) |
 | [gpui_renderer_wgpu](../vendor/gpui_renderer_wgpu.patch) | 共享 GPU 设备、外部纹理和无窗口渲染 | [Apache-2.0](licenses/gpui-renderers-LICENSE-APACHE) |
 | [gpui_renderer_d3d11](../vendor/gpui_renderer_d3d11.patch) | 原生模糊遮罩与图集复用 | [Apache-2.0](licenses/gpui-renderers-LICENSE-APACHE) |
 

@@ -17,10 +17,10 @@ use super::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Context, GestureTuning, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchDragEvent,
-    TouchPhase, TruncateFrom, Window, canvas, component::tooltip::Tooltip, div, px,
+    App, ClickEvent, Context, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchDragEvent, TouchPhase,
+    TruncateFrom, Window, canvas, component::tooltip::Tooltip, div, px,
 };
 use motion::Motion;
 
@@ -142,7 +142,7 @@ impl ToastHost {
         self.timer = Some((Instant::now(), task));
     }
 
-    fn input(&mut self, id: u64, phase: TouchPhase, y: f32, unit: f32, cx: &mut Context<Self>) {
+    fn input(&mut self, id: u64, phase: TouchPhase, y: f32, slop: f32, cx: &mut Context<Self>) {
         if !self.queue.current(id) || self.motion.closing() {
             return;
         }
@@ -153,7 +153,6 @@ impl ToastHost {
             }
             self.motion.press(y, now);
         } else if self.motion.held() {
-            let slop = f32::from(GestureTuning::default().touch_slop) / unit;
             let height = logical::SPACE_S12;
             self.motion.track(y, now, slop, height, cx.reduce_motion());
             if matches!(phase, TouchPhase::Cancelled | TouchPhase::Ended)
@@ -179,10 +178,11 @@ fn input_layer(id: u64, cx: &Context<ToastHost>) -> impl IntoElement + use<> {
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, area, window, _| {
             let unit = f32::from(window.rem_size()) / 16.;
+            let slop = f32::from(super::gesture_tuning(window).touch_slop) / unit;
             let touch = host.clone();
             let send = move |phase, y: gpui_kit::Pixels, cx: &mut App| {
                 let _ = host.update(cx, |host, cx| {
-                    host.input(id, phase, f32::from(y) / unit, unit, cx)
+                    host.input(id, phase, f32::from(y) / unit, slop, cx)
                 });
             };
             let start = send.clone();

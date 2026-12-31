@@ -1,0 +1,282 @@
+--- a/src/gestures.rs
++++ b/src/gestures.rs
+@@ -123,6 +123,10 @@
+     /// Minimum release velocity, in pixels per second, required to start
+     /// scroll momentum.
+     pub min_fling_velocity: f32,
++    /// Upper bound on release velocity, in logical pixels per second.
++    pub max_fling_velocity: f32,
++    /// Delay before showing press feedback inside a scrolling container.
++    pub tap_timeout: Duration,
+ }
+ 
+ impl Default for GestureTuning {
+@@ -134,6 +138,8 @@
+             long_press_duration: Duration::from_millis(500),
+             scroll_physics: ScrollPhysics::ios(),
+             min_fling_velocity: 50.,
++            max_fling_velocity: MAX_FLING_VELOCITY,
++            tap_timeout: Duration::from_millis(100),
+         }
+     }
+ }
+@@ -574,6 +580,8 @@
+ }
+ 
+ struct ActiveTouch {
++    yield_vertical: bool,
++    caught_fling: bool,
+     id: TouchId,
+     start_position: Point<Pixels>,
+     /// The latest raw position reported for this touch.
+@@ -613,7 +621,30 @@
+     emitted_distance: f32,
+ }
+ 
++#[cfg(target_os = "android")]
++thread_local! {
++    static SAMPLE_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
++}
++
++/// Supply the uptime timestamp of the next Android touch on this dispatch thread.
++#[cfg(target_os = "android")]
++pub fn set_touch_sample_time_ns(ns: i64) {
++    let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++    // SAFETY: clock is writable and CLOCK_MONOTONIC is the MotionEvent time base.
++    let sample = if ns > 0 && unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) } == 0 {
++        let now = clock.tv_sec as i64 * 1_000_000_000 + clock.tv_nsec as i64;
++        Instant::now().checked_sub(Duration::from_nanos((now - ns).max(0) as u64))
++    } else {
++        None
++    };
++    SAMPLE_TIME.set(sample);
++}
++
+ impl TouchGestureRecognizer {
++    pub(crate) fn tuning(&self) -> GestureTuning {
++        self.tuning
++    }
++
+     pub(crate) fn new(tuning: GestureTuning) -> Self {
+         Self {
+             tuning,
+@@ -627,7 +658,11 @@
+         &mut self,
+         event: &TouchEvent,
+     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
+-        self.handle_event_at(event, Instant::now())
++        #[cfg(target_os = "android")]
++        let now = SAMPLE_TIME.take().unwrap_or_else(Instant::now);
++        #[cfg(not(target_os = "android"))]
++        let now = Instant::now();
++        self.handle_event_at(event, now)
+     }
+ 
+     fn handle_event_at(
+@@ -652,6 +687,8 @@
+                     let mut velocity_tracker = VelocityTracker::default();
+                     velocity_tracker.push(now, event.position);
+                     let touch = ActiveTouch {
++                        yield_vertical: false,
++                        caught_fling,
+                         id: event.id,
+                         start_position: event.position,
+                         last_position: event.position,
+@@ -777,6 +814,35 @@
+                     self.state = TouchGestureState::LongPressing(touch);
+                 }
+                 TouchGestureState::TouchDragging(mut touch) if touch.id == event.id => {
++                    if touch.yield_vertical {
++                        let delta = event.position - touch.start_position;
++                        let slop = self.tuning.touch_slop;
++                        if delta.y.abs() > slop && delta.y.abs() >= delta.x.abs() {
++                            // Retire the control first. Reuse the native pan path for
++                            // the entire first delta, velocity, cancellation and fling.
++                            recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
++                                phase: TouchPhase::Cancelled,
++                                start_position: touch.start_position,
++                                position: event.position,
++                            }));
++                            touch.last_position = event.position;
++                            touch.emitted_position = event.position;
++                            touch.last_movement = point(Pixels::ZERO, delta.y);
++                            touch.velocity_tracker.push(now, event.position);
++                            recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
++                                touch.start_position,
++                                touch.last_movement,
++                                TouchPhase::Started,
++                            )));
++                            self.state = TouchGestureState::Panning { touch, axis: Axis::Vertical };
++                            return recognized;
++                        }
++                        if delta.x.abs() > slop {
++                            touch.yield_vertical = false;
++                        } else {
++                            touch.velocity_tracker.push(now, event.position);
++                        }
++                    }
+                     touch.last_position = event.position;
+                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
+                         phase: TouchPhase::Moved,
+@@ -789,6 +855,14 @@
+             },
+             TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
+                 TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
++                    // A coalesced release may be the first sample outside slop.
++                    // Never synthesize a tap on a different control at the up point.
++                    if (event.position - touch.start_position).magnitude()
++                        > f64::from(self.tuning.touch_slop)
++                    {
++                        self.last_tap = None;
++                        return recognized;
++                    }
+                     let tap_count = match &self.last_tap {
+                         Some(tap)
+                             if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
+@@ -856,7 +930,7 @@
+                     lock_delta_to_axis(&mut release_delta, axis);
+                     if speed >= self.tuning.min_fling_velocity {
+                         let direction = point(velocity.x / speed, velocity.y / speed);
+-                        let speed = speed.min(MAX_FLING_VELOCITY);
++                        let speed = speed.min(self.tuning.max_fling_velocity);
+                         let duration = self.tuning.scroll_physics.fling_duration(speed);
+                         if !duration.is_zero() {
+                             let total_distance =
+@@ -901,8 +975,19 @@
+                     }));
+                 }
+                 TouchGestureState::TouchDragging(touch) if touch.id == event.id => {
++                    let delta = event.position - touch.start_position;
++                    // Stopping a fling must not turn a stationary release into activation.
++                    let stopped = touch.caught_fling
++                        && delta.magnitude() <= f64::from(self.tuning.touch_slop);
++                    let phase = if stopped || touch.yield_vertical
++                        && delta.x.abs().max(delta.y.abs()) > self.tuning.touch_slop
++                    {
++                        TouchPhase::Cancelled
++                    } else {
++                        TouchPhase::Ended
++                    };
+                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
+-                        phase: TouchPhase::Ended,
++                        phase,
+                         start_position: touch.start_position,
+                         position: event.position,
+                     }));
+@@ -989,23 +1074,30 @@
+     }
+ 
+     pub(crate) fn offer_touch_drag(&mut self, id: TouchId) -> Option<RecognizedTouchGesture> {
+-        let TouchGestureState::Pending {
+-            touch,
+-            touch_drag_offered,
+-            ..
+-        } = &mut self.state
+-        else {
+-            return None;
+-        };
+-        if touch.id != id || *touch_drag_offered {
+-            return None;
+-        }
+-        *touch_drag_offered = true;
++        let touch = match &mut self.state {
++            TouchGestureState::Pending { touch, touch_drag_offered, .. }
++                if touch.id == id && !*touch_drag_offered =>
++            {
++                *touch_drag_offered = true;
++                touch
++            }
++            // A visible scrollbar thumb may explicitly claim a caught contact.
++            TouchGestureState::Caught(touch) if touch.id == id => touch,
++            _ => return None,
++        };
+         Some(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
+             phase: TouchPhase::Started,
+             start_position: touch.start_position,
+             position: touch.last_position,
+         }))
++    }
++
++    pub(crate) fn allow_vertical_pan(&mut self) {
++        if let TouchGestureState::Pending { touch, .. } | TouchGestureState::Caught(touch) =
++            &mut self.state
++        {
++            touch.yield_vertical = true;
++        }
+     }
+ 
+     pub(crate) fn resolve_touch_drag(&mut self, claimed: bool) {
+@@ -1018,7 +1110,8 @@
+                 touch,
+                 touch_drag_offered: true,
+                 ..
+-            } => TouchGestureState::TouchDragging(touch),
++            }
++            | TouchGestureState::Caught(touch) => TouchGestureState::TouchDragging(touch),
+             other => other,
+         };
+     }
+@@ -2106,6 +2199,42 @@
+     }
+ 
+     #[test]
++    fn caught_fling_offers_drag_but_never_emits_a_tap() {
++        for claim in [false, true] {
++            let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
++            let now = Instant::now();
++            let id = TouchId(1);
++            let start = touch_event(id, TouchPhase::Started, 0., 0.);
++            recognizer.handle_event_at(&start, now);
++            for i in 1..=4 {
++                recognizer.handle_event_at(
++                    &touch_event(id, TouchPhase::Moved, 20. * i as f32, 0.),
++                    now + Duration::from_millis(i * 10),
++                );
++            }
++            recognizer.handle_event_at(
++                &touch_event(id, TouchPhase::Ended, 80., 0.),
++                now + Duration::from_millis(41),
++            );
++            assert!(recognizer.has_momentum());
++            let id = TouchId(2);
++            let mut next = touch_event(id, TouchPhase::Started, 40., 40.);
++            recognizer.handle_event_at(&next, now + Duration::from_millis(50));
++            assert!(recognizer.offer_touch_drag(id).is_some());
++            recognizer.resolve_touch_drag(claim);
++            if claim {
++                next.phase = TouchPhase::Moved;
++                next.position.y += px(20.);
++                let step = recognizer.handle_event_at(&next, now + Duration::from_millis(60));
++                assert!(matches!(step.as_slice(), [RecognizedTouchGesture::TouchDrag(_)]));
++            }
++            next.phase = TouchPhase::Ended;
++            let end = recognizer.handle_event_at(&next, now + Duration::from_millis(70));
++            assert!(!end.iter().any(|g| matches!(g, RecognizedTouchGesture::Tap { .. })));
++        }
++    }
++
++    #[test]
+     fn claimed_touch_drag_emits_phased_stream_without_pan_or_tap() {
+         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+         let touch = TouchId(1);
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6820,6 +6820,18 @@
+         self.touch_prediction_enabled = enabled;
+     }
+ 
++    /// Gesture distances use logical window pixels, independent of UI zoom.
++    pub fn gesture_tuning(&self) -> GestureTuning {
++        self.touch_gestures.tuning()
++    }
++
++    /// Claim a horizontal control drag on touch down. A vertical first
++    /// movement cancels the control and restores native scrolling.
++    pub fn claim_horizontal_touch_drag(&mut self) {
++        self.touch_gestures.allow_vertical_pan();
++        self.prevent_default();
++    }
++
+     /// Runs the portable gesture recognizer over a raw touch event and
+     /// dispatches whatever it resolves (scroll steps, synthesized taps)
+     /// through the ordinary mouse-event path.

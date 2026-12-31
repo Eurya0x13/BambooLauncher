@@ -1,9 +1,9 @@
 //! A long press observes the existing button. Taps and scrolling are still owned by GPUI.
 use super::*;
+use bamboo_design::design_system::gesture_tuning;
 use gpui_kit::{
-    ElementId, GestureTuning, HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Point, RenderOnce, ScrollEvent, Task, TouchPhase,
-    canvas,
+    ElementId, HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Point, RenderOnce, ScrollEvent, Task, TouchPhase, canvas,
 };
 use std::rc::Rc;
 
@@ -153,7 +153,13 @@ impl RenderOnce for Observer {
                         // A vertical sweep must not start an elastic pull underneath it.
                         window.prevent_default();
                         step(TouchPhase::Moved, event.position, window, cx);
-                    } else if !bounds.is_hovered(window) || dragged(press.start, event.position) {
+                    } else if !bounds.is_hovered(window)
+                        || dragged(
+                            press.start,
+                            event.position,
+                            gesture_tuning(window).touch_slop,
+                        )
+                    {
                         clear(TouchPhase::Cancelled, event.position, window, cx);
                     }
                 });
@@ -169,14 +175,16 @@ impl RenderOnce for Observer {
                     }
 
                     let start = event.position;
+                    let tuning = gesture_tuning(window);
                     let action = action.clone();
                     state.update(cx, |pending, cx| {
                         let timer = cx.spawn_in(window, async move |weak, cx| {
-                            let delay = GestureTuning::default().long_press_duration;
-                            cx.background_executor().timer(delay).await;
+                            cx.background_executor()
+                                .timer(tuning.long_press_duration)
+                                .await;
                             let _ = weak.update_in(cx, |pending, window, cx| {
                                 if window.is_window_active()
-                                    && !dragged(start, window.mouse_position())
+                                    && !dragged(start, window.mouse_position(), tuning.touch_slop)
                                     && let Some(press) = pending
                                 {
                                     press.dragging = continuous;
@@ -200,8 +208,8 @@ impl RenderOnce for Observer {
     }
 }
 
-pub fn dragged(start: Point<Pixels>, position: Point<Pixels>) -> bool {
-    (position - start).magnitude() > f32::from(GestureTuning::default().touch_slop) as f64
+pub fn dragged(start: Point<Pixels>, position: Point<Pixels>, slop: Pixels) -> bool {
+    (position - start).magnitude() > f64::from(slop)
 }
 
 #[cfg(test)]
@@ -212,7 +220,8 @@ mod tests {
     #[test]
     fn small_jitter_keeps_the_hold_but_a_diagonal_drag_cancels_it() {
         let start = point(px(15.), px(20.));
-        assert!(!dragged(start, point(px(16.), px(19.))));
-        assert!(dragged(start, point(px(21.), px(26.))));
+        assert!(!dragged(start, point(px(16.), px(19.)), px(8.)));
+        assert!(dragged(start, point(px(21.), px(26.)), px(8.)));
+        assert!(!dragged(start, point(px(21.), px(26.)), px(10.)));
     }
 }

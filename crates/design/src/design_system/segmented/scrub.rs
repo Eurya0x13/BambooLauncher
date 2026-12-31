@@ -4,7 +4,7 @@
 // waits for the release position and lets a vertical pan scroll the parent.
 
 use super::lift::Feedback;
-use crate::design_system::{motion::lost_mouse_press, tokens::logical};
+use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press, tokens::logical};
 use gpui_kit::{
     App, Bounds, Hitbox, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, TouchDragEvent, TouchPhase, Window,
@@ -27,7 +27,7 @@ pub(super) struct Contact {
     start: Point<Pixels>,
     index: usize,
     count: usize,
-    touch: bool,
+    touch: Option<TouchThresholds>,
     rtl: bool,
     origin: f32,
     slot_delta: Option<f32>,
@@ -56,7 +56,7 @@ impl Contact {
         start: Point<Pixels>,
         index: usize,
         count: usize,
-        touch: bool,
+        touch: Option<TouchThresholds>,
         pitch: f32,
     ) -> Option<Self> {
         (pitch > 0. && count > 1 && index < count).then_some(Self {
@@ -82,7 +82,10 @@ impl Contact {
     // a sustained press, otherwise one dark frame flashes before the slide.
     pub(super) fn waiting(self, now: Instant) -> bool {
         self.pressed().is_some()
-            && now.saturating_duration_since(self.began) < super::super::press::ROW_DELAY
+            && now.saturating_duration_since(self.began)
+                < self
+                    .touch
+                    .map_or(super::super::press::ROW_DELAY, |t| t.tap_timeout)
     }
 
     pub(super) fn pressed(self) -> Option<usize> {
@@ -92,31 +95,34 @@ impl Contact {
         Some(self.origin.round().clamp(0., (self.count - 1) as f32) as usize)
     }
 
-    fn drag(&mut self, at: Point<Pixels>, track: Bounds<Pixels>) -> Option<(TouchPhase, Pixels)> {
+    fn drag(&mut self, at: Point<Pixels>, track: Bounds<Pixels>) {
         let dx = f32::from(at.x - self.start.x);
         let dy = f32::from(at.y - self.start.y);
         // The thumb follows before slop. Only committing it and giving a vertical
         // swipe to the parent require the platform threshold.
-        let slop = if self.touch {
-            f32::from(gpui_kit::GestureTuning::default().touch_slop)
+        let slop = if let Some(touch) = self.touch {
+            f32::from(touch.slop)
         } else {
-            18.
-        } * self.scale;
-        let previous = self.delta[1];
+            18. * self.scale
+        };
         self.delta = [dx, dy];
-        if self.on_thumb {
-            self.moved |= dx.abs() > slop;
-        } else if self.scrolling {
-            return Some((TouchPhase::Moved, gpui_kit::px(dy - previous)));
-        } else if dy.abs() > slop && dy.abs() > dx.abs() {
+        if self.scrolling {
+            return;
+        }
+        if !self.moved
+            && (self.touch.is_some() || !self.on_thumb)
+            && dy.abs() > slop
+            && dy.abs() >= dx.abs()
+        {
             self.scrolling = true;
-            return Some((TouchPhase::Started, gpui_kit::px(dy)));
-        } else {
+            return;
+        }
+        self.moved |= dx.abs() > slop;
+        if !self.on_thumb {
             let height = gpui_kit::px(logical::SPACE_S9 * self.scale);
             self.inside = (track.left()..=track.right()).contains(&at.x)
                 && (at.y - track.center().y).abs() <= height;
         }
-        None
     }
 
     fn position(self, pitch: f32, rtl: bool) -> Option<f32> {
@@ -146,7 +152,7 @@ impl Contact {
     }
 
     pub(super) fn sample(self, rtl: bool) -> Option<Drag> {
-        if !self.on_thumb {
+        if !self.on_thumb || self.scrolling {
             return None;
         }
         let [dx, dy] = self.delta.map(|v| v / self.scale);
@@ -194,7 +200,7 @@ impl Pointer {
 
     pub(super) fn feedback(&self, now: Instant, reduced: bool) -> (Feedback, bool) {
         let contact = self.contact.get();
-        let thumb = contact.is_some_and(|p| p.on_thumb);
+        let thumb = contact.is_some_and(|p| p.on_thumb && !p.scrolling);
         let mut feedback = self.feedback.get();
         let moving = feedback.advance(thumb, now, reduced);
         self.feedback.set(feedback);
@@ -205,7 +211,7 @@ impl Pointer {
     // samples only update the target. The follow springs integrate once per frame.
     fn record(&self, next: Option<Contact>, now: Instant) -> Option<Contact> {
         let old = self.contact.replace(next);
-        let pressed = |p: Option<Contact>| p.is_some_and(|p| p.on_thumb);
+        let pressed = |p: Option<Contact>| p.is_some_and(|p| p.on_thumb && !p.scrolling);
         if pressed(old) != pressed(next) {
             self.feedback(now, false);
         }
@@ -338,16 +344,12 @@ impl Scrub {
         };
         let update = {
             let pointer = pointer.clone();
-            move |at, window: &mut Window, cx: &mut App| {
+            move |at| {
                 if let Some(mut contact) = pointer.contact.get() {
                     // Preserve where the finger grabbed the thumb, just as
                     // Mochi uses startPos + indexAt(current) - indexAt(down).
                     contact.slot_delta = Some(coordinate(at) - coordinate(contact.start));
-                    if let Some((phase, dy)) = contact.drag(at, track)
-                        && contact.touch
-                    {
-                        super::super::motion::forward_pan(contact.start, phase, dy, window, cx);
-                    }
+                    contact.drag(at, track);
                     pointer.record(Some(contact), Instant::now());
                 }
             }
@@ -356,20 +358,7 @@ impl Scrub {
             let pointer = pointer.clone();
             move |cancelled, window: &mut Window, cx: &mut App| {
                 if let Some(contact) = pointer.record(None, Instant::now()) {
-                    if contact.scrolling && contact.touch {
-                        let end = if cancelled {
-                            TouchPhase::Cancelled
-                        } else {
-                            TouchPhase::Ended
-                        };
-                        super::super::motion::forward_pan(
-                            contact.start,
-                            end,
-                            Pixels::ZERO,
-                            window,
-                            cx,
-                        );
-                    } else if let Some(target) = contact.finish(pitch, self.rtl, cancelled) {
+                    if let Some(target) = contact.finish(pitch, self.rtl, cancelled) {
                         pointer.released(contact, target);
                         (self.select)(&target, window, cx);
                     }
@@ -386,11 +375,14 @@ impl Scrub {
                 return;
             }
             if phase.capture() {
-                if area.is_hovered(window) && down(e.position, false) {
+                if area.is_hovered(window) && down(e.position, None) {
                     cx.notify(view);
                 }
             } else if area.is_hovered(window)
-                && press.contact.get().is_some_and(|c| c.on_thumb && !c.touch)
+                && press
+                    .contact
+                    .get()
+                    .is_some_and(|c| c.on_thumb && c.touch.is_none())
             {
                 // The cells have already had their focus event. Do not start a page
                 // swipe or an elastic edge pull behind a held thumb.
@@ -401,9 +393,9 @@ impl Scrub {
         let drag = update.clone();
         let lost = finish.clone();
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-            if phase.capture() && mouse.contact.get().is_some_and(|c| !c.touch) {
+            if phase.capture() && mouse.contact.get().is_some_and(|c| c.touch.is_none()) {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    drag(e.position, window, cx);
+                    drag(e.position);
                     cx.notify(view);
                 } else {
                     lost(true, window, cx);
@@ -416,9 +408,9 @@ impl Scrub {
         window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
             if phase.capture()
                 && e.button == MouseButton::Left
-                && mouse.contact.get().is_some_and(|c| !c.touch)
+                && mouse.contact.get().is_some_and(|c| c.touch.is_none())
             {
-                last(e.position, window, cx);
+                last(e.position);
                 release(false, window, cx);
             }
         });
@@ -427,7 +419,7 @@ impl Scrub {
         window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
             if phase.capture()
                 && lost_mouse_press(e)
-                && mouse.contact.get().is_some_and(|c| !c.touch)
+                && mouse.contact.get().is_some_and(|c| c.touch.is_none())
             {
                 cancel(true, window, cx);
             }
@@ -440,20 +432,24 @@ impl Scrub {
             if e.phase == TouchPhase::Started {
                 if window.default_prevented()
                     || !hit.is_hovered(window)
-                    || !start(e.start_position, true)
+                    || !start(e.start_position, Some(TouchThresholds::new(window)))
                 {
                     return;
                 }
-            } else if !pointer.contact.get().is_some_and(|c| c.touch) {
+            } else if !pointer.contact.get().is_some_and(|c| c.touch.is_some()) {
                 return;
             }
-            window.prevent_default();
+            if e.phase == TouchPhase::Started {
+                window.claim_horizontal_touch_drag();
+            } else {
+                window.prevent_default();
+            }
             cx.stop_propagation();
             match e.phase {
                 TouchPhase::Started => {}
-                TouchPhase::Moved => update(e.position, window, cx),
+                TouchPhase::Moved => update(e.position),
                 TouchPhase::Ended => {
-                    update(e.position, window, cx);
+                    update(e.position);
                     finish(false, window, cx);
                 }
                 TouchPhase::Cancelled => finish(true, window, cx),
@@ -473,7 +469,14 @@ mod tests {
     }
 
     fn contact() -> Contact {
-        Contact::begin(point(px(50.), px(20.)), 1, 4, true, 80.).unwrap()
+        Contact::begin(
+            point(px(50.), px(20.)),
+            1,
+            4,
+            Some(TouchThresholds::TEST),
+            80.,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -485,7 +488,7 @@ mod tests {
             assert_eq!(index_at(&widths, left + width / 2.), i as f32);
             left += width;
         }
-        let mut press = Contact::begin(point(px(105.), px(20.)), 1, 6, false, 84.).unwrap();
+        let mut press = Contact::begin(point(px(105.), px(20.)), 1, 6, None, 84.).unwrap();
         press.moved = true;
         for (x, target) in [
             (302., Some(3)),
@@ -527,7 +530,9 @@ mod tests {
         for touch in [true, false] {
             for rtl in [true, false] {
                 let at = |dx: f32| point(px(if rtl { 122. - dx } else { 42. + dx }), px(18.));
-                let mut held = Contact::begin(at(0.), 0, 2, touch, 80.).unwrap();
+                let mut held =
+                    Contact::begin(at(0.), 0, 2, touch.then_some(TouchThresholds::TEST), 80.)
+                        .unwrap();
                 for (dx, target) in [(25., None), (50., Some(1)), (90., Some(1)), (5., None)] {
                     held.drag(at(dx), track);
                     assert_eq!(held.finish(80., rtl, false), target);
@@ -541,18 +546,15 @@ mod tests {
     fn pressing_another_label_survives_mouse_jitter_but_yields_to_finger_scroll() {
         let mut press = Contact {
             on_thumb: false,
-            touch: false,
+            touch: None,
             origin: 2.,
             ..contact()
         };
         let at = point(px(52.), px(32.));
-        assert_eq!(press.drag(at, track()), None);
+        press.drag(at, track());
         assert_eq!(press.pressed(), Some(2));
-        press.touch = true;
-        assert_eq!(
-            press.drag(at, track()),
-            Some((TouchPhase::Started, px(12.)))
-        );
+        press.touch = Some(TouchThresholds::TEST);
+        press.drag(at, track());
         assert_eq!(press.pressed(), None);
         assert_eq!(press.finish(80., false, false), None);
     }
@@ -649,11 +651,27 @@ mod tests {
         let mut press = contact();
         press.on_thumb = false;
         assert!(press.waiting(press.began));
-        assert!(!press.waiting(press.began + super::super::super::press::ROW_DELAY));
+        let mouse_delay = super::super::super::press::ROW_DELAY;
+        assert!(press.waiting(press.began + mouse_delay));
+        assert!(!press.waiting(press.began + TouchThresholds::TEST.tap_timeout));
+        press.touch = None;
+        assert!(!press.waiting(press.began + mouse_delay));
         assert!(press.pressed().is_some());
         press.inside = false;
         assert!(!press.waiting(press.began));
         assert_eq!(press.pressed(), None);
+    }
+
+    #[test]
+    fn selected_thumb_yields_before_horizontal_lock_at_any_ui_scale() {
+        for scale in [0.85, 1., 1.25] {
+            let mut drag = Contact { scale, ..contact() };
+            drag.drag(point(px(54.), px(24.)), track());
+            drag.drag(point(px(54.), px(29.)), track());
+            assert!(drag.sample(false).is_none());
+            drag.drag(point(px(155.), px(20.)), track());
+            assert_eq!(drag.finish(80., false, false), None);
+        }
     }
 
     #[test]
@@ -663,14 +681,8 @@ mod tests {
             origin: 0.,
             ..contact()
         };
-        assert_eq!(
-            drag.drag(point(px(55.), px(35.)), track()),
-            Some((TouchPhase::Started, px(15.)))
-        );
-        assert_eq!(
-            drag.drag(point(px(200.), px(20.)), track()),
-            Some((TouchPhase::Moved, px(-15.)))
-        );
+        drag.drag(point(px(55.), px(35.)), track());
+        drag.drag(point(px(200.), px(20.)), track());
         assert_eq!(drag.finish(80., false, false), None);
     }
 
@@ -680,7 +692,8 @@ mod tests {
         drag.drag(point(px(54.), px(20.)), track());
         assert!(drag.offset(80., false).unwrap() > 0.);
         assert_eq!(drag.finish(80., false, false), None);
-        assert_eq!(drag.drag(point(px(55.), px(61.)), track()), None);
+        drag.drag(point(px(64.), px(20.)), track());
+        drag.drag(point(px(55.), px(61.)), track());
         assert!(drag.sample(false).is_some());
         drag.drag(point(px(146.), px(20.)), track());
         assert_eq!(drag.finish(80., false, true), None);
@@ -692,7 +705,7 @@ mod tests {
     fn invalid_targets_cannot_take_the_pointer() {
         let at = point(px(22.), px(18.));
         for (index, count, pitch) in [(1, 3, 0.), (0, 1, 1.), (0, 0, 1.), (2, 2, 1.)] {
-            assert!(Contact::begin(at, index, count, false, pitch).is_none());
+            assert!(Contact::begin(at, index, count, None, pitch).is_none());
         }
         let mut drag = contact();
         drag.drag(point(px(150.), px(20.)), track());

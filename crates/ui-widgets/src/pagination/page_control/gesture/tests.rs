@@ -5,6 +5,7 @@ use gpui_kit::{point, px};
 fn press(x: f32, touch: bool, deadline: Instant) -> Contact {
     Contact {
         start: point(px(x), px(0.)),
+        slop: px(11.),
         touch,
         phase: Phase::Waiting(deadline),
     }
@@ -57,8 +58,9 @@ fn cancelled_strokes_cannot_arm_a_replacement_or_turn_on_late_release() {
 fn diagonal_motion_before_hold_hands_off_one_pan_and_cancels_mouse() {
     let pointer = Pointer::default();
     let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
-    let slop = f32::from(GestureTuning::default().touch_slop);
-    pointer.contact.set(Some(press(0., true, deadline)));
+    let touch = press(0., true, deadline);
+    let slop = f32::from(touch.slop);
+    pointer.contact.set(Some(touch));
     assert_eq!(input(&pointer, slop, 0., false), Effect::Yield);
     assert_eq!(
         input(&pointer, slop, slop, false),
@@ -128,4 +130,25 @@ fn first_move_at_deadline_wins_once_even_if_timer_is_delayed() {
     assert!(!pointer.arm(deadline));
     assert_eq!(input(&pointer, 50., 0., false), Effect::Select(2, true));
     assert_eq!(input(&pointer, 50., 0., true), Effect::Release);
+}
+
+#[test]
+fn touch_slop_stays_in_window_pixels_when_ui_scale_changes() {
+    let pointer = Pointer::default();
+    let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
+    for scale in [0.8, 1.5] {
+        let p = press(0., true, deadline);
+        pointer.contact.set(Some(p));
+        let at = |y| point(px(0.), y);
+        assert_eq!(
+            pointer.advance(p, at(p.slop), false, px(0.), scale, 1.),
+            Effect::Yield
+        );
+        let beyond = p.slop + px(1.);
+        assert_eq!(
+            pointer.advance(p, at(beyond), false, px(0.), scale, 1.),
+            Effect::Pan(TouchPhase::Started, beyond)
+        );
+        pointer.take();
+    }
 }

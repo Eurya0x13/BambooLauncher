@@ -27,6 +27,7 @@ default-features = false
 features = ["clipboard", "share"]
 
 [patch.crates-io]
+gpui = { path = "@PROJECT_ROOT@/target/vendor/sources/gpui" }
 cosmic-text = { path = "@PROJECT_ROOT@/target/vendor/sources/cosmic-text" }
 gpui_renderer_wgpu = { path = "@PROJECT_ROOT@/target/vendor/sources/gpui_renderer_wgpu" }
 

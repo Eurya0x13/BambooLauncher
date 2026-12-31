@@ -213,3 +213,26 @@ fn numbered_pages_follow_a_swipe_and_clamp_both_ends() {
     drag.dx = 250.;
     assert_eq!(slots.progress(&drag), 0.);
 }
+
+#[test]
+fn release_correction_updates_the_page_without_restarting_a_paused_fling() {
+    let view = pager(400., 1.);
+    view.begin(point(px(300.), px(90.)), true, None);
+    let start = view.contact(false, true).unwrap();
+    assert!(view.update(start, -100., 0.));
+    let mut drag = view.contact(false, true).unwrap();
+    let now = Instant::now();
+    drag.last = now - Duration::from_millis(120);
+    drag.speed = -900.;
+    assert!(view.update_touch(drag, point(px(-8.), px(0.)), TouchPhase::Ended));
+    let end = view.contact(false, true).unwrap();
+    assert_eq!(end.dx, -108.);
+    assert_eq!(end.position, 1.27);
+    assert_eq!(end.last, drag.last);
+    assert_eq!(end.target(1., now), None);
+
+    drag.last = now - Duration::from_millis(8);
+    assert!(view.update_touch(drag, point(px(8.), px(0.)), TouchPhase::Ended));
+    let end = view.contact(false, true).unwrap();
+    assert_eq!(end.target(1., now), Some(2));
+}

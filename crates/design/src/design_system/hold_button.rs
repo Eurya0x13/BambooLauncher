@@ -6,12 +6,11 @@
 use super::{Continuous as _, Curve, LayoutDirection, palette, press, tokens::*};
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::{
-    App, ContentMask, ElementId, FocusHandle, GestureTuning, HitboxBehavior,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, RenderOnce, Role,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TouchDragEvent, TouchPhase, Window, accesskit::Action, canvas, div,
-    prelude::FluentBuilder as _,
+    App, ContentMask, ElementId, FocusHandle, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    PinchEvent, Pixels, RenderOnce, Role, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TouchDragEvent, TouchPhase, Window,
+    accesskit::Action, canvas, div, prelude::FluentBuilder as _,
 };
 use std::{
     cell::Cell,
@@ -378,15 +377,15 @@ impl RenderOnce for HoldButton {
     }
 }
 
+fn keeps_touch_hold(event: &TouchDragEvent, slop: Pixels) -> bool {
+    let delta = event.position - event.start_position;
+    event.phase == TouchPhase::Moved && delta.x.abs() <= slop && delta.y.abs() <= slop
+}
+
 fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl IntoElement {
     canvas(
-        |bounds, window, cx| {
-            let hit = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-            let scroll =
-                window.use_keyed_state("hold-pan", cx, |_, _| Rc::new(Cell::new(None::<Pixels>)));
-            (hit, scroll.read(cx).clone())
-        },
-        move |bounds, (hit, pan), window, cx| {
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hit, window, cx| {
             let view = window.current_view();
             let mut state = hold.get();
             let now = Instant::now();
@@ -484,14 +483,12 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                 }
             });
 
-            let slop = GestureTuning::default().touch_slop * (f32::from(window.rem_size()) / 16.);
             window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
                 if !phase.bubble() {
                     return;
                 }
                 let start = e.start_position;
                 if e.phase == TouchPhase::Started {
-                    pan.set(None);
                     if !hit.is_hovered(window)
                         || !window.is_window_active()
                         || window.default_prevented()
@@ -504,37 +501,20 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                     state.press(Source::Touch, false, Instant::now());
                     hold.set(state);
                     cx.notify(view);
-                } else if hold.get().pressed & Source::Touch.bit() == 0 && pan.get().is_none() {
+                    // The recognizer cancels us before handing a vertical swipe
+                    // to the parent. Horizontal movement also disarms the hold.
+                    window.claim_horizontal_touch_drag();
+                } else if hold.get().pressed & Source::Touch.bit() == 0 {
                     return;
+                } else {
+                    window.prevent_default();
+                    if !bounds.contains(&e.position)
+                        || !keeps_touch_hold(e, super::gesture_tuning(window).touch_slop)
+                    {
+                        release(Source::Touch, cx);
+                    }
                 }
-                window.prevent_default();
                 cx.stop_propagation();
-                if e.phase == TouchPhase::Moved {
-                    let dy = e.position.y - start.y;
-                    if pan.get().is_some() || dy.abs() > slop {
-                        release(Source::Touch, cx);
-                        let previous = pan.replace(Some(e.position.y));
-                        let phase = if previous.is_some() {
-                            TouchPhase::Moved
-                        } else {
-                            TouchPhase::Started
-                        };
-                        super::motion::forward_pan(
-                            start,
-                            phase,
-                            e.position.y - previous.unwrap_or(start.y),
-                            window,
-                            cx,
-                        );
-                    } else if !bounds.contains(&e.position) {
-                        release(Source::Touch, cx);
-                    }
-                } else if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                    release(Source::Touch, cx);
-                    if pan.take().is_some() {
-                        super::motion::forward_pan(start, e.phase, Pixels::ZERO, window, cx);
-                    }
-                }
             });
         },
     )
@@ -592,6 +572,29 @@ mod tests {
         assert!(!state.complete(now + MOTION_HOLD_CONFIRM, false));
         state.release(Source::Touch, now + MOTION_HOLD_CONFIRM);
         assert!(!state.complete(restart + MOTION_HOLD_CONFIRM, false));
+    }
+
+    #[test]
+    fn dragging_across_a_wide_button_disarms_confirmation_even_inside_its_bounds() {
+        let slop = gpui_kit::px(13.);
+        let start = Instant::now();
+        let end = start + MOTION_HOLD_CONFIRM;
+        let mut event = TouchDragEvent {
+            phase: TouchPhase::Moved,
+            start_position: Default::default(),
+            position: gpui_kit::point(slop, Pixels::ZERO),
+        };
+        assert!(keeps_touch_hold(&event, slop));
+        event.position.x += gpui_kit::px(1.);
+        let mut state = Hold::new(MOTION_HOLD_CONFIRM);
+        state.press(Source::Touch, false, start);
+        if !keeps_touch_hold(&event, slop) {
+            state.release(Source::Touch, end - Duration::from_millis(1));
+        }
+        assert!(!state.complete(end, false));
+        event.position = event.start_position;
+        event.phase = TouchPhase::Cancelled;
+        assert!(!keeps_touch_hold(&event, slop));
     }
 
     #[test]
