@@ -2,8 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{WindowExt as _, input::AnyInputState};
 use gpui_kit::{
-    App, AppContext as _, Application, FocusId, Global, Pixels, Window, WindowOptions, open_window,
-    px,
+    App, AppContext as _, Application, FocusId, Global, Window, WindowOptions, open_window, px,
 };
 
 use crate::{
@@ -11,49 +10,16 @@ use crate::{
     desktop::{AppShell, LauncherAssets},
 };
 
+mod editor;
+pub mod game;
+
 pub use crate::android_insets::update_cutout;
+pub use editor::{
+    EditorHost, editor_back, editor_export, editor_finish, editor_import, editor_imported,
+    editor_share, layout_saved, run_editor,
+};
 
-/// The system sees the input proxy, so GPUI must reveal the actual field in its own surface.
-#[derive(Default)]
-pub(crate) struct KeyboardReveal {
-    inset: Pixels,
-    lift: Pixels,
-}
-
-impl KeyboardReveal {
-    pub(crate) fn offset(&mut self, window: &mut Window, cx: &mut App) -> Pixels {
-        use crate::design_system::tokens::SPACE_S3;
-
-        let inset = crate::android_insets::ime_inset(window);
-        if inset != self.inset {
-            self.inset = inset;
-            self.lift = px(0.);
-            // Give anchored menus a frame to fit their content above the IME first.
-            if inset > px(0.) {
-                window.request_animation_frame();
-            }
-            return self.lift;
-        }
-        if inset == px(0.) {
-            return px(0.);
-        }
-        let bounds = match window.focused_input(cx) {
-            Some(AnyInputState::Input(s)) => Some(s.read(cx).input_bounds()),
-            Some(AnyInputState::Textarea(s)) => s.read(cx).cursor_layout().map(|(b, _)| b),
-            Some(AnyInputState::Editor(s)) => s.read(cx).cursor_layout().map(|(b, _)| b),
-            _ => None,
-        };
-        // The previous frame already includes the pan. Work in unshifted coordinates
-        // so opening the keyboard does not make the field oscillate across frames.
-        let visible = window.viewport_size().height - inset;
-        self.lift = bounds.map_or(px(0.), |bounds| {
-            let bottom = bounds.bottom() + self.lift;
-            (bottom + SPACE_S3 - visible).clamp(px(0.), inset)
-        });
-        self.lift
-    }
-}
-
+pub(crate) use crate::android_insets::KeyboardReveal;
 pub use bamboo_design::android::{Haptic, Navigation, StartupAppearance, set_can_handle_back};
 pub use bamboo_ui_home::stage::island::{bind_island_motion, island_pose};
 
@@ -203,27 +169,9 @@ pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
         init_android_theme(cx);
         cx.set_reduce_motion(system_reduce_motion);
         let opening = open_window(WindowOptions::default(), cx, move |window, cx| {
-            let window_context = window.to_async(cx);
-            set_masked_input_provider(Rc::new(move |focus| {
-                window_context
-                    .clone()
-                    .update(|window, cx| {
-                        if !focus.is_focused(window) {
-                            return false;
-                        }
-                        match window.focused_input(cx) {
-                            Some(AnyInputState::Input(s)) => s.read(cx).presentation().is_masked(),
-                            Some(AnyInputState::Textarea(s)) => {
-                                s.read(cx).presentation().is_masked()
-                            }
-                            Some(AnyInputState::Editor(s)) => s.read(cx).presentation().is_masked(),
-                            Some(AnyInputState::Otp(_)) => true,
-                            None => false,
-                        }
-                    })
-                    .unwrap_or(true)
-            }));
+            install_input(window, cx, set_masked_input_provider);
             let shell = cx.new(|cx| AppShell::new(window, cx));
+            editor::observe_saves(&shell, window, cx);
             AppShell::mount(shell, cx)
         });
         cx.spawn(async move |_| {
@@ -232,4 +180,29 @@ pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
         })
         .detach();
     });
+}
+
+fn install_input(
+    window: &Window,
+    cx: &mut App,
+    set_masked_input_provider: fn(MaskedInputProvider),
+) {
+    let window_context = window.to_async(cx);
+    set_masked_input_provider(Rc::new(move |focus| {
+        window_context
+            .clone()
+            .update(|window, cx| {
+                if !focus.is_focused(window) {
+                    return false;
+                }
+                match window.focused_input(cx) {
+                    Some(AnyInputState::Input(s)) => s.read(cx).presentation().is_masked(),
+                    Some(AnyInputState::Textarea(s)) => s.read(cx).presentation().is_masked(),
+                    Some(AnyInputState::Editor(s)) => s.read(cx).presentation().is_masked(),
+                    Some(AnyInputState::Otp(_)) => true,
+                    None => false,
+                }
+            })
+            .unwrap_or(true)
+    }));
 }

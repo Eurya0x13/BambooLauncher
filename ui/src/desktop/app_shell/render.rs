@@ -392,11 +392,21 @@ impl Render for AppShell {
                     .top(system.top)
                     .child(sidebar)
             }));
+        let dialogs_open = dialogs.iter().any(Option::is_some);
+        #[cfg(target_os = "android")]
+        let lift = if dialogs_open {
+            self.keyboard_reveal = Default::default();
+            px(0.)
+        } else {
+            self.keyboard_reveal.offset(window, cx)
+        };
+        #[cfg(not(target_os = "android"))]
+        let lift = px(0.);
         let sheet = div()
             .id("sheet")
             .absolute()
             .left(frame.left)
-            .top(frame.top)
+            .top(frame.top - lift)
             .w(sheet.width)
             .h(sheet.height)
             .flex()
@@ -441,16 +451,11 @@ impl Render for AppShell {
             .min_w_0()
             .min_h_0()
             .child(TEXT_BODY.apply(shell));
-        let dialogs_open = dialogs.iter().any(Option::is_some);
         let viewport = div()
             .size_full()
             .child(viewport)
             .children(dialogs.into_iter().flatten());
 
-        #[cfg(target_os = "android")]
-        let lift = self.keyboard_reveal.offset(window, cx);
-        #[cfg(not(target_os = "android"))]
-        let lift = px(0.);
         let workspace = Workspace {
             shift,
             origin: point(frame.left, frame.top - lift),
@@ -503,7 +508,7 @@ impl Render for AppShell {
                 cx.notify();
             }
             monitor.sidebar =
-                live_bar.map(|bar| (bar, window_height, point(system.left, system.top - lift)));
+                live_bar.map(|bar| (bar, window_height, point(system.left, system.top)));
             monitor.page = match self.route {
                 Route::Download(_) => Some(workspace),
                 Route::Detail(id) if self.live_instance_strip(id) => Some(workspace),
@@ -512,7 +517,7 @@ impl Render for AppShell {
         });
         self.notice.update(cx, |bar, cx| {
             let placement = Placement {
-                origin: point(frame.left, frame.top - lift),
+                origin: point(frame.left, frame.top),
                 size: gpui_kit::size(safe_width, safe_height),
                 bottom: notice_bottom,
                 right: notice_padding,
@@ -527,8 +532,6 @@ impl Render for AppShell {
             bar.activities = activities;
         });
 
-        #[cfg(target_os = "android")]
-        let viewport = viewport.relative().top(-lift);
         viewport
     }
 }

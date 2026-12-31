@@ -34,6 +34,15 @@ pub fn init_android_theme(cx: &mut App) {
     Appearance::Dark.apply(cx);
 }
 
+/// A host compositing over another Surface needs a clear kit root. Components
+/// still use the active palette for their own panels and foregrounds.
+#[cfg(target_os = "android")]
+pub fn use_overlay_background(cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.colors.background = transparent_black();
+    });
+}
+
 pub fn register_fonts(cx: &App) {
     cx.text_system()
         .add_fonts(vec![

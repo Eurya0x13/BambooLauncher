@@ -52,6 +52,7 @@ pub use follow::FollowSpring;
 pub use form_dialog::{FormBody, FormDialog};
 pub use gesture::{AxisDrag, gesture_tuning};
 pub use gpui_kit::assets::IconName;
+pub use gpui_kit::base::slider::{SliderEvent, SliderState};
 pub use gpui_kit::base::{LayoutDirection, TOP_PRIORITY as ALERT_PRIORITY};
 pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub use gpui_kit::component::select::SelectEvent;
@@ -72,6 +73,6 @@ pub use segmented::{Indicator, PickerBar, segmented};
 pub use slider::{SquareSlider, square_slider};
 pub use spring::{Spring, spring_phase, spring_progress, spring_step};
 #[cfg(target_os = "android")]
-pub use theme::init_android_theme;
+pub use theme::{init_android_theme, use_overlay_background};
 pub use theme::{Appearance, luminance, palette, panel_selection_fill, register_fonts};
 pub use toast::ToastHost;

@@ -1,3 +1,4 @@
+mod presets;
 mod view;
 
 use bamboo_core::touch_controls::{
@@ -264,7 +265,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn reload_touch_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload_touch_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controls.store = load_store(controls_file_path().as_deref(), current_language());
         self.controls.sync_profiles(window, cx);
         cx.notify();
@@ -390,18 +391,13 @@ impl AppShell {
         );
     }
 
-    fn open_touch_layout_editor(&mut self, cx: &mut Context<Self>) {
+    fn open_touch_layout_editor(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
         {
             let result = (|| -> anyhow::Result<()> {
                 let path = controls_file_path()
                     .ok_or_else(|| anyhow::anyhow!("touch controls path unavailable"))?;
                 let language = current_language();
-
-                if !path.try_exists()? {
-                    // Seed the native editor once, including any existing Lua layout.
-                    save_store(&path, &load_store(Some(&path), language))?;
-                }
 
                 bamboo_core::android::open_layout_editor(&path, language)
             })();
@@ -415,7 +411,35 @@ impl AppShell {
         }
         #[cfg(not(target_os = "android"))]
         {
-            self.notify_message(tr!("全屏拖拽布局编辑器在 Android 设备上可用。"), cx);
+            // Desktop opt-in uses the identical GPUI editor with its own settings path.
+            let Some(path) = controls_file_path() else {
+                self.notify_error(tr!("保存目录无效"), cx);
+                return;
+            };
+            let owner = cx.weak_entity();
+            let parent = _window.window_handle();
+            let opening = gpui_kit::open_window(Default::default(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    let mut editor = crate::controls_editor::ControlsEditor::new(
+                        path,
+                        current_language().into(),
+                        window,
+                        cx,
+                    );
+                    editor.on_saved = Some(Box::new(move |cx| {
+                        let _ = parent.update(cx, |_, window, cx| {
+                            let _ = owner.update(cx, |v, cx| v.reload_touch_controls(window, cx));
+                        });
+                    }));
+                    editor
+                })
+            });
+            cx.spawn(async move |_, _| {
+                if let Err(error) = opening.await {
+                    log::error!("Could not open the control editor: {error}");
+                }
+            })
+            .detach();
         }
     }
 }

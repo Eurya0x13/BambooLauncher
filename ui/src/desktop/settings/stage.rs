@@ -177,8 +177,8 @@ impl AppShell {
                 .child(super::cards::heading(name, cx))
                 .child(trailing)
         });
-        let selector =
-            (!searching && tab == SettingsTab::Controls).then(|| self.controls_toolbar(cx));
+        let selector = (!searching && tab == SettingsTab::Controls)
+            .then(|| self.controls_toolbar(width, window, cx));
         let body_turn = if selector.is_some() {
             let tab = self.controls.section();
             PageTransition::section("touch-controls-section", tab, window, cx)
@@ -195,12 +195,16 @@ impl AppShell {
             &self.settings_nav.search.scroll
         } else {
             // Short groups stand side by side. Lists and editors keep the full width.
-            let pair = !narrow
-                && width >= BREAKPOINT_SETTINGS_COLUMNS
-                && matches!(
-                    tab,
-                    SettingsTab::General | SettingsTab::Performance | SettingsTab::Appearance
-                );
+            let pair = if tab == SettingsTab::Controls {
+                self.controls.paired(width)
+            } else {
+                !narrow
+                    && width >= BREAKPOINT_SETTINGS_COLUMNS
+                    && matches!(
+                        tab,
+                        SettingsTab::General | SettingsTab::Performance | SettingsTab::Appearance
+                    )
+            };
             let span = if pair {
                 (width - logical::SPACE_S4) * 0.5
             } else {
@@ -315,10 +319,7 @@ impl AppShell {
             SettingsTab::Directories => {
                 vec![(Group::Storage, self.directories_stage_body(cx))]
             }
-            SettingsTab::Controls => {
-                let control = self.controls_page(width, window, cx);
-                vec![(Group::Controls, div().w_full().child(control))]
-            }
+            SettingsTab::Controls => self.controls_groups(width, window, cx),
             SettingsTab::Java => vec![(Group::Java, self.java_stage_panel(cx))],
             SettingsTab::Appearance => self.appearance_stage_body(width, window, cx),
             SettingsTab::About => self.about_stage_body(cx),

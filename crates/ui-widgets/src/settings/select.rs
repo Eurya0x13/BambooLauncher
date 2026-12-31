@@ -23,7 +23,7 @@ enum Placement {
         title: &'static str,
         hint: &'static str,
     },
-    Full,
+    Full(Option<f32>),
 }
 
 #[derive(IntoElement)]
@@ -60,7 +60,7 @@ impl Select {
         cx: &App,
     ) -> Self {
         let mut control = Self::selection(id, label, state, state.read(cx).choices(), cx);
-        control.placement = Placement::Full;
+        control.placement = Placement::Full(None);
         if state.read(cx).selected_value().is_none() {
             control.value = placeholder.into();
         }
@@ -92,6 +92,18 @@ impl Select {
         );
         picker.style.focus = Some(focus);
         picker
+    }
+
+    /// Reserve space for the label when this row also contains another action.
+    pub fn trailing_in(mut self, room: f32) -> Self {
+        self.placement = Placement::Trailing(Some(room.max(0.)));
+        self
+    }
+
+    /// Standalone fields can use the space that a settings row reserves for its title.
+    pub fn full_width_in(mut self, room: f32) -> Self {
+        self.placement = Placement::Full(Some(room.max(0.)));
+        self
     }
 
     pub fn inherited(mut self, summary: Option<&str>) -> Self {
@@ -245,7 +257,8 @@ impl RenderOnce for Select {
         let (room, available) = match self.placement {
             Placement::Row { room, .. } => (room, room),
             Placement::Trailing(Some(room)) => (room, room * MAX_TRAILING_FRACTION),
-            Placement::Trailing(None) | Placement::Full => (f32::INFINITY, f32::INFINITY),
+            Placement::Full(Some(room)) => (room, room),
+            Placement::Trailing(None) | Placement::Full(None) => (f32::INFINITY, f32::INFINITY),
         };
         let visible = labels.width(|label| required(measure(label)).min(available));
         let width = units(visible);
@@ -274,7 +287,7 @@ impl RenderOnce for Select {
         });
 
         let (title, hint) = match self.placement {
-            Placement::Full => return menu,
+            Placement::Full(_) => return menu,
             Placement::Trailing(_) => {
                 return menu
                     .w(width)

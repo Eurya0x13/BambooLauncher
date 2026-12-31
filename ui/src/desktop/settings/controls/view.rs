@@ -1,23 +1,21 @@
-use bamboo_core::touch_controls::{LookAccelMode, PresetKind, WidgetKind};
+use bamboo_core::touch_controls::{
+    BINDING_MOUSE_LEFT, BINDING_MOUSE_RIGHT, KEY_SPACE, LookAccelMode, TouchWidget, WidgetKind,
+};
 use gpui_kit::{
-    App, Context, Div, FontWeight, IntoElement, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use bamboo_ui_widgets::settings::{Select, SettingRow};
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, icon, palette,
-        segmented, square_slider, toggle, tokens::*,
+        Button, ButtonVariant, Choice, IconName, segmented, square_slider, toggle, tokens::*,
     },
-    desktop::{
-        app_shell::AppShell,
-        widgets::{column, muted, row},
-    },
+    desktop::{app_shell::AppShell, widgets::row},
 };
 
-use super::{super::cards, ControlSubTab, SliderField, current_language, profile_choices};
+use super::{super::cards, ControlSettings, ControlSubTab, SliderField};
 
 struct TouchChoice<const N: usize> {
     id: &'static str,
@@ -108,225 +106,137 @@ impl<const N: usize> TouchChoice<N> {
         if placement == Placement::Inline {
             SettingRow::control(self.title, self.hint, control, cx)
         } else {
-            SettingRow::actions(self.title, self.hint, row().child(control), cx)
+            SettingRow::stacked(self.title, self.hint, control, cx)
         }
     }
 }
 
-impl AppShell {
-    /// Keep navigation and actions above the scroll view in every window.
-    pub(in crate::desktop::settings) fn controls_toolbar(
-        &self,
-        cx: &Context<Self>,
-    ) -> gpui_kit::Div {
-        let sub_tabs = ControlSubTab::items();
-        let labels = sub_tabs.map(|(_, label)| label);
-        let selector = crate::design_system::tabs(
-            "controls-sub-tabs",
-            &labels,
-            self.controls.section(),
-            self.appearance.workspace_surface_opacity(),
-            cx.listener(move |view, index: &usize, _, cx| {
-                let tab = sub_tabs[*index].0;
-                if view.controls.sub_tab != tab {
-                    view.select_control_tab(tab);
-                    cx.notify();
-                }
-            }),
-            cx,
-        );
+fn action_key(widget: &TouchWidget) -> bool {
+    widget.kind == WidgetKind::Button
+        && matches!(
+            widget.binding,
+            BINDING_MOUSE_LEFT | BINDING_MOUSE_RIGHT | KEY_SPACE
+        )
+}
 
-        let refresh = Button::icon_only("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
-            .variant(ButtonVariant::Outline)
-            .fill_height(BUTTON_MEDIUM)
-            .on_click(cx.listener(|view, _, window, cx| view.reload_touch_controls(window, cx)));
-        let editor = Button::new("controls-open-editor", tr!("自定义按键布局"))
-            .variant(ButtonVariant::Primary)
-            .min_width(METRIC_SETTINGS_ACTION)
-            .fill_height(BUTTON_MEDIUM)
-            .on_click(cx.listener(|view, _, _, cx| view.open_touch_layout_editor(cx)));
-        let actions = row()
-            .flex_none()
-            .ml_auto()
-            .gap(ui_length(SPACE_S2))
-            .justify_end()
-            .child(refresh)
-            .child(editor);
-
-        row()
-            .flex_wrap()
-            .justify_between()
-            .w_full()
-            .flex_none()
-            .gap(ui_length(SPACE_S2))
-            .child(selector)
-            .child(actions)
+impl ControlSettings {
+    pub(in crate::desktop::settings) fn paired(&self, width: f32) -> bool {
+        width >= BREAKPOINT_CONTROLS_COLUMNS
+            && match self.sub_tab {
+                ControlSubTab::Mode => false,
+                ControlSubTab::Sensitivity => true,
+                ControlSubTab::Interaction => self.store.active().joystick().is_some(),
+            }
     }
+}
 
-    pub(in crate::desktop::settings) fn controls_page(
+impl AppShell {
+    pub(in crate::desktop::settings) fn controls_toolbar(
         &self,
         width: f32,
         window: &Window,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let room = self.settings_layout().inner_width(width);
-        match self.controls.sub_tab {
-            ControlSubTab::Mode => self.controls_mode_section(width, cx).into_any_element(),
-            ControlSubTab::Sensitivity => self
-                .controls_sensitivity_section(room, window, cx)
-                .into_any_element(),
-            ControlSubTab::Interaction => self
-                .controls_interaction_section(room, window, cx)
-                .into_any_element(),
-        }
+    ) -> Div {
+        use bamboo_ui_widgets::staging::{line_width, scrollable_tab_width, segmented_tabs, units};
+
+        let items = ControlSubTab::items();
+        let natural = items
+            .iter()
+            .map(|(_, name)| scrollable_tab_width(name, window))
+            .sum::<f32>();
+        let scale = f32::from(window.rem_size()) / 16.;
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::SEMIBOLD;
+        let label = tr!("自定义按键布局");
+        let text = line_width(label, TEXT_ACTION.size * scale, &style, window) / scale;
+        let full = (text.ceil() + f32::from(ICON_MEDIUM + SPACE_S2 + SPACE_S4 * 2.))
+            .max(f32::from(METRIC_SETTINGS_ACTION));
+        let reserved = f32::from(BUTTON_MEDIUM + SPACE_COMPACT * 2.);
+        let compact = width < natural + reserved + full;
+        let button = if compact {
+            Button::icon_only("controls-open-editor", label, IconName::Pencil)
+        } else {
+            Button::labeled_icon("controls-open-editor", label, IconName::Pencil)
+        };
+        let editor = button
+            .variant(ButtonVariant::Primary)
+            .full_width()
+            .on_click(cx.listener(|view, _, window, cx| view.open_touch_layout_editor(window, cx)));
+        let edit_width = if compact {
+            f32::from(BUTTON_MEDIUM)
+        } else {
+            full
+        };
+        let refresh = Button::icon_only("controls-refresh", tr!("重新加载"), IconName::RefreshCw)
+            .variant(ButtonVariant::Tonal)
+            .on_click(cx.listener(|view, _, window, cx| view.reload_touch_controls(window, cx)));
+        let available = (width - reserved - edit_width).max(0.);
+        let strip_width = natural.min(available);
+        let selected = self.controls.sub_tab;
+        let title = tr!("操作与布局");
+        let select =
+            |view: &mut Self, tab: &ControlSubTab, _: &mut Window, cx: &mut Context<Self>| {
+                if view.controls.sub_tab != *tab {
+                    view.select_control_tab(*tab);
+                    cx.notify();
+                }
+            };
+        let strip = segmented_tabs(
+            "controls-sub-tabs",
+            items.map(|(tab, name)| (tab, name.into())),
+            selected,
+            strip_width,
+            window,
+            cx,
+            cx.listener(select),
+        );
+        let navigation = match strip {
+            Some(strip) => div().w(units(strip_width)).child(
+                strip
+                    .id("controls-sections")
+                    .role(Role::Group)
+                    .aria_label(title),
+            ),
+            None => {
+                let picker = Select::picker(
+                    None,
+                    "controls-section-picker",
+                    title,
+                    items[self.controls.section()].1.into(),
+                    items.map(|(tab, label)| Choice::new(tab, label)),
+                    selected,
+                    cx.listener(select),
+                );
+                div()
+                    .w(units(available))
+                    .child(picker.full_width_in(available))
+            }
+        };
+        row()
+            .w_full()
+            .flex_none()
+            .gap(ui_length(SPACE_COMPACT))
+            .child(div().flex_1().min_w_0().child(navigation))
+            .child(refresh)
+            .child(div().flex_none().w(units(edit_width)).child(editor))
     }
 
-    fn controls_mode_section(&self, width: f32, cx: &Context<Self>) -> impl IntoElement {
-        let colors = palette(cx);
-        let active = self.controls.store.active();
-        let presets = [
-            (
-                PresetKind::TwoFinger,
-                tr!("经典二指"),
-                tr!("左半屏浮动摇杆（上推锁疾跑）+ 右手按键拖动转视角，上手最顺滑。"),
-            ),
-            (
-                PresetKind::FourFinger,
-                tr!("四指爪"),
-                tr!("固定摇杆 + 左上挖/放 + 右上跳/蹲，右下整块留给纯瞄准。"),
-            ),
-            (
-                PresetKind::ClassicDpad,
-                tr!("滑切十字键"),
-                tr!("传统 WASD 方块支持单指滑切不断触，兼顾旧操作习惯。"),
-            ),
-        ];
-
-        let scale = self.appearance.ui_scale();
-        let modes =
-            self.settings_section(cx)
-                .children(presets.into_iter().map(|(kind, title, desc)| {
-                    let selected = active.preset == kind;
-                    let id = match kind {
-                        PresetKind::TwoFinger => "preset-two-finger",
-                        PresetKind::FourFinger => "preset-four-finger",
-                        PresetKind::ClassicDpad => "preset-classic-dpad",
-                        PresetKind::Custom => "preset-custom",
-                    };
-                    let select = cx.listener(move |view, _, window, cx| {
-                        if view.controls.store.active().preset != kind {
-                            view.controls.store.select_preset(kind, current_language());
-                            view.controls.sync_profiles(window, cx);
-                            view.save_touch_controls(cx);
-                        }
-                    });
-
-                    let content = row()
-                        .w_full()
-                        .when(width >= 440., |r| {
-                            r.child(
-                                div()
-                                    .w(METRIC_PRESET_PREVIEW * scale)
-                                    .flex_shrink_0()
-                                    .child(preset_schematic(kind, selected, scale, cx)),
-                            )
-                        })
-                        .child(
-                            column()
-                                .flex_1()
-                                .gap(SPACE_S1)
-                                .child(TEXT_LABEL.apply(div().child(title)))
-                                .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
-                        )
-                        .child(
-                            div()
-                                .w(SPACE_S4)
-                                .flex_shrink_0()
-                                .text_color(colors.accent_ink)
-                                .children(selected.then(|| icon(IconName::Check))),
-                        );
-
-                    let preset = Button::with_content(id, format!("{title} - {desc}"), content)
-                        .tile()
-                        .full_width()
-                        .variant(ButtonVariant::Ghost)
-                        .padding(SPACE_S2, SPACE_S2)
-                        .selected_row(selected)
-                        .on_click(select);
-                    self.setting_row(title, preset)
-                }));
-
-        let action_size = ControlSize::Medium;
-        let profile_actions = [
-            Button::new("controls-duplicate", tr!("复制当前方案"))
-                .tile()
-                .size(action_size)
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    match view.controls.store.duplicate_active(current_language()) {
-                        Ok(_) => {
-                            view.controls.sync_profiles(window, cx);
-                            view.save_touch_controls(cx);
-                        }
-                        Err(error) => view.notify_error(error.to_string(), cx),
-                    }
-                })),
-            Button::new("controls-share", tr!("分享方案"))
-                .tile()
-                .size(action_size)
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(|view, _, _, cx| view.share_touch_profile(cx))),
-            Button::new("controls-reset", tr!("重置当前方案"))
-                .tile()
-                .size(action_size)
-                .variant(ButtonVariant::DangerOutline)
-                .on_click(cx.listener(|view, _, window, cx| view.reset_touch_profile(window, cx))),
-            Button::new("controls-delete", tr!("删除方案"))
-                .tile()
-                .size(action_size)
-                .variant(ButtonVariant::DangerOutline)
-                .state(ButtonState::disabled_if(
-                    !self.controls.store.can_delete_active(),
-                ))
-                .on_click(cx.listener(|view, _, window, cx| view.delete_touch_profile(window, cx))),
-        ];
-
-        let widget_summary = tr_format!(
-            "当前包含 {count} 个自定义控件。游戏内点击齿轮，在「触控」中编辑布局。",
-            count = active.widgets.len()
-        );
-
-        let profile_row = SettingRow::control(
-            tr!("当前"),
-            &widget_summary,
-            Select::selection(
-                "controls-profile",
-                tr!("布局方案"),
-                &self.controls.profile,
-                profile_choices(&self.controls.store),
-                cx,
-            ),
-            cx,
-        );
-
-        // Keep destructive actions together when the group wraps.
-        let [duplicate, share, reset, delete] = profile_actions;
-        let pair = |first, second| row().gap(ui_length(SPACE_S2)).child(first).child(second);
-        let actions = row()
-            .w_full()
-            .gap(ui_length(SPACE_S2))
-            .flex_wrap()
-            .child(pair(duplicate, share))
-            .child(pair(reset, delete));
-        let profiles = self
-            .settings_group(tr!("布局方案"), cx)
-            .child(self.setting_row(tr!("布局方案"), profile_row))
-            .child(self.setting_row(
-                tr!("方案管理"),
-                SettingRow::actions(tr!("方案管理"), "", actions, cx),
-            ));
-
-        cards::stack().child(modes.build()).child(profiles.build())
+    pub(in crate::desktop::settings) fn controls_groups(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> cards::Groups {
+        let room = self.settings_layout().inner_width(width);
+        let groups = match self.controls.sub_tab {
+            ControlSubTab::Mode => vec![self.controls_mode_section(room, window, cx)],
+            ControlSubTab::Sensitivity => self.controls_sensitivity_section(room, window, cx),
+            ControlSubTab::Interaction => self.controls_interaction_section(room, window, cx),
+        };
+        groups
+            .into_iter()
+            .map(|group| (cards::Group::Controls, group))
+            .collect()
     }
 
     fn touch_control_row(
@@ -363,7 +273,7 @@ impl AppShell {
         room: f32,
         window: &Window,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Vec<Div> {
         let look = &self.controls.store.active().look;
         let modes = [
             (LookAccelMode::Fixed, tr!("固定速度")),
@@ -373,7 +283,7 @@ impl AppShell {
         let acceleration = TouchChoice {
             id: "controls-acceleration",
             title: tr!("转向加速模式"),
-            hint: tr!("固定速度最跟手；速度加速适合小幅精瞄 + 快速 180° 转身。"),
+            hint: tr!("固定速度保持匀速，也可按滑动距离或速度加速。"),
             labels: modes.map(|(_, label)| label),
             selected: modes
                 .iter()
@@ -391,22 +301,22 @@ impl AppShell {
             }),
         );
 
-        self.settings_section(cx)
+        let axes = self
+            .settings_section(cx)
             .child(self.touch_slider_row(
                 tr!("水平灵敏度（X 轴）"),
-                tr!("按屏幕物理 dp 归一化，换不同分辨率设备手感保持一致。"),
+                tr!("调节左右转身的速度。"),
                 &self.controls.sens_x,
                 tr!("水平灵敏度"),
                 cx,
             ))
             .child(self.touch_slider_row(
                 tr!("垂直灵敏度（Y 轴）"),
-                tr!("可独立调低垂直灵敏度以方便水平跟枪与建桥。"),
+                tr!("调节抬头和低头的速度。"),
                 &self.controls.sens_y,
                 tr!("垂直灵敏度"),
                 cx,
             ))
-            .child(self.setting_row(acceleration.title, accel_modes))
             .child(self.touch_control_row(
                 tr!("反转 Y 轴"),
                 tr!("向上滑动向下看，向下滑动向上看。"),
@@ -422,16 +332,20 @@ impl AppShell {
                 ),
                 cx,
             ))
+            .build();
+        let gestures = self
+            .settings_section(cx)
+            .child(self.setting_row(acceleration.title, accel_modes))
             .child(self.touch_slider_row(
                 tr!("视角起滑死区"),
-                tr!("过滤轻触手指微颤，设为 0 则触屏即刻响应。"),
+                tr!("忽略细微抖动，设为 0 时立即响应。"),
                 &self.controls.slop,
                 tr!("视角起滑死区"),
                 cx,
             ))
             .child(self.touch_control_row(
                 tr!("左半屏禁止抢占视角"),
-                tr!("防止左手按偏摇杆或移动键时锁死右手划屏转视角。"),
+                tr!("左手操作移动键时，右手仍可转动视角。"),
                 toggle(
                     "controls-left-block-look",
                     tr!("左半屏禁止抢占视角"),
@@ -446,7 +360,7 @@ impl AppShell {
             ))
             .child(self.touch_control_row(
                 tr!("多指视角无缝接力"),
-                tr!("主视角手指抬起时，屏幕上的备用手指平滑接管转视角不断触。"),
+                tr!("抬手后可用另一根手指继续转向。"),
                 toggle(
                     "controls-camera-handoff",
                     tr!("多指视角无缝接力"),
@@ -459,7 +373,8 @@ impl AppShell {
                 ),
                 cx,
             ))
-            .build()
+            .build();
+        vec![axes, gestures]
     }
 
     fn controls_interaction_section(
@@ -467,16 +382,15 @@ impl AppShell {
         room: f32,
         window: &Window,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Vec<Div> {
         let active = self.controls.store.active();
         let look = &active.look;
         let joystick = active.joystick();
-        let any_drag_look = active
-            .widgets
-            .iter()
-            .any(|w| w.kind == WidgetKind::Button && w.drag_look);
+        let mut actions = active.widgets.iter().filter(|w| action_key(w)).peekable();
+        let has_actions = actions.peek().is_some();
+        let any_drag_look = actions.any(|w| w.drag_look);
 
-        let mut panel = self.settings_section(cx);
+        let mut groups = Vec::new();
 
         if let Some(joy) = joystick {
             let floating = joy.floating;
@@ -485,7 +399,7 @@ impl AppShell {
             let position = TouchChoice {
                 id: "controls-joystick",
                 title: tr!("摇杆定位方式"),
-                hint: tr!("浮动模式在左半屏任意落点生成圆心，几乎不会按空。"),
+                hint: tr!("浮动时跟随左手落点。"),
                 labels: [tr!("浮动跟随"), tr!("固定圆心")],
                 selected: usize::from(!floating),
                 inline: true,
@@ -503,11 +417,12 @@ impl AppShell {
                 }),
             );
 
-            panel = panel
+            let panel = self
+                .settings_section(cx)
                 .child(self.setting_row(position.title, placement))
                 .child(self.touch_control_row(
                     tr!("上推锁定疾跑"),
-                    tr!("将摇杆推过上方锁定区后松手保持自动奔跑，再次触碰摇杆解除。"),
+                    tr!("松手后持续疾跑，再碰摇杆解除。"),
                     toggle(
                         "controls-sprint-lock",
                         tr!("上推锁定疾跑"),
@@ -530,20 +445,22 @@ impl AppShell {
                     tr!("摇杆中心死区"),
                     cx,
                 ));
+            groups.push(panel.build());
         }
 
-        panel
+        let buttons = self
+            .settings_section(cx)
             .child(self.touch_control_row(
                 tr!("动作键拖动转视角"),
-                tr!("按住「挖」「放」「跳」时拖动同一根手指即可同步压枪/转头。"),
+                tr!("按住挖掘、放置或跳跃键时滑动转向。"),
                 toggle(
                     "controls-batch-drag-look",
                     tr!("动作键拖动转视角"),
                     any_drag_look,
-                    false,
+                    !has_actions,
                     cx.listener(|view, checked, _, cx| {
                         for w in &mut view.controls.store.active_mut().widgets {
-                            if w.kind == WidgetKind::Button && matches!(w.binding, -1 | -2 | 32) {
+                            if action_key(w) {
                                 w.drag_look = *checked;
                             }
                         }
@@ -555,7 +472,7 @@ impl AppShell {
             ))
             .child(self.touch_control_row(
                 tr!("菜单/背包辅助按键"),
-                tr!("打开背包或箱子时自动显示 Shift（快捷转移）、拆分（右键）与 Esc。"),
+                tr!("背包和箱子中显示 Shift、拆分和 Esc。"),
                 toggle(
                     "controls-menu-assist",
                     tr!("菜单/背包辅助按键"),
@@ -570,217 +487,15 @@ impl AppShell {
             ))
             .child(self.touch_slider_row(
                 tr!("边缘防误触保护"),
-                tr!("忽略贴近屏幕左右边缘空白区域的掌心误触（不影响边角按键）。"),
+                tr!("忽略两侧空白处的触碰，保留边缘按键。"),
                 &self.controls.edge_guard,
                 tr!("边缘防误触保护"),
                 cx,
             ))
-            .build()
+            .build();
+        groups.push(buttons);
+        groups
     }
-}
-
-/// Miniature FPS schematic preview for each control preset card.
-fn preset_schematic(kind: PresetKind, selected: bool, scale: f32, cx: &App) -> impl IntoElement {
-    use crate::design_system::{Continuous as _, Curve};
-
-    let colors = palette(cx);
-    let accent = if selected {
-        colors.accent_ink
-    } else {
-        colors.text_muted
-    };
-
-    let unit = |value: f32| px(value * 0.48 * scale);
-    let dot = |size: f32, circle: bool| {
-        div()
-            .w(unit(size))
-            .h(unit(size))
-            .border(STROKE_DIVIDER)
-            .border_color(accent)
-            .when(circle, |d| d.rounded_full())
-            .when(size >= 32., |d| {
-                d.flex().items_center().justify_center().child(
-                    div()
-                        .size(unit(11.))
-                        .rounded_full()
-                        .border(STROKE_DIVIDER)
-                        .border_color(accent),
-                )
-            })
-    };
-
-    div()
-        .relative()
-        .w_full()
-        .h(unit(86.))
-        .bg(if selected {
-            colors.surface
-        } else {
-            colors.surface_raised
-        })
-        .g2(Curve::Control)
-        .overflow_hidden()
-        .child(
-            // Subtle center crosshair
-            div()
-                .absolute()
-                .left(unit(0.))
-                .right(unit(0.))
-                .top(unit(39.))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .relative()
-                        .w(unit(11.))
-                        .h(unit(2.))
-                        .bg(colors.border)
-                        .child(
-                            div()
-                                .absolute()
-                                .left(unit(4.5))
-                                .top(unit(-4.5))
-                                .w(unit(2.))
-                                .h(unit(11.))
-                                .bg(colors.border),
-                        ),
-                ),
-        )
-        .when(kind == PresetKind::TwoFinger, |canvas| {
-            canvas
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(12.))
-                        .bottom(unit(10.))
-                        .child(dot(34., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(36.))
-                        .bottom(unit(10.))
-                        .child(dot(18., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(10.))
-                        .bottom(unit(14.))
-                        .child(dot(16., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(12.))
-                        .bottom(unit(36.))
-                        .child(dot(16., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(36.))
-                        .bottom(unit(34.))
-                        .child(dot(14., true)),
-                )
-        })
-        .when(kind == PresetKind::FourFinger, |canvas| {
-            canvas
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(12.))
-                        .bottom(unit(10.))
-                        .child(dot(32., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(12.))
-                        .top(unit(10.))
-                        .child(dot(18., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(34.))
-                        .top(unit(10.))
-                        .child(dot(16., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(12.))
-                        .top(unit(10.))
-                        .child(dot(18., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(34.))
-                        .top(unit(10.))
-                        .child(dot(14., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(12.))
-                        .bottom(unit(10.))
-                        .child(dot(14., false)),
-                )
-        })
-        .when(kind == PresetKind::ClassicDpad, |canvas| {
-            canvas
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(26.))
-                        .bottom(unit(28.))
-                        .child(dot(14., false)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(10.))
-                        .bottom(unit(12.))
-                        .child(dot(14., false)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(26.))
-                        .bottom(unit(12.))
-                        .child(dot(14., false)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(unit(42.))
-                        .bottom(unit(12.))
-                        .child(dot(14., false)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(32.))
-                        .bottom(unit(10.))
-                        .child(dot(16., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(10.))
-                        .bottom(unit(10.))
-                        .child(dot(16., true)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(unit(10.))
-                        .bottom(unit(32.))
-                        .child(dot(16., true)),
-                )
-        })
 }
 
 #[cfg(test)]

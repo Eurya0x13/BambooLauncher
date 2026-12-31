@@ -29,3 +29,6 @@ pub(crate) mod x11;
 
 pub(crate) use app_shell::AppShell;
 pub(crate) use assets::LauncherAssets;
+
+#[cfg(target_os = "android")]
+pub(crate) use settings::appearance::editor_appearance;

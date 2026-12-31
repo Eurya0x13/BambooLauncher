@@ -49,10 +49,17 @@ impl AppShell {
         GlobalState::is_in_deferred_context(cx) && window.is_action_available(&Cancel, cx)
     }
 
+    // Popovers own their focus and dismiss handlers in both GPUI windows.
+    pub(crate) fn dismiss_menu(window: &mut Window, cx: &mut gpui_kit::App) -> bool {
+        if !Self::menu_handles_back(window, cx) {
+            return false;
+        }
+        window.dispatch_action(Box::new(Cancel), cx);
+        true
+    }
+
     pub(super) fn handle_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // Popovers own their focus and dismiss handlers, including long-press menus.
-        if Self::menu_handles_back(window, cx) {
-            window.dispatch_action(Box::new(Cancel), cx);
+        if Self::dismiss_menu(window, cx) {
             return true;
         }
 

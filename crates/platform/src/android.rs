@@ -31,6 +31,13 @@ static HOST: OnceLock<Host> = OnceLock::new();
 pub(crate) static PRIVATE_FILES: OnceLock<PathBuf> = OnceLock::new();
 pub(crate) static EXTERNAL_FILES: OnceLock<PathBuf> = OnceLock::new();
 
+/// Host-driven overlays have an Activity but no android-activity AndroidApp.
+pub fn init_host_files(private: PathBuf) {
+    if private.is_absolute() {
+        PRIVATE_FILES.get_or_init(|| private);
+    }
+}
+
 pub fn init(app: &AndroidApp, hooks: HostHooks) {
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);

@@ -1,0 +1,643 @@
+//! One embedded GPUI window per game process. Popup sessions own their views and drafts.
+use super::*;
+use crate::{
+    controls_editor::ControlsEditor,
+    design_system::{
+        Button, ButtonVariant, Choice, SliderEvent, SliderState, palette, scrollable, segmented,
+        square_slider, toggle, tokens::*,
+    },
+    desktop::editor_appearance,
+};
+use bamboo_core::touch_controls::TouchProfile;
+use bamboo_ui_widgets::{
+    column, row,
+    settings::{Panel, Select, SettingRow},
+};
+use gpui_kit::{
+    Context, Div, Entity, FocusHandle, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Styled as _, div,
+};
+use serde::Deserialize;
+use std::{path::PathBuf, sync::LazyLock};
+
+pub use bamboo_ui_assets::LauncherAssets;
+
+type SendAction = fn(i64, &str, i32, &str);
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Options {
+    live: bool,
+    zh: bool,
+    reduce: bool,
+    bound: bool,
+    file: PathBuf,
+    profile: TouchProfile,
+    enabled: bool,
+    metrics: i32,
+    buttons: Vec<(i32, String, i32)>,
+    bindings: Vec<(i32, String)>,
+    deadzone: i32,
+    speed: i32,
+    device: String,
+    system: String,
+    screen: String,
+}
+
+impl Options {
+    fn language(&self) -> &'static str {
+        if self.zh { "zh-CN" } else { "en-US" }
+    }
+
+    fn locale(&self) -> crate::i18n::Locale {
+        if self.zh {
+            crate::i18n::Locale::Chinese
+        } else {
+            crate::i18n::Locale::English
+        }
+    }
+}
+
+enum Event {
+    Open(Box<Options>),
+    Frame,
+    Back,
+    Log(String),
+    Restore(Box<TouchProfile>),
+    Edited(Option<Box<TouchProfile>>),
+    Close,
+}
+
+type Message = (i64, Event);
+
+static EVENTS: LazyLock<(
+    async_channel::Sender<Message>,
+    async_channel::Receiver<Message>,
+)> = LazyLock::new(async_channel::unbounded);
+
+// Touch dispatch never waits for the renderer. A busy renderer consumes the latest
+// pose, with at most one message per session outstanding and two recycled buffers.
+#[derive(Default)]
+struct Pending {
+    session: Option<i64>,
+    values: Vec<f32>,
+}
+
+static LATEST: std::sync::Mutex<Pending> = std::sync::Mutex::new(Pending {
+    session: None,
+    values: Vec::new(),
+});
+
+pub fn display(session: i64, values: &[f32]) {
+    let mut pending = LATEST.lock().unwrap_or_else(|error| error.into_inner());
+    let wake = pending.session.replace(session) != Some(session);
+    pending.values.clear();
+    pending.values.extend_from_slice(values);
+    drop(pending);
+    if wake {
+        let _ = EVENTS.0.try_send((session, Event::Frame));
+    }
+}
+
+pub fn open(id: i64, json: &str) -> bool {
+    match serde_json::from_str::<Options>(json) {
+        Ok(options) if options.file.is_absolute() => EVENTS
+            .0
+            .try_send((id, Event::Open(Box::new(options))))
+            .is_ok(),
+        Err(error) => {
+            log::error!("Invalid game settings: {error}");
+            false
+        }
+        _ => false,
+    }
+}
+
+pub fn input(id: i64, action: i32, text: String) {
+    let event = match action {
+        0 => Event::Back,
+        1 => Event::Log(text),
+        2 => match serde_json::from_str(&text) {
+            Ok(profile) => Event::Restore(profile),
+            Err(_) => return,
+        },
+        3 => Event::Close,
+        _ => return,
+    };
+    let _ = EVENTS.0.try_send((id, event));
+}
+
+pub(crate) fn finish_editor(id: i64, saved: Option<TouchProfile>) {
+    let _ = EVENTS.0.try_send((id, Event::Edited(saved.map(Box::new))));
+}
+
+pub fn launch(
+    cx: &mut App,
+    platform: Rc<dyn gpui_kit::Platform>,
+    send: SendAction,
+    haptic: fn(Haptic),
+    masked: fn(MaskedInputProvider),
+) {
+    bamboo_gpui_effects::install(cx, platform.text_system());
+    bamboo_design::android::register(
+        cx,
+        Navigation {
+            publish_back: |_| {},
+            haptic,
+        },
+        |_| {},
+    );
+    init_android_theme(cx);
+    let opening = open_window(WindowOptions::default(), cx, move |window, cx| {
+        install_input(window, cx, masked);
+        cx.new(|cx| {
+            crate::android_insets::observe(cx);
+            cx.spawn_in(window, async move |view, cx| {
+                while let Ok((id, event)) = EVENTS.1.recv().await {
+                    let result = view.update_in(cx, |view: &mut Overlay, window, cx| {
+                        if let Event::Open(options) = event {
+                            crate::i18n::apply(options.locale(), cx);
+                            view.scale = editor_appearance(window, cx);
+                            crate::design_system::use_overlay_background(cx);
+                            let reduce = options.reduce || cx.reduce_motion();
+                            cx.set_reduce_motion(reduce);
+                            view.panel = Some((
+                                id,
+                                cx.new(|cx| Settings::new(id, send, *options, window, cx)),
+                            ));
+                        } else if let Some((current, panel)) = &view.panel
+                            && *current == id
+                        {
+                            if matches!(event, Event::Close) {
+                                AppShell::dismiss_menu(window, cx);
+                                view.panel = None;
+                            } else {
+                                panel.update(cx, |panel, cx| panel.event(event, window, cx));
+                            }
+                        }
+                        cx.notify();
+                    });
+                    if result.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Overlay {
+                panel: None,
+                scale: 1.,
+            }
+        })
+    });
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            log::error!("Cannot open game overlay: {error}");
+        }
+    })
+    .detach();
+}
+
+struct Overlay {
+    panel: Option<(i64, Entity<Settings>)>,
+    scale: f32,
+}
+
+impl Render for Overlay {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let (safe, _) = crate::android_insets::logical(window);
+        let size = window.viewport_size();
+        let density = landscape_density(
+            (size.width - safe.left - safe.right).into(),
+            (size.height - safe.top - safe.bottom).into(),
+        );
+        window.set_rem_size(px(16.) * (density * self.scale));
+        div()
+            .size_full()
+            .children(self.panel.as_ref().map(|(_, panel)| panel.clone()))
+    }
+}
+
+struct Range {
+    state: Entity<SliderState>,
+    focus: FocusHandle,
+    committed: f32,
+}
+
+struct Settings {
+    session: i64,
+    send: SendAction,
+    options: Options,
+    editor: Option<Entity<ControlsEditor>>,
+    tab: usize,
+    pad: usize,
+    log: Option<String>,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    fields: Vec<Range>,
+    frame: Vec<f32>,
+}
+
+impl Settings {
+    fn new(
+        session: i64,
+        send: SendAction,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let mut view = Self {
+            session,
+            send,
+            options,
+            editor: None,
+            tab: 0,
+            pad: 0,
+            log: None,
+            scroll: ScrollHandle::new(),
+            focus,
+            fields: Vec::new(),
+            frame: Vec::new(),
+        };
+        if !view.options.live {
+            view.ranges(window, cx);
+        }
+        view
+    }
+
+    fn ranges(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.clear();
+        let look = &self.options.profile.look;
+        for (action, value, min, max, step) in [
+            ("x", look.sensitivity_x * 100., 20., 300., 5.),
+            ("y", look.sensitivity_y * 100., 20., 300., 5.),
+            ("deadzone", self.options.deadzone as f32, 0., 50., 1.),
+            ("speed", self.options.speed as f32, 20., 300., 1.),
+        ] {
+            let value = value.round().clamp(min, max);
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(min)
+                    .max(max)
+                    .step(step)
+                    .default_value(value)
+            });
+            cx.subscribe_in(&state, window, move |view, source, event, _, cx| {
+                let Some(field) = view.fields.iter_mut().find(|f| f.state == *source) else {
+                    return;
+                };
+                if let SliderEvent::Release(value) = event {
+                    let value = value.end().round();
+                    if value != field.committed {
+                        field.committed = value;
+                        match action {
+                            "x" => view.options.profile.look.sensitivity_x = value / 100.,
+                            "y" => view.options.profile.look.sensitivity_y = value / 100.,
+                            "deadzone" => view.options.deadzone = value as i32,
+                            _ => view.options.speed = value as i32,
+                        }
+                        (view.send)(view.session, action, value as i32, "");
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+            self.fields.push(Range {
+                state,
+                focus: cx.focus_handle(),
+                committed: value,
+            });
+        }
+    }
+
+    fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Frame if self.options.live => {
+                let mut next = LATEST.lock().unwrap_or_else(|error| error.into_inner());
+                if next.session != Some(self.session) {
+                    return;
+                }
+                next.session = None;
+                std::mem::swap(&mut self.frame, &mut next.values);
+            }
+            Event::Back => {
+                if AppShell::dismiss_menu(window, cx) {
+                    return;
+                }
+                if let Some(editor) = &self.editor {
+                    editor.update(cx, |view, cx| view.back(window, cx));
+                } else if self.log.take().is_none() {
+                    (self.send)(self.session, "close", 0, "");
+                }
+            }
+            Event::Log(text) if self.log.is_some() => self.log = Some(text),
+            Event::Edited(profile) if self.editor.is_some() => {
+                self.editor = None;
+                self.focus.focus(window, cx);
+                if let Some(profile) = profile {
+                    self.options.profile = *profile;
+                    if let Ok(json) = serde_json::to_string(&self.options.profile) {
+                        (self.send)(self.session, "profile", 0, &json);
+                    }
+                    self.ranges(window, cx);
+                }
+            }
+            Event::Restore(profile) => {
+                self.options.profile = *profile;
+                self.ranges(window, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn slider(&self, i: usize, title: &'static str, cx: &App) -> Div {
+        let field = &self.fields[i];
+        let value = field.state.read(cx).value().end();
+        let slider =
+            square_slider(&field.state, &field.focus, title).commit_on_release(field.committed);
+        SettingRow::slider(title, "", format!("{value:.0}%"), slider, cx)
+    }
+
+    fn controls(&self, room: f32, cx: &Context<Self>) -> Div {
+        let edit = Button::new("edit", tr!("编辑布局"))
+            .variant(ButtonVariant::Tonal)
+            .on_click(cx.listener(|view, _, window, cx| {
+                let opts = &view.options;
+                view.editor = Some(cx.new(|cx| {
+                    let language = opts.language();
+                    let mut editor =
+                        ControlsEditor::new(opts.file.clone(), language.into(), window, cx);
+                    editor.bind_game(view.session, &opts.profile, opts.bound, language);
+                    editor
+                }));
+                cx.notify();
+            }));
+        let panel = Panel::new(true);
+        let layout = panel.group(tr!("按键布局"), cx).child(SettingRow::control(
+            tr!("当前布局"),
+            &self.options.profile.name,
+            edit,
+            cx,
+        ));
+        let look = panel
+            .group(tr!("视角灵敏度"), cx)
+            .child(self.slider(0, tr!("水平灵敏度（X 轴）"), cx))
+            .child(self.slider(1, tr!("垂直灵敏度（Y 轴）"), cx));
+        let mut external = panel.group(tr!("手柄"), cx);
+        let opts = &self.options;
+        if let Some((key, name, selected)) = opts.buttons.get(self.pad) {
+            let choices = opts
+                .buttons
+                .iter()
+                .enumerate()
+                .map(|(index, (_, name, _))| Choice::new(index, name.clone()))
+                .collect::<Vec<_>>();
+            let button = Select::picker(
+                room,
+                "physical",
+                tr!("手柄按键"),
+                name.clone().into(),
+                choices,
+                self.pad,
+                cx.listener(|view, index, _, cx| {
+                    view.pad = *index;
+                    cx.notify();
+                }),
+            );
+            let label = opts
+                .bindings
+                .iter()
+                .find(|(id, _)| id == selected)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| selected.to_string());
+            let choices = opts
+                .bindings
+                .iter()
+                .map(|(id, name)| Choice::new(*id, name.clone()))
+                .collect::<Vec<_>>();
+            let key = *key;
+            let binding = Select::picker(
+                room,
+                "binding",
+                tr!("绑定按键"),
+                label.into(),
+                choices,
+                *selected,
+                cx.listener(move |view, value, _, cx| {
+                    if let Some(button) = view.options.buttons.iter_mut().find(|b| b.0 == key) {
+                        button.2 = *value;
+                        (view.send)(view.session, "binding", *value, &key.to_string());
+                        cx.notify();
+                    }
+                }),
+            );
+            external = external
+                .child(button.in_row(room, tr!("手柄按键"), ""))
+                .child(binding.in_row(room, tr!("绑定按键"), ""));
+        }
+        external = external
+            .child(self.slider(2, tr!("摇杆死区"), cx))
+            .child(self.slider(3, tr!("视角速度"), cx));
+        column()
+            .gap(ui_length(SPACE_S4))
+            .child(layout.build())
+            .child(look.build())
+            .child(external.build())
+    }
+
+    fn display(&self, cx: &Context<Self>) -> Div {
+        let opts = &self.options;
+        let mut section = Panel::new(true).group(tr!("性能浮窗"), cx);
+        for (bit, id, title) in [
+            (0, "perf", tr!("显示性能浮窗")),
+            (1, "submit", tr!("提交 FPS")),
+            (2, "present", tr!("上屏 FPS")),
+            (4, "time", tr!("上屏帧时间")),
+            (8, "cpu", tr!("游戏 CPU 占用")),
+            (16, "rss", tr!("游戏内存（RSS）")),
+            (32, "battery", tr!("电池温度")),
+        ] {
+            let checked = if bit == 0 {
+                opts.enabled
+            } else {
+                opts.metrics & bit != 0
+            };
+            let disabled = bit != 0 && (!opts.enabled || opts.metrics == bit);
+            let switch = toggle(
+                id,
+                title,
+                checked,
+                disabled,
+                cx.listener(move |view, next, _, cx| {
+                    let opts = &mut view.options;
+                    if bit == 0 {
+                        opts.enabled = *next;
+                    } else if opts.enabled && (opts.metrics != bit || *next) {
+                        if *next {
+                            opts.metrics |= bit;
+                        } else {
+                            opts.metrics &= !bit;
+                        }
+                    }
+                    let mask = opts.metrics | if opts.enabled { 64 } else { 0 };
+                    (view.send)(view.session, "hud", mask, "");
+                    cx.notify();
+                }),
+            );
+            let count = if bit == 0 {
+                format!("{} / 6", opts.metrics.count_ones())
+            } else {
+                String::new()
+            };
+            section = section.child(SettingRow::control(title, &count, switch, cx));
+        }
+        section.build()
+    }
+
+    fn tools(&self, cx: &Context<Self>) -> Div {
+        let panel = Panel::new(true);
+        let mut tools = panel.group(tr!("快捷操作"), cx);
+        for (i, (name, key, draft)) in [
+            (tr!("截图"), 291, ""),
+            (tr!("隐藏或显示界面"), 290, ""),
+            (tr!("调试信息"), 292, ""),
+            (tr!("切换视角"), 294, ""),
+            (tr!("查看游戏日志"), 0, ""),
+            (tr!("命令帮助"), 0, "/help"),
+            (tr!("查询时间"), 0, "/time query daytime"),
+            (tr!("在线玩家"), 0, "/list"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let label = if draft.is_empty() {
+                tr!("执行")
+            } else {
+                tr!("填入")
+            };
+            let button = Button::new(("game-tool", i), label).on_click(cx.listener(
+                move |view, _, _, cx| {
+                    if key == 0 && draft.is_empty() {
+                        view.log = Some(tr!("正在加载…").into());
+                        (view.send)(view.session, "log", 0, "");
+                        cx.notify();
+                    } else {
+                        (view.send)(view.session, "tool", key, draft);
+                    }
+                },
+            ));
+            tools = tools.child(SettingRow::control(name, draft, button, cx));
+        }
+        let opts = &self.options;
+        let info = format!("{}\n{}\n{}", opts.device, opts.system, opts.screen);
+        let copy =
+            Button::new("device-copy", tr!("复制")).on_click(cx.listener(move |view, _, _, _| {
+                (view.send)(view.session, "copy", 0, &info);
+            }));
+        let device = panel
+            .group(tr!("设备信息"), cx)
+            .child(SettingRow::control(tr!("设备"), &opts.device, copy, cx))
+            .child(SettingRow::entry(tr!("系统"), &opts.system, cx))
+            .child(SettingRow::entry(tr!("屏幕"), &opts.screen, cx));
+        column()
+            .gap(ui_length(SPACE_S4))
+            .child(tools.build())
+            .child(device.build())
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        if self.options.live {
+            return crate::controls_editor::live_board(
+                &self.options.profile,
+                &self.frame,
+                window,
+                cx,
+            );
+        }
+        if let Some(editor) = &self.editor {
+            return div().size_full().child(editor.clone());
+        }
+        let colors = palette(cx);
+        let (safe, _) = crate::android_insets::logical(window);
+        let scale = f32::from(window.rem_size()) / 16.;
+        let width = f32::from(window.viewport_size().width - safe.left - safe.right) / scale;
+        let room = Panel::new(true).inner_width(width - f32::from(SPACE_S4) * 2.);
+        let (title, back, content) = if let Some(text) = &self.log {
+            (
+                tr!("游戏日志"),
+                tr!("返回"),
+                Panel::new(true)
+                    .body(cx)
+                    .child(TEXT_SETTINGS_BODY.label(div(), text.clone())),
+            )
+        } else {
+            let content = match self.tab {
+                1 => self.display(cx),
+                2 => self.tools(cx),
+                _ => self.controls(room, cx),
+            };
+            (tr!("游戏设置"), tr!("返回游戏"), content)
+        };
+        let mut header = row()
+            .w_full()
+            .flex_none()
+            .gap(ui_length(SPACE_S3))
+            .child(TEXT_SETTINGS_TITLE.label(div().flex_1(), title));
+        if self.log.is_none() {
+            header = header.child(segmented(
+                "game-tabs",
+                tr!("游戏设置"),
+                &[
+                    (None, tr!("触控")),
+                    (None, tr!("显示")),
+                    (None, tr!("工具")),
+                ],
+                self.tab,
+                cx.listener(|view, tab, _, cx| {
+                    if view.tab != *tab {
+                        view.tab = *tab;
+                        view.scroll = ScrollHandle::new();
+                        cx.notify();
+                    }
+                }),
+                cx,
+            ));
+        }
+        header = header.child(
+            row().flex_1().justify_end().child(
+                Button::new("resume", back)
+                    .variant(ButtonVariant::Primary)
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.event(Event::Back, window, cx)),
+                    ),
+            ),
+        );
+        let id = if self.log.is_some() { 3 } else { self.tab };
+        column()
+            .size_full()
+            .track_focus(&self.focus)
+            .pl(safe.left)
+            .pr(safe.right)
+            .pt(safe.top)
+            .pb(safe.bottom)
+            .bg(colors.canvas)
+            .text_color(colors.text)
+            .child(
+                column()
+                    .size_full()
+                    .p(ui_length(SPACE_S4))
+                    .gap(ui_length(SPACE_S3))
+                    .child(header)
+                    .child(
+                        scrollable(("game-scroll", id), &self.scroll, content)
+                            .min_h_0()
+                            .flex_1(),
+                    ),
+            )
+    }
+}

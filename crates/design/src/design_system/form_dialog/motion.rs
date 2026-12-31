@@ -195,6 +195,20 @@ impl RenderOnce for Surface {
                     .capture_key_down(|_, _, cx| cx.stop_propagation())
                     .capture_key_up(|_, _, cx| cx.stop_propagation())
             });
+        // GPUI defers popups to the window root. Lift only the foreground form,
+        // leaving its scrim, the editor board and the page beneath it stationary.
+        #[cfg(target_os = "android")]
+        let panel = {
+            use crate::android_insets::KeyboardReveal;
+
+            let offset = window.with_element_namespace("form-keyboard", |window| {
+                window.use_keyed_state(&self.focus, cx, |_, _| Cell::new(KeyboardReveal::default()))
+            });
+            let mut reveal = offset.read(cx).get();
+            let lift = reveal.offset(window, cx);
+            offset.read(cx).set(reveal);
+            panel.relative().top(-lift)
+        };
         let popup = crate::design_system::scaled_panel(panel, zoom);
         let scrim = self.backdrop.opacity(motion.progress.value().clamp(0., 1.));
 

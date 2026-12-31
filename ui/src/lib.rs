@@ -6,6 +6,7 @@ pub mod android;
 #[cfg(target_os = "android")]
 use bamboo_design::android_insets;
 use bamboo_design::{design_system, i18n};
+mod controls_editor;
 mod desktop;
 
 #[cfg(not(target_os = "android"))]

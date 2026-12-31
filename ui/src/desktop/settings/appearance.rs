@@ -157,6 +157,17 @@ fn preferences_path() -> Option<PathBuf> {
     preference_path().map(|path| path.with_file_name("appearance.json"))
 }
 
+/// Apply the same persisted palette and motion choices in the standalone editor,
+/// without creating the launcher's settings page, wallpaper jobs or save timers.
+#[cfg(target_os = "android")]
+pub(crate) fn editor_appearance(window: &Window, cx: &mut App) -> f32 {
+    let saved = Preferences::load().unwrap_or_default();
+    saved.apply_motion(cx);
+    let appearance = saved.mode.resolve(window);
+    appearance.apply_palette(theme_palette(appearance, saved.accent), cx);
+    effective_scale(saved.scale, 1.)
+}
+
 fn effective_scale(preference: u8, density: f32) -> f32 {
     f32::from(preference) / 100. * density
 }

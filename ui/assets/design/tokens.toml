@@ -286,6 +286,8 @@ library_scene = 1060
 library_toolbar = 704
 # 设置分组并排成两列的最小页宽。
 settings_columns = 860
+# Two touch settings groups, each with room for a full slider and labels.
+controls_columns = 640
 # 侧栏默认展开时，页面至少保留的宽度。
 sidebar_page = 1000
 landscape_width = 600
@@ -430,7 +432,7 @@ color_sample_small = 16
 wallpaper_preview = 100
 theme_preview_compact = 78
 theme_preview = 96
-preset_preview = 96
+preset_preview = 76
 placeholder_short = 16
 placeholder_value = 48
 placeholder_action = 80

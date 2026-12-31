@@ -1,0 +1,212 @@
+//! Read-only projection of ControlOverlayView.publishDisplay. All positions
+//! already include window insets; the native view owns input and visibility.
+use super::*;
+#[cfg(target_os = "android")]
+use bamboo_core::touch_controls::TouchProfile;
+
+#[cfg(target_os = "android")]
+const STRIDE: usize = 11;
+// Same hit geometry as ControlOverlayView.SPRINT_TARGET_DP, independent of text scale.
+#[cfg(target_os = "android")]
+const SPRINT_TARGET_DP: f32 = 13.;
+
+struct Sample {
+    face: Face,
+    sprint: Option<(f32, bool)>,
+}
+
+impl Sample {
+    fn read(row: &[f32], density: f32) -> Option<Self> {
+        let &[
+            visible,
+            x,
+            y,
+            width,
+            height,
+            down,
+            toggled,
+            dx,
+            dy,
+            sprint,
+            target_y,
+        ] = row
+        else {
+            return None;
+        };
+        if visible != 1. || width <= 0. || height <= 0. || !row.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let rect = Rect {
+            x: x / density,
+            y: y / density,
+            width: width / density,
+            height: height / density,
+        };
+        Some(Self {
+            face: Face {
+                rect,
+                selected: false,
+                down: down == 1. || toggled == 1. || sprint == 2.,
+                knob: (dx / density, dy / density),
+            },
+            sprint: (sprint > 0.).then_some((target_y / density, sprint == 2.)),
+        })
+    }
+}
+
+fn target(index: usize, count: usize) -> Target {
+    if index < count {
+        Target::Widget(index)
+    } else if index == count {
+        Target::Input
+    } else {
+        Target::Settings
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn draw(profile: &TouchProfile, data: &[f32], window: &Window, theme: Palette) -> Div {
+    let board = div().relative().size_full().overflow_hidden();
+    let count = profile.widgets.len();
+    let density = window.scale_factor();
+    // Ignore a stale batch while changing profiles rather than matching a
+    // keyboard action to the old profile's last button.
+    if data.len() != (count + 2) * STRIDE || !density.is_finite() || density <= 0. {
+        return board;
+    }
+    // A stable dark backing and a bright rim survive bright sky and dark caves.
+    // Pressed keys keep the launcher's accessible accent / foreground pair.
+    let colors = Palette {
+        accent: theme.accent,
+        on_accent: theme.on_accent,
+        ..crate::design_system::Appearance::Dark.default_palette()
+    };
+    let input = profile.input_button.unwrap_or_default();
+    let keyboard = TouchWidget {
+        opacity: input.opacity,
+        shape: input.shape,
+        ..Default::default()
+    };
+    let gear = TouchWidget {
+        opacity: 1.,
+        shape: WidgetShape::Circle,
+        ..Default::default()
+    };
+
+    let mut board = board;
+    for (index, row) in data.chunks_exact(STRIDE).enumerate() {
+        let Some(sample) = Sample::read(row, density) else {
+            continue;
+        };
+        let key = target(index, count);
+        let widget = match key {
+            Target::Widget(i) => &profile.widgets[i],
+            Target::Input => &keyboard,
+            Target::Settings => &gear,
+        };
+        if widget.kind == WidgetKind::Joystick
+            && let Some((y, lit)) = sample.sprint
+        {
+            board = board.child(sprint_target(
+                sample.face.rect,
+                y,
+                lit,
+                widget.opacity,
+                colors,
+                window,
+            ));
+        }
+        board = board.child(sample.face.draw(key, widget, colors, Some(window)));
+    }
+    board
+}
+
+#[cfg(target_os = "android")]
+fn sprint_target(
+    rect: Rect,
+    y: f32,
+    lit: bool,
+    opacity: f32,
+    colors: Palette,
+    window: &Window,
+) -> Div {
+    let (x, cy) = rect.center();
+    let edge = cy - rect.width.min(rect.height) * 0.5;
+    let radius = SPRINT_TARGET_DP;
+    let diameter = radius * 2.;
+    let ink = if lit { colors.on_accent } else { colors.text };
+    let marker = row()
+        .absolute()
+        .left(px(x - radius))
+        .top(px(y - radius))
+        .size(px(diameter))
+        .rounded_full()
+        .border(STROKE_CONTROL)
+        .border_color(ink)
+        .bg(if lit { colors.accent } else { colors.surface })
+        .justify_center()
+        .text_color(ink)
+        .child(TEXT_MICRO.label_scaled(
+            div().whitespace_nowrap(),
+            tr!("跑"),
+            1. / rem_scale(window),
+        ));
+    let line = div()
+        .absolute()
+        .left(px(x) - STROKE_CONTROL * 0.5)
+        .top(px(y + radius))
+        .w(STROKE_CONTROL)
+        .h(px((edge - y - radius).max(0.)))
+        .bg(ink);
+    div()
+        .absolute()
+        .inset_0()
+        .opacity(opacity)
+        .child(line)
+        .child(marker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floating_stick_and_locked_target_share_one_surface_coordinate_system() {
+        let row = [1., 180., 330., 300., 300., 0., 0., 0., -117., 2., 153.];
+        let sample = Sample::read(&row, 3.).unwrap();
+        assert_eq!(sample.face.rect.center(), (110., 160.));
+        assert_eq!(sample.face.knob, (0., -39.));
+        assert!(sample.face.down);
+        assert_eq!(sample.sprint, Some((51., true)));
+    }
+
+    #[test]
+    fn a_pressed_stick_uses_the_native_offset_and_unarmed_target() {
+        let row = [1., 90., 180., 240., 180., 1., 0., -30., 15., 1., 90.];
+        let sample = Sample::read(&row, 1.5).unwrap();
+        assert_eq!(sample.face.bounds(false).width, 160.);
+        let circle = sample.face.bounds(true);
+        assert_eq!(circle.center(), (140., 180.));
+        assert_eq!(circle.width, 120.);
+        assert_eq!(circle.height, 120.);
+        assert_eq!(sample.face.knob, (-20., 10.));
+        assert!(sample.face.down);
+        assert_eq!(sample.sprint, Some((60., false)));
+    }
+
+    #[test]
+    fn a_hidden_or_invalid_sample_is_skipped_without_reindexing_the_fixed_buttons() {
+        assert_eq!(target(0, 1), Target::Widget(0));
+        assert_eq!(target(1, 1), Target::Input);
+        assert_eq!(target(2, 1), Target::Settings);
+        let mut row = [0., 20., 20., 80., 80., 0., 1., 0., 0., 0., 0.];
+        assert!(Sample::read(&row, 2.).is_none());
+        row[0] = 1.;
+        let key = Sample::read(&row, 2.).unwrap();
+        assert!(key.face.down);
+        assert!(key.sprint.is_none());
+        row[3] = f32::NAN;
+        assert!(Sample::read(&row, 2.).is_none());
+        assert!(Sample::read(&row[..10], 2.).is_none());
+    }
+}
