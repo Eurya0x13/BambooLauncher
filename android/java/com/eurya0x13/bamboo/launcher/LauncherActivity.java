@@ -9,9 +9,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -22,9 +20,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.AtomicFile;
 import android.util.Log;
-import android.view.DisplayCutout;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
@@ -39,17 +35,15 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 
-import dev.gpui.mobile.GpuiInputActivity;
 import dev.bamboo.game.GameActivity;
 import dev.bamboo.game.LayoutEditorActivity;
 
-public final class LauncherActivity extends GpuiInputActivity {
+public final class LauncherActivity extends BambooGpuiActivity {
     // Native completion can arrive after an Activity is recreated in the same process.
     private static long nextLauncherSurface;
     private long launcherSurface;
     private boolean waitingForLauncherFrame = true;
     private boolean hasShownLauncherFrame;
-    private volatile boolean resumed;
     private final IslandMotion islandMotion = new IslandMotion();
     private boolean islandVisible;
     private boolean screenOff;
@@ -78,10 +72,6 @@ public final class LauncherActivity extends GpuiInputActivity {
     private Runnable invalidateBack = () -> {};
     private Object backCallback;
     private boolean backCallbackRegistered;
-
-    private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
-            int leftStart, int leftEnd, int rightStart, int rightEnd,
-            int waterfallLeft, int waterfallRight, int imeBottom);
 
     private static native void nativeGameResult(long id, int result);
 
@@ -125,65 +115,7 @@ public final class LauncherActivity extends GpuiInputActivity {
             backCallbackRegistered = true;
         }
 
-        View decor = getWindow().getDecorView();
-        decor.setOnApplyWindowInsetsListener((view, insets) -> {
-            DisplayCutout cutout = insets.getDisplayCutout();
-            int safeLeft = cutout == null ? 0 : cutout.getSafeInsetLeft();
-            int safeTop = cutout == null ? 0 : cutout.getSafeInsetTop();
-            int safeRight = cutout == null ? 0 : cutout.getSafeInsetRight();
-            int safeBottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
-            int leftStart = 0, leftEnd = 0, rightStart = 0, rightEnd = 0;
-            int waterfallLeft = 0, waterfallRight = 0;
-
-            if (cutout != null) {
-                Rect left = cutout.getBoundingRectLeft();
-                Rect right = cutout.getBoundingRectRight();
-                leftStart = left.top;
-                leftEnd = left.bottom;
-                rightStart = right.top;
-                rightEnd = right.bottom;
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Insets waterfall = cutout.getWaterfallInsets();
-                    waterfallLeft = waterfall.left;
-                    waterfallRight = waterfall.right;
-                }
-            }
-
-            int navLeft = 0, navRight = 0, navBottom = 0;
-            int imeBottom = 0;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
-                Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
-                navLeft = nav.left;
-                navRight = nav.right;
-                navBottom = nav.bottom;
-            } else {
-                @SuppressWarnings("deprecation")
-                int sysLeft = insets.getSystemWindowInsetLeft();
-                @SuppressWarnings("deprecation")
-                int sysRight = insets.getSystemWindowInsetRight();
-                @SuppressWarnings("deprecation")
-                int sysBottom = insets.getSystemWindowInsetBottom();
-
-                navLeft = sysLeft;
-                navRight = sysRight;
-                @SuppressWarnings("deprecation")
-                int stableBottom = insets.getStableInsetBottom();
-                navBottom = Math.min(sysBottom, stableBottom);
-                if (sysBottom > stableBottom) imeBottom = sysBottom;
-            }
-
-            nativeDisplayCutout(
-                    Math.max(safeLeft, navLeft), safeTop,
-                    Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
-                    leftStart, leftEnd, rightStart, rightEnd,
-                    Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight),
-                    imeBottom);
-
-            return view.onApplyWindowInsets(insets);
-        });
-        decor.requestApplyInsets();
+        getWindow().getDecorView().requestApplyInsets();
 
         ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
         Network active = connectivity == null ? null : connectivity.getActiveNetwork();
@@ -288,48 +220,6 @@ public final class LauncherActivity extends GpuiInputActivity {
                 handleBack();
             }
         }
-    }
-
-    // Values match bamboo_design::android::Haptic. Use performHapticFeedback
-    // without override flags so both system and view preferences are respected.
-    private static int hapticKind(int semantic) {
-        switch (semantic) {
-            case 0:
-                return HapticFeedbackConstants.CLOCK_TICK;
-            case 1:
-                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.SEGMENT_TICK
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            case 2:
-                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_ON
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            case 3:
-                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_OFF
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            case 4:
-                return HapticFeedbackConstants.LONG_PRESS;
-            case 5:
-                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            case 6:
-                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            case 7:
-                return Build.VERSION.SDK_INT >= 34
-                        ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
-                        : HapticFeedbackConstants.CLOCK_TICK;
-            default:
-                return -1;
-        }
-    }
-
-    public void bambooHapticFeedback(int semantic) {
-        int kind = hapticKind(semantic);
-        if (kind < 0) return;
-        runOnUiThread(() -> {
-            if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
-                getWindow().getDecorView().performHapticFeedback(kind);
-            }
-        });
     }
 
     @Override
@@ -736,15 +626,27 @@ public final class LauncherActivity extends GpuiInputActivity {
         });
     }
 
+    private static final int EDIT_LAYOUT = 103;
+    private static native void nativeLayoutSaved();
+    private boolean editingLayout;
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != EDIT_LAYOUT) return;
+        editingLayout = false;
+        if (result == RESULT_OK) nativeLayoutSaved();
+    }
+
     public void bambooOpenLayoutEditor(String controlsFile, String language) {
         runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
+            if (editingLayout || isFinishing() || isDestroyed()) return;
             try {
                 Intent intent = new Intent(this, LayoutEditorActivity.class);
                 intent.putExtra(LayoutEditorActivity.EXTRA_CONTROLS_FILE, controlsFile);
                 intent.putExtra(LayoutEditorActivity.EXTRA_LANGUAGE, language);
-                intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
-                startActivity(intent);
+                startActivityForResult(intent, EDIT_LAYOUT);
+                editingLayout = true;
             } catch (RuntimeException error) {
                 Log.e("BambooLauncher", "Unable to open the touch layout editor", error);
             }

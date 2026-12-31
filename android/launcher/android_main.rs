@@ -5,6 +5,9 @@ use std::{
     sync::atomic::{AtomicI64, Ordering},
 };
 
+mod editor;
+mod game;
+
 use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
 use bamboo_core::{android::HostHooks, i18n::Locale, tr};
@@ -70,10 +73,33 @@ fn android_main(app: AndroidApp) {
         log::info!("Android game files: {}", path.display());
     }
 
-    bamboo_ui::android::bind_island_motion(set_island_visible);
-    window::set_first_present_callback(bind_launcher_first_present);
     activity::init_platform(&app);
     let platform = activity::shared_platform().expect("Android GPUI platform");
+    match editor::request() {
+        Ok(Some((path, language))) => {
+            bamboo_ui::android::run_editor(
+                platform.into_rc(),
+                path,
+                language,
+                bamboo_ui::android::EditorHost {
+                    reduce_motion: system_reduce_motion(),
+                    haptic: haptic_feedback,
+                    finish: editor::finish,
+                    transfer: editor::transfer,
+                    set_masked_input_provider: activity::set_masked_input_provider,
+                },
+            );
+            return;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            log::error!("Invalid Android window request: {error}");
+            return;
+        }
+    }
+
+    bamboo_ui::android::bind_island_motion(set_island_visible);
+    window::set_first_present_callback(bind_launcher_first_present);
     bamboo_ui::android::run(
         platform.into_rc(),
         Host {
@@ -482,7 +508,7 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeGam
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeDisplayCutout(
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_BambooGpuiActivity_nativeDisplayCutout(
     _env: *mut JNIEnv,
     _class: jclass,
     left: jint,

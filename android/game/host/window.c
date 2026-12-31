@@ -65,6 +65,9 @@ static struct {
     unsigned epoch;
     bool enabled;
     bool controls_ready;
+    bool panel_active;
+    bool panel_escape;
+    int32_t panel_escape_device;
     bool movement_available;
     bool text_window;
     unsigned editor_epoch;
@@ -265,6 +268,21 @@ static void enqueue_input(InputEvent event) {
 
 static void enqueue_key(int key, InputType type) {
     enqueue_input((InputEvent){.type = type, .key.binding = key});
+}
+
+// Keep GLFW focused while the popup owns input. Release any held game keys on
+// the render thread before the next epoch accepts input from the new overlay.
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePanelActive(
+        JNIEnv *env, jclass cls, jboolean active) {
+    (void)env;
+    (void)cls;
+    pthread_mutex_lock(&input_queue.lock);
+    input_queue.panel_active = active == JNI_TRUE;
+    if (input_queue.panel_active) {
+        reset_input();
+        bamboo_event_wake(&input_queue.wait);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *env, jclass cls,
@@ -890,6 +908,21 @@ int bamboo_on_input(AInputEvent *event) {
 
         pthread_mutex_lock(&input_queue.lock);
 
+        // Android can repeat a held Escape after another finger closed the panel.
+        // Keep routing that press through GameActivity until its matching release.
+        const int32_t device = AInputEvent_getDeviceId(event);
+        if (action == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(event) == 0) {
+            if (input_queue.panel_active || device == input_queue.panel_escape_device) {
+                input_queue.panel_escape = input_queue.panel_active;
+                input_queue.panel_escape_device = device;
+            }
+        }
+        bool owned = input_queue.panel_escape && input_queue.panel_escape_device == device;
+        if (owned && action == AKEY_EVENT_ACTION_UP) input_queue.panel_escape = false;
+        if (input_queue.panel_active || owned) {
+            pthread_mutex_unlock(&input_queue.lock);
+            return 0;
+        }
         if (input_queue.enabled)
             enqueue_key(GLFW_KEY_ESCAPE,
                         action == AKEY_EVENT_ACTION_DOWN ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
@@ -910,7 +943,7 @@ int bamboo_on_input(AInputEvent *event) {
 
     pthread_mutex_lock(&input_queue.lock);
 
-    if (!input_queue.enabled) {
+    if (!input_queue.enabled || input_queue.panel_active) {
         pthread_mutex_unlock(&input_queue.lock);
         return 0;
     }

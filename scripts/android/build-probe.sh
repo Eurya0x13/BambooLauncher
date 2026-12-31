@@ -631,6 +631,7 @@ fi
 source "$script_dir/game-java.sh"
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
+    "$android_dir/../test/android/java/GameWindow.java" \
     "${game_java_inputs[@]}"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"

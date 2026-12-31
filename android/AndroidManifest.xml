@@ -59,12 +59,15 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name="dev.bamboo.game.LayoutEditorActivity"
+            android:process=":editor"
             android:exported="false"
             android:enableOnBackInvokedCallback="true"
-            android:configChanges=
-                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|navigation|touchscreen|mcc|mnc|colorMode"
             android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <meta-data android:name="android.app.lib_name" android:value="bamboo_launcher" />
+        </activity>
         <activity
             android:name="dev.bamboo.game.GameActivity"
             android:process=":game"

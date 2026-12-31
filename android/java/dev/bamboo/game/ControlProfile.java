@@ -706,152 +706,52 @@ public final class ControlProfile {
         return store;
     }
 
+    // The same resource is embedded in bamboo-controls. Only defaults and
+    // explicit resets use it. Never replace an existing profile on load.
+    private static JSONObject templates;
+
+    static void installPresets(android.content.res.Resources resources, int source) {
+        if (templates != null) return;
+        try (java.io.InputStream input = resources.openRawResource(source);
+             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream()) {
+            byte[] chunk = new byte[4096];
+            int count;
+            while ((count = input.read(chunk)) != -1) bytes.write(chunk, 0, count);
+            templates = new JSONObject(bytes.toString("UTF-8"));
+        } catch (IOException | JSONException error) {
+            throw new IllegalStateException("Invalid built-in controls", error);
+        }
+    }
+
     public static Profile preset(String kind, boolean zh) {
         Profile p = new Profile();
         if ("four_finger".equals(kind)) {
-            p.id = "four-finger";
             p.name = zh ? "四指爪" : "Four-Finger Claw";
-            p.preset = "four_finger";
-            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 128, false,
-                    true));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "top_left", 22, 54, 62, 62,
-                    "circle", BINDING_MOUSE_LEFT, "hold", false));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "top_left", 96, 54, 56, 56, "circle",
-                    BINDING_MOUSE_RIGHT, "hold", false));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "top_right", 22, 60, 58, 58,
-                    "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "top_right", 92, 60, 50, 50,
-                    "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 22, 22, 50, 50,
-                    "rounded", 'E', "down", false));
-            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 82, 22, 44, 44,
-                    "rounded", 'Q', "down", false));
-            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 136, 22, 44, 44,
-                    "rounded", 'F', "down", false));
-            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded",
-                    KEY_F5, "down", false));
+            p.preset = kind;
         } else if ("classic_dpad".equals(kind)) {
-            p.id = "classic-dpad";
             p.name = zh ? "滑切十字键" : "Swipe D-Pad";
-            p.preset = "classic_dpad";
-            p.widgets.add(makeDpadKey("move-w", "W", 70, 74, 'W'));
-            p.widgets.add(makeDpadKey("move-a", "A", 16, 20, 'A'));
-            p.widgets.add(makeDpadKey("move-s", "S", 70, 20, 'S'));
-            p.widgets.add(makeDpadKey("move-d", "D", 124, 20, 'D'));
-            p.widgets.add(makeButton("sprint", zh ? "跑" : "Run", "bottom_left", 70, 132, 46, 38,
-                    "rounded", KEY_LEFT_CONTROL, "toggle", false));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 82, 20, 58, 58,
-                    "circle", BINDING_MOUSE_LEFT, "hold", true));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 16, 20, 58, 58,
-                    "circle", BINDING_MOUSE_RIGHT, "hold", true));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 16, 88, 54, 54,
-                    "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 82, 88, 48, 48,
-                    "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 148, 20, 48, 48,
-                    "rounded", 'E', "down", false));
+            p.preset = kind;
         } else {
-            p.id = "two-finger";
             p.name = zh ? "经典二指" : "Two-Finger";
-            p.preset = "two_finger";
-            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 132, true,
-                    true));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 96, 22, 62, 62,
-                    "circle", BINDING_MOUSE_LEFT, "hold", true));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 20, 36, 58, 58,
-                    "circle", BINDING_MOUSE_RIGHT, "hold", true));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 22, 110, 56, 56,
-                    "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 96, 104, 48, 48,
-                    "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 172, 22, 48, 48,
-                    "rounded", 'E', "down", false));
-            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 172, 80, 44, 44,
-                    "rounded", 'Q', "down", false));
-            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 156, 134, 44, 44,
-                    "rounded", 'F', "down", false));
-            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded",
-                    KEY_F5, "down", false));
         }
-
-        addMenuAssist(p, zh);
+        p.id = p.preset.replace('_', '-');
+        try {
+            for (String layer : new String[]{p.preset, "menu"}) {
+                JSONArray items = templates.getJSONArray(layer);
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.getJSONObject(i);
+                    Widget widget = Widget.fromJson(item);
+                    if (zh) {
+                        widget.label = item.getString("label_zh");
+                        widget.description = item.getString("description_zh");
+                    }
+                    p.widgets.add(widget);
+                }
+            }
+        } catch (JSONException error) {
+            throw new IllegalStateException("Invalid built-in controls", error);
+        }
         return p;
-    }
-
-    private static Widget makeJoystick(String id, String label, float x, float y, float size,
-                                       boolean floating, boolean sprintLock) {
-        Widget w = new Widget();
-        w.id = id;
-        w.kind = "joystick";
-        w.visibility = "in_game";
-        w.anchor = "bottom_left";
-        w.x = x;
-        w.y = y;
-        w.width = size;
-        w.height = size;
-        w.hitboxPad = 12f;
-        w.opacity = 0.72f;
-        w.shape = "circle";
-        w.label = label;
-        w.description = label;
-        w.floating = floating;
-        w.sprintLock = sprintLock;
-        w.deadzone = 0.18f;
-        w.sprintBinding = KEY_LEFT_CONTROL;
-
-        return w;
-    }
-
-    private static Widget makeButton(String id, String label, String anchor, float x, float y,
-                                     float width, float height, String shape, int binding,
-                                     String trigger, boolean dragLook) {
-        Widget w = new Widget();
-        w.id = id;
-        w.kind = "button";
-        w.visibility = "in_game";
-        w.anchor = anchor;
-        w.x = x;
-        w.y = y;
-        w.width = width;
-        w.height = height;
-        w.hitboxPad = 6f;
-        w.opacity = 0.78f;
-        w.shape = shape;
-        w.label = label;
-        w.description = label;
-        w.binding = binding;
-        w.trigger = trigger;
-        w.dragLook = dragLook;
-
-        return w;
-    }
-
-    private static Widget makeDpadKey(String id, String label, float x, float y, int binding) {
-        Widget w = makeButton(id, label, "bottom_left", x, y, 50, 50, "rounded", binding, "hold",
-                false);
-        w.swipeThrough = true;
-        w.hitboxPad = 8f;
-        return w;
-    }
-
-    private static void addMenuAssist(Profile p, boolean zh) {
-        Widget shift = makeButton("menu-shift", "Shift", "bottom_left", 16, 22, 62, 44, "rounded",
-                KEY_LEFT_SHIFT, "toggle", false);
-        shift.visibility = "menu";
-        shift.opacity = 0.82f;
-        p.widgets.add(shift);
-
-        Widget split = makeButton("menu-right", zh ? "拆分" : "Split", "bottom_left", 86, 22, 62, 44,
-                "rounded", BINDING_MOUSE_RIGHT, "toggle", false);
-        split.visibility = "menu";
-        split.opacity = 0.82f;
-        p.widgets.add(split);
-
-        Widget esc = makeButton("menu-esc", "Esc", "top_left", 16, 14, 52, 36, "rounded",
-                KEY_ESCAPE, "down", false);
-        esc.visibility = "menu";
-        esc.opacity = 0.82f;
-        p.widgets.add(esc);
     }
 
     private static float clampFloat(float value, float min, float max, float fallback) {

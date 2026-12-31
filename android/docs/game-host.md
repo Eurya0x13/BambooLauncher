@@ -76,19 +76,35 @@ EGL 和原生 Vulkan 共用 [ADPF](../game/host/adpf.c) 会话。EGL 取可确�
 
 ## 触控
 
-Android 游戏界面使用单层全屏叠加视图 `ControlOverlayView` 统一接管多指触摸，按 `pointerId` 独立维护每根手指的归属角色（虚拟摇杆、普通按键、拖动转视角按键、主/备视角手指、菜单直传），并处理 `ACTION_POINTER_DOWN` 与 Android 13+ 单指 `FLAG_CANCELED` 隔离。游戏内支持固定/浮动虚拟摇杆与上推疾跑锁定、滑切十字键、按住动作键同步拖动转视角（`drag_look`）、左半屏防误抢视角与多指视角无缝接力；菜单界面可叠加 Shift、右键拆分、Esc 等辅助层，其余触点直传菜单路由。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。Android 返回键映射为 Esc。 [触控模型](../../crates/controls/src/touch_controls.rs) - [多指叠加层](../java/dev/bamboo/game/ControlOverlayView.java) - [触控路由](../game/host/touch.c)
+Android 游戏界面使用全屏输入层 `ControlOverlayView` 统一接管多指触摸，按 `pointerId` 独立维护每根手指的归属角色（虚拟摇杆、普通按键、拖动转视角按键、主/备视角手指、菜单直传），并处理 `ACTION_POINTER_DOWN` 与 Android 13+ 单指 `FLAG_CANCELED` 隔离。游戏内支持固定/浮动虚拟摇杆与上推疾跑锁定、滑切十字键、按住动作键同步拖动转视角（`drag_look`）、左半屏防误抢视角与多指视角无缝接力；菜单界面可叠加 Shift、右键拆分、Esc 等辅助层，其余触点直传菜单路由。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。Android 返回键映射为 Esc。 [触控模型](../../crates/controls/src/touch_controls.rs) - [多指叠加层](../java/dev/bamboo/game/ControlOverlayView.java) - [触控路由](../game/host/touch.c)
 
 Android 的触点、鼠标、输入法和触控布局事件共用一条先进先出队列。GLFW 在游戏线程按入队顺序发送回调，合并相邻的相对视角与移动采样。同一按键可由多个来源同时按住，最后一个来源松开时才发送释放。进入或离开菜单会作废上一模式的触点和布局按键。 [事件分发](../game/host/input_dispatch.c)
 
 上推摇杆可按住疾跑。推到引导线顶端的「跑」标记并松手会锁定前进与疾跑，再次触碰摇杆即可接管。标记默认距离摇杆中心三个半径，遇到屏幕安全区或上方按键时缩短。空间不足时仅保留按住疾跑，避免误锁。
 
-触控布局与视角灵敏度保存在应用目录 `touch-controls.json` 中，内置「经典二指」「四指爪」「滑切十字键」三套预设。尚未保存 JSON 时可以从原有 `touch-layout.lua` 导入。启动器设置与游戏内编辑器使用同一个文件，保存时原子替换。编辑器拖动期间只更新预览，松手后生成一次撤销记录。 [布局编辑器](../java/dev/bamboo/game/ControlEditorPanel.java) - [设置页](../../ui/src/desktop/settings/controls.rs)
+触控布局与视角灵敏度保存在应用目录 `touch-controls.json` 中，内置「经典二指」「四指爪」「滑切十字键」三套预设。尚未保存 JSON 时可以从原有 `touch-layout.lua` 导入。启动器设置与游戏内编辑器使用同一个文件，保存时原子替换。编辑器拖动期间只更新预览，松手后生成一次撤销记录。 [游戏内面板](../../ui/src/controls_editor.rs) - [设置页](../../ui/src/desktop/settings/controls.rs)
+
+从启动器打开的[布局编辑器](../../ui/src/controls_editor.rs)使用 GPUI。
+非导出的 `LayoutEditorActivity` 在 `:editor` 独立进程启动同一个原生库，
+只处理系统窗口、文档选择、分享和返回。不要在启动器进程内初始化第二个 AndroidApp。
+编辑器只在明确保存时落盘并通知启动器刷新。丢弃更改、试按或手势取消不写入设置。
+游戏进程通过 [GPUI Host](../launcher/game.rs) 复用同一编辑器和启动器的设置组件。
+[GamePanel](../java/dev/bamboo/game/GamePanel.java) 在不可聚焦的弹窗里提供第二个透明
+Surface。Minecraft 继续持有原窗口。进入面板先释放操作层按键，关闭时取消触点，
+等待渲染线程释放面板 Surface。重新进入时复用 GPUI 应用并创建新的设置会话。
+正常游戏也由这个 Host 绘制虚拟按键、摇杆与疾跑标记。
+`ControlOverlayView` 保留触摸命中、按键路由和取消处理，只在显示状态变化时发送快照。
+GPUI 按原生命中区域绘制，渲染端合并尚未消费的快照，避免阻塞游戏输入。
+
+实例单独绑定布局时，保存只把编辑中的方案应用到当前游戏，保留全局方案选择。
+默认按键和恢复预设统一从[内置布局](../res/raw/control_presets.json)读取。
+
 
 点击可编辑的原版输入框会调起系统键盘。SDL3 的文本输入区域用于定位，菜单自动聚焦不会弹出键盘。手动点右上角输入键也能调起键盘，在世界里会先通过默认聊天键 T 打开聊天栏。
 
 键盘显示时，左上角的 Tab 用于补全，右上角的 ↑、↓ 用于切换历史记录。停靠键盘遮住输入位置时，游戏画面上移，触摸坐标按同样的距离还原。浮动键盘保持画面原位。游戏保管正文、光标和选区，输入法只在确认候选后提交字符。返回键收起键盘，回车交给当前游戏控件处理。 [Android 文本输入指南](https://developer.android.com/games/agdk/add-support-for-text-input)
 
-输入键和设置齿轮独立于普通按键，按布局保存位置。输入键另存大小、形状和不透明度。齿轮打开「游戏设置」，其中「触控」可进入编辑器，也可直接调节横向和纵向灵敏度。滑动时更新当前布局的视角参数，松手时只保存变动的轴。「显示」开关性能浮窗并选择指标。「工具」提供设备信息查看和复制。F3 仍可绑定到普通按键。浮窗按需采集选中项。每秒读取游戏图层的帧率快照、按逻辑核数归一化的游戏进程 CPU 占用和常驻内存（RSS），每 10 秒读取电池温度。无法读取时显示短横线。 [游戏设置](../java/dev/bamboo/game/GameSettingsPanel.java) - [性能浮窗](../java/dev/bamboo/game/FrameRateHud.java)
+输入键和设置齿轮独立于普通按键，按布局保存位置。输入键另存大小、形状和不透明度。齿轮打开「游戏设置」，其中「触控」可进入编辑器，也可直接调节横向和纵向灵敏度。滑动时更新当前布局的视角参数，松手时只保存变动的轴。「显示」开关性能浮窗并选择指标。「工具」提供设备信息查看和复制。F3 仍可绑定到普通按键。浮窗按需采集选中项。每秒读取游戏图层的帧率快照、按逻辑核数归一化的游戏进程 CPU 占用和常驻内存（RSS），每 10 秒读取电池温度。无法读取时显示短横线。 [游戏设置](../../ui/src/android/game.rs) - [性能浮窗](../java/dev/bamboo/game/FrameRateHud.java)
 
 ## Minecraft Java Agent
 
