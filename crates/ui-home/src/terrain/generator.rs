@@ -1,11 +1,46 @@
-//! Jobs copy their results out before another request reuses the shared voxel field.
+//! Jobs copy their results before the scratch mapping and generator lock are released.
 use super::market::island::{Part, model};
 use super::{Quad, animals::Colony, lighting::LightField};
 use image::RgbaImage;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 static FIELD: Mutex<()> = Mutex::new(());
+
+struct Workspace {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Workspace {
+    fn acquire() -> Self {
+        Self::acquire_if(|| true).unwrap()
+    }
+
+    fn acquire_if(wanted: impl FnOnce() -> bool) -> Option<Self> {
+        let lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
+        // A poster can lose its last consumer while waiting for the live mesh.
+        if !wanted() {
+            return None;
+        }
+
+        // SAFETY: FIELD serializes the native generator, including mapping and teardown.
+        assert!(
+            unsafe { bamboo_island_begin() },
+            "island workspace allocation failed"
+        );
+        Some(Self { _lock: lock })
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        // SAFETY: the mapping exists and _lock remains held until after this returns.
+        unsafe { bamboo_island_end() };
+    }
+}
+
 unsafe extern "C" {
+    fn bamboo_island_begin() -> bool;
+    fn bamboo_island_end();
     fn bamboo_island_mesh(
         seed: u32,
         biome: i32,
@@ -48,9 +83,9 @@ pub(crate) fn original(seed: u32, biome: u8) -> Field {
 
 fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
     let shop = model(usize::from(biome % 6));
-    let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
+    let _workspace = Workspace::acquire();
 
-    // SAFETY: all entry points operate on fixed, static storage in mesh.hh.
+    // SAFETY: all native views are copied while the workspace is live.
     // The generator checks the 17-byte face capacity before writing each record.
     unsafe {
         let bytes = bamboo_island_mesh(
@@ -73,12 +108,28 @@ fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
 }
 
 pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage {
-    paint_with_site(seed, biome, night, large).0
+    paint_if(seed, biome, night, large, || true).unwrap()
 }
 
-fn paint_with_site(seed: u32, biome: u8, night: bool, large: bool) -> (RgbaImage, [f32; 3]) {
+pub(crate) fn paint_if(
+    seed: u32,
+    biome: u8,
+    night: bool,
+    large: bool,
+    wanted: impl FnOnce() -> bool,
+) -> Option<RgbaImage> {
+    let workspace = Workspace::acquire_if(wanted)?;
+    Some(paint_with_site(&workspace, seed, biome, night, large).0)
+}
+
+fn paint_with_site(
+    _workspace: &Workspace,
+    seed: u32,
+    biome: u8,
+    night: bool,
+    large: bool,
+) -> (RgbaImage, [f32; 3]) {
     let shop = model(usize::from(biome % 6));
-    let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
     let (width, height) = if large { (768, 720) } else { (384, 360) };
 
     // SAFETY: light.hh fills width * height packed pixels. Copy before releasing FIELD.
@@ -232,7 +283,7 @@ fn market_stays_at_the_same_site_in_stills_and_live_geometry() {
             // The lighthouse used to hide this stall on the far bank.
             assert!(x > 96. && y > 96.);
         }
-        let (_, site) = paint_with_site(seed, mode, false, false);
+        let (_, site) = paint_with_site(&Workspace::acquire(), seed, mode, false, false);
         assert_eq!(field.market_site, site, "{seed}/{mode}");
         assert!(
             field.faces.as_chunks::<17>().0.iter().any(|face| {
@@ -246,4 +297,16 @@ fn market_stays_at_the_same_site_in_stills_and_live_geometry() {
         );
     }
     assert!(mirrors.into_iter().all(|seen| seen));
+}
+
+#[test]
+fn alternating_mesh_and_paint_jobs_preserve_owned_results() {
+    let first = field(37, 0);
+    let day = paint(37, 0, false, false);
+    let _other = paint(4_194_341, 2, true, true);
+    let next = field(37, 0);
+    assert_eq!(first.faces, next.faces);
+    assert_eq!(first.routes, next.routes);
+    assert_eq!(first.anchors, next.anchors);
+    assert_eq!(day.as_raw(), paint(37, 0, false, false).as_raw());
 }

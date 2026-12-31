@@ -118,7 +118,7 @@ void detailsOnBanks() {
                 continue;
             if (layout == LAKE && x < 81 && y < 57)
                 continue;
-            int mat = kinds[z - 1][y][x];
+            int mat = work->kinds[z - 1][y][x];
             if (mat == WATER) {
                 bool bank = gap[i + 1][j] >= 0 || gap[i - 1][j] >= 0 || gap[i][j + 1] >= 0 ||
                             gap[i][j - 1] >= 0;
@@ -141,7 +141,7 @@ void detailsOnBanks() {
                 }
                 continue;
             }
-            if (z < 50 || a[z][y][x] || rr(19))
+            if (z < 50 || work->a[z][y][x] || rr(19))
                 continue;
             if (dry && z < 66 && x < 42 && y > 90 && rr(4) == 0) {
                 sandstone(x, y, z);

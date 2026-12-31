@@ -6,7 +6,7 @@ void cropland() {
     for (int j = 1; j < 19; j++)
         for (int i = 3; i < 34; i++) {
             int x = 4 * i, y = 4 * j, z = hmap[i][j];
-            if (!z || gap[i][j] < 0 || a[z][y + 2][x + 2] || passage(x + 2, y + 2, 3))
+            if (!z || gap[i][j] < 0 || work->a[z][y + 2][x + 2] || passage(x + 2, y + 2, 3))
                 continue;
             int path = plan.cabin + int(6 * sin(y * .056 + plan.phase));
             if (abs(x - path) < 5) {

@@ -1,8 +1,6 @@
-#[cfg(not(target_os = "android"))]
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 use gpui_kit::{App, RenderImage};
@@ -15,108 +13,169 @@ use super::Shelf;
 pub(super) struct Levels(Vec<RgbaImage>);
 
 type Key = (World, bool, bool);
-struct Posters {
-    ready: VecDeque<(Key, Arc<Levels>)>,
-    pending: Vec<Key>,
+const POSTER_BUDGET: usize = if cfg!(target_os = "android") { 6 } else { 24 } * 1024 * 1024;
+
+struct Pending {
+    key: Key,
+    wanted: bool,
 }
 
-static CACHE: Mutex<Posters> = Mutex::new(Posters {
-    ready: VecDeque::new(),
-    pending: Vec::new(),
-});
+#[derive(Default)]
+struct Posters {
+    ready: VecDeque<(Key, Arc<Levels>)>,
+    pending: Vec<Pending>,
+    bytes: usize,
+}
+
+static CACHE: std::sync::LazyLock<Mutex<Posters>> = std::sync::LazyLock::new(Mutex::default);
+
+impl Posters {
+    fn get(&mut self, key: Key) -> Option<Arc<Levels>> {
+        let i = self.ready.iter().position(|(k, _)| *k == key)?;
+        let item = self.ready.remove(i)?;
+        let levels = item.1.clone();
+        self.ready.push_front(item);
+        Some(levels)
+    }
+
+    fn begin(&mut self, key: Key, limit: usize) -> bool {
+        if let Some(job) = self.pending.iter_mut().find(|job| job.key == key) {
+            // A quick return can still use the in-flight decode after a trim.
+            if cfg!(target_os = "android") {
+                job.wanted = true;
+            }
+            return false;
+        }
+
+        // Three 768x720 RGBA islands would evict the first before the next
+        // frame can sample it. Leave the third Android slot for a small image.
+        if self.pending.len() >= limit
+            || (key.2 && self.pending.iter().filter(|job| job.key.2).count() >= 2)
+        {
+            return false;
+        }
+
+        self.pending.push(Pending { key, wanted: true });
+        true
+    }
+
+    // Only the job itself may retire its entry. A quick return can renew it up to this check.
+    fn still_wanted(&mut self, key: Key) -> bool {
+        let Some(index) = self.pending.iter().position(|job| job.key == key) else {
+            return false;
+        };
+        if self.pending[index].wanted {
+            return true;
+        }
+
+        self.pending.swap_remove(index);
+        false
+    }
+
+    fn finish(&mut self, key: Key, levels: Levels, budget: usize) {
+        let Some(index) = self.pending.iter().position(|job| job.key == key) else {
+            return;
+        };
+        if !self.pending.swap_remove(index).wanted {
+            return;
+        }
+
+        self.bytes += levels.bytes();
+        self.ready.push_front((key, Arc::new(levels)));
+        while self.bytes > budget {
+            let (_, old) = self.ready.pop_back().unwrap();
+            self.bytes -= old.bytes();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.ready.clear();
+        self.bytes = 0;
+        // Outstanding jobs still count towards the concurrency limit.
+        for job in &mut self.pending {
+            job.wanted = false;
+        }
+    }
+}
+
+pub(crate) fn clear() {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
 
 impl Levels {
+    fn bytes(&self) -> usize {
+        self.0.iter().map(|image| image.as_raw().capacity()).sum()
+    }
+
+    fn key(world: World, night: bool, large: bool) -> Key {
+        // Classic worlds use one bundled still for both shelf and list.
+        (world, night, large && matches!(world, World::Island { .. }))
+    }
+
     pub(super) fn get(world: World, night: bool, large: bool, cx: &App) -> Option<Arc<Self>> {
-        if let World::Island { seed, biome } = world {
-            let key = (world, night, large);
-            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(i) = cache.ready.iter().position(|(k, _)| *k == key) {
-                let item = cache.ready.remove(i)?;
-                let levels = item.1.clone();
-                cache.ready.push_front(item);
-                return Some(levels);
-            }
-
-            // Island painting shares the terrain generator's serial FIELD with the
-            // live scene. More queued painters only delay its first mesh on desktop.
-            let limit = if cfg!(target_os = "android") { 3 } else { 1 };
-            if cache.pending.len() < limit && !cache.pending.contains(&key) {
-                cache.pending.push(key);
-                cx.background_executor()
-                    .spawn(async move {
-                        let image = crate::terrain::generator::paint(seed, biome, night, large);
-                        let levels = Arc::new(Self::from_image(image, large));
-                        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-                        cache.pending.retain(|k| *k != key);
-                        cache.ready.push_front((key, levels));
-                        cache.ready.truncate(24);
-                    })
-                    .detach();
-            }
-
-            return None;
+        let key = Self::key(world, night, large);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(levels) = cache.get(key) {
+            return Some(levels);
         }
 
-        #[cfg(target_os = "android")]
-        return Some(Self::classic(world, night));
+        // Painting competes with live geometry for FIELD. Decode only visible
+        // posters off the UI thread, with no speculative work for the other palette.
+        let limit = if cfg!(target_os = "android") { 3 } else { 1 };
+        if cache.begin(key, limit) {
+            cx.background_executor()
+                .spawn(async move {
+                    let wanted = || {
+                        !cfg!(target_os = "android")
+                            || CACHE
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .still_wanted(key)
+                    };
+                    if !wanted() {
+                        return;
+                    }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            // Home warms both palettes serially. Never wait for its OnceLock on the
-            // paint thread. Prioritize at most one visible cold asset alongside warmup.
-            static BUSY: AtomicBool = AtomicBool::new(false);
-            let asset = Self::asset(world, night);
-            if let Some(levels) = asset.get() {
-                return Some(levels.clone());
-            }
-            if !BUSY.swap(true, Ordering::Relaxed) {
-                cx.background_executor()
-                    .spawn(async move {
-                        Self::classic(world, night);
-                        BUSY.store(false, Ordering::Relaxed);
-                    })
-                    .detach();
-            }
-
-            None
+                    let image = match world {
+                        World::Island { seed, biome } => {
+                            let Some(image) = crate::terrain::generator::paint_if(
+                                seed, biome, night, large, wanted,
+                            ) else {
+                                return;
+                            };
+                            image
+                        }
+                        _ => image::load_from_memory_with_format(
+                            world.still(night, true),
+                            image::ImageFormat::WebP,
+                        )
+                        .expect("bundled landscape")
+                        .into_rgba8(),
+                    };
+                    if !wanted() {
+                        return;
+                    }
+                    let levels = Self::from_image(image, key.2);
+                    CACHE.lock().unwrap_or_else(|e| e.into_inner()).finish(
+                        key,
+                        levels,
+                        POSTER_BUDGET,
+                    );
+                })
+                .detach();
         }
+
+        None
     }
 
     pub(super) fn cached(world: World, night: bool, large: bool) -> Option<Arc<Self>> {
-        if !matches!(world, World::Island { .. }) {
-            return Self::asset(world, night).get().cloned();
-        }
-
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache
-            .ready
-            .iter()
-            .find(|(key, _)| *key == (world, night, large))
-            .map(|(_, levels)| levels.clone())
+        CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(Self::key(world, night, large))
     }
 
-    fn asset(world: World, night: bool) -> &'static OnceLock<Arc<Self>> {
-        static ASSETS: [OnceLock<Arc<Levels>>; World::ALL.len() * 2] =
-            [const { OnceLock::new() }; World::ALL.len() * 2];
-        &ASSETS[world.index() * 2 + usize::from(night)]
-    }
-
-    pub(super) fn classic(world: World, night: bool) -> Arc<Self> {
-        Self::asset(world, night)
-            .get_or_init(|| {
-                let image = image::load_from_memory_with_format(
-                    world.still(night, true),
-                    image::ImageFormat::WebP,
-                )
-                .expect("bundled landscape")
-                .into_rgba8();
-
-                Arc::new(Self::from_image(image, false))
-            })
-            .clone()
-    }
-
-    fn from_image(mut image: RgbaImage, large: bool) -> Self {
+    pub(super) fn from_image(mut image: RgbaImage, large: bool) -> Self {
         // Filter straight-alpha WebP in premultiplied space. GPUI expects BGRA.
         for pixel in image.pixels_mut() {
             let a = u16::from(pixel[3]);
@@ -292,5 +351,89 @@ fn card_shadow(image: &mut RgbaImage, density: f32, night: bool, shelf: Option<S
             }
             pixel[3] = total as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poster_eviction_counts_mips_and_preserves_the_last_lookup() {
+        let mut cache = Posters::default();
+        let a = Levels::key(World::Mesa, false, false);
+        let b = Levels::key(World::Frost, false, false);
+        let c = Levels::key(World::Spruce, false, true);
+        assert_eq!(c, Levels::key(World::Spruce, false, false));
+
+        let poster = || Levels(vec![RgbaImage::new(4, 4), RgbaImage::new(2, 2)]);
+        assert!(cache.begin(a, 1));
+        cache.finish(a, poster(), 160);
+        assert!(cache.begin(b, 1));
+        cache.finish(b, poster(), 160);
+        assert_eq!(cache.bytes, 160);
+        assert!(cache.get(a).is_some());
+        assert!(cache.begin(c, 1));
+        cache.finish(c, poster(), 160);
+        assert!(cache.get(b).is_none());
+        assert!(cache.get(a).is_some());
+        assert!(cache.get(c).is_some());
+    }
+
+    #[test]
+    fn cancelled_decode_releases_capacity_before_building_levels() {
+        let mut cache = Posters::default();
+        let key = Levels::key(World::Mesa, false, false);
+        assert!(cache.begin(key, 1));
+        assert!(cache.still_wanted(key));
+        cache.clear();
+        assert!(!cache.still_wanted(key));
+        assert!(cache.pending.is_empty());
+        assert!(cache.begin(key, 1));
+        assert!(cache.still_wanted(key));
+    }
+
+    #[test]
+    fn trim_discards_late_posters_and_allows_reloading() {
+        let mut cache = Posters::default();
+        let key = Levels::key(World::Island { seed: 3, biome: 0 }, true, true);
+        let poster = || Levels(vec![RgbaImage::new(4, 4)]);
+        assert!(cache.begin(key, 1));
+        cache.clear();
+        cache.finish(key, poster(), 64);
+        assert!(cache.pending.is_empty());
+        assert!(cache.ready.is_empty());
+        assert_eq!(cache.bytes, 0);
+        assert!(cache.begin(key, 1));
+        cache.finish(key, poster(), 64);
+        assert!(cache.get(key).is_some());
+    }
+
+    #[test]
+    fn only_two_full_size_islands_can_finish_in_one_batch() {
+        let mut cache = Posters::default();
+        let key = |seed, large| Levels::key(World::Island { seed, biome: 0 }, false, large);
+        assert!(cache.begin(key(1, true), 3));
+        assert!(cache.begin(key(2, true), 3));
+        assert!(!cache.begin(key(3, true), 3));
+        assert!(cache.begin(key(3, false), 3));
+        assert!(!cache.begin(key(4, false), 3));
+    }
+
+    #[test]
+    #[cfg(target_os = "android")]
+    fn return_after_trim_reuses_only_requested_jobs_even_when_full() {
+        let mut cache = Posters::default();
+        let first = Levels::key(World::Mesa, false, false);
+        let second = Levels::key(World::Frost, false, false);
+        assert!(cache.begin(first, 2));
+        assert!(cache.begin(second, 2));
+        cache.clear();
+        assert!(!cache.begin(first, 2));
+        assert!(cache.still_wanted(first));
+        cache.finish(first, Levels(vec![RgbaImage::new(4, 4)]), 160);
+        cache.finish(second, Levels(vec![RgbaImage::new(4, 4)]), 160);
+        assert!(cache.get(first).is_some());
+        assert!(cache.get(second).is_none());
     }
 }

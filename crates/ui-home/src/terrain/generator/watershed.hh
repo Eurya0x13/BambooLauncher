@@ -17,7 +17,7 @@ void sculptShore(int i, int j, int level, bool wet) {
     if (level <= 0 || z == level)
         return;
     if (wet) {
-        int color = a[z - 1][y][x];
+        int color = work->a[z - 1][y][x];
         current = WATER;
         box(x, y, level, 4, 4, z - level, 0);
         box(x, y, level - 4, 4, 4, 4, color);

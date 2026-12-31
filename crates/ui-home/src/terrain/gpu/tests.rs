@@ -174,6 +174,18 @@ fn desktop_targets_reuse_gesture_buffers_until_the_window_resizes() -> Result<()
         assert_eq!(renderer.targets[1].readback.as_ref().unwrap().output, full,);
     }
 
+    request.world = World::Mesa;
+    renderer.render(request)?;
+    assert_eq!(renderer.meshes.len(), 2);
+    renderer.trim();
+    assert_eq!(renderer.meshes.len(), 1);
+    assert_eq!(renderer.meshes[0].0, request.world);
+    assert!(renderer.targets.is_empty());
+    assert!(renderer.scratch.is_none());
+    renderer.render(request)?;
+    assert_eq!(renderer.targets.len(), 1);
+    assert!(renderer.scratch.is_some());
+
     for size in [[1440, 900], [1920, 1080], [1280, 800]] {
         request.size = size;
         request.logical = size.map(|v| v as f32);
@@ -447,6 +459,8 @@ fn zero_copy_external_texture_matches_readback_through_gpui_renderer() -> Result
         let image_id = ImageId(9_500_000 + usize::from(panels[0].is_some()));
         let _binding = gpu_out.surface.slot.bind(image_id, gpu_out.rects[0]);
 
+        // The external binding must remain usable after the worker drops its pool.
+        zero_copy.trim();
         let mut build_called = false;
         let tile = atlas
             .get_or_insert_with(

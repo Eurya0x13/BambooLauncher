@@ -96,7 +96,7 @@ void pendants() {
     for (int i = -8; i < 9; i++) {
         int x = 72 + 4 * i, y = 62;
         int s = 26;
-        while (s < 90 && !a[s][y][x])
+        while (s < 90 && !work->a[s][y][x])
             s++;
         if (s >= 89 || s < 40 || rr(4) == 0)
             continue;

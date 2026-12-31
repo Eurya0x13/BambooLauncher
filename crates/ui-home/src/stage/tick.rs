@@ -8,19 +8,31 @@ use crate::{
 };
 
 use super::{
-    Cue, Signal, Stage, panorama_fit, scene_preset,
+    Cue, PendingFrame, Signal, Stage, panorama_fit, scene_preset,
     worker::{Frame, FrameRequest, Rendered, Worker, WorkerCommand},
 };
 
 const GESTURE_TAIL: Duration = Duration::from_millis(100);
 
 impl Stage {
+    fn retry_frame(&mut self, window: &Window, cx: &Context<Self>) {
+        self.dirty = true;
+        // A cooldown timer can call tick outside a render pass, with no current view.
+        let owner = cx.entity_id();
+        window.on_next_frame(move |_, cx| cx.notify(owner));
+    }
+
     pub(super) fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.placement;
         #[cfg(target_os = "android")]
         self.sync_tilt(window, cx);
 
-        if !self.visible || layout.paused || self.pending || self.failed || !window.is_visible() {
+        if !self.visible
+            || layout.paused
+            || self.pending.is_some()
+            || self.failed
+            || !window.is_visible()
+        {
             return;
         }
 
@@ -76,6 +88,13 @@ impl Stage {
                 Err(error) => return self.error(error, cx),
             }
         }
+        // Do not let a quick return put new attachments ahead of an older trim.
+        #[cfg(target_os = "android")]
+        if self.worker.as_ref().is_some_and(Worker::trim_pending) {
+            self.retry_frame(window, cx);
+            return;
+        }
+
         let elapsed = now
             .duration_since(self.last.replace(now).unwrap_or(now))
             .as_secs_f32();
@@ -266,14 +285,16 @@ impl Stage {
             },
         };
         let worker = self.worker.as_ref().unwrap();
-        if worker
-            .requests
-            .try_send(WorkerCommand::Render(frame))
-            .is_err()
-        {
-            return self.error("worker stopped", cx);
+        match worker.requests.try_send(WorkerCommand::Render(frame)) {
+            Ok(()) => {}
+            Err(async_channel::TrySendError::Full(_)) => {
+                // A full queue can still be draining previous page requests.
+                self.retry_frame(window, cx);
+                return;
+            }
+            Err(async_channel::TrySendError::Closed(_)) => return self.error("worker stopped", cx),
         }
-        self.pending = true;
+        self.pending = Some(PendingFrame::Current);
         self.dirty = false;
         self.interactive_res = interactive;
         let frames = worker.frames.clone();
@@ -293,13 +314,14 @@ impl Stage {
                     return;
                 }
 
-                stage.pending = false;
+                let discard = matches!(stage.pending.take(), Some(PendingFrame::Discard));
                 if !stage.visible || stage.placement.paused && stage.frame.is_some() {
                     return;
                 }
 
                 if let Ok(Ok(rendered)) = &result
-                    && (rendered.projection.world != stage.placement.world
+                    && (discard
+                        || rendered.projection.world != stage.placement.world
                         || layout.backdrop != stage.placement.backdrop
                         || layout.overview_only != stage.placement.overview_only
                         || layout.gathering != stage.placement.gathering

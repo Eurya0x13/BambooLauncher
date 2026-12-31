@@ -51,12 +51,12 @@ struct Cavern {
                     int top = gap[i / 4][j / 4] < 0 ? 0 : hmap[i / 4][j / 4];
                     roof[u] = min(roof[u], top);
                     for (int z = 0; z < roof[u]; z++) {
-                        if (!a[z][j][i] || kinds[z][j][i] == WATER)
+                        if (!work->a[z][j][i] || work->kinds[z][j][i] == WATER)
                             roof[u] = z;
                     }
                 }
                 for (int z = 0; z < H; z++) {
-                    if (kinds[z][j][i] == WATER && a[z][j][i]) {
+                    if (work->kinds[z][j][i] == WATER && work->a[z][j][i]) {
                         wet[u] = d;
                         break;
                     }
@@ -102,8 +102,8 @@ struct Cavern {
         for (int v = u; v < u + w; v++) {
             for (int k = d; k < d + b; k++) {
                 for (int l = z; l < z + h; l++) {
-                    a[l][y(v, k)][x(v, k)] = color;
-                    kinds[l][y(v, k)][x(v, k)] = kind;
+                    work->a[l][y(v, k)][x(v, k)] = color;
+                    work->kinds[l][y(v, k)][x(v, k)] = kind;
                 }
             }
         }
@@ -162,7 +162,7 @@ struct Cavern {
                 for (int z = 5; z < h + floor; z++) {
                     int i = x(u, d);
                     int j = y(u, d);
-                    if (!a[z][j][i])
+                    if (!work->a[z][j][i])
                         continue;
                     int strata = z / 4;
                     int rock = strata % 3 == 1 ? 0x655955 : 0x626471;
@@ -171,8 +171,8 @@ struct Cavern {
                     if (mode == 1)
                         rock = strata % 2 ? 0x668ba7 : 0x859bb5;
                     int k = (u / 4 * 7 + d / 4 * 13 + strata * 3 + seed) % 5;
-                    a[z][j][i] = tint(rock, .86f + .04f * k);
-                    kinds[z][j][i] = ROCK;
+                    work->a[z][j][i] = tint(rock, .86f + .04f * k);
+                    work->kinds[z][j][i] = ROCK;
                 }
             }
         }
@@ -194,7 +194,7 @@ struct Cavern {
         for (int u = 4; u < width - 3; u += 6) {
             int z = 10 + (u / 6 % 3) * 2;
             int d = 1;
-            while (d < depth && !a[z][y(u, d)][x(u, d)])
+            while (d < depth && !work->a[z][y(u, d)][x(u, d)])
                 d++;
             if (d == depth)
                 continue;
@@ -206,8 +206,8 @@ struct Cavern {
                 int l = z + k % 2;
                 int i = x(v, d);
                 int j = y(v, d);
-                if (a[l][j][i] && kinds[l][j][i] == ROCK)
-                    a[l][j][i] = tint(color, k == 1 ? 1.26f : .84f);
+                if (work->a[l][j][i] && work->kinds[l][j][i] == ROCK)
+                    work->a[l][j][i] = tint(color, k == 1 ? 1.26f : .84f);
             }
         }
     }

@@ -56,9 +56,14 @@ pub fn fitted(image: Arc<RenderImage>) -> impl IntoElement {
     .inset_0()
 }
 
-pub fn warm(night: bool) {
-    for world in World::ALL {
-        Levels::classic(world, night);
+pub(crate) use raster::clear;
+
+impl Pose {
+    fn alternate_lighting(self) -> Self {
+        Self {
+            night: !self.night,
+            ..self
+        }
     }
 }
 
@@ -68,6 +73,9 @@ struct SlotCache {
     reveal: Option<Instant>,
     pending: Option<Pose>,
     generation: u64,
+    // Keep queued pixels with the slot so release can drop them before the worker runs.
+    #[cfg(any(target_os = "android", test))]
+    queued: Option<Arc<Levels>>,
     retired: Vec<Arc<RenderImage>>,
 }
 
@@ -91,13 +99,31 @@ impl SlotCache {
         Some(t * t * (3. - 2. * t))
     }
 
-    // On desktop pending holds the latest requested pose while a single worker
+    // Pending holds the latest requested pose while a single worker
     // runs. Its completion refreshes the window to pick up any newer request.
     fn select(&mut self, pose: Pose) -> bool {
-        if !cfg!(target_os = "android") && self.pending.is_some() {
+        if self.pending.is_some() {
             self.pending = Some(pose);
         }
         self.ready.as_ref().is_some_and(|(last, _)| *last == pose)
+    }
+
+    fn needs_levels(&mut self, pose: Pose) -> bool {
+        #[cfg(target_os = "android")]
+        if self.pending == Some(pose.alternate_lighting())
+            && self
+                .ready
+                .as_ref()
+                .is_none_or(|(old, _)| old.world != pose.world)
+            && Levels::cached(pose.world, pose.night, pose.shelf.is_some()).is_none()
+        {
+            // Do not invalidate the only drawable fallback on each loading frame.
+            return false;
+        }
+
+        // Android refreshes the window on completion. While drawing, keep only
+        // the latest pose and avoid reloading levels evicted by a memory trim.
+        !self.select(pose) && (!cfg!(target_os = "android") || self.pending.is_none())
     }
 
     fn request(&mut self, pose: Pose) -> Option<u64> {
@@ -115,6 +141,21 @@ impl SlotCache {
             return false;
         }
         self.pending.take() == Some(pose)
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn take_draw(&mut self, pose: Pose, generation: u64) -> Option<Arc<Levels>> {
+        if self.generation != generation {
+            return None;
+        }
+        let levels = self.queued.take();
+        if self.pending == Some(pose) {
+            return levels;
+        }
+
+        // The next paint must be free to schedule the replacement pose.
+        self.pending = None;
+        None
     }
 }
 
@@ -207,6 +248,11 @@ impl Thumbnail {
                     cx.drop_image(old, Some(window));
                 }
                 guard.pending = None;
+                #[cfg(target_os = "android")]
+                {
+                    guard.queued = None;
+                    guard.generation = guard.generation.wrapping_add(1);
+                }
             })
             .detach();
 
@@ -264,13 +310,13 @@ impl Thumbnail {
                     let _ = window.drop_image(old);
                 }
 
-                if !slot.select(pose) {
+                if slot.needs_levels(pose) {
                     let mut levels = Levels::get(pose.world, pose.night, shelf.is_some(), cx);
                     if levels.is_none() {
                         // Keep the same world visible while the other lighting loads.
                         // Never borrow a different seed when a list item reuses a slot.
                         window.request_animation_frame();
-                        pose.night = !pose.night;
+                        pose = pose.alternate_lighting();
                         if !slot.select(pose) {
                             levels = Levels::cached(pose.world, pose.night, shelf.is_some());
                         }
@@ -284,14 +330,26 @@ impl Thumbnail {
                                 let handle = window.window_handle();
                                 #[cfg(not(target_os = "android"))]
                                 let owner = window.current_view();
+                                #[cfg(target_os = "android")]
+                                let owner = {
+                                    slot.queued = Some(levels);
+                                    Arc::downgrade(&store)
+                                };
                                 let work = cx.background_executor().spawn(async move {
+                                    #[cfg(target_os = "android")]
+                                    let Some(levels) = store_bg
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .take_draw(pose, generation)
+                                    else {
+                                        return;
+                                    };
+
                                     let image = pose.draw(&levels);
                                     let mut guard =
                                         store_bg.lock().unwrap_or_else(|e| e.into_inner());
                                     if !guard.finish(pose, generation) {
-                                        // A discarded desktop result never reached GPUI.
-                                        #[cfg(target_os = "android")]
-                                        guard.retired.push(image);
+                                        // An unpublished result has no GPUI texture to retire.
                                         return;
                                     }
                                     if let Some((_, old)) = guard.ready.replace((pose, image)) {
@@ -304,16 +362,16 @@ impl Thumbnail {
                                     #[cfg(not(target_os = "android"))]
                                     let _ = handle.update(cx, |_, _, cx| cx.notify(owner));
                                     #[cfg(target_os = "android")]
-                                    let _ = handle.update(cx, |_, window, _| window.refresh());
+                                    if owner.upgrade().is_some_and(|store| {
+                                        store.lock().unwrap_or_else(|e| e.into_inner()).generation
+                                            == generation
+                                    }) {
+                                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                                    }
                                 })
                                 .detach();
                             }
                         } else {
-                            #[cfg(target_os = "android")]
-                            {
-                                slot.generation = slot.generation.wrapping_add(1);
-                                slot.pending = None;
-                            }
                             if let Some((_, old)) = slot.ready.replace((pose, pose.draw(&levels))) {
                                 let _ = window.drop_image(old);
                             }
@@ -361,7 +419,7 @@ impl Thumbnail {
     }
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -419,6 +477,26 @@ mod tests {
     }
 
     #[test]
+    fn superseded_draw_frees_the_slot_without_cancelling_a_newer_job() {
+        let mut slot = SlotCache::default();
+        let first = pose(World::Mesa);
+        let next = pose(World::Frost);
+        let old = slot.request(first).unwrap();
+        let pixels = || Arc::new(Levels::from_image(RgbaImage::new(1, 1), true));
+        slot.queued = Some(pixels());
+        let weak = Arc::downgrade(slot.queued.as_ref().unwrap());
+        assert!(!slot.select(next));
+        assert!(slot.take_draw(first, old).is_none());
+        assert!(weak.upgrade().is_none());
+
+        let current = slot.request(next).unwrap();
+        slot.queued = Some(pixels());
+        assert!(slot.take_draw(first, old).is_none());
+        assert!(slot.take_draw(next, current).is_some());
+        assert!(slot.finish(next, current));
+    }
+
+    #[test]
     fn pending_draw_is_coalesced_and_stale_result_discarded() {
         let mut slot = SlotCache::default();
         let first = pose(World::Mesa);
@@ -433,6 +511,42 @@ mod tests {
 
         let current = slot.request(last).unwrap();
         assert!(slot.finish(last, current));
+    }
+
+    #[test]
+    #[cfg(target_os = "android")]
+    fn pending_draw_does_not_reload_evicted_levels() {
+        let mut slot = SlotCache::default();
+        let first = pose(World::Mesa);
+        let next = pose(World::Frost);
+        let running = slot.request(first).unwrap();
+        assert!(!slot.needs_levels(first));
+        assert!(!slot.needs_levels(next));
+        assert!(!slot.finish(first, running));
+        assert!(slot.needs_levels(next));
+    }
+
+    #[test]
+    #[cfg(target_os = "android")]
+    fn delayed_lighting_keeps_the_inflight_fallback_for_the_same_world() {
+        let mut slot = SlotCache::default();
+        let day = pose(World::Island {
+            seed: 97321,
+            biome: 1,
+        });
+        let night = day.alternate_lighting();
+        let running = slot.request(night).unwrap();
+        for _ in 0..4 {
+            assert!(!slot.needs_levels(day));
+        }
+        assert!(slot.finish(night, running));
+
+        let running = slot.request(night).unwrap();
+        assert!(!slot.needs_levels(Pose {
+            side: day.side + 1,
+            ..day
+        }));
+        assert!(!slot.finish(night, running));
     }
 
     #[test]

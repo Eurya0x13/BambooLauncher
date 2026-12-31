@@ -142,7 +142,7 @@ void suspension(int x, int y, int z) {
     for (int d : {-1, 1}) {
         current = LOG;
         int top = z + 21;
-        while (top < 64 && !a[top][y + 8][x + d * 30])
+        while (top < 64 && !work->a[top][y + 8][x + d * 30])
             top++;
         box(x + d * 30 - 1, y + 3, z - 5, 3, 7, top - z + 5, 0x68402c);
         box(x + d * 30 - 2, y - 3, z - 4, 5, 12, 2, 0x49343a);
@@ -153,7 +153,7 @@ void landing(int x, int y, int z, bool stone, int edge, int surface) {
     // Tie the outer beams into the slope, stopping at the first solid course.
     for (int dx : {-17, -6, 6, 17}) {
         int bottom = z - 3;
-        while (bottom > 1 && !a[bottom - 1][y - 2][x + dx])
+        while (bottom > 1 && !work->a[bottom - 1][y - 2][x + dx])
             bottom--;
         current = stone ? ROCK : LOG;
         box(x + dx - 1, y - 3, bottom, 3, 3, z - bottom, edge);
@@ -287,10 +287,10 @@ void build() {
             int v = y - 5 - i;
             for (int u = x - 19; u <= x + 19; u++) {
                 for (int h = z + i / 3; h < z + 15; h++) {
-                    int m = kinds[h][v][u];
+                    int m = work->kinds[h][v][u];
                     bool fringe = i < 2 && (m == LEAVES || m == NEEDLES);
                     if (fringe || m == ROCK || m == GRASS || m == SOIL || m == SNOW || m == HERB)
-                        a[h][v][u] = 0;
+                        work->a[h][v][u] = 0;
                 }
             }
         }

@@ -4,6 +4,19 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <new>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#undef small
+#else
+#include <sys/mman.h>
+#endif
 
 namespace bamboo_island {
 using uint32_t = unsigned;
@@ -57,6 +70,7 @@ struct Trees {
         return data + n;
     }
 };
+#include "workspace.hh"
 #include "ridge.hh"
 #include "details.hh"
 #include "fauna.hh"

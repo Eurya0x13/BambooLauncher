@@ -38,7 +38,7 @@ Plot locate(int w, int d) {
                         clear = false;
                         break;
                     }
-                    if (kinds[z - 1][v][u] != WATER)
+                    if (work->kinds[z - 1][v][u] != WATER)
                         land++;
                     low = min(low, z);
                     high = max(high, z);
@@ -51,17 +51,17 @@ Plot locate(int w, int d) {
             for (int v = y - d; clear && v < y + d; v++) {
                 for (int u = x - w; clear && u < x + w; u++) {
                     int level = hmap[u / 4][v / 4];
-                    int m = kinds[level - 1][v][u];
-                    if (!a[level - 1][v][u] ||
+                    int m = work->kinds[level - 1][v][u];
+                    if (!work->a[level - 1][v][u] ||
                         !(m == GRASS || m == SNOW || m == SAND || m == SOIL || m == ROCK ||
                           (dock && m == WATER))) {
                         clear = false;
                         break;
                     }
                     for (int h = level; h < high + 18; h++) {
-                        if (!a[h][v][u])
+                        if (!work->a[h][v][u])
                             continue;
-                        int material = kinds[h][v][u];
+                        int material = work->kinds[h][v][u];
                         if (material == HERB || material == BLOOM || material == SNOW ||
                             material == LEAVES || material == NEEDLES)
                             continue;

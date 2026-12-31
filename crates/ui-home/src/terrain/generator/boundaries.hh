@@ -40,13 +40,13 @@ void prune() {
                 z = 29;
             bool panda = site.species == PANDA && !second;
             for (int h = z; h < min(H, z + (panda ? 24 : 18)); h++) {
-                if (!a[h][v][u])
+                if (!work->a[h][v][u])
                     continue;
-                int mat = kinds[h][v][u];
+                int mat = work->kinds[h][v][u];
                 if (mat == LOG || mat == LEAVES || mat == NEEDLES || mat == BLOOM || mat == HERB ||
                     mat == SNOW) {
-                    a[h][v][u] = 0;
-                    kinds[h][v][u] = ROCK;
+                    work->a[h][v][u] = 0;
+                    work->kinds[h][v][u] = ROCK;
                 }
             }
         }

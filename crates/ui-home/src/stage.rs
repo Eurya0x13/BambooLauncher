@@ -146,6 +146,11 @@ fn panorama_anchor(anchor: [f32; 2], slot: Slot, compact: bool) -> [f32; 2] {
     [anchor[0] / fit, (anchor[1] + (1. - fit) * 0.12) / fit]
 }
 
+enum PendingFrame {
+    Current,
+    Discard,
+}
+
 pub struct Stage {
     placement: Placement,
     worker: Option<Worker>,
@@ -160,7 +165,7 @@ pub struct Stage {
     atlas_pin: Option<([i32; 2], Arc<RenderImage>)>,
     /// The previous landscape stays until the next one can cover it.
     ghost: Option<Frame>,
-    pending: bool,
+    pending: Option<PendingFrame>,
     visible: bool,
     failed: bool,
     dirty: bool,
@@ -264,7 +269,7 @@ impl Stage {
             frame: None,
             atlas_pin: None,
             ghost: None,
-            pending: false,
+            pending: None,
             visible: false,
             failed: false,
             dirty: true,
@@ -468,27 +473,49 @@ impl Stage {
         self.visible = false;
         self.retire = None;
         self.worker = None;
-        self.pending = false;
+        self.pending = None;
+    }
+
+    pub fn trim_memory(&self, cx: &App) {
+        crate::thumbnail::clear();
+        if let Some(worker) = &self.worker
+            && worker.request_trim(true)
+        {
+            return;
+        }
+
+        cx.background_executor()
+            .spawn(async { worker::purge_heap() })
+            .detach();
     }
 
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
         self.tilt.enable(false);
+        // Drain the old reply even if the same world reopens before it arrives.
+        if cfg!(target_os = "android") && self.pending.is_some() {
+            self.pending = Some(PendingFrame::Discard);
+        }
+
         self.visible = false;
         self.clear(window, cx);
         self.clear_pin(window, cx);
         self.clear_ghost(window, cx);
         self.clear_blur(window, cx);
         self.arrived = None;
-        // A brief visit to the instance details must not recreate the GPU device.
-        // No frames are requested while hidden. Release VRAM after a longer absence.
-        if self.worker.is_some() {
+        crate::thumbnail::clear();
+        // Release attachments immediately, keeping the device warm for a quick return.
+        if let Some(worker) = &self.worker {
+            worker.request_trim(cfg!(any(
+                windows,
+                all(target_os = "linux", target_env = "gnu")
+            )));
             self.retire = Some(cx.spawn(async move |stage, cx| {
                 cx.background_executor().timer(Duration::from_secs(8)).await;
                 let _ = stage.update(cx, |stage, _| {
                     if !stage.visible {
                         stage.worker = None;
-                        stage.pending = false;
+                        stage.pending = None;
                     }
                 });
             }));

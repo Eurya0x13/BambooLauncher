@@ -1,94 +1,65 @@
 // Same 17-byte face layout as the five baked worlds.
-unsigned char packed[180000 * 17];
 int length;
 // The first 19 entries are world-space camera and light anchors. The rest are
 // local simulation coordinates; the renderer mirrors the whole rig at its root.
 int targets[57];
 extern "C" unsigned char *bamboo_island_faces() {
-    return packed;
+    return work->packed;
 }
 extern "C" int *bamboo_island_markers() {
     return targets;
 }
-// One bit per exposed cell. Iterate the voxel storage once in row order,
-// then enumerate only visible cells in the same plane order as the demo.
-struct Row {
-    using Word = unsigned long long;
-    Word bits[(H + 63) / 64];
 
-    void set(int u) {
-        bits[u / 64] |= Word(1) << (u % 64);
-    }
+void Exposure::collect() {
+    for (int z = 0; z < activeZ; z++) {
+        for (int y = 0; y < S; y++) {
+            const OccWord *row = work->occ[z][y];
+            if (!(row[0] | row[1] | row[2]))
+                continue;
+            const OccWord *ym = y > 0 ? work->occ[z][y - 1] : nullptr;
+            const OccWord *yp = y + 1 < S ? work->occ[z][y + 1] : nullptr;
+            const OccWord *zp = z + 1 < activeZ ? work->occ[z + 1][y] : nullptr;
 
-    bool test(int u) const {
-        return bits[u / 64] & (Word(1) << (u % 64));
-    }
-
-    void erase(int u) {
-        bits[u / 64] &= ~(Word(1) << (u % 64));
-    }
-};
-
-// The camera stays above the horizon. Keep cave roofs in the voxel field
-// for lighting, but never build their downward-facing surfaces.
-struct Exposure {
-    Row sides[4][S][H];
-    Row roof[H][S];
-
-    void collect() {
-        std::memset(this, 0, sizeof(*this));
-        for (int z = 0; z < activeZ; z++) {
-            for (int y = 0; y < S; y++) {
-                const OccWord *row = occ[z][y];
-                if (!(row[0] | row[1] | row[2]))
+            for (int w = 0; w < 3; w++) {
+                const OccWord cur = row[w];
+                if (!cur)
                     continue;
-                const OccWord *ym = y > 0 ? occ[z][y - 1] : nullptr;
-                const OccWord *yp = y + 1 < S ? occ[z][y + 1] : nullptr;
-                const OccWord *zp = z + 1 < activeZ ? occ[z + 1][y] : nullptr;
+                const int base = w << 6;
+                roof[z][y].bits[w] = cur & ~(zp ? zp[w] : 0ULL);
 
-                for (int w = 0; w < 3; w++) {
-                    const OccWord cur = row[w];
-                    if (!cur)
-                        continue;
-                    const int base = w << 6;
-                    roof[z][y].bits[w] = cur & ~(zp ? zp[w] : 0ULL);
+                const OccWord prevBit = w > 0 ? (row[w - 1] >> 63) : 0ULL;
+                OccWord expXm = cur & ~((cur << 1) | prevBit);
+                while (expXm) {
+                    sides[0][base + std::countr_zero(expXm)][z].set(y);
+                    expXm &= expXm - 1;
+                }
 
-                    const OccWord prevBit = w > 0 ? (row[w - 1] >> 63) : 0ULL;
-                    OccWord expXm = cur & ~((cur << 1) | prevBit);
-                    while (expXm) {
-                        sides[0][base + std::countr_zero(expXm)][z].set(y);
-                        expXm &= expXm - 1;
-                    }
+                const OccWord nextBit = w < 2 ? (row[w + 1] << 63) : 0ULL;
+                OccWord expXp = cur & ~((cur >> 1) | nextBit);
+                while (expXp) {
+                    sides[1][base + std::countr_zero(expXp)][z].set(y);
+                    expXp &= expXp - 1;
+                }
 
-                    const OccWord nextBit = w < 2 ? (row[w + 1] << 63) : 0ULL;
-                    OccWord expXp = cur & ~((cur >> 1) | nextBit);
-                    while (expXp) {
-                        sides[1][base + std::countr_zero(expXp)][z].set(y);
-                        expXp &= expXp - 1;
-                    }
+                OccWord expYm = cur & ~(ym ? ym[w] : 0ULL);
+                while (expYm) {
+                    sides[2][y][base + std::countr_zero(expYm)].set(z);
+                    expYm &= expYm - 1;
+                }
 
-                    OccWord expYm = cur & ~(ym ? ym[w] : 0ULL);
-                    while (expYm) {
-                        sides[2][y][base + std::countr_zero(expYm)].set(z);
-                        expYm &= expYm - 1;
-                    }
-
-                    OccWord expYp = cur & ~(yp ? yp[w] : 0ULL);
-                    while (expYp) {
-                        sides[3][y][base + std::countr_zero(expYp)].set(z);
-                        expYp &= expYp - 1;
-                    }
+                OccWord expYp = cur & ~(yp ? yp[w] : 0ULL);
+                while (expYp) {
+                    sides[3][y][base + std::countr_zero(expYp)].set(z);
+                    expYp &= expYp - 1;
                 }
             }
         }
     }
-};
+}
 
 extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
                                   const int (*shop)[8], int count) {
     animated = true;
-    std::memset(a, 0, sizeof(a));
-    std::memset(kinds, 0, sizeof(kinds));
     mode = biome;
     build(code);
     decorate(shop, count);
@@ -101,15 +72,15 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
         for (int z = 0; z < H; z++)
             for (int y = 0; y < S; y++)
                 for (int x = 0; x < S - y - 1; x++) {
-                    int &la = a[z][y][x];
-                    int &ra = a[z][S - 1 - x][S - 1 - y];
+                    int &la = work->a[z][y][x];
+                    int &ra = work->a[z][S - 1 - x][S - 1 - y];
                     if (!(la | ra))
                         continue;
                     int ta = la;
                     la = ra;
                     ra = ta;
-                    unsigned char &lk = kinds[z][y][x];
-                    unsigned char &rk = kinds[z][S - 1 - x][S - 1 - y];
+                    unsigned char &lk = work->kinds[z][y][x];
+                    unsigned char &rk = work->kinds[z][S - 1 - x][S - 1 - y];
                     unsigned char tk = lk;
                     lk = rk;
                     rk = tk;
@@ -188,7 +159,7 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
         point(13 + j * 3, x, y, z);
     }
     length = 0;
-    static Exposure visible;
+    auto &visible = work->visible;
     visible.collect();
 
     const int dims[] = {S, S, activeZ};
@@ -204,7 +175,7 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
                 p[b] = u;
                 p[d] = v;
                 int x = p[0], y = p[1], z = p[2];
-                return unsigned(a[z][y][x]) | (unsigned(kinds[z][y][x]) << 24);
+                return unsigned(work->a[z][y][x]) | (unsigned(work->kinds[z][y][x]) << 24);
             };
             for (int v = 0; v < dims[d]; v++) {
                 int base = 0;
@@ -229,9 +200,9 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
                                 plane[v + j].erase(u + i);
                         }
 
-                        if (length + 17 > int(sizeof(packed)))
+                        if (length + 17 > int(sizeof(work->packed)))
                             return 0;
-                        auto out = packed + length;
+                        auto out = work->packed + length;
                         length += 17;
                         out[axis] = k + (sign > 0);
                         out[b] = u;
@@ -248,9 +219,9 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate,
                             int x = p[0], y = p[1], z = p[2];
                             int sun = 0;
                             for (int t = 0; t < 3; t++) {
-                                int dz =
-                                    sunMap[t][y + int(ly[t] * z + .5f)][x + int(lx[t] * z + .5f)] -
-                                    z;
+                                int row = y + int(ly[t] * z + .5f);
+                                int col = x + int(lx[t] * z + .5f);
+                                int dz = work->sunMap[t][row][col] - z;
                                 if (dz < 2)
                                     sun += face == 5 ? 62 : face == 2 ? 47 : face == 0 ? 33 : 0;
                             }

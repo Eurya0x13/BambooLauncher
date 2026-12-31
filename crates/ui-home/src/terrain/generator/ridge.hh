@@ -22,9 +22,7 @@ struct V {
 V rgb(int c) {
     return {float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)};
 }
-constexpr int S = 144, H = 164;
-int a[H][S][S], mode;
-unsigned char kinds[H][S][S];
+int mode;
 enum Surface {
     ROCK,
     WATER,
@@ -74,8 +72,8 @@ void box(int x, int y, int z, int w, int l, int h, int c) {
     for (int i = max(0, z); i < min(H, z + h); i++)
         for (int j = max(0, y); j < min(S, y + l); j++)
             for (int k = max(0, x); k < min(S, x + w); k++) {
-                a[i][j][k] = c;
-                kinds[i][j][k] = current;
+                work->a[i][j][k] = c;
+                work->kinds[i][j][k] = current;
             }
 }
 bool snow, dry, pink, autumn;

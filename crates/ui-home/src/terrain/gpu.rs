@@ -78,6 +78,14 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    pub(crate) fn trim(&mut self) {
+        // The active mesh is always at the front. Displayed zero-copy surfaces
+        // stay alive through PieceImage even after we release the target pool.
+        self.meshes.truncate(1);
+        self.targets.clear();
+        self.scratch = None;
+    }
+
     pub(crate) fn new_for_world(world: World) -> Result<Self> {
         if !std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
             return Self::new();

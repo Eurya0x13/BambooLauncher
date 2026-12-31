@@ -312,9 +312,9 @@ void decorate(const int (*shop)[8], int count) {
             continue;
         if (layout == FALLS && abs(u - bx) < 26 && abs(v - by) < bridgeSide + 3)
             continue;
-        if (a[h][v][u] || a[h + 2][v][u] || !a[h - 1][v][u])
+        if (work->a[h][v][u] || work->a[h + 2][v][u] || !work->a[h - 1][v][u])
             continue;
-        int mat = kinds[h - 1][v][u];
+        int mat = work->kinds[h - 1][v][u];
         if (mat == WATER) {
             if (gap[i][j] < -6 || snow || dry || v > by || rr(3))
                 continue;

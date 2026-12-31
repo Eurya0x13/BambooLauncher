@@ -80,7 +80,7 @@ void shoreline() {
                 continue;
             if (gap[i][j] < -11 || rr(5))
                 continue;
-            if (a[15][v + 2][u + 2])
+            if (work->a[15][v + 2][u + 2])
                 continue;
             if (snow) {
                 current = PROP;

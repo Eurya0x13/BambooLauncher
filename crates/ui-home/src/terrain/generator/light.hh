@@ -1,22 +1,16 @@
 // Static orthographic pass. Draw exposed faces back to front, then resolve four samples.
-constexpr int W = 768, T = 720, SS = 2;
 int widthPx, heightPx;
-unsigned buffer[T * W * SS * SS], pixels[T * W];
-unsigned char sunMap[3][340][310];
-int tops[S][S];
 float ox, oy, scale, rx, ry, sx, sy, sz;
 bool dark;
 int bridgeX;
-using OccWord = unsigned long long;
-OccWord occ[H][S][3];
 int activeZ;
 
 inline bool solid(int x, int y, int z) {
-    return unsigned(x) < S && unsigned(y) < S && unsigned(z) < H && a[z][y][x];
+    return unsigned(x) < S && unsigned(y) < S && unsigned(z) < H && work->a[z][y][x];
 }
 inline bool solidOcc(int x, int y, int z) {
     return unsigned(x) < S && unsigned(y) < S && unsigned(z) < unsigned(activeZ) &&
-           ((occ[z][y][x >> 6] >> (x & 63)) & 1ULL);
+           ((work->occ[z][y][x >> 6] >> (x & 63)) & 1ULL);
 }
 inline unsigned hash(unsigned x) {
     x ^= x >> 16;
@@ -28,10 +22,7 @@ inline unsigned hash(unsigned x) {
 constexpr float lx[] = {.52, .42, .62}, ly[] = {.75, .81, .69};
 void gatherLight() {
     float upper = 0, bottom = 999, left = 999, right = 0;
-    std::memset(sunMap, 0, sizeof(sunMap));
-    std::memset(tops, 0, sizeof(tops));
     if (animated) {
-        std::memset(occ, 0, sizeof(occ));
         activeZ = 0;
         // Build an L2-resident 1-bit occupancy grid while sweeping rays upward.
         for (int k = 0; k < H; k++) {
@@ -43,7 +34,7 @@ void gatherLight() {
 
             bool anyInSlice = false;
             for (int y = 0; y < S; y++) {
-                const int *row = a[k][y];
+                const int *row = work->a[k][y];
                 OccWord words[3] = {0, 0, 0};
                 for (int x = 0; x < S; x += 4) {
                     int r0 = row[x], r1 = row[x + 1], r2 = row[x + 2], r3 = row[x + 3];
@@ -57,22 +48,22 @@ void gatherLight() {
                     continue;
 
                 anyInSlice = true;
-                occ[k][y][0] = words[0];
-                occ[k][y][1] = words[1];
-                occ[k][y][2] = words[2];
+                work->occ[k][y][0] = words[0];
+                work->occ[k][y][1] = words[1];
+                work->occ[k][y][2] = words[2];
 
                 for (int wi = 0; wi < 3; wi++) {
                     OccWord word = words[wi];
                     while (word) {
                         int x = (wi << 6) + std::countr_zero(word);
                         word &= word - 1;
-                        tops[y][x] = k + 1;
-                        if (k + 1 < H && x && y && a[k + 1][y][x] && a[k][y - 1][x] &&
-                            a[k][y][x - 1])
+                        work->tops[y][x] = k + 1;
+                        if (k + 1 < H && x && y && work->a[k + 1][y][x] && work->a[k][y - 1][x] &&
+                            work->a[k][y][x - 1])
                             continue;
 
                         for (int j = 0; j < 3; j++)
-                            sunMap[j][y + dy[j]][x + dx[j]] = k;
+                            work->sunMap[j][y + dy[j]][x + dx[j]] = k;
                     }
                 }
             }
@@ -91,25 +82,26 @@ void gatherLight() {
 
         for (int y = 0; y < S; y++) {
             for (int x = 0; x < S; x++) {
-                if (!a[k][y][x])
+                if (!work->a[k][y][x])
                     continue;
-                tops[y][x] = k + 1;
-                if (k + 1 < H && x && y && a[k + 1][y][x] && a[k][y - 1][x] && a[k][y][x - 1])
+                work->tops[y][x] = k + 1;
+                if (k + 1 < H && x && y && work->a[k + 1][y][x] && work->a[k][y - 1][x] &&
+                    work->a[k][y][x - 1])
                     continue;
 
                 for (int j = 0; j < 3; j++)
-                    sunMap[j][y + dy[j]][x + dx[j]] = k;
+                    work->sunMap[j][y + dy[j]][x + dx[j]] = k;
             }
         }
     }
 
     for (int y = 0; y < S; y++) {
         for (int x = 0; x < S; x++) {
-            if (!tops[y][x])
+            if (!work->tops[y][x])
                 continue;
             left = min(left, rx * x + ry * y);
             right = max(right, rx * (x + 1) + ry * (y + 1));
-            upper = max(upper, sy * (y + 1) + sx * x + sz * tops[y][x]);
+            upper = max(upper, sy * (y + 1) + sx * x + sz * work->tops[y][x]);
             bottom = min(bottom, sy * y + sx * (x + 1));
         }
     }
@@ -148,14 +140,14 @@ inline unsigned byte(float n) {
     return unsigned(clamp(n, 0.f, 255.f));
 }
 unsigned shade(int x, int y, int z, int axis) {
-    int m = kinds[z][y][x];
-    V albedo = rgb(a[z][y][x]);
+    int m = work->kinds[z][y][x];
+    V albedo = rgb(work->a[z][y][x]);
     float noise = (hash((z * S + y) * S + x) & 1023) / 1024.f - .5f;
     float sky = ambient(x, y, z, axis);
     float sun = 0;
     if (axis) {
         for (int j = 0; j < 3; j++) {
-            int dz = sunMap[j][y + int(ly[j] * z + .5f)][x + int(lx[j] * z + .5f)] - z;
+            int dz = work->sunMap[j][y + int(ly[j] * z + .5f)][x + int(lx[j] * z + .5f)] - z;
             sun += dz < 2 ? 1.f : dz < 4 ? .2f : 0.f;
         }
         sun *= axis == 2 ? .245f : .18f;
@@ -275,7 +267,7 @@ inline void quad(float u, float v, Edge a, Edge b, unsigned color) {
         float q = (x0 + .5f - u) * ex + (y + .5f - v) * ey;
         for (int x = x0; x < x1; x++, p += dx, q += ex) {
             if (p >= -.0001f && p <= 1.0001f && q >= -.0001f && q <= 1.0001f)
-                buffer[y * widthPx * SS + x] = color;
+                work->buffer[y * widthPx * SS + x] = color;
         }
     }
 }
@@ -290,13 +282,12 @@ void draw() {
     gatherLight();
     Edge X{rx * scale, -sx * scale}, Y{ry * scale, -sy * scale}, Z{0, -sz * scale};
     // Ordinary thumbnails only touch the first quarter of the large scratch buffer.
-    std::memset(buffer, 0, sizeof(unsigned) * widthPx * heightPx * SS * SS);
     for (int y = S - 1; y >= 0; y--)
         for (int x = 0; x < S; x++) {
             float u = ox + x * X.x + y * Y.x;
             float t = oy + x * X.y + y * Y.y;
-            for (int z = 0; z < tops[y][x]; z++) {
-                if (!a[z][y][x])
+            for (int z = 0; z < work->tops[y][x]; z++) {
+                if (!work->a[z][y][x])
                     continue;
                 float v = t + z * Z.y;
                 if (!solid(x + 1, y, z))
@@ -312,7 +303,7 @@ void draw() {
             int r = 0, g = 0, b = 0, count = 0;
             for (int i = 0; i < SS; i++)
                 for (int j = 0; j < SS; j++) {
-                    unsigned c = buffer[((y * SS + j) * widthPx + x) * SS + i];
+                    unsigned c = work->buffer[((y * SS + j) * widthPx + x) * SS + i];
                     if (!c)
                         continue;
                     r += c & 255;
@@ -321,7 +312,7 @@ void draw() {
                     count++;
                 }
             int at = y * widthPx + (plan.mirror ? widthPx - 1 - x : x);
-            pixels[at] = count ? unsigned(r / count) | (unsigned(g / count) << 8) |
+            work->pixels[at] = count ? unsigned(r / count) | (unsigned(g / count) << 8) |
                                      (unsigned(b / count) << 16) |
                                      (unsigned(count * 255 / (SS * SS)) << 24)
                                : 0;
@@ -332,8 +323,6 @@ extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int la
     widthPx = large ? W : W / 2;
     heightPx = large ? T : T / 2;
     animated = false;
-    std::memset(a, 0, sizeof(a));
-    std::memset(kinds, 0, sizeof(kinds));
     mode = b;
     dark = night;
     build(code);
@@ -342,5 +331,5 @@ extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int la
     cutaway(code);
     populate(dark);
     draw();
-    return pixels;
+    return work->pixels;
 }

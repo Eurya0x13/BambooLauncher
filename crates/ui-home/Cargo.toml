@@ -26,6 +26,10 @@ gpui-wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0", default-featur
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }
+windows-sys = { version = "0.101", features = [
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+] }
 
 [build-dependencies]
 cc = "1"

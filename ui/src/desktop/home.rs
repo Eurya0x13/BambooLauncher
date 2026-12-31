@@ -68,13 +68,6 @@ pub(super) struct Home {
 impl Home {
     pub fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let zoom = viewer::zoom_slider(cx);
-        let dark = night(cx);
-        cx.background_executor()
-            .spawn(async move {
-                bamboo_ui_home::thumbnail::warm(dark);
-                bamboo_ui_home::thumbnail::warm(!dark);
-            })
-            .detach();
         cx.on_app_quit(|view, _| {
             let last = view.home.save.take();
             async move {
