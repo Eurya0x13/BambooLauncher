@@ -126,37 +126,40 @@ impl Startup {
 
         // Before the JVM reports the plan there is only one indeterminate track.
         for i in 0..p.plan.max(1) {
-            let mut segment = div()
+            let state = lane(i, p.plan, p.milestones, p.completed, p.total);
+            // G2 snapshots the fill when the shape is constructed.
+            let background = if state == Lane::Done {
+                colors.accent
+            } else {
+                colors.surface_pressed
+            };
+            let segment = div()
                 .flex_1()
                 .relative()
                 .h(track)
-                .bg(colors.surface_pressed)
+                .bg(background)
                 .overflow_hidden()
                 .g2(Curve::Pill);
-            match lane(i, p.plan, p.milestones, p.completed, p.total) {
-                Lane::Done => segment = segment.bg(colors.accent),
-                Lane::Future => {}
-                Lane::Working(value) => {
-                    let key = ((p.stage as u64) << 32) | p.total as u32 as u64;
-                    let id = ("startup-stage", key as usize);
-                    let mut stage = segment
-                        .id(id)
-                        .role(Role::ProgressIndicator)
-                        .aria_label(self.detail.clone());
-                    if let Some(percent) = value {
-                        stage = stage
-                            .aria_min_numeric_value(0.)
-                            .aria_max_numeric_value(100.)
-                            .aria_numeric_value(f64::from(percent) * 100.)
-                            .child(progress_fill(id.into(), percent, colors.accent));
-                    } else {
-                        stage = stage.child(progress_sweep("startup-wait", colors.accent));
-                    }
-                    bar = bar.child(stage);
-                    continue;
+            if let Lane::Working(value) = state {
+                let key = ((p.stage as u64) << 32) | p.total as u32 as u64;
+                let id = ("startup-stage", key as usize);
+                let mut stage = segment
+                    .id(id)
+                    .role(Role::ProgressIndicator)
+                    .aria_label(self.detail.clone());
+                if let Some(percent) = value {
+                    stage = stage
+                        .aria_min_numeric_value(0.)
+                        .aria_max_numeric_value(100.)
+                        .aria_numeric_value(f64::from(percent) * 100.)
+                        .child(progress_fill(id.into(), percent, colors.accent));
+                } else {
+                    stage = stage.child(progress_sweep("startup-wait", colors.accent));
                 }
+                bar = bar.child(stage);
+            } else {
+                bar = bar.child(segment);
             }
-            bar = bar.child(segment);
         }
         bar
     }
