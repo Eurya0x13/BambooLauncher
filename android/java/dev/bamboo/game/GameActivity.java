@@ -939,6 +939,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         }
     }
 
+    GameInputKeys.Settings inputSettings() {
+        return external.settings;
+    }
+
     boolean gyroAvailable() {
         return gyroscope != null && gyroscope.available();
     }
@@ -1270,9 +1274,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                     case "deadzone":
                     case "speed":
                     case "binding":
-                        String key = action.equals("binding") ? "button." + data : action;
-                        getSharedPreferences(ExternalInput.PREFS, MODE_PRIVATE)
-                                .edit().putInt(key, value).apply();
+                        external.save(action, data, value);
                         break;
                     case "copy":
                         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(

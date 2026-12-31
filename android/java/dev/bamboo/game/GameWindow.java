@@ -11,6 +11,8 @@ abstract class GameWindow extends BambooGpuiActivity {
         System.loadLibrary("bamboo_launcher");
     }
 
+    static native long validInputSlots(int[] values);
+
     abstract GamePanel currentPanel();
 
     @Override

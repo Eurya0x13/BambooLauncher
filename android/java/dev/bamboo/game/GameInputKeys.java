@@ -105,6 +105,65 @@ final class GameInputKeys {
         }
     }
 
+    /** Stable preference keys. JNI checks a snapshot only at load and on a user edit. */
+    static final class Settings {
+        private final java.util.function.ToLongFunction<int[]> validate;
+        private final int[] values = new int[2 + BUTTONS.length];
+
+        Settings(java.util.Map<String, ?> saved,
+                java.util.function.ToLongFunction<int[]> validate) {
+            this.validate = validate;
+            for (int i = 0; i < values.length; i++) {
+                Object value = saved.get(key(i));
+                values[i] = value instanceof Integer ? (Integer) value : fallback(i);
+            }
+            long allowed = validate.applyAsLong(values);
+            for (int i = 0; i < values.length; i++) {
+                if ((allowed & (1L << i)) == 0) values[i] = fallback(i);
+            }
+        }
+
+        private static int fallback(int slot) {
+            if (slot == 0) return 18;
+            if (slot == 1) return 100;
+            return pad(BUTTONS[slot - 2]);
+        }
+
+        private static String key(int slot) {
+            if (slot == 0) return "deadzone";
+            if (slot == 1) return "speed";
+            return "button." + BUTTONS[slot - 2];
+        }
+
+        private static int slot(String action, String data) {
+            if ("deadzone".equals(action)) return 0;
+            if ("speed".equals(action)) return 1;
+            if ("binding".equals(action)) {
+                for (int i = 0; i < BUTTONS.length; i++) {
+                    if (Integer.toString(BUTTONS[i]).equals(data)) return i + 2;
+                }
+            }
+            return -1;
+        }
+
+        int deadzone() { return values[0]; }
+
+        int speed() { return values[1]; }
+
+        int binding(int index) { return values[index + 2]; }
+
+        // Return only a trusted preference key. Never write an arbitrary JNI string.
+        String update(String action, String data, int value) {
+            int slot = slot(action, data);
+            if (slot < 0 || values[slot] == value) return null;
+            int[] candidate = values.clone();
+            candidate[slot] = value;
+            if ((validate.applyAsLong(candidate) & (1L << slot)) == 0) return null;
+            values[slot] = value;
+            return key(slot);
+        }
+    }
+
     static boolean printable(int c) {
         return Character.isValidCodePoint(c) && !Character.isISOControl(c)
                 && (c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE);

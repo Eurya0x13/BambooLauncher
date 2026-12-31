@@ -43,8 +43,37 @@ public final class GameInputKeysTest {
         assert events.equals(Arrays.asList("down -1", "down -2", "up -2", "up -1")) : events;
     }
 
+    private static void settings() {
+        String a = Integer.toString(KEYCODE_BUTTON_A);
+        String b = Integer.toString(KEYCODE_BUTTON_B);
+        java.util.Map<String, Object> saved = new java.util.HashMap<>();
+        saved.put("deadzone", "broken");
+        saved.put("speed", 250);
+        saved.put("button." + a, -42);
+        saved.put("button." + b, 32);
+        // The native bitmask rejects slot 2. Other slots must remain independent.
+        GameInputKeys.Settings settings = new GameInputKeys.Settings(saved, values -> ~(1L << 2));
+        assert settings.deadzone() == 18 && settings.speed() == 250;
+        assert settings.binding(0) == ' ' && settings.binding(1) == 32;
+        assert settings.update("binding", a, -42) == null;
+        assert settings.update("binding", "0" + b, -2) == null;
+        assert settings.update("binding", "speed", -2) == null;
+        assert settings.update("button." + b, "", -2) == null;
+        assert settings.update("binding", b, -2).equals("button." + b);
+        assert settings.update("binding", b, -2) == null;
+        assert settings.binding(1) == -2;
+        assert settings.update("speed", "", 100).equals("speed");
+        assert settings.speed() == 100;
+        GameInputKeys.Settings probe = new GameInputKeys.Settings(saved, values -> 0);
+        assert probe.deadzone() == 18 && probe.speed() == 100;
+        for (int i = 0; i < GameInputKeys.BUTTONS.length; i++) {
+            assert probe.binding(i) == GameInputKeys.pad(GameInputKeys.BUTTONS[i]);
+        }
+    }
+
     public static void main(String[] args) {
         checkRelease();
+        settings();
         assert GameInputKeys.captureDevice(SOURCE_MOUSE, true, false);
         assert GameInputKeys.captureDevice(SOURCE_MOUSE_RELATIVE | SOURCE_KEYBOARD, true, false);
         assert GameInputKeys.captureDevice(SOURCE_MOUSE, false, false);

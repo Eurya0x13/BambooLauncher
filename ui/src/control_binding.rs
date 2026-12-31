@@ -5,7 +5,7 @@ use bamboo_core::touch_controls::{
     KEY_F5, KEY_LEFT_CONTROL, KEY_LEFT_SHIFT, KEY_SPACE, KEY_TAB, TouchWidget,
 };
 
-fn keys() -> [(i32, &'static str, &'static str); 30] {
+pub(crate) fn keys() -> [(i32, &'static str, &'static str); 30] {
     [
         (BINDING_MOUSE_LEFT, tr!("鼠标左键（挖掘/攻击）"), "挖"),
         (BINDING_MOUSE_RIGHT, tr!("鼠标右键（放置/使用）"), "放"),

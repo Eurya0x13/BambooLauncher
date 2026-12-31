@@ -195,3 +195,23 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeDisplay(
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+/// Validate the fixed slots supplied by GameInputKeys.Settings. The separate
+/// rendering probe has no launcher library and uses the platform defaults.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_bamboo_game_GameWindow_validInputSlots(
+    mut env: EnvUnowned<'_>,
+    _: jclass,
+    values: jni::objects::JIntArray<'_>,
+) -> jlong {
+    env.with_env(|env| -> Result<_, jni::errors::Error> {
+        let len = values.len(env)?;
+        let mut slots = [0; 64];
+        if len > slots.len() {
+            return Ok(0);
+        }
+        values.get_region(env, 0, &mut slots[..len])?;
+        Ok(game::valid_input_slots(&slots[..len]) as jlong)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}

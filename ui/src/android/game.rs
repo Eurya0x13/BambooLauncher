@@ -22,6 +22,10 @@ use std::{path::PathBuf, sync::LazyLock};
 
 pub use bamboo_ui_assets::LauncherAssets;
 
+pub fn valid_input_slots(values: &[i32]) -> u64 {
+    crate::game_input::valid_slots(values)
+}
+
 type SendAction = fn(i64, &str, i32, &str);
 
 #[derive(Default, Deserialize)]
@@ -268,13 +272,27 @@ impl Settings {
     }
 
     fn ranges(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::game_input::{DEADZONE, SPEED};
+
         self.fields.clear();
         let look = &self.options.profile.look;
         for (action, value, min, max, step) in [
             ("x", look.sensitivity_x * 100., 20., 300., 5.),
             ("y", look.sensitivity_y * 100., 20., 300., 5.),
-            ("deadzone", self.options.deadzone as f32, 0., 50., 1.),
-            ("speed", self.options.speed as f32, 20., 300., 1.),
+            (
+                "deadzone",
+                self.options.deadzone as f32,
+                DEADZONE.0 as f32,
+                DEADZONE.1 as f32,
+                1.,
+            ),
+            (
+                "speed",
+                self.options.speed as f32,
+                SPEED.0 as f32,
+                SPEED.1 as f32,
+                1.,
+            ),
             (
                 "gyro_sensitivity",
                 self.options.gyro_sensitivity as f32,

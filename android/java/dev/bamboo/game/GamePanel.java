@@ -1,7 +1,5 @@
 package dev.bamboo.game;
 
-import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.view.Display;
@@ -66,14 +64,13 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     private static void appendSettings(GameActivity owner, JSONObject config,
             FrameRateHud.Options hud) throws JSONException {
-        SharedPreferences prefs = owner.getSharedPreferences(ExternalInput.PREFS,
-                Context.MODE_PRIVATE);
+        GameInputKeys.Settings input = owner.inputSettings();
         JSONArray buttons = new JSONArray();
-        for (int key : GameInputKeys.BUTTONS) {
+        for (int i = 0; i < GameInputKeys.BUTTONS.length; i++) {
+            int key = GameInputKeys.BUTTONS[i];
             String name = KeyEvent.keyCodeToString(key).replace("KEYCODE_", "")
                     .replace("BUTTON_", "");
-            buttons.put(new JSONArray().put(key).put(name)
-                    .put(prefs.getInt("button." + key, GameInputKeys.pad(key))));
+            buttons.put(new JSONArray().put(key).put(name).put(input.binding(i)));
         }
         Display display = owner.getWindow().getDecorView().getDisplay();
         String screen = display == null ? "" : display.getMode().getPhysicalWidth() + " × "
@@ -84,8 +81,8 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
                 .put("gyro_sensitivity", owner.gyroSensitivity())
                 .put("enabled", hud.enabled).put("metrics", hud.mask)
                 .put("buttons", buttons)
-                .put("deadzone", prefs.getInt("deadzone", 18))
-                .put("speed", prefs.getInt("speed", 100))
+                .put("deadzone", input.deadzone())
+                .put("speed", input.speed())
                 .put("device", Build.MODEL).put("screen", screen)
                 .put("system", "Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS[0]);
     }

@@ -18,8 +18,9 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
 
     private static native void motion(long session, double dx, double dy);
 
-    static final String PREFS = "external-input";
+    private static final String PREFS = "external-input";
     private final SharedPreferences options;
+    final GameInputKeys.Settings settings;
     private final InputManager devices;
     private final View surface;
     private final GameInputKeys.Held held = new GameInputKeys.Held(ExternalInput::key);
@@ -33,7 +34,13 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         surface = view;
         devices = view.getContext().getSystemService(InputManager.class);
         options = view.getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        settings = new GameInputKeys.Settings(options.getAll(), GameWindow::validInputSlots);
         surface.setOnCapturedPointerListener((v, event) -> mouse(event));
+    }
+
+    void save(String action, String data, int value) {
+        String key = settings.update(action, data, value);
+        if (key != null) options.edit().putInt(key, value).apply();
     }
 
     void resume() {
@@ -54,11 +61,11 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         if ((next & 1) == 0 && surface.hasPointerCapture()) surface.releasePointerCapture();
         if (next == 0) return;
 
-        deadZone = options.getInt("deadzone", 18) / 100f;
-        speed = options.getInt("speed", 100) * 9f;
-
-        for (int code : GameInputKeys.BUTTONS)
-            mapping.put(code, options.getInt("button." + code, GameInputKeys.pad(code)));
+        deadZone = settings.deadzone() / 100f;
+        speed = settings.speed() * 9f;
+        for (int i = 0; i < GameInputKeys.BUTTONS.length; i++) {
+            mapping.put(GameInputKeys.BUTTONS[i], settings.binding(i));
+        }
 
         updateCapture();
     }
