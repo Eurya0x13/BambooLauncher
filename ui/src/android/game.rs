@@ -12,7 +12,9 @@ use crate::{
 };
 use bamboo_core::touch_controls::{SensitivityAxis, TouchProfile, save_sensitivity};
 use bamboo_ui_widgets::{
-    column, row,
+    column,
+    log::LogState,
+    row,
     settings::{Panel, Select, SettingRow},
 };
 use gpui_kit::{
@@ -258,6 +260,7 @@ struct Settings {
     tab: usize,
     pad: usize,
     log: crate::game_log::Preview,
+    log_list: Option<LogState>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     fields: Vec<Range>,
@@ -288,6 +291,7 @@ impl Settings {
             tab: 0,
             pad: 0,
             log: Default::default(),
+            log_list: None,
             scroll: ScrollHandle::new(),
             focus,
             fields: Vec::new(),
@@ -456,12 +460,12 @@ impl Settings {
                 }
                 if let Some(editor) = &self.editor {
                     editor.update(cx, |view, cx| view.back(window, cx));
-                } else if self.log.text.take().is_none() {
-                    if self.saving {
-                        self.close_after_save = true;
-                    } else {
-                        (self.send)(self.session, "close", 0, "");
-                    }
+                } else if self.log.text.take().is_some() {
+                    self.log_list = None;
+                } else if self.saving {
+                    self.close_after_save = true;
+                } else {
+                    (self.send)(self.session, "close", 0, "");
                 }
             }
             Event::Edited(profile) if self.editor.is_some() => {
@@ -744,20 +748,25 @@ impl Render for Settings {
         let width = f32::from(window.viewport_size().width - safe.left - safe.right) / scale;
         let room = Panel::new(true).inner_width(width - f32::from(SPACE_S4) * 2.);
         let (title, back, content) = if let Some(text) = &self.log.text {
-            (
-                tr!("游戏日志"),
-                tr!("返回"),
-                Panel::new(true)
-                    .body(cx)
-                    .child(TEXT_SETTINGS_BODY.label(div(), text.clone())),
-            )
+            // LogState owns the only viewport here. Keep the tools handle untouched
+            // so the same row is visible after Back, even when the log is empty.
+            let height = f32::from(window.viewport_size().height - safe.top - safe.bottom) / scale;
+            let list = self.log_list.get_or_insert_with(LogState::new);
+            let log = list
+                .view("game-log", text, compact_layout(width, height), cx)
+                .flex_1()
+                .min_h_0();
+            (tr!("游戏日志"), tr!("返回"), log.into_any_element())
         } else {
             let content = match self.tab {
                 1 => self.display(cx),
                 2 => self.tools(cx),
                 _ => self.controls(room, cx),
             };
-            (tr!("游戏设置"), tr!("返回游戏"), content)
+            let page = scrollable(("game-scroll", self.tab), &self.scroll, content)
+                .min_h_0()
+                .flex_1();
+            (tr!("游戏设置"), tr!("返回游戏"), page.into_any_element())
         };
         let mut header = row()
             .w_full()
@@ -793,7 +802,6 @@ impl Render for Settings {
                     ),
             ),
         );
-        let id = if self.log.text.is_some() { 3 } else { self.tab };
         column()
             .size_full()
             .track_focus(&self.focus)
@@ -809,11 +817,7 @@ impl Render for Settings {
                     .p(ui_length(SPACE_S4))
                     .gap(ui_length(SPACE_S3))
                     .child(header)
-                    .child(
-                        scrollable(("game-scroll", id), &self.scroll, content)
-                            .min_h_0()
-                            .flex_1(),
-                    ),
+                    .child(content),
             )
     }
 }
