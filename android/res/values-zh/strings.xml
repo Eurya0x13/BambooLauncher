@@ -79,5 +79,4 @@
     <string name="game_run">执行</string>
     <string name="game_fill">填入</string>
     <string name="game_world_only">请先进入世界并返回游戏。</string>
-    <string name="game_log_empty">暂无游戏日志。</string>
 </resources>

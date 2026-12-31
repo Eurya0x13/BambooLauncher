@@ -11,6 +11,8 @@ mod controls_editor;
 mod desktop;
 #[cfg(any(target_os = "android", test))]
 mod game_input;
+#[cfg(any(target_os = "android", test))]
+mod game_log;
 
 #[cfg(not(target_os = "android"))]
 pub use bamboo_ui_lua::run as run_lua_ui;

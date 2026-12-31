@@ -1285,22 +1285,6 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                                     android.widget.Toast.LENGTH_SHORT).show();
                         }
                         break;
-                    case "log":
-                        String root = getIntent().getStringExtra(DIRECTORY);
-                        new Thread(() -> {
-                            String text;
-                            try {
-                                text = readLogTail(root);
-                            } catch (IOException | SecurityException e) {
-                                text = "";
-                            }
-                            String result = text.isEmpty()
-                                    ? strings.getString(R.string.game_log_empty) : text;
-                            runOnUiThread(() -> {
-                                if (gamePanel == panel) panel.log(result);
-                            });
-                        }, "Game log preview").start();
-                        break;
                     case "tool":
                         settingsWindow.dismiss();
                         if (!resumed || !surfaceLive || !hasWindowFocus()) return;
@@ -1322,23 +1306,6 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                 Log.e("BambooGame", "Invalid live profile", error);
             }
         });
-    }
-
-    private static String readLogTail(String root) throws IOException {
-        if (root == null) return "";
-
-        File log = new File(new File(root).getCanonicalFile(), "logs/latest.log");
-        if (!log.isFile() || !log.equals(log.getCanonicalFile())) return "";
-
-        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(log, "r")) {
-            long length = file.length();
-            byte[] tail = new byte[(int)Math.min(length, 16384)];
-            file.seek(length - tail.length);
-            file.readFully(tail);
-            String text = new String(tail, java.nio.charset.StandardCharsets.UTF_8);
-
-            return length > tail.length ? text.substring(text.indexOf('\n') + 1) : text;
-        }
     }
 
     private GamePanel createPanel(ControlOverlayView controls) {

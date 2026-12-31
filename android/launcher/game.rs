@@ -117,9 +117,8 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeInput(
     _: jclass,
     session: jlong,
     action: jint,
-    value: JString<'_>,
 ) {
-    game::input(session, action, value.to_string());
+    game::input(session, action);
 }
 
 #[unsafe(no_mangle)]

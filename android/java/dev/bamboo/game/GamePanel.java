@@ -41,7 +41,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private static native void nativeDisplay(long session, float[] data);
     private static native void nativeTouch(int action, int index, long nanos,
             int count, float[] points);
-    private static native void nativeInput(long session, int action, String data);
+    private static native void nativeInput(long session, int action);
     private static native void nativeKey(int code, int action, int meta);
 
     GamePanel(GameActivity owner, ControlProfile.Profile profile, FrameRateHud.Options hud,
@@ -76,7 +76,8 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         String screen = display == null ? "" : display.getMode().getPhysicalWidth() + " × "
                 + display.getMode().getPhysicalHeight() + " · "
                 + Math.round(display.getRefreshRate()) + " Hz";
-        config.put("gyro_available", owner.gyroAvailable())
+        config.put("directory", owner.getIntent().getStringExtra(GameActivity.DIRECTORY))
+                .put("gyro_available", owner.gyroAvailable())
                 .put("gyro_enabled", owner.gyroEnabled())
                 .put("gyro_sensitivity", owner.gyroSensitivity())
                 .put("enabled", hud.enabled).put("metrics", hud.mask)
@@ -116,11 +117,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     void back() {
         if (closed) return;
         cancel();
-        nativeInput(session, 0, "");
-    }
-
-    void log(String content) {
-        if (!closed) nativeInput(session, 1, content);
+        nativeInput(session, 0);
     }
 
     void close() {
@@ -130,7 +127,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         getHolder().removeCallback(this);
         cancel();
         if (releaseKeyboard != null) releaseKeyboard.run();
-        nativeInput(session, 3, "");
+        nativeInput(session, 3);
         surfaceDestroyed(getHolder());
     }
 

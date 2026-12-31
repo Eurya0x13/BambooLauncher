@@ -36,6 +36,7 @@ struct Options {
     reduce: bool,
     bound: bool,
     file: PathBuf,
+    directory: PathBuf,
     profile: TouchProfile,
     enabled: bool,
     metrics: i32,
@@ -68,7 +69,6 @@ enum Event {
     Open(Box<Options>),
     Frame,
     Back,
-    Log(String),
     Edited(Option<Box<TouchProfile>>),
     Close,
 }
@@ -118,10 +118,9 @@ pub fn open(id: i64, json: &str) -> bool {
     }
 }
 
-pub fn input(id: i64, action: i32, text: String) {
+pub fn input(id: i64, action: i32) {
     let event = match action {
         0 => Event::Back,
-        1 => Event::Log(text),
         3 => Event::Close,
         _ => return,
     };
@@ -231,7 +230,7 @@ struct Settings {
     editor: Option<Entity<ControlsEditor>>,
     tab: usize,
     pad: usize,
-    log: Option<String>,
+    log: crate::game_log::Preview,
     scroll: ScrollHandle,
     focus: FocusHandle,
     fields: Vec<Range>,
@@ -257,7 +256,7 @@ impl Settings {
             editor: None,
             tab: 0,
             pad: 0,
-            log: None,
+            log: Default::default(),
             scroll: ScrollHandle::new(),
             focus,
             fields: Vec::new(),
@@ -415,7 +414,7 @@ impl Settings {
                 }
                 if let Some(editor) = &self.editor {
                     editor.update(cx, |view, cx| view.back(window, cx));
-                } else if self.log.take().is_none() {
+                } else if self.log.text.take().is_none() {
                     if self.saving {
                         self.close_after_save = true;
                     } else {
@@ -423,7 +422,6 @@ impl Settings {
                     }
                 }
             }
-            Event::Log(text) if self.log.is_some() => self.log = Some(text),
             Event::Edited(profile) if self.editor.is_some() => {
                 self.editor = None;
                 self.focus.focus(window, cx);
@@ -608,6 +606,26 @@ impl Settings {
         section.build()
     }
 
+    fn open_log(&mut self, cx: &mut Context<Self>) {
+        let request = self.log.begin(tr!("正在读取游戏日志"));
+        let directory = self.options.directory.clone();
+        let load = cx
+            .background_executor()
+            .spawn(async move { crate::game_log::tail(&directory) });
+        cx.spawn(async move |view, cx| {
+            let text = load
+                .await
+                .unwrap_or_else(|| tr!("暂无游戏日志。").to_owned());
+            let _ = view.update(cx, |view, cx| {
+                if view.log.complete(request, text) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn tools(&self, cx: &Context<Self>) -> Div {
         let panel = Panel::new(true);
         let mut tools = panel.group(tr!("快捷操作"), cx);
@@ -636,9 +654,7 @@ impl Settings {
                         return;
                     }
                     if key == 0 && draft.is_empty() {
-                        view.log = Some(tr!("正在加载…").into());
-                        (view.send)(view.session, "log", 0, "");
-                        cx.notify();
+                        view.open_log(cx);
                     } else {
                         (view.send)(view.session, "tool", key, draft);
                     }
@@ -682,7 +698,7 @@ impl Render for Settings {
         let scale = f32::from(window.rem_size()) / 16.;
         let width = f32::from(window.viewport_size().width - safe.left - safe.right) / scale;
         let room = Panel::new(true).inner_width(width - f32::from(SPACE_S4) * 2.);
-        let (title, back, content) = if let Some(text) = &self.log {
+        let (title, back, content) = if let Some(text) = &self.log.text {
             (
                 tr!("游戏日志"),
                 tr!("返回"),
@@ -703,7 +719,7 @@ impl Render for Settings {
             .flex_none()
             .gap(ui_length(SPACE_S3))
             .child(TEXT_SETTINGS_TITLE.label(div().flex_1(), title));
-        if self.log.is_none() {
+        if self.log.text.is_none() {
             header = header.child(segmented(
                 "game-tabs",
                 tr!("游戏设置"),
@@ -732,7 +748,7 @@ impl Render for Settings {
                     ),
             ),
         );
-        let id = if self.log.is_some() { 3 } else { self.tab };
+        let id = if self.log.text.is_some() { 3 } else { self.tab };
         column()
             .size_full()
             .track_focus(&self.focus)

@@ -98,5 +98,4 @@
     <string name="game_run">Open</string>
     <string name="game_fill">Insert</string>
     <string name="game_world_only">Enter a world and return to gameplay first.</string>
-    <string name="game_log_empty">No current game log.</string>
 </resources>
