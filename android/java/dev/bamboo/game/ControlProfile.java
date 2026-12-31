@@ -7,15 +7,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Shared FPS touch control schema, coordinate solver, and JSON persistence. */
+/** Native game input layout and safe-area placement. Rust owns editing and persistence. */
 public final class ControlProfile {
     private static final String TAG = "BambooControls";
     public static final int SCHEMA_VERSION = 1;
@@ -90,18 +86,6 @@ public final class ControlProfile {
             new BindingChoice('9', "快捷栏 9", "Hotbar 9", "9"),
     };
 
-    public static String bindingName(int code, boolean zh) {
-        for (BindingChoice choice : BINDING_CHOICES) {
-            if (choice.code == code) return choice.display(zh);
-        }
-
-        if (code >= 'A' && code <= 'Z') return String.valueOf((char) code);
-        if (code >= '0' && code <= '9') return String.valueOf((char) code);
-        if (code >= KEY_F1 && code <= KEY_F1 + 11) return "F" + (code - KEY_F1 + 1);
-
-        return zh ? "无绑定" : "Unbound";
-    }
-
     public static final class LookSettings {
         public float sensitivityX = 1.0f;
         public float sensitivityY = 1.0f;
@@ -112,21 +96,6 @@ public final class ControlProfile {
         public boolean cameraHandoff = true;
         public float edgeGuardDp = 8.0f;
         public boolean menuAssistEnabled = true;
-
-        public LookSettings copy() {
-            LookSettings c = new LookSettings();
-            c.sensitivityX = sensitivityX;
-            c.sensitivityY = sensitivityY;
-            c.accelMode = accelMode;
-            c.invertY = invertY;
-            c.slopDp = slopDp;
-            c.leftZoneBlocksLook = leftZoneBlocksLook;
-            c.cameraHandoff = cameraHandoff;
-            c.edgeGuardDp = edgeGuardDp;
-            c.menuAssistEnabled = menuAssistEnabled;
-
-            return c;
-        }
 
         public void clamp() {
             sensitivityX = clampFloat(sensitivityX, 0.2f, 3.0f, 1.0f);
@@ -206,33 +175,6 @@ public final class ControlProfile {
             if ("always".equals(visibility)) return true;
             if (captured) return "in_game".equals(visibility);
             return menuAssistEnabled && "menu".equals(visibility);
-        }
-
-        public Widget copy() {
-            Widget w = new Widget();
-            w.id = id;
-            w.kind = kind;
-            w.visibility = visibility;
-            w.anchor = anchor;
-            w.x = x;
-            w.y = y;
-            w.width = width;
-            w.height = height;
-            w.hitboxPad = hitboxPad;
-            w.opacity = opacity;
-            w.shape = shape;
-            w.label = label;
-            w.description = description;
-            w.binding = binding;
-            w.trigger = trigger;
-            w.dragLook = dragLook;
-            w.swipeThrough = swipeThrough;
-            w.floating = floating;
-            w.sprintLock = sprintLock;
-            w.deadzone = deadzone;
-            w.sprintBinding = sprintBinding;
-
-            return w;
         }
 
         public void clamp() {
@@ -369,19 +311,6 @@ public final class ControlProfile {
             return widgets.get(index);
         }
 
-        public Profile copy() {
-            Profile p = new Profile();
-            p.id = id;
-            p.name = name;
-            p.preset = preset;
-            p.look = look.copy();
-            p.settings = settings.copy();
-            p.input = input.copy();
-            for (Widget w : widgets) p.widgets.add(w.copy());
-
-            return p;
-        }
-
         public void sanitize() {
             look.clamp();
             while (widgets.size() > MAX_WIDGETS) widgets.remove(widgets.size() - 1);
@@ -495,18 +424,6 @@ public final class ControlProfile {
 
             return s;
         }
-
-        public JSONObject toJson() throws JSONException {
-            JSONObject obj = new JSONObject();
-            obj.put("version", SCHEMA_VERSION);
-            obj.put("active_profile_id", activeProfileId);
-            JSONArray array = new JSONArray();
-            for (Profile p : profiles) array.put(p.toJson());
-
-            obj.put("profiles", array);
-
-            return obj;
-        }
     }
 
     public static Profile parseProfile(String raw, boolean zh) {
@@ -520,66 +437,6 @@ public final class ControlProfile {
         }
 
         return defaultStore(zh).active();
-    }
-
-    public static Store loadStoreFile(File file, boolean zh) {
-        if (file == null || !file.isFile()) return defaultStore(zh);
-        try {
-            return Store.fromJson(readStore(file), zh);
-        } catch (IOException | JSONException e) {
-            Log.w(TAG, "Unable to load touch-controls.json, using defaults", e);
-            return defaultStore(zh);
-        }
-    }
-
-    private static JSONObject readStore(File file) throws IOException, JSONException {
-        try (FileInputStream in = new FileInputStream(file)) {
-            byte[] bytes = new byte[(int) Math.min(file.length(), 512 * 1024)];
-            int read = 0;
-
-            while (read < bytes.length) {
-                int n = in.read(bytes, read, bytes.length - read);
-                if (n <= 0) break;
-                read += n;
-            }
-
-            String text = new String(bytes, 0, read, StandardCharsets.UTF_8);
-
-            return new JSONObject(text);
-        }
-    }
-
-    public static boolean saveStoreFile(File file, Store store, boolean zh) {
-        if (file == null || store == null) return false;
-
-        store.sanitize(zh);
-
-        try {
-            return writeStore(file, store.toJson());
-        } catch (JSONException e) {
-            Log.w(TAG, "Unable to encode touch controls", e);
-            return false;
-        }
-    }
-
-    private static boolean writeStore(File file, JSONObject raw) {
-        File parent = file.getAbsoluteFile().getParentFile();
-        if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) return false;
-
-        File tmp = null;
-        try {
-            tmp = File.createTempFile("touch-controls-", ".tmp", parent);
-            try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(raw.toString(2).getBytes(StandardCharsets.UTF_8));
-                out.getFD().sync();
-            }
-            return tmp.renameTo(file);
-        } catch (IOException | JSONException e) {
-            Log.w(TAG, "Unable to write touch-controls.json", e);
-            return false;
-        } finally {
-            if (tmp != null) tmp.delete();
-        }
     }
 
     /** Compute pixel rectangle of a widget inside the safe-area viewport. */
@@ -613,26 +470,6 @@ public final class ControlProfile {
         left = clampFloat(left, safeLeft, viewWidth - safeRight - pw, safeLeft);
         top = clampFloat(top, safeTop, viewHeight - safeBottom - ph, safeTop);
         out.set(left, top, left + pw, top + ph);
-    }
-
-    /**
-     * Convert dragged pixel rectangle back into dp coordinates relative to nearest corner anchor.
-     */
-    public static void updateFromRect(Widget w, RectF rect, float safeLeft, float safeTop,
-            float safeRight, float safeBottom, float viewWidth, float viewHeight, float density) {
-        float safeCenterX = safeLeft + (viewWidth - safeLeft - safeRight) * 0.5f;
-        float safeCenterY = safeTop + (viewHeight - safeTop - safeBottom) * 0.5f;
-        boolean right = rect.centerX() >= safeCenterX;
-        boolean bottom = rect.centerY() >= safeCenterY;
-
-        w.anchor = (bottom ? "bottom_" : "top_") + (right ? "right" : "left");
-        w.width = rect.width() / density;
-        w.height = rect.height() / density;
-        float xPx = right ? (viewWidth - safeRight - rect.right) : (rect.left - safeLeft);
-        float yPx = bottom ? (viewHeight - safeBottom - rect.bottom) : (rect.top - safeTop);
-        w.x = Math.max(0f, xPx / density);
-        w.y = Math.max(0f, yPx / density);
-        w.clamp();
     }
 
     public static Store defaultStore(boolean zh) {
