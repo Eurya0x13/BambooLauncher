@@ -448,6 +448,16 @@ pub fn icon_png(url: &str) -> Result<Vec<u8>> {
 /// centered square crop without baking in either pane's display density.
 pub fn icon_artwork(url: &str) -> Result<image::DynamicImage> {
     let image = crate::images::decode(&fetch_icon(url)?).context("无法解码 Modrinth 图标")?;
+    let limit = if cfg!(target_os = "android") {
+        192
+    } else {
+        crate::images::MAX_ICON_EDGE
+    };
+
+    Ok(icon_source(image, limit))
+}
+
+fn icon_source(image: image::DynamicImage, limit: u32) -> image::DynamicImage {
     let (width, height) = (image.width(), image.height());
     let edge = width.min(height);
 
@@ -457,11 +467,11 @@ pub fn icon_artwork(url: &str) -> Result<image::DynamicImage> {
         image.crop_imm((width - edge) / 2, (height - edge) / 2, edge, edge)
     };
 
-    Ok(if edge > crate::images::MAX_ICON_EDGE {
-        crate::images::icon_at_size(&square, crate::images::MAX_ICON_EDGE).into()
+    if edge > limit {
+        crate::images::icon_at_size(&square, limit).into()
     } else {
-        square
-    })
+        square.into_rgba8().into()
+    }
 }
 
 pub fn versions(

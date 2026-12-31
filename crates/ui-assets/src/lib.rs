@@ -93,14 +93,31 @@ pub fn project_icon(id: &str) -> Option<&'static str> {
     }
 }
 
-pub fn decode_thumbnail(
-    bytes: &[u8],
-    width: u32,
-    height: u32,
-) -> Option<std::sync::Arc<gpui_kit::Image>> {
+// resize_to_fill scales the entire long edge before cropping. Trim equal margins
+// first, retaining the original center and enough pixels for the Lanczos kernel.
+fn icon_source(image: image::DynamicImage) -> image::DynamicImage {
+    let (w, h) = (image.width(), image.height());
+    let short = w.min(h);
+    if w.max(h) <= (short * 4).max(9) {
+        return image;
+    }
+
+    let keep = short + short.max(6);
+    let x = w.saturating_sub(keep) / 2;
+    let y = h.saturating_sub(keep) / 2;
+    image.crop_imm(x, y, w - x * 2, h - y * 2)
+}
+
+pub fn decode_thumbnail(bytes: &[u8], width: u32, height: u32) -> Option<Arc<Image>> {
+    let mut source = images::decode(bytes)?;
+    if width == height {
+        source = icon_source(source);
+    }
+
+    let pixels = source.resize_to_fill(width, height, image::imageops::FilterType::Lanczos3);
     Some(Arc::new(Image::from_bytes(
         ImageFormat::Png,
-        images::thumbnail_png(bytes, width, height)?,
+        images::png(pixels)?,
     )))
 }
 
@@ -122,7 +139,7 @@ struct ProjectIcons(VecDeque<(SharedString, ProjectIconSource)>);
 
 // Retain enough sources for the visible rows and inspector, including installed
 // mods that have no archive artwork. Browsing many instances must stay bounded.
-const RETAINED_PROJECT_ICONS: usize = 64;
+const RETAINED_PROJECT_ICONS: usize = if cfg!(target_os = "android") { 32 } else { 64 };
 const RETAINED_ICON_SIZES: usize = 4;
 
 impl Global for ProjectIcons {}
@@ -130,6 +147,13 @@ impl Global for ProjectIcons {}
 pub struct ModrinthIcon;
 
 impl ModrinthIcon {
+    pub fn clear(cx: &mut App) {
+        let sources = std::mem::take(&mut cx.default_global::<ProjectIcons>().0);
+        for (url, source) in sources {
+            Self::remove_sizes(url, source, cx);
+        }
+    }
+
     pub fn release(url: &str, cx: &mut App) {
         let sources = &mut cx.default_global::<ProjectIcons>().0;
         let Some(index) = sources.iter().position(|(key, _)| key.as_ref() == url) else {
@@ -137,7 +161,10 @@ impl ModrinthIcon {
         };
 
         let (url, source) = sources.remove(index).unwrap();
+        Self::remove_sizes(url, source, cx);
+    }
 
+    fn remove_sizes(url: SharedString, source: ProjectIconSource, cx: &mut App) {
         for edge in source.sizes {
             cx.remove_asset::<Self>(&(url.clone(), edge));
         }

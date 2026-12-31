@@ -172,3 +172,38 @@ fn pack_catalog_resolves_requested_releases_without_initial_suggestions() -> Res
     assert!(games.iter().all(|game| available.contains(game)));
     Ok(())
 }
+
+#[test]
+fn cached_artwork_is_centered_bounded_and_never_upscaled() {
+    let wide = image::RgbaImage::from_fn(1024, 512, |x, _| {
+        let center = (256..768).contains(&x);
+        image::Rgba([if center { 255 } else { 0 }, 0, 0, 255])
+    });
+    let source = icon_source(wide.into(), 192);
+    assert_eq!(source.as_bytes().len(), 192 * 192 * 4);
+    assert!(source.as_rgba8().unwrap().pixels().all(|p| p[0] == 255));
+
+    let small = icon_source(image::DynamicImage::new_rgba16(16, 16), 192);
+    assert_eq!(small.as_bytes().len(), 16 * 16 * 4);
+}
+
+#[test]
+fn desktop_artwork_keeps_native_detail_up_to_256_and_releases_16_bit_pixels() {
+    let limit = crate::images::MAX_ICON_EDGE;
+    assert_eq!(limit, 256);
+
+    for edge in [193, limit, limit + 1] {
+        let pixel = image::Rgba([0x1111u16, 0x7777, 0xffff, 0x8080]);
+        let original = image::ImageBuffer::from_pixel(edge, edge, pixel);
+        let bytes = crate::images::png(original.into()).expect("encode 16-bit PNG");
+        let decoded = crate::images::decode(&bytes).expect("decode project icon");
+        assert_eq!(decoded.color(), image::ColorType::Rgba16);
+
+        let source = icon_source(decoded, limit);
+        let rgba = source.as_rgba8().expect("cache only 8-bit RGBA artwork");
+        let expected = edge.min(limit);
+        assert_eq!(rgba.dimensions(), (expected, expected));
+        assert_eq!(rgba.as_raw().len(), (expected * expected * 4) as usize);
+        assert_eq!(rgba.get_pixel(0, 0).0, [17, 119, 255, 128]);
+    }
+}

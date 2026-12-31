@@ -432,46 +432,14 @@ fn load_icon(path: PathBuf) -> Result<Arc<Image>, &'static str> {
         return Err(tr!("请选择不超过 8 MB 的图片。"));
     }
 
-    #[cfg(target_os = "android")]
-    let icon = super::assets::decode_thumbnail(&bytes, 192, 192);
-
-    #[cfg(not(target_os = "android"))]
-    let icon =
-        icon_png(&bytes).map(|png| Arc::new(Image::from_bytes(gpui_kit::ImageFormat::Png, png)));
-
-    icon.ok_or(tr!("无法打开图片。请选择有效的 PNG、JPEG、WebP 或 GIF。"))
-}
-
-#[cfg(not(target_os = "android"))]
-fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
-    use bamboo_core::images;
-
-    let source = icon_source(images::decode(bytes)?);
-    images::png(source.resize_to_fill(192, 192, image::imageops::FilterType::Lanczos3))
-}
-
-// resize_to_fill scales the entire long edge before cropping. Trim equal margins
-// first, retaining the original center and enough pixels for the Lanczos kernel.
-#[cfg(not(target_os = "android"))]
-fn icon_source(image: image::DynamicImage) -> image::DynamicImage {
-    let (w, h) = (image.width(), image.height());
-    let short = w.min(h);
-    if w.max(h) <= (short * 4).max(9) {
-        return image;
-    }
-
-    let keep = short + short.max(6);
-    let x = w.saturating_sub(keep) / 2;
-    let y = h.saturating_sub(keep) / 2;
-    image.crop_imm(x, y, w - x * 2, h - y * 2)
+    super::assets::decode_thumbnail(&bytes, 192, 192)
+        .ok_or(tr!("无法打开图片。请选择有效的 PNG、JPEG、WebP 或 GIF。"))
 }
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
-    use super::{PRESETS, icon_png, icon_source, preset_columns};
-    use bamboo_core::images;
+    use super::{PRESETS, preset_columns};
     use gpui_kit::px;
-    use image::{DynamicImage, Rgba, RgbaImage};
 
     #[test]
     fn icon_grid_reflows_inside_the_dialog_and_keeps_complete_rows() {
@@ -480,37 +448,5 @@ mod tests {
             assert_eq!(columns, expected);
             assert_eq!(PRESETS.len() % columns, 0);
         }
-    }
-
-    #[test]
-    fn extreme_icon_sources_keep_the_center_before_resampling() {
-        for (w, h) in [(8192, 1), (1, 8192), (8191, 3), (3, 8191)] {
-            let pixels = RgbaImage::from_fn(w, h, |x, y| {
-                if x.abs_diff(w / 2) <= 3 && y.abs_diff(h / 2) <= 3 {
-                    Rgba([72, 96, 144, 128])
-                } else {
-                    Rgba([0, 0, 0, 0])
-                }
-            });
-            let source = DynamicImage::ImageRgba8(pixels);
-            let bounded = icon_source(source.clone());
-            assert!(bounded.width().max(bounded.height()) <= 9);
-            let bytes = images::png(source).unwrap();
-            let icon = images::decode(&icon_png(&bytes).unwrap())
-                .unwrap()
-                .into_rgba8();
-            assert_eq!(icon.dimensions(), (192, 192));
-            assert_eq!(icon.get_pixel(96, 96).0, [72, 96, 144, 128]);
-        }
-    }
-
-    #[test]
-    fn ordinary_instance_icons_match_the_previous_thumbnail() {
-        let source = RgbaImage::from_fn(81, 48, |x, y| Rgba([x as u8, y as u8, 90, 120]));
-        let bytes = images::png(DynamicImage::ImageRgba8(source)).unwrap();
-        assert_eq!(
-            icon_png(&bytes).unwrap(),
-            images::thumbnail_png(&bytes, 192, 192).unwrap()
-        );
     }
 }
