@@ -565,7 +565,7 @@ impl RollerInk {
     }
 }
 
-fn ink(text: SharedString, pose: Pose, center: bool) -> impl IntoElement {
+pub(super) fn ink(text: SharedString, pose: Pose, center: bool) -> impl IntoElement {
     canvas(
         move |_, window, _| RollerInk::new(text, pose, window),
         move |bounds, ink, window, cx| ink.paint(bounds, center, window, cx),
