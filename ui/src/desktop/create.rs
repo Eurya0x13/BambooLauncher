@@ -10,12 +10,12 @@ pub(super) use quick::Composer;
 use bamboo_core::download::catalog_request;
 use std::{collections::HashMap, sync::Arc};
 
+use gpui_kit::InteractiveElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement as _, ScrollStrategy, Styled as _,
     UniformListScrollHandle, Window, div, uniform_list,
 };
-use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, IconName, list_scrollbar, loading_indicator, palette,

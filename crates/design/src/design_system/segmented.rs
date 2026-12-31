@@ -184,7 +184,7 @@ impl RenderOnce for Segments {
             rtl,
             select: select.clone(),
         };
-        let (pose, pointer, track) = rail::render(id, selected, scrub, window, cx);
+        let (pose, pointer, track, sensor) = rail::render(id, selected, scrub, window, cx);
         let keyboard = window.last_input_was_keyboard();
         let padding = SPACE_S3 + SPACE_MICRO;
         let focus = (0..count)
@@ -278,6 +278,7 @@ impl RenderOnce for Segments {
                     }
                 })
             }))
+            .child(sensor)
             .on_key_down(move |event, window, cx| {
                 let key = &event.keystroke;
                 if key.modifiers.modified() || window.default_prevented() {

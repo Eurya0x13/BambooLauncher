@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, Pixels, Point};
+use bamboo_design::{design_system::gesture_tuning, pointer::Transform2d};
+use gpui_kit::{Context, Pixels, Point, TouchPhase, Window, px};
 
 use crate::{
     motion::Slot,
@@ -14,13 +15,14 @@ impl Drag {
         &mut self,
         p: Point<Pixels>,
         now: Instant,
+        slop: Pixels,
     ) -> Option<(Point<Pixels>, f32)> {
         // Android often repeats the last move on lift. Neither zero the camera
         // velocity nor restart the release timeout on a stationary sample.
         if self.last == p {
             return None;
         }
-        self.moved |= (p - self.start).magnitude() > 5.;
+        self.moved |= (p - self.start).magnitude() > f64::from(slop);
         if !self.moved {
             return None;
         }
@@ -51,14 +53,74 @@ impl Stage {
         }
     }
 
-    pub(super) fn begin(
+    pub(super) fn transform(&mut self, step: Transform2d, window: &Window, cx: &mut Context<Self>) {
+        use TouchPhase::*;
+        match step {
+            Transform2d::Drag {
+                phase,
+                position,
+                time,
+                touch,
+                secondary,
+                resumed,
+                ..
+            } => match phase {
+                Started => {
+                    let pan = (self.placement.full || self.placement.overview_only)
+                        && !touch
+                        && (secondary || window.modifiers().shift);
+                    self.begin(position, pan, touch, resumed, time, cx);
+                }
+                Moved | Ended => {
+                    let slop = if touch {
+                        gesture_tuning(window).touch_slop
+                    } else {
+                        px(5.)
+                    };
+                    self.drag_to(position, time, slop, cx);
+                    if phase == Ended {
+                        self.end(
+                            self.bounds.contains(&position).then_some(position),
+                            time,
+                            cx,
+                        );
+                    }
+                }
+                Cancelled => self.end(None, time, cx),
+            },
+            Transform2d::Pinch(e) => match e.phase {
+                Started => {
+                    self.drag = None;
+                    self.hot = None;
+                    self.rig.stop();
+                    if !self.placement.full && !self.placement.overview_only {
+                        cx.emit(Signal::Expand);
+                    }
+                    self.pinch = Some(e.position);
+                    cx.notify();
+                }
+                Moved => {
+                    self.zoom(e.position, 1. + e.delta, true, cx);
+                    self.pinch = Some(e.position);
+                }
+                Ended | Cancelled => {
+                    self.pinch = None;
+                    cx.notify();
+                }
+            },
+        }
+    }
+
+    fn begin(
         &mut self,
         position: Point<Pixels>,
         pan: bool,
         touch: bool,
+        resumed: bool,
+        time: Instant,
         cx: &mut Context<Self>,
     ) {
-        let shot = self.hit(position, touch);
+        let shot = (!resumed).then(|| self.hit(position, touch)).flatten();
         self.rig.stop();
         self.hot = if pan { None } else { shot };
         self.interrupt();
@@ -66,18 +128,18 @@ impl Stage {
             shot,
             start: position,
             last: position,
-            stamp: Instant::now(),
+            stamp: time,
             pan,
-            moved: false,
+            moved: resumed,
         });
         cx.emit(Signal::Camera);
         cx.notify();
     }
 
-    pub(super) fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, p: Point<Pixels>, time: Instant, slop: Pixels, cx: &mut Context<Self>) {
         let slot = self.slot();
         let Some(drag) = &mut self.drag else { return };
-        let Some((delta, elapsed)) = drag.sample(p, Instant::now()) else {
+        let Some((delta, elapsed)) = drag.sample(p, time, slop) else {
             return;
         };
         let speed = self
@@ -120,9 +182,9 @@ impl Stage {
         }
     }
 
-    pub(super) fn end(&mut self, p: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+    fn end(&mut self, p: Option<Point<Pixels>>, time: Instant, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
-        if drag.stamp.elapsed() > Duration::from_millis(80) || p.is_none() {
+        if time.saturating_duration_since(drag.stamp) > Duration::from_millis(80) || p.is_none() {
             self.rig.stop();
         }
         self.hot = None;

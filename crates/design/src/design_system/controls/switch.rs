@@ -10,10 +10,7 @@ use super::*;
 use crate::design_system::{FollowSpring, smooth};
 use animation::Motion;
 use gesture::{Contact, gesture_sensor};
-use gpui_kit::{
-    ClickEvent, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Point, TouchPhase,
-};
+use gpui_kit::{ClickEvent, HitboxBehavior, Point, TouchPhase};
 pub(super) use paint::subtle_stroke;
 
 const STRETCH_START: f32 = 24.;

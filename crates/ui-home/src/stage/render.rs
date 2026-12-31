@@ -1,9 +1,10 @@
 use std::{sync::Arc, time::Instant};
 
+use bamboo_design::pointer::transform_2d;
 use gpui_kit::{
-    Context, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    ObjectFit, ParentElement, Render, RenderImage, ScrollSource, Styled, StyledImage,
-    TouchDragEvent, TouchPhase, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    Context, HitboxBehavior, InteractiveElement, IntoElement, MouseMoveEvent, ObjectFit,
+    ParentElement, Render, RenderImage, ScrollSource, Styled, StyledImage, Window, canvas, div,
+    img, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     terrain::{Shot, World},
 };
 
-use super::{Signal, Stage, pointer_look, still, wheel_scale};
+use super::{Stage, pointer_look, still, wheel_scale};
 
 fn picture(dest: Slot, image: Arc<RenderImage>, opacity: f32) -> gpui_kit::Img {
     img(image)
@@ -282,34 +283,17 @@ impl Render for Stage {
                     move |bounds, hitbox, window, cx| {
                         let _ = stage.update(cx, |this, _| this.bounds = bounds);
                         let touch = stage.clone();
-                        let mouse_hit = hitbox.clone();
-                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                            if !phase.bubble() {
-                                return;
-                            }
-
-                            let _ = touch.update(cx, |this, cx| {
-                                if e.phase == TouchPhase::Started {
-                                    if window.default_prevented() || !hitbox.is_hovered(window) {
-                                        return;
-                                    }
-                                    this.begin(e.start_position, false, true, cx);
-                                }
-                                if this.drag.is_none() {
-                                    return;
-                                }
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                if e.phase != TouchPhase::Cancelled {
-                                    this.drag_to(e.position, cx);
-                                }
-                                match e.phase {
-                                    TouchPhase::Ended => this.end(Some(e.position), cx),
-                                    TouchPhase::Cancelled => this.end(None, cx),
-                                    _ => {}
-                                }
-                            });
-                        });
+                        transform_2d(
+                            "terrain-transform",
+                            &hitbox,
+                            true,
+                            window,
+                            cx,
+                            move |step, window, cx| {
+                                let _ =
+                                    touch.update(cx, |this, cx| this.transform(step, window, cx));
+                            },
+                        );
 
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                             if !phase.capture() || !window.is_window_active() {
@@ -317,11 +301,10 @@ impl Render for Stage {
                             }
                             let _ = stage.update(cx, |this, cx| {
                                 if e.pressed_button.is_some() {
-                                    this.drag_to(e.position, cx);
                                     return;
                                 }
 
-                                let hot = mouse_hit
+                                let hot = hitbox
                                     .is_hovered(window)
                                     .then(|| this.hit(e.position, false))
                                     .flatten();
@@ -351,47 +334,7 @@ impl Render for Stage {
                     this.zoom(e.position, wheel_scale(d), false, cx);
                     cx.stop_propagation();
                 }
-            }))
-            .on_pinch(cx.listener(|this, e: &gpui_kit::PinchEvent, _, cx| {
-                match e.phase {
-                    TouchPhase::Started => {
-                        this.drag = None;
-                        this.hot = None;
-                        this.rig.stop();
-                        if !this.placement.full && !this.placement.overview_only {
-                            cx.emit(Signal::Expand);
-                        }
-                        this.pinch = Some(e.position);
-                        cx.notify();
-                    }
-                    TouchPhase::Moved => {
-                        this.zoom(e.position, 1. + e.delta, true, cx);
-                        this.pinch = Some(e.position);
-                    }
-                    TouchPhase::Ended | TouchPhase::Cancelled => this.pinch = None,
-                }
-                cx.stop_propagation();
             }));
-
-        let mut surface = surface;
-        for button in [MouseButton::Left, MouseButton::Right] {
-            surface = surface
-                .on_mouse_down(
-                    button,
-                    cx.listener(move |this, e: &gpui_kit::MouseDownEvent, window, cx| {
-                        let pan = (this.placement.full || this.placement.overview_only)
-                            && (button == MouseButton::Right || e.modifiers.shift);
-                        this.begin(e.position, pan, window.last_input_was_touch(), cx);
-                    }),
-                )
-                .on_mouse_up(
-                    button,
-                    cx.listener(|this, e: &gpui_kit::MouseUpEvent, _, cx| {
-                        this.end(Some(e.position), cx);
-                    }),
-                )
-                .on_mouse_up_out(button, cx.listener(|this, _, _, cx| this.end(None, cx)));
-        }
 
         layer.child(surface)
     }

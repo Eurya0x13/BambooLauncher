@@ -4,11 +4,9 @@
 // waits for the release position and lets a vertical pan scroll the parent.
 
 use super::lift::Feedback;
-use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press, tokens::logical};
-use gpui_kit::{
-    App, Bounds, Hitbox, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, TouchPhase, Window,
-};
+use crate::design_system::{AxisDrag, gesture::TouchThresholds, tokens::logical};
+use crate::pointer::axis_drag;
+use gpui_kit::{App, Bounds, Hitbox, Pixels, Point, PointerKind, TouchPhase, Window};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 pub(super) type Select = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
@@ -344,12 +342,12 @@ impl Scrub {
         };
         let update = {
             let pointer = pointer.clone();
-            move |at| {
+            move |at, bounds| {
                 if let Some(mut contact) = pointer.contact.get() {
                     // Preserve where the finger grabbed the thumb, just as
                     // Mochi uses startPos + indexAt(current) - indexAt(down).
                     contact.slot_delta = Some(coordinate(at) - coordinate(contact.start));
-                    contact.drag(at, track);
+                    contact.drag(at, bounds);
                     pointer.record(Some(contact), Instant::now());
                 }
             }
@@ -370,78 +368,27 @@ impl Scrub {
                 cx.notify(view);
             }
         };
-        let mouse = pointer.clone();
-        let down = start.clone();
-        let area = hit.clone();
-        let press = pointer.clone();
-        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-            if e.button != MouseButton::Left || window.last_input_was_touch() {
-                return;
-            }
-            if phase.capture() {
-                if area.is_hovered(window) && down(e.position, None) {
-                    cx.notify(view);
-                }
-            } else if area.is_hovered(window)
-                && press
-                    .contact
-                    .get()
-                    .is_some_and(|c| c.on_thumb && c.touch.is_none())
-            {
-                // The cells have already had their focus event. Do not start a page
-                // swipe or an elastic edge pull behind a held thumb.
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        });
-        let drag = update.clone();
-        let lost = finish.clone();
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-            if phase.capture() && mouse.contact.get().is_some_and(|c| c.touch.is_none()) {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    drag(e.position);
-                    cx.notify(view);
-                } else {
-                    lost(true, window, cx);
-                }
-            }
-        });
-        let mouse = pointer.clone();
-        let release = finish.clone();
-        let last = update.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-            if phase.capture()
-                && e.button == MouseButton::Left
-                && mouse.contact.get().is_some_and(|c| c.touch.is_none())
-            {
-                last(e.position);
-                release(false, window, cx);
-            }
-        });
-        let mouse = pointer.clone();
-        let cancel = finish.clone();
-        window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-            if phase.capture()
-                && lost_mouse_press(e)
-                && mouse.contact.get().is_some_and(|c| c.touch.is_none())
-            {
-                cancel(true, window, cx);
-            }
-        });
-
-        crate::design_system::AxisDrag::Horizontal.observe(hit, window, move |e, window, cx| {
+        axis_drag(&hit, AxisDrag::Horizontal, window, move |e, window, cx| {
+            let touch = e.kind == PointerKind::Touch;
             if e.phase == TouchPhase::Started {
-                if !start(e.start_position, Some(TouchThresholds::new(window))) {
+                if pointer.contact.get().is_some()
+                    || !start(e.position, touch.then(|| TouchThresholds::new(window)))
+                {
                     return false;
                 }
-            } else if !pointer.contact.get().is_some_and(|c| c.touch.is_some()) {
+            } else if !pointer
+                .contact
+                .get()
+                .is_some_and(|c| c.touch.is_some() == touch)
+            {
                 return false;
             }
             match e.phase {
                 TouchPhase::Started => {}
-                TouchPhase::Moved => update(e.position),
+                TouchPhase::Moved => update(e.position, e.bounds()),
                 TouchPhase::Ended => {
-                    update(e.position);
+                    e.consume_down();
+                    update(e.position, e.bounds());
                     finish(false, window, cx);
                 }
                 TouchPhase::Cancelled => finish(true, window, cx),

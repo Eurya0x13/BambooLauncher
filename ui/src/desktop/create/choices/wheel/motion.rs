@@ -73,7 +73,7 @@ impl Motion {
         self.sample = now;
     }
 
-    /// Project the mouse release in rows, then use the same integer target
+    /// Project the pointer release in rows, then use the same integer target
     /// for the landing animation and for a click on Next during deceleration.
     pub fn release(&mut self, speed: f32, now: Instant) {
         let travel = (speed * 0.14).clamp(-9., 9.);
@@ -123,48 +123,43 @@ impl Motion {
 }
 
 pub struct Drag {
-    pub item: Option<usize>,
-    origin: f32,
+    pub initial: usize,
     last: f32,
-    time: Instant,
+    time_ns: u64,
     speed: f32,
     pub moved: bool,
 }
 
 impl Drag {
-    pub fn begin(item: Option<usize>, y: f32, now: Instant) -> Self {
+    pub fn begin(initial: usize, y: f32, time_ns: u64) -> Self {
         Self {
-            item,
-            origin: y,
+            initial,
             last: y,
-            time: now,
+            time_ns,
             speed: 0.,
             moved: false,
         }
     }
 
-    /// Positions are in logical pixels, velocity and displacement in rows.
-    pub fn update(&mut self, y: f32, pitch: f32, now: Instant) -> f32 {
-        if !self.moved && (y - self.origin).abs() < 5. {
-            return 0.;
-        }
+    /// The axis recognizer has already resolved slop. Keep the full first delta
+    /// and use hardware intervals even when several moves arrive in one frame.
+    pub fn update(&mut self, y: f32, pitch: f32, time_ns: u64) -> f32 {
         let delta = (self.last - y) / pitch;
         if delta != 0. {
-            let dt = now
-                .saturating_duration_since(self.time)
-                .as_secs_f32()
-                .max(0.008);
-            let blend = 1. - (-dt / 0.042).exp();
-            self.speed += (delta / dt - self.speed) * blend;
-            self.time = now;
+            let dt = Duration::from_nanos(time_ns.saturating_sub(self.time_ns)).as_secs_f32();
+            if dt > 0. {
+                let blend = 1. - (-dt / 0.042).exp();
+                self.speed += (delta / dt - self.speed) * blend;
+            }
+            self.time_ns = time_ns;
             self.last = y;
             self.moved = true;
         }
         delta
     }
 
-    pub fn speed(&self, now: Instant) -> f32 {
-        let age = now.saturating_duration_since(self.time).as_secs_f32();
+    pub fn speed(&self, time_ns: u64) -> f32 {
+        let age = Duration::from_nanos(time_ns.saturating_sub(self.time_ns)).as_secs_f32();
         self.speed * (1. - age / 0.1).clamp(0., 1.)
     }
 }
@@ -175,17 +170,28 @@ mod tests {
 
     #[test]
     fn a_drag_never_reverts_to_a_click_and_a_pause_cancels_momentum() {
-        let start = Instant::now();
-        let mut drag = Drag::begin(Some(2), 200., start);
-        assert_eq!(drag.item, Some(2));
-        assert_eq!(drag.update(196., 60., start), 0.);
+        let mut drag = Drag::begin(2, 200., 0);
+        assert_eq!(drag.initial, 2);
+        assert_eq!(drag.update(200., 60., 0), 0.);
         assert!(!drag.moved);
-        let next = start + Duration::from_millis(40);
-        assert_eq!(drag.update(140., 60., next), 1.);
-        assert!(drag.speed(next) > 0.);
-        assert_eq!(drag.speed(next + Duration::from_millis(110)), 0.);
-        drag.update(200., 60., next + Duration::from_millis(120));
+        assert_eq!(drag.update(140., 60., 40_000_000), 1.);
+        assert!(drag.speed(40_000_000) > 0.);
+        assert_eq!(drag.speed(150_000_000), 0.);
+        drag.update(200., 60., 160_000_000);
         assert!(drag.moved);
+    }
+
+    #[test]
+    fn batched_samples_keep_their_velocity_and_reverse_without_an_extra_slop() {
+        let mut batch = Drag::begin(2, 200., 0);
+        let mut single = Drag::begin(2, 200., 0);
+        for i in 1..=4 {
+            batch.update(200. - i as f32 * 8., 64., i * 4_000_000);
+        }
+        single.update(168., 64., 16_000_000);
+        assert!((batch.speed(16_000_000) - single.speed(16_000_000)).abs() < 0.001);
+        assert_eq!(batch.update(170., 64., 16_000_000), -2. / 64.);
+        assert!(batch.speed(16_000_000).is_finite());
     }
 
     #[test]

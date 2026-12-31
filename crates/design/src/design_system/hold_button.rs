@@ -4,12 +4,12 @@
 //! There is no ordinary click or dialog-submit action that can complete a hold.
 
 use super::{Continuous as _, Curve, LayoutDirection, palette, press, tokens::*};
+use crate::pointer::hold_confirm::hold_confirm;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::{
     App, ContentMask, ElementId, FocusHandle, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    PinchEvent, Pixels, RenderOnce, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TouchDragEvent, TouchPhase, Window,
+    ParentElement as _, Pixels, PointerId, PointerKind, RenderOnce, Role, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     accesskit::Action, canvas, div, prelude::FluentBuilder as _,
 };
 use std::{
@@ -93,6 +93,8 @@ enum Phase {
 struct Hold {
     phase: Phase,
     pressed: u8,
+    pointer: Option<PointerId>,
+    generation: u64,
     duration: Duration,
 }
 
@@ -101,6 +103,8 @@ impl Hold {
         Self {
             phase: Phase::Idle,
             pressed: 0,
+            pointer: None,
+            generation: 0,
             duration,
         }
     }
@@ -117,6 +121,9 @@ impl Hold {
 
     fn release(&mut self, source: Source, now: Instant) {
         self.pressed &= !source.bit();
+        if matches!(source, Source::Mouse | Source::Touch) {
+            self.pointer = None;
+        }
         if let Phase::Holding(owner, start) = self.phase
             && owner == source
         {
@@ -124,8 +131,9 @@ impl Hold {
         }
     }
 
-    fn pinch(&mut self, phase: TouchPhase, now: Instant) -> bool {
-        if phase != TouchPhase::Started || self.pressed & Source::Touch.bit() == 0 {
+    fn check_contact(&mut self, generation: u64, count: usize, now: Instant) -> bool {
+        if self.pressed & Source::Touch.bit() == 0 || (self.generation == generation && count == 1)
+        {
             return false;
         }
         self.release(Source::Touch, now);
@@ -377,24 +385,23 @@ impl RenderOnce for HoldButton {
     }
 }
 
-fn keeps_touch_hold(event: &TouchDragEvent, slop: Pixels) -> bool {
-    let delta = event.position - event.start_position;
-    event.phase == TouchPhase::Moved && delta.x.abs() <= slop && delta.y.abs() <= slop
-}
-
 fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |bounds, hit, window, cx| {
+        move |_, hit, window, cx| {
             let view = window.current_view();
             let mut state = hold.get();
             let now = Instant::now();
+            // A second contact outside this button never visits its bound chain.
+            // Generation also detects a second finger lifted between paint frames.
+            if state.check_contact(window.touch_generation(), window.active_touch_count(), now) {
+                hold.set(state);
+            }
             // Do not leave an independent timer running when the control is unmounted.
             if matches!(state.phase, Phase::Holding(Source::Mouse, _)) && !hit.is_hovered(window) {
                 state.release(Source::Mouse, now);
                 hold.set(state);
             }
-            #[cfg(target_os = "android")]
             let touch = matches!(state.phase, Phase::Holding(Source::Touch, _));
             if window.is_window_active() && focus.is_focused(window) && state.complete(now, false) {
                 hold.set(state);
@@ -403,6 +410,9 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                 window.defer(cx, move |window, cx| {
                     if window.is_window_active()
                         && owner.is_focused(window)
+                        && (!touch
+                            || (window.active_touch_count() == 1
+                                && window.touch_generation() == state.generation))
                         && pending.upgrade().is_some_and(
                             |h| matches!(h.get().phase, Phase::Confirmed(at) if at == now),
                         )
@@ -416,60 +426,6 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                 });
             }
 
-            let down = hold.clone();
-            let mouse = hit.clone();
-            let target = focus.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if !phase.bubble()
-                    || !mouse.is_hovered(window)
-                    || !window.is_window_active()
-                    || window.last_input_was_touch()
-                    || window.default_prevented()
-                    || e.button != MouseButton::Left
-                {
-                    return;
-                }
-                target.focus(window, cx);
-                let mut state = down.get();
-                state.press(Source::Mouse, false, Instant::now());
-                down.set(state);
-                cx.notify(view);
-                cx.stop_propagation();
-            });
-            let release = {
-                let hold = hold.clone();
-                move |source: Source, cx: &mut App| {
-                    let mut state = hold.get();
-                    if state.pressed & source.bit() != 0 {
-                        state.release(source, Instant::now());
-                        hold.set(state);
-                        cx.notify(view);
-                    }
-                }
-            };
-            let moved = release.clone();
-            let mouse = hit.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture()
-                    && (e.pressed_button != Some(MouseButton::Left)
-                        || !bounds.contains(&e.position)
-                        || !mouse.is_hovered(window))
-                {
-                    moved(Source::Mouse, cx);
-                }
-            });
-            let up = release.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                if phase.capture() && e.button == MouseButton::Left {
-                    up(Source::Mouse, cx);
-                }
-            });
-            let exit = release.clone();
-            window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                if phase.capture() {
-                    exit(Source::Mouse, cx);
-                }
-            });
             let scroll = hold.clone();
             window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                 if phase.capture() && scroll.get().pressed != 0 {
@@ -478,49 +434,28 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                 }
             });
 
-            // GPUI keeps a claimed drag alive when another finger lands. Android
-            // sends Pinch first, even when the midpoint is outside this button.
-            let pinch = hold.clone();
-            window.on_mouse_event(move |e: &PinchEvent, phase, _, cx| {
-                let mut state = pinch.get();
-                if phase.capture() && state.pinch(e.phase, Instant::now()) {
-                    pinch.set(state);
-                    cx.notify(view);
-                }
-            });
-
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                let start = e.start_position;
-                if e.phase == TouchPhase::Started {
-                    if !hit.is_hovered(window)
-                        || !window.is_window_active()
-                        || window.default_prevented()
-                        || !bounds.contains(&start)
-                    {
-                        return;
+            hold_confirm(&hit, window, move |e, pressed, window, cx| {
+                let mut state = hold.get();
+                let source = match e.kind {
+                    PointerKind::Touch => Source::Touch,
+                    PointerKind::Mouse => Source::Mouse,
+                };
+                if pressed {
+                    if state.pointer.is_some() {
+                        return false;
                     }
                     focus.focus(window, cx);
-                    let mut state = hold.get();
-                    state.press(Source::Touch, false, Instant::now());
-                    hold.set(state);
-                    cx.notify(view);
-                    // The recognizer cancels us before handing a vertical swipe
-                    // to the parent. Horizontal movement also disarms the hold.
-                    window.claim_horizontal_touch_drag();
-                } else if hold.get().pressed & Source::Touch.bit() == 0 {
-                    return;
+                    state.pointer = Some(e.event.id);
+                    state.generation = window.touch_generation();
+                    state.press(source, false, Instant::now());
+                } else if state.pointer == Some(e.event.id) {
+                    state.release(source, Instant::now());
                 } else {
-                    window.prevent_default();
-                    if !bounds.contains(&e.position)
-                        || !keeps_touch_hold(e, super::gesture_tuning(window).touch_slop)
-                    {
-                        release(Source::Touch, cx);
-                    }
+                    return false;
                 }
-                cx.stop_propagation();
+                hold.set(state);
+                cx.notify(view);
+                true
             });
         },
     )
@@ -585,22 +520,16 @@ mod tests {
         let slop = gpui_kit::px(13.);
         let start = Instant::now();
         let end = start + MOTION_HOLD_CONFIRM;
-        let mut event = TouchDragEvent {
-            phase: TouchPhase::Moved,
-            start_position: Default::default(),
-            position: gpui_kit::point(slop, Pixels::ZERO),
-        };
-        assert!(keeps_touch_hold(&event, slop));
-        event.position.x += gpui_kit::px(1.);
+        use crate::pointer::hold_confirm::within_slop;
+        let mut delta = gpui_kit::point(slop, Pixels::ZERO);
+        assert!(within_slop(delta, slop));
+        delta.x += gpui_kit::px(1.);
         let mut state = Hold::new(MOTION_HOLD_CONFIRM);
         state.press(Source::Touch, false, start);
-        if !keeps_touch_hold(&event, slop) {
+        if !within_slop(delta, slop) {
             state.release(Source::Touch, end - Duration::from_millis(1));
         }
         assert!(!state.complete(end, false));
-        event.position = event.start_position;
-        event.phase = TouchPhase::Cancelled;
-        assert!(!keeps_touch_hold(&event, slop));
     }
 
     #[test]
@@ -609,8 +538,10 @@ mod tests {
         let end = now + MOTION_HOLD_CONFIRM;
         let mut state = Hold::new(MOTION_HOLD_CONFIRM);
         state.press(Source::Touch, false, now);
-        assert!(state.pinch(TouchPhase::Started, end - Duration::from_millis(1)));
-        assert!(!state.pinch(TouchPhase::Ended, end));
+        assert!(!state.check_contact(0, 1, now));
+        // A second finger landed outside the button and lifted between frames.
+        assert!(state.check_contact(1, 1, end - Duration::from_millis(1)));
+        assert!(!state.check_contact(1, 1, end));
         assert!(!state.complete(end, false));
         let fresh = end + MOTION_HOLD_CONFIRM;
         assert!(!state.complete(fresh, false));
@@ -626,7 +557,7 @@ mod tests {
         for source in [Source::Mouse, Source::Enter, Source::Space, Source::Reader] {
             let mut state = Hold::new(MOTION_HOLD_CONFIRM);
             state.press(source, false, now);
-            assert!(!state.pinch(TouchPhase::Started, now));
+            assert!(!state.check_contact(2, 2, now));
             assert!(state.complete(now + MOTION_HOLD_CONFIRM, source == Source::Reader));
         }
     }

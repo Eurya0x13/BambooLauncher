@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! MochiPageControl.kt (8cecc3d1). The hold only arms the scrub. Movement selects.
 use super::{Pagination, Select, geometry::index_at};
-use crate::design_system::{forward_pan, lost_mouse_press, tokens::MOTION_PAGE_SCRUB_HOLD};
+use crate::design_system::{AxisDrag, tokens::MOTION_PAGE_SCRUB_HOLD};
+use bamboo_design::pointer::axis_drag_with_hold;
 use gpui_kit::{
-    App, Div, FocusHandle, HitboxBehavior, InteractiveElement as _, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point,
-    ScrollEvent, Stateful, StatefulInteractiveElement as _, Styled as _, Task, TouchDragEvent,
-    TouchPhase, Window, accesskit::Action, canvas,
+    App, Div, FocusHandle, HitboxBehavior, InteractiveElement as _, ParentElement as _, Pixels,
+    Point, PointerEvent, PointerKind, ScrollEvent, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Task, TouchId, TouchPhase, Window, accesskit::Action, canvas,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -20,11 +20,11 @@ type Location = Point<Pixels>;
 enum Phase {
     Waiting(Instant),
     Scrub(usize),
-    Pan(Pixels),
 }
 
 #[derive(Clone, Copy)]
 struct Contact {
+    id: TouchId,
     start: Location,
     slop: Pixels,
     touch: bool,
@@ -36,7 +36,6 @@ enum Effect {
     Yield,
     Consume,
     Select(usize, bool),
-    Pan(TouchPhase, Pixels),
     Release,
 }
 
@@ -66,15 +65,12 @@ impl Pointer {
         self.contact.take()
     }
 
-    fn cancel(&self, window: &mut Window, cx: &mut App) {
-        if let Some(p) = self.take() {
-            match p.phase {
-                Phase::Pan(_) => {
-                    forward_pan(p.start, TouchPhase::Cancelled, Pixels::ZERO, window, cx)
-                }
-                Phase::Scrub(_) => window.refresh(),
-                Phase::Waiting(_) => {}
-            }
+    fn cancel(&self, window: &mut Window) {
+        if self
+            .take()
+            .is_some_and(|p| matches!(p.phase, Phase::Scrub(_)))
+        {
+            window.refresh();
         }
     }
 
@@ -96,30 +92,31 @@ impl Pointer {
 
     fn begin(
         self: &Rc<Self>,
-        start: Location,
-        touch: bool,
+        event: &PointerEvent,
         focus: &FocusHandle,
         view: gpui_kit::EntityId,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        if !active(window) || cx.has_active_drag() || window.default_prevented() {
-            return;
+    ) -> bool {
+        if !active(window) || cx.has_active_drag() {
+            return false;
         }
         if self.contact.get().is_some() {
-            self.cancel(window, cx);
-            return;
+            self.cancel(window);
+            return false;
         }
+        let touch = event.kind == PointerKind::Touch;
         focus.focus(window, cx);
         let tuning = bamboo_design::design_system::gesture_tuning(window);
         let delay = if touch {
             tuning.long_press_duration
         } else {
-            tuning.long_press_duration.min(MOTION_PAGE_SCRUB_HOLD)
+            MOTION_PAGE_SCRUB_HOLD
         };
         let deadline = Instant::now() + delay;
         self.contact.set(Some(Contact {
-            start,
+            id: event.event.id,
+            start: event.event.position,
             slop: tuning.touch_slop,
             touch,
             phase: Phase::Waiting(deadline),
@@ -147,8 +144,7 @@ impl Pointer {
             });
         });
         self.timer.set(Some(timer));
-        window.prevent_default();
-        cx.stop_propagation();
+        true
     }
 
     // Input and the foreground timer can resume in either order after a stalled frame.
@@ -158,7 +154,7 @@ impl Pointer {
 
     fn advance(
         &self,
-        mut p: Contact,
+        p: Contact,
         at: Location,
         end: bool,
         center: Pixels,
@@ -173,12 +169,8 @@ impl Pointer {
                 let slop = if p.touch { p.slop } else { p.slop * scale };
                 if (at - p.start).magnitude() > f64::from(f32::from(slop)) {
                     self.take();
-                    if !p.touch || end {
-                        return Effect::Yield;
-                    }
-                    p.phase = Phase::Pan(at.y);
-                    self.contact.set(Some(p));
-                    return Effect::Pan(TouchPhase::Started, at.y - p.start.y);
+                    // Leave the physical stream to the parent, including the first delta.
+                    return Effect::Yield;
                 }
                 if !end {
                     return Effect::Yield;
@@ -190,12 +182,6 @@ impl Pointer {
                     return Effect::Select(i, false);
                 }
                 Effect::Consume
-            }
-            Phase::Pan(_) if end => Effect::Pan(TouchPhase::Ended, Pixels::ZERO),
-            Phase::Pan(previous) => {
-                p.phase = Phase::Pan(at.y);
-                self.contact.set(Some(p));
-                Effect::Pan(TouchPhase::Moved, at.y - previous)
             }
             Phase::Scrub(_) if end => Effect::Release,
             Phase::Scrub(_) => {
@@ -256,12 +242,12 @@ pub(super) fn bind(
     gesture: Gesture,
     select: Select,
     window: &mut Window,
-    cx: &mut App,
+    _cx: &mut App,
 ) -> Stateful<Div> {
     let pointer = gesture.0;
     pointer.position.set(position);
     if pointer.layout.replace((pager.pages, rtl)) != (pager.pages, rtl) || !active(window) {
-        pointer.cancel(window, cx);
+        pointer.cancel(window);
     }
 
     let keys = pointer.clone();
@@ -272,12 +258,12 @@ pub(super) fn bind(
         }
         let key = e.keystroke.key.as_str();
         if let Some(index) = key_page(pager, rtl, key) {
-            keys.cancel(window, cx);
+            keys.cancel(window);
             if index != pager.current {
                 choose(&step, index, false, window, cx);
             }
         } else if key == "escape" && keys.contact.get().is_some() {
-            keys.cancel(window, cx);
+            keys.cancel(window);
         } else {
             return;
         }
@@ -289,7 +275,7 @@ pub(super) fn bind(
         let step = select.clone();
         root = root.on_a11y_action(action, move |_, window, cx| {
             if active(window) {
-                reader.cancel(window, cx);
+                reader.cancel(window);
                 if let Some(index) = pager.neighbor(next) {
                     choose(&step, index, false, window, cx);
                 }
@@ -307,126 +293,68 @@ pub(super) fn bind(
                 let blur = watch.clone();
                 let activation = watch.clone();
                 [
-                    cx.on_blur(&handle, window, move |_, window, cx| {
-                        blur.cancel(window, cx)
-                    }),
-                    cx.observe_window_activation(window, move |_, window, cx| {
+                    cx.on_blur(&handle, window, move |_, window, _| blur.cancel(window)),
+                    cx.observe_window_activation(window, move |_, window, _| {
                         if !window.is_window_active() {
-                            activation.cancel(window, cx);
+                            activation.cancel(window);
                         }
                     }),
-                    window.observe_window_visibility(move |shown, window, cx| {
+                    window.observe_window_visibility(move |shown, window, _| {
                         if !shown.is_visible() {
-                            watch.cancel(window, cx);
+                            watch.cancel(window);
                         }
                     }),
                 ]
             });
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
-        move |bounds, hit, window, _| {
-            let scale = f32::from(window.rem_size()) / 16.;
-            let center = bounds.center().x;
+        move |_, hit, window, _| {
             let view = window.current_view();
-            let down = {
-                let pointer = pointer.clone();
-                let focus = focus.clone();
-                move |start, touch, window: &mut Window, cx: &mut App| {
-                    pointer.begin(start, touch, &focus, view, window, cx);
+            let wheel = pointer.clone();
+            window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| {
+                if phase.capture() && wheel.contact.get().is_some_and(|p| !p.touch) {
+                    wheel.cancel(window);
                 }
-            };
-            let update = {
-                let pointer = pointer.clone();
-                move |at: Location, touch, phase, window: &mut Window, cx: &mut App| {
-                    let Some(mut p) = pointer.contact.get().filter(|p| p.touch == touch) else {
-                        return;
+            });
+            axis_drag_with_hold(
+                &hit,
+                AxisDrag::Horizontal,
+                MOTION_PAGE_SCRUB_HOLD,
+                window,
+                move |event, window, cx| {
+                    let e = &event.event;
+                    if e.phase == TouchPhase::Started {
+                        return pointer.begin(event, &focus, view, window, cx);
+                    }
+                    let Some(mut p) = pointer.contact.get().filter(|p| p.id == e.id) else {
+                        return false;
                     };
-                    if phase == TouchPhase::Cancelled
+                    if e.phase == TouchPhase::Cancelled
                         || !active(window)
                         || !focus.is_focused(window)
                         || cx.has_active_drag()
                     {
-                        pointer.cancel(window, cx);
-                        return;
+                        pointer.cancel(window);
+                        return false;
                     }
-                    let end = phase == TouchPhase::Ended;
+                    let end = e.phase == TouchPhase::Ended;
                     if !end && pointer.arm_on_move(p, Instant::now()) {
                         #[cfg(target_os = "android")]
                         bamboo_design::android::long_press_feedback(cx);
                         cx.notify(view);
                         p.phase = Phase::Scrub(pointer.pager().current);
                     }
-                    match pointer.advance(p, at, end, center, scale, zoom) {
-                        Effect::Yield => return,
+                    let center = event.bounds().center().x;
+                    let scale = f32::from(window.rem_size()) / 16.;
+                    match pointer.advance(p, e.position, end, center, scale, zoom) {
+                        Effect::Yield => return pointer.contact.get().is_some(),
                         Effect::Consume => {}
                         Effect::Select(index, scrub) => choose(&select, index, scrub, window, cx),
-                        Effect::Pan(phase, dy) => forward_pan(p.start, phase, dy, window, cx),
                         Effect::Release => cx.notify(view),
                     }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            };
-            let mouse = hit.clone();
-            let start = down.clone();
-            let other = pointer.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.capture() && e.button != MouseButton::Left {
-                    other.cancel(window, cx);
-                } else if phase.bubble()
-                    && e.button == MouseButton::Left
-                    && !window.last_input_was_touch()
-                    && mouse.is_hovered(window)
-                {
-                    start(e.position, false, window, cx);
-                }
-            });
-            let drag = update.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() {
-                    let phase = if e.pressed_button == Some(MouseButton::Left) {
-                        TouchPhase::Moved
-                    } else {
-                        TouchPhase::Cancelled
-                    };
-                    drag(e.position, false, phase, window, cx);
-                }
-            });
-            let release = update.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && e.button == MouseButton::Left {
-                    release(e.position, false, TouchPhase::Ended, window, cx);
-                }
-            });
-            let exit = update.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.capture() && lost_mouse_press(e) {
-                    exit(e.position, false, TouchPhase::Cancelled, window, cx);
-                }
-            });
-            let wheel = pointer.clone();
-            window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
-                if phase.capture() && wheel.contact.get().is_some_and(|p| !p.touch) {
-                    wheel.cancel(window, cx);
-                }
-            });
-            window.on_mouse_event(move |e: &PinchEvent, phase, window, cx| {
-                if phase.capture()
-                    && e.phase == TouchPhase::Started
-                    && pointer.contact.get().is_some_and(|p| p.touch)
-                {
-                    pointer.cancel(window, cx);
-                }
-            });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if e.phase == TouchPhase::Started {
-                    if phase.bubble() && hit.is_hovered(window) {
-                        down(e.start_position, true, window, cx);
-                    }
-                } else if phase.capture() {
-                    update(e.position, true, e.phase, window, cx);
-                }
-            });
+                    true
+                },
+            );
         },
     );
     root.child(layer.absolute().inset_0())

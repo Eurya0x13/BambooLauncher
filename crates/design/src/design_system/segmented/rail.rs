@@ -187,7 +187,12 @@ pub(super) fn render(
     observer: scrub::Scrub,
     window: &mut Window,
     cx: &mut App,
-) -> (Pose, Rc<scrub::Pointer>, impl IntoElement + use<>) {
+) -> (
+    Pose,
+    Rc<scrub::Pointer>,
+    impl IntoElement + use<>,
+    impl IntoElement + use<>,
+) {
     let layout = (observer.count, observer.rtl);
     let state = window.with_element_namespace(id, |window| {
         window.use_keyed_state("segments", cx, |_, _| {
@@ -228,9 +233,10 @@ pub(super) fn render(
 
     let colors = palette(cx);
     let input = pointer.clone();
+    let sensor = observer.clone();
     let element = canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |bounds, hit, window, _| {
+        |_, _, _| (),
+        move |bounds, _, window, _| {
             let scale = f32::from(window.rem_size()) / 16.;
             let lift = feedback.lift();
             let geometry = if let Some(widths) = &observer.widths {
@@ -241,12 +247,22 @@ pub(super) fn render(
                 pose.geometry(bounds, observer.count, observer.rtl, scale, lift)
             };
             paint(geometry, colors, window);
-            observer.observe(pointer, selected, pose.head(), bounds, hit, window);
         },
     )
     .absolute()
     .inset_0();
-    (pose, input, element)
+
+    // Paint behind the labels, but arbitrate over them before a cell tap
+    // consumes the release. This preserves the original grab offset.
+    let input_layer = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hit, window, _| {
+            sensor.observe(pointer, selected, pose.head(), bounds, hit, window);
+        },
+    )
+    .absolute()
+    .inset_0();
+    (pose, input, element, input_layer)
 }
 
 #[cfg(test)]

@@ -1,15 +1,13 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
-// M3Slider.kt, adapted to GPUI's separate mouse, touch and accessibility event streams.
+// M3Slider.kt, adapted to the shared pointer stream.
 
 use super::motion::{Action, Motion};
 use super::*;
-use crate::design_system::{gesture::TouchThresholds, motion::lost_mouse_press};
+use crate::design_system::{AxisDrag, gesture::TouchThresholds};
+use crate::pointer::axis_drag;
 use gpui_kit::base::slider::{SliderEvent, SliderValue};
-use gpui_kit::{
-    HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Point, TouchPhase,
-};
+use gpui_kit::{HitboxBehavior, Point, PointerKind, TouchPhase};
 use std::{cell::Cell, rc::Rc};
 
 // The launcher's sliders are linear and their step grid starts at min, including negative minima.
@@ -126,65 +124,37 @@ pub(super) fn sensor(
             }
             motion.set(frame);
             let view = window.current_view();
-            let gesture = Rc::new(Gesture {
+            let gesture = Gesture {
                 state,
                 motion,
                 bounds,
                 scale,
                 rtl,
                 reduce,
-            });
-            let down = gesture.clone();
-            let area = hit.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble() && e.button == MouseButton::Left && area.is_hovered(window) {
-                    focus.focus(window, cx);
-                    down.begin(e.position, None, cx);
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            });
-            let moving = gesture.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() && moving.motion.get().active(false) {
-                    let action = if e.pressed_button == Some(MouseButton::Left) {
-                        TouchPhase::Moved
-                    } else {
-                        TouchPhase::Cancelled
-                    };
-                    moving.update(e.position, action, window, cx);
-                    cx.notify(view);
-                }
-            });
-            let up = gesture.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && e.button == MouseButton::Left && up.motion.get().active(false)
-                {
-                    up.update(e.position, TouchPhase::Ended, window, cx);
-                    cx.notify(view);
-                }
-            });
-            let exit = gesture.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.capture() && lost_mouse_press(e) && exit.motion.get().active(false) {
-                    exit.update(bounds.origin, TouchPhase::Cancelled, window, cx);
-                    cx.notify(view);
-                }
-            });
-            crate::design_system::AxisDrag::Horizontal.observe(
-                hit,
-                window,
-                move |e, window, cx| {
-                    if e.phase == TouchPhase::Started {
-                        gesture.begin(e.start_position, Some(TouchThresholds::new(window)), cx);
-                    } else if !gesture.motion.get().active(true) {
+            };
+            axis_drag(&hit, AxisDrag::Horizontal, window, move |e, window, cx| {
+                let touch = e.kind == PointerKind::Touch;
+                let motion = gesture.motion.get();
+                if e.phase == TouchPhase::Started {
+                    if motion.active(false) || motion.active(true) {
                         return false;
                     }
+                    if !touch {
+                        focus.focus(window, cx);
+                    }
+                    let thresholds = touch.then(|| TouchThresholds::new(window));
+                    gesture.begin(e.position, thresholds, cx);
+                } else if motion.active(touch) {
+                    if e.phase == TouchPhase::Ended {
+                        e.consume_down();
+                    }
                     gesture.update(e.position, e.phase, window, cx);
-                    cx.notify(view);
-                    true
-                },
-            );
+                } else {
+                    return false;
+                }
+                cx.notify(view);
+                true
+            });
         },
     )
     .absolute()

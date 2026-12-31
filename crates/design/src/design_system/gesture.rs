@@ -54,48 +54,6 @@ impl AxisDrag {
             Some(Self::Vertical)
         }
     }
-
-    /// Return true when accepting a new contact or handling the current one.
-    /// Capture stays with the original owner even outside its painted bounds.
-    pub fn observe(
-        self,
-        hit: gpui_kit::Hitbox,
-        window: &mut Window,
-        mut handle: impl FnMut(&gpui_kit::TouchDragEvent, &mut Window, &mut gpui_kit::App) -> bool
-        + 'static,
-    ) {
-        use gpui_kit::{TouchDragEvent, TouchPhase};
-        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-            if !phase.bubble() {
-                return;
-            }
-            let started = e.phase == TouchPhase::Started;
-            if started {
-                if window.default_prevented()
-                    || !window.is_window_active()
-                    || !hit.is_hovered(window)
-                {
-                    return;
-                }
-            } else if window.default_prevented() || !window.is_window_active() {
-                let cancel = TouchDragEvent {
-                    phase: TouchPhase::Cancelled,
-                    ..e.clone()
-                };
-                handle(&cancel, window, cx);
-                return;
-            }
-            if !handle(e, window, cx) {
-                return;
-            }
-            if started && self == Self::Horizontal {
-                window.claim_horizontal_touch_drag();
-            } else {
-                window.prevent_default();
-            }
-            cx.stop_propagation();
-        });
-    }
 }
 
 #[cfg(test)]

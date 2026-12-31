@@ -263,9 +263,15 @@ fn stationary_touch_release_keeps_the_last_camera_motion_and_its_age() {
     };
     let at = |ms| now + Duration::from_millis(ms);
     let moved = gpui_kit::point(px(40.), px(20.));
-    assert_eq!(drag.sample(moved, at(20)), Some((moved - start, 0.02)));
-    assert_eq!(drag.sample(moved, at(24)), None);
-    assert_eq!(drag.sample(moved, at(150)), None);
+    assert_eq!(
+        drag.sample(moved, at(20), px(5.)),
+        Some((moved - start, 0.02))
+    );
+    assert_eq!(drag.sample(moved, at(24), px(5.)), None);
+    assert_eq!(drag.sample(moved, at(150), px(5.)), None);
     assert_eq!(drag.stamp, at(20));
-    assert_eq!(drag.sample(start, at(170)), Some((start - moved, 0.15)));
+    assert_eq!(
+        drag.sample(start, at(170), px(5.)),
+        Some((start - moved, 0.15))
+    );
 }

@@ -4,11 +4,13 @@ mod projection;
 mod years;
 
 use super::*;
-use crate::design_system::{Continuous as _, Curve, skeleton_pulse};
+use crate::design_system::{AxisDrag, Continuous as _, Curve, gesture_tuning, skeleton_pulse};
+use bamboo_design::pointer::axis_drag;
 use gpui_kit::base::GlobalState;
 use gpui_kit::{
-    App, AppContext as _, EntityId, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Render, RenderOnce, Role, ScrollDelta, WeakEntity, canvas,
+    App, AppContext as _, ClickEvent, EntityId, FocusHandle, HitboxBehavior, KeyDownEvent,
+    PointerEvent, PointerKind, Render, RenderOnce, Role, ScrollDelta,
+    StatefulInteractiveElement as _, TouchPhase, WeakEntity, canvas,
 };
 use motion::{Drag, Motion};
 use projection::Band;
@@ -241,70 +243,82 @@ impl Roller {
                         }),
                 )
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    this.press(Some(index), e.position.y, window, cx);
-                }),
-            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus.focus(window, cx);
+                this.input(|m| m.select(index, Instant::now()), cx);
+                cx.stop_propagation();
+            }))
     }
 
-    fn press(
+    fn cancel_drag(&mut self) {
+        if let Some(drag) = self.drag.take()
+            && drag.moved
+        {
+            self.motion.select(drag.initial, Instant::now());
+        }
+    }
+
+    fn pointer(
         &mut self,
-        item: Option<usize>,
-        y: Pixels,
+        e: &PointerEvent,
+        stride: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        self.focus.focus(window, cx);
-        self.drag = Some(Drag::begin(
-            item,
-            f32::from(y / window.rem_size()) * 16.,
-            Instant::now(),
-        ));
-        cx.stop_propagation();
+    ) -> bool {
+        let y = f32::from(e.event.position.y);
+        match e.event.phase {
+            TouchPhase::Started => {
+                if self.drag.is_some() || GlobalState::is_in_deferred_context(cx) {
+                    return false;
+                }
+                self.drag = Some(Drag::begin(self.motion.target, y, e.time_ns));
+            }
+            TouchPhase::Moved => {
+                let Some(drag) = self.drag.as_mut() else {
+                    return false;
+                };
+                if !drag.moved {
+                    self.focus.focus(window, cx);
+                }
+                // Only preview during the stroke. A cancellation must not change
+                // the wizard's pending version or the target of its Next button.
+                let delta = drag.update(y, stride, e.time_ns);
+                self.motion.pan(delta, Instant::now());
+            }
+            TouchPhase::Ended => {
+                let Some(drag) = self.drag.take() else {
+                    return false;
+                };
+                if drag.moved {
+                    let mut speed = drag.speed(e.time_ns);
+                    if cx.reduce_motion() {
+                        speed = 0.;
+                    } else if e.kind == PointerKind::Touch {
+                        let tuning = gesture_tuning(window);
+                        let limit = tuning.max_fling_velocity / stride;
+                        speed = speed.clamp(-limit, limit);
+                        if speed.abs() * stride < tuning.min_fling_velocity {
+                            speed = 0.;
+                        }
+                    }
+                    self.input(|motion| motion.release(speed, Instant::now()), cx);
+                }
+            }
+            TouchPhase::Cancelled => self.cancel_drag(),
+        }
         cx.notify();
-    }
-
-    fn drag_to(&mut self, y: Pixels, window: &Window, cx: &mut Context<Self>) {
-        let Some(drag) = &mut self.drag else {
-            return;
-        };
-        let pitch = self.source.projection.pitch;
-        let now = Instant::now();
-        let delta = drag.update(f32::from(y / window.rem_size()) * 16., pitch, now);
-        if delta != 0. {
-            self.input(|m| m.pan(delta, now), cx);
-        }
-    }
-
-    fn release(&mut self, inside: bool, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag.take() else {
-            return;
-        };
-        let now = Instant::now();
-        if drag.moved {
-            let speed = if cx.reduce_motion() {
-                0.
-            } else {
-                drag.speed(now)
-            };
-            self.input(|m| m.release(speed, now), cx);
-        } else if let Some(index) = drag.item.filter(|_| inside) {
-            self.input(|m| m.select(index, now), cx);
-        } else {
-            cx.notify();
-        }
+        true
     }
 }
 
 impl Render for Roller {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduced = cx.reduce_motion();
-        if !window.is_window_active()
-            && let Some(years) = &self.years
-        {
-            years.bar.cancel();
+        if !window.is_window_active() {
+            self.cancel_drag();
+            if let Some(years) = &self.years {
+                years.bar.cancel();
+            }
         }
         let preview = self.years.as_ref().and_then(Years::preview);
         let target = preview.unwrap_or(self.motion.target);
@@ -377,44 +391,21 @@ impl Render for Roller {
             }
         }
 
-        // Capture pointer movement even after leaving the clipped wheel.
         let owner = cx.weak_entity();
         let body = body
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |_, _, window, _| {
-                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                            if !phase.capture() || e.pressed_button != Some(MouseButton::Left) {
-                                return;
-                            }
-                            let _ =
-                                owner.update(cx, |this, cx| this.drag_to(e.position.y, window, cx));
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |_, hit, window, _| {
+                        axis_drag(&hit, AxisDrag::Vertical, window, move |e, window, cx| {
+                            owner
+                                .update(cx, |this, cx| this.pointer(e, stride, window, cx))
+                                .unwrap_or(false)
                         });
                     },
                 )
                 .absolute()
                 .size_full(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    this.press(None, e.position.y, window, cx)
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseUpEvent, window, cx| {
-                    this.drag_to(e.position.y, window, cx);
-                    this.release(true, cx);
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseUpEvent, window, cx| {
-                    this.drag_to(e.position.y, window, cx);
-                    this.release(false, cx);
-                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.modifiers != Default::default()
@@ -513,7 +504,8 @@ impl RenderOnce for Wheel {
             let old = &roller.source;
             // A case or whitespace edit cancels the pending choice without changing the
             // normalized query. Return to the committed row instead of waiting for its preview.
-            let cancelled = source.pending.is_none()
+            let cancelled = roller.drag.is_none()
+                && source.pending.is_none()
                 && !roller.indices.is_empty()
                 && source
                     .game

@@ -11,16 +11,14 @@ use std::{
 use super::{
     Continuous as _, Curve, IconName, StatusTone,
     content::{icons, text::blur_text_in_place},
-    motion::lost_mouse_press,
     palette,
     tokens::*,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Context, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchPhase, TruncateFrom,
-    Window, canvas, component::tooltip::Tooltip, div, px,
+    ClickEvent, Context, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TouchPhase,
+    TruncateFrom, Window, canvas, component::tooltip::Tooltip, div, px,
 };
 use motion::Motion;
 
@@ -154,7 +152,9 @@ impl ToastHost {
             self.motion.press(y, now);
         } else if self.motion.held() {
             let height = logical::SPACE_S12;
-            self.motion.track(y, now, slop, height, cx.reduce_motion());
+            if phase != TouchPhase::Cancelled {
+                self.motion.track(y, now, slop, height, cx.reduce_motion());
+            }
             if matches!(phase, TouchPhase::Cancelled | TouchPhase::Ended)
                 && self.motion.release(phase == TouchPhase::Cancelled, height)
             {
@@ -179,70 +179,29 @@ fn input_layer(id: u64, cx: &Context<ToastHost>) -> impl IntoElement + use<> {
         move |_, area, window, _| {
             let unit = f32::from(window.rem_size()) / 16.;
             let slop = f32::from(super::gesture_tuning(window).touch_slop) / unit;
-            let touch = host.clone();
-            let send = move |phase, y: gpui_kit::Pixels, cx: &mut App| {
-                let _ = host.update(cx, |host, cx| {
-                    host.input(id, phase, f32::from(y) / unit, slop, cx)
-                });
-            };
-            let start = send.clone();
-            let mouse = area.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble()
-                    && mouse.is_hovered(window)
-                    && e.button == MouseButton::Left
-                    && !window.last_input_was_touch()
-                {
-                    start(TouchPhase::Started, e.position.y, cx);
-                    cx.stop_propagation();
-                }
-            });
-            let drag = send.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() && !window.last_input_was_touch() {
-                    let state = if e.pressed_button == Some(MouseButton::Left) {
-                        TouchPhase::Moved
+            crate::pointer::axis_drag(&area, super::AxisDrag::Vertical, window, move |e, _, cx| {
+                let event = &e.event;
+                host.update(cx, |host, cx| {
+                    if !host.queue.current(id)
+                        || host.motion.closing()
+                        || (event.phase == TouchPhase::Started) == host.motion.held()
+                    {
+                        return false;
+                    }
+                    if event.phase == TouchPhase::Ended {
+                        e.consume_down();
+                    }
+                    let y = f32::from(event.position.y) / unit;
+                    // Only the shared axis recognizer decides when dragging starts.
+                    let threshold = if event.phase == TouchPhase::Moved {
+                        0.
                     } else {
-                        TouchPhase::Cancelled
+                        slop
                     };
-                    drag(state, e.position.y, cx);
-                }
-            });
-            let release = send.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture()
-                    && !window.last_input_was_touch()
-                    && e.button == MouseButton::Left
-                {
-                    release(TouchPhase::Ended, e.position.y, cx);
-                }
-            });
-            let cancel = send.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, _, cx| {
-                if phase.capture() && lost_mouse_press(e) {
-                    cancel(TouchPhase::Cancelled, e.position.y, cx);
-                }
-            });
-            crate::design_system::AxisDrag::Vertical.observe(area, window, move |e, window, cx| {
-                let mut phase = e.phase;
-                if phase != TouchPhase::Started {
-                    let Some(view) = touch.upgrade() else {
-                        return false;
-                    };
-                    let motion = &view.read(cx).motion;
-                    if !motion.held() {
-                        return false;
-                    }
-                    let axis = super::AxisDrag::dominant(
-                        e.position - e.start_position,
-                        super::gesture_tuning(window).touch_slop,
-                    );
-                    if !motion.dragging() && axis == Some(super::AxisDrag::Horizontal) {
-                        phase = TouchPhase::Cancelled;
-                    }
-                }
-                send(phase, e.position.y, cx);
-                true
+                    host.input(id, event.phase, y, threshold, cx);
+                    true
+                })
+                .unwrap_or(false)
             });
         },
     )

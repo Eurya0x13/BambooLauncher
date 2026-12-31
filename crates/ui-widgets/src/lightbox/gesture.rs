@@ -1,18 +1,15 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::design_system::VelocityTracker;
-use gpui_kit::{
-    GestureTuning, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Size, TouchDragEvent, TouchPhase, canvas,
-};
+use crate::design_system::{VelocityTracker, tokens::SPRING_SETTLE};
+use bamboo_design::pointer::{Transform2d, transform_2d};
+use gpui_kit::{HitboxBehavior, PinchEvent, Size, TouchPhase, canvas};
 
 const DOUBLE_TAP_ZOOM: f32 = 2.2;
 const DISMISS_SPEED: f32 = 880.;
 
 #[derive(Clone, Copy)]
 struct Drag {
-    touch: bool,
     start: Point<Pixels>,
     last: Point<Pixels>,
     tracker: [VelocityTracker; 2],
@@ -34,6 +31,7 @@ pub(super) struct Motion {
     pan_y: MotionSpring,
     zoom: MotionSpring,
     drag: Option<Drag>,
+    pinch: Option<Point<Pixels>>,
     tap: Option<(Instant, Point<Pixels>)>,
 }
 
@@ -46,6 +44,7 @@ impl Default for Motion {
             pan_y: MotionSpring::rest(0.),
             zoom: MotionSpring::rest(1.),
             drag: None,
+            pinch: None,
             tap: None,
         }
     }
@@ -80,7 +79,9 @@ impl Motion {
     }
 
     pub(super) fn cancel(&mut self, now: Instant, reduce: bool) {
+        self.pinch = None;
         self.tap = None;
+        self.stop_coast();
         if let Some(drag) = self.drag.take()
             && drag.moved
             && !drag.pan
@@ -98,6 +99,7 @@ impl Motion {
 
     pub(super) fn close(&mut self, now: Instant, reduce: bool) {
         self.drag = None;
+        self.pinch = None;
         self.tap = None;
         // Keep the last dismiss offset throughout the shared image transition.
         self.zoom.aim(1., now, MotionPreset::Settle, reduce);
@@ -165,23 +167,84 @@ impl Motion {
         self.pan_y = shift(self.pan_y, delta.y, fit.height);
     }
 
+    fn pinch(&mut self, e: &PinchEvent, view: Size<Pixels>, fit: Size<Pixels>) {
+        match e.phase {
+            TouchPhase::Started => {
+                self.tap = None;
+                self.drag = None;
+                self.pinch = Some(e.position);
+                self.zoom = MotionSpring::rest(self.zoom.value().max(1.));
+                self.pan_x = MotionSpring::rest(self.pan_x.value());
+                self.pan_y = MotionSpring::rest(self.pan_y.value());
+            }
+            TouchPhase::Moved => {
+                let Some(previous) = self.pinch else { return };
+                let old = self.zoom.value();
+                let next = (old * (1. + e.delta)).clamp(1., DOUBLE_TAP_ZOOM * 2.);
+                let center = point(view.width, view.height) * 0.5;
+                let pan = point(px(self.pan_x.value()), px(self.pan_y.value()));
+                // Keep the image point below the old centroid under the new
+                // centroid, including a pure two-finger translation.
+                let offset = e.position - center + (center + pan - previous) * (next / old);
+                self.zoom = MotionSpring::rest(next);
+                self.pan_x = MotionSpring::rest(0.);
+                self.pan_y = MotionSpring::rest(0.);
+                self.pan(offset, fit);
+                self.pinch = Some(e.position);
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => self.pinch = None,
+        }
+    }
+
+    fn stop_coast(&mut self) {
+        if !self.zoom.running() {
+            self.pan_x = MotionSpring::rest(self.pan_x.value());
+            self.pan_y = MotionSpring::rest(self.pan_y.value());
+        }
+    }
+
+    fn coast(&mut self, event: &Contact, now: Instant, reduced: bool) {
+        if reduced || !self.zoomed() {
+            return;
+        }
+        let room = (self.zoom.value() - 1.) * 0.5;
+        // Project by one time constant of the existing critical spring.
+        // A bounded launch may reach the edge, but never shoot past it.
+        let omega = std::f32::consts::TAU / SPRING_SETTLE.0;
+        let coast = |axis: &mut MotionSpring, span: Pixels, speed: f32| {
+            if speed.abs() < event.tuning.min_fling_velocity {
+                return;
+            }
+            let bound = f32::from(span * room);
+            let release = axis.value();
+            let target = (release + speed / omega).clamp(-bound, bound);
+            if target != release {
+                let launch = (target - release) * omega;
+                axis.fling(target, now, MotionPreset::SettlePx, launch, false);
+            }
+        };
+        coast(&mut self.pan_x, event.fit.width, event.velocity.x);
+        coast(&mut self.pan_y, event.fit.height, event.velocity.y);
+    }
+
     fn step(&mut self, event: &Contact, now: Instant, reduced: bool) -> Option<Action> {
         let position = event.position;
         let tuning = &event.tuning;
         if event.phase == TouchPhase::Started {
-            let double = self.tap.take().is_some_and(|(time, at)| {
-                event.touch
-                    && now.saturating_duration_since(time) <= tuning.multi_tap_interval
-                    && (position - at).magnitude() <= f64::from(tuning.multi_tap_slop)
-            });
+            self.stop_coast();
+            let double = !event.resumed
+                && self.tap.take().is_some_and(|(time, at)| {
+                    event.touch
+                        && now.saturating_duration_since(time) <= tuning.multi_tap_interval
+                        && (position - at).magnitude() <= f64::from(tuning.multi_tap_slop)
+                });
             self.drag = Some(Drag {
-                touch: event.touch,
                 start: position,
                 last: position,
                 tracker: [VelocityTracker::new(now); 2],
-                moved: false,
-                double: event.double || double,
-                pan: self.zoomed() || self.zoom.value() > 1.02,
+                moved: event.resumed,
+                double: !event.resumed && (event.double || double),
+                pan: event.resumed || self.zoomed() || self.zoom.value() > 1.02,
             });
             return None;
         }
@@ -216,7 +279,7 @@ impl Motion {
             if !drag.pan && !event.rect.contains(&position) {
                 return Some(Action::Close(None));
             }
-            if drag.touch {
+            if event.touch {
                 self.tap = Some((now, position));
             }
         } else if !drag.pan {
@@ -229,13 +292,17 @@ impl Motion {
                 return Some(Action::Close(closing_speed(speed.y, event.height)));
             }
             self.rebound(speed, now, reduced);
+        } else {
+            self.coast(event, now, reduced);
         }
         None
     }
 }
 
 struct Contact {
-    tuning: GestureTuning,
+    tuning: gpui_kit::GestureTuning,
+    resumed: bool,
+    velocity: Point<f32>,
     touch: bool,
     double: bool,
     phase: TouchPhase,
@@ -256,88 +323,56 @@ pub(super) fn surface(
     let viewer = cx.weak_entity();
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |_, hit, window, _| {
-            let dispatch = Rc::new(
-                move |touch, phase, position, double, window: &mut Window, cx: &mut App| {
+        move |_, hit, window, cx| {
+            transform_2d(
+                "lightbox-transform",
+                &hit,
+                false,
+                window,
+                cx,
+                move |step, window, cx| {
                     let _ = viewer.update(cx, |v, cx| {
-                        if v.open.target() == 0.
-                            || !window.is_window_active()
-                            || (phase == TouchPhase::Started && v.motion.drag.is_some())
-                            || (phase != TouchPhase::Started
-                                && !v.motion.drag.is_some_and(|d| d.touch == touch))
-                        {
+                        if v.open.target() == 0. {
                             return;
                         }
-                        let event = Contact {
-                            tuning: bamboo_design::design_system::gesture_tuning(window),
-                            touch,
-                            double,
-                            phase,
-                            position,
-                            threshold,
-                            rect,
-                            fit,
-                            height: window.viewport_size().height,
-                            scale: f32::from(window.rem_size()) / 16.,
-                        };
-                        if let Some(action) =
-                            v.motion.step(&event, Instant::now(), cx.reduce_motion())
-                        {
-                            v.act(action, window, cx);
-                        }
-                        if touch {
-                            window.prevent_default();
+                        let view = window.viewport_size();
+                        match step {
+                            Transform2d::Pinch(e) => v.motion.pinch(&e, view, fit),
+                            Transform2d::Drag {
+                                phase,
+                                position,
+                                touch,
+                                double,
+                                resumed,
+                                time,
+                                velocity,
+                                ..
+                            } => {
+                                let event = Contact {
+                                    tuning: bamboo_design::design_system::gesture_tuning(window),
+                                    resumed,
+                                    velocity,
+                                    touch,
+                                    double,
+                                    phase,
+                                    position,
+                                    threshold,
+                                    rect,
+                                    fit,
+                                    height: view.height,
+                                    scale: f32::from(window.rem_size()) / 16.,
+                                };
+                                if let Some(action) =
+                                    v.motion.step(&event, time, cx.reduce_motion())
+                                {
+                                    v.act(action, window, cx);
+                                }
+                            }
                         }
                         cx.notify();
-                        cx.stop_propagation();
                     });
                 },
             );
-            let down = dispatch.clone();
-            let mouse = hit.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble() && mouse.is_hovered(window) && e.button == MouseButton::Left {
-                    down(
-                        false,
-                        TouchPhase::Started,
-                        e.position,
-                        e.click_count == 2,
-                        window,
-                        cx,
-                    );
-                }
-            });
-            let drag = dispatch.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() {
-                    let step = if e.pressed_button == Some(MouseButton::Left) {
-                        TouchPhase::Moved
-                    } else {
-                        TouchPhase::Cancelled
-                    };
-                    drag(false, step, e.position, false, window, cx);
-                }
-            });
-            let up = dispatch.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && e.button == MouseButton::Left {
-                    up(false, TouchPhase::Ended, e.position, false, window, cx);
-                }
-            });
-            let exit = dispatch.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.capture() && e.pressed_button != Some(MouseButton::Left) {
-                    exit(false, TouchPhase::Cancelled, e.position, false, window, cx);
-                }
-            });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if phase.bubble()
-                    && (e.phase != TouchPhase::Started
-                        || (!window.default_prevented() && hit.is_hovered(window)))
-                {
-                    dispatch(true, e.phase, e.position, false, window, cx);
-                }
-            });
         },
     )
     .absolute()
@@ -360,6 +395,8 @@ mod tests {
         let view = size(px(800.), px(400.));
         Contact {
             tuning: Default::default(),
+            resumed: false,
+            velocity: Point::default(),
             touch: true,
             double: false,
             phase: TouchPhase::Started,
@@ -540,5 +577,49 @@ mod tests {
             let action = state.step(&event, now, false);
             assert_eq!(matches!(action, Some(Action::Zoom(Some(_)))), !interrupted);
         }
+    }
+
+    #[test]
+    fn pinch_anchors_the_image_and_the_survivor_cannot_dismiss_or_double_tap() {
+        let mut motion = Motion::default();
+        let mut e = contact();
+        let now = Instant::now();
+        assert!(motion.step(&e, now, false).is_none());
+        let mut pinch = PinchEvent {
+            phase: TouchPhase::Started,
+            position: point(px(300.), px(200.)),
+            ..Default::default()
+        };
+        motion.pinch(&pinch, e.fit, e.fit);
+        pinch.phase = TouchPhase::Moved;
+        pinch.position.x += px(20.);
+        pinch.delta = 1.;
+        motion.pinch(&pinch, e.fit, e.fit);
+        assert_eq!(motion.zoom.value(), 2.);
+        assert_eq!(motion.pan_x.value(), 120.);
+        pinch.position.y += px(12.);
+        pinch.delta = 0.;
+        motion.pinch(&pinch, e.fit, e.fit);
+        assert_eq!(motion.pan_y.value(), 12.);
+        pinch.phase = TouchPhase::Ended;
+        motion.pinch(&pinch, e.fit, e.fit);
+
+        e.resumed = true;
+        e.double = true;
+        assert!(motion.step(&e, now, false).is_none());
+        e.phase = TouchPhase::Moved;
+        e.position.x += px(5.);
+        assert!(motion.step(&e, now, false).is_none());
+        assert_eq!(motion.pan_x.value(), 125.);
+        e.phase = TouchPhase::Ended;
+        e.velocity = point(500., 0.);
+        assert!(motion.step(&e, now, false).is_none());
+        assert!(motion.pan_x.target() > 125.);
+        assert!(motion.tap.is_none());
+        e.phase = TouchPhase::Started;
+        e.resumed = false;
+        assert!(motion.step(&e, now, false).is_none());
+        assert!(!motion.pan_x.running());
+        assert_eq!(motion.pan_x.value(), 125.);
     }
 }

@@ -1,17 +1,14 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
-//! ChartSelection.kt adapted to GPUI's mouse capture and touch drag dispatch.
+//! ChartSelection.kt uses the same bound horizontal gesture for mouse and touch.
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use super::ChartBehavior;
-use crate::design_system::{
-    motion::{forward_pan, lost_mouse_press},
-    tokens::MOTION_CHART_HOLD,
-};
+use crate::design_system::{AxisDrag, tokens::MOTION_CHART_HOLD};
+use crate::pointer::axis_drag_with_hold;
 use gpui_kit::{
-    App, Bounds, Div, HitboxBehavior, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Stateful, Styled as _, Task, TouchDragEvent,
-    TouchPhase, Window, canvas,
+    App, Bounds, Div, HitboxBehavior, ParentElement as _, Pixels, Point, PointerKind, Stateful,
+    Styled as _, Task, TouchId, TouchPhase, Window, canvas,
 };
 
 type Location = Point<Pixels>;
@@ -29,17 +26,17 @@ struct Contact {
     last: Location,
     time: Instant,
     phase: Phase,
-    touch: bool,
+    id: TouchId,
 }
 
 impl Contact {
-    fn new(start: Location, touch: bool) -> Self {
+    fn new(start: Location, id: TouchId) -> Self {
         Self {
             start,
             last: start,
             time: Instant::now(),
             phase: Phase::Pending,
-            touch,
+            id,
         }
     }
 
@@ -48,13 +45,11 @@ impl Contact {
         if self.phase != Phase::Pending {
             return;
         }
-        let dx = (at.x - self.start.x).abs();
-        let dy = (at.y - self.start.y).abs();
-        if dy > slop && (dy > dx || (self.touch && dy == dx)) {
-            self.phase = Phase::Scrolling;
-        } else if dx > slop {
-            self.phase = Phase::Selecting;
-        }
+        self.phase = match AxisDrag::dominant(at - self.start, slop) {
+            Some(AxisDrag::Vertical) => Phase::Scrolling,
+            Some(AxisDrag::Horizontal) => Phase::Selecting,
+            None => Phase::Pending,
+        };
     }
 
     // None leaves the selection alone. Some(None) explicitly clears it.
@@ -77,11 +72,6 @@ impl Contact {
 
 type Select = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 
-enum Interruption {
-    Pan(Location),
-    Deselect(Select),
-}
-
 #[derive(Default)]
 struct Pointer {
     contact: Cell<Option<Contact>>,
@@ -96,23 +86,15 @@ impl Pointer {
         self.contact.take()
     }
 
-    fn interrupt(&self) -> Option<Interruption> {
+    fn interrupt(&self) -> Option<Select> {
         let clear = self.clear.take();
         let press = self.take()?;
-        match press.phase {
-            Phase::Scrolling if press.touch => Some(Interruption::Pan(press.start)),
-            Phase::Selecting => clear.map(Interruption::Deselect),
-            _ => None,
-        }
+        clear.filter(|_| press.phase == Phase::Selecting)
     }
 
     fn cancel(&self, window: &mut Window, cx: &mut App) {
-        match self.interrupt() {
-            Some(Interruption::Pan(start)) => {
-                forward_pan(start, TouchPhase::Cancelled, Pixels::ZERO, window, cx);
-            }
-            Some(Interruption::Deselect(select)) => select(None, window, cx),
-            None => {}
+        if let Some(clear) = self.interrupt() {
+            clear(None, window, cx);
         }
     }
 }
@@ -156,165 +138,89 @@ pub(super) fn interact(
         },
         move |bounds, (pointer, area), window, _| {
             let tuning = crate::design_system::gesture_tuning(window);
-            let touch_slop = tuning.touch_slop;
-            let mouse_slop = touch_slop * (f32::from(window.rem_size()) / 16.);
-            let hit = Rc::new(move |at| hit(at, bounds));
+            let hit = Rc::new(hit);
             let select: Select = Rc::new(select);
-            let down = {
-                let pointer = pointer.clone();
-                let select = select.clone();
-                let hit = hit.clone();
-                move |at, touch, window: &mut Window, cx: &mut App| {
-                    let press = Contact::new(at, touch);
-                    pointer.contact.set(Some(press));
-                    pointer
-                        .clear
-                        .set((!behavior.keep_selection).then(|| select.clone()));
-                    let pending = Rc::downgrade(&pointer);
-                    let select = select.clone();
-                    let hit = hit.clone();
-                    let delay = if touch {
-                        tuning.long_press_duration
-                    } else {
-                        MOTION_CHART_HOLD
-                    };
-                    let hold = window.spawn(cx, async move |cx| {
-                        cx.background_executor().timer(delay).await;
-                        let Some(pending) = pending.upgrade() else {
-                            return;
-                        };
-                        let Some(mut p) = pending.contact.get() else {
-                            return;
-                        };
-                        if p.time != press.time || p.phase != Phase::Pending {
-                            return;
+            axis_drag_with_hold(
+                &area,
+                AxisDrag::Horizontal,
+                MOTION_CHART_HOLD,
+                window,
+                move |pointer_event, window, cx| {
+                    let event = &pointer_event.event;
+                    let at = event.position;
+                    let touch = pointer_event.kind == PointerKind::Touch;
+                    if event.phase == TouchPhase::Started {
+                        if !active(window) || pointer.contact.get().is_some() {
+                            return false;
                         }
-                        let _ = cx.update(|window, cx| {
-                            if !active(window) {
-                                pending.contact.set(None);
-                                pending.clear.set(None);
+                        let press = Contact::new(at, event.id);
+                        pointer.contact.set(Some(press));
+                        pointer
+                            .clear
+                            .set((!behavior.keep_selection).then(|| select.clone()));
+                        let pending = Rc::downgrade(&pointer);
+                        let select = select.clone();
+                        let hit = hit.clone();
+                        let delay = if touch {
+                            tuning.long_press_duration
+                        } else {
+                            MOTION_CHART_HOLD
+                        };
+                        let hold = window.spawn(cx, async move |cx| {
+                            cx.background_executor().timer(delay).await;
+                            let Some(pending) = pending.upgrade() else {
+                                return;
+                            };
+                            let Some(mut p) = pending.contact.get() else {
+                                return;
+                            };
+                            if p.time != press.time || p.phase != Phase::Pending {
                                 return;
                             }
-                            p.phase = Phase::Selecting;
-                            pending.contact.set(Some(p));
-                            select(hit(p.last), window, cx);
+                            let _ = cx.update(|window, cx| {
+                                if !active(window) {
+                                    pending.contact.set(None);
+                                    pending.clear.set(None);
+                                    return;
+                                }
+                                p.phase = Phase::Selecting;
+                                pending.contact.set(Some(p));
+                                select(hit(p.last, bounds), window, cx);
+                            });
                         });
-                    });
-                    pointer.hold.set(Some(hold));
-                }
-            };
-            let drag = {
-                let pointer = pointer.clone();
-                let select = select.clone();
-                let hit = hit.clone();
-                move |at: Location, window: &mut Window, cx: &mut App| {
-                    let Some(mut p) = pointer.contact.get() else {
-                        return;
+                        pointer.hold.set(Some(hold));
+                        return true;
+                    }
+
+                    let Some(mut press) = pointer.contact.get().filter(|p| p.id == event.id) else {
+                        return false;
                     };
-                    let was = p;
-                    p.advance(at, if p.touch { touch_slop } else { mouse_slop });
-                    pointer.contact.set(Some(p));
-                    if was.phase == Phase::Pending && p.phase != Phase::Pending {
-                        pointer.hold.set(None);
+                    if event.phase == TouchPhase::Cancelled || !active(window) {
+                        pointer.cancel(window, cx);
+                        return false;
                     }
-                    match p.phase {
-                        Phase::Selecting => select(hit(at), window, cx),
-                        Phase::Scrolling if p.touch => {
-                            let (phase, from) = if was.phase == Phase::Scrolling {
-                                (TouchPhase::Moved, was.last)
-                            } else {
-                                (TouchPhase::Started, p.start)
-                            };
-                            forward_pan(p.start, phase, at.y - from.y, window, cx);
+                    let slop = tuning.touch_slop;
+                    press.advance(at, slop);
+                    if event.phase == TouchPhase::Ended {
+                        pointer.take();
+                        if let Some(index) = press.finish(
+                            behavior.keep_selection,
+                            false,
+                            selected,
+                            hit(at, pointer_event.bounds()),
+                        ) {
+                            select(index, window, cx);
                         }
-                        _ => {}
+                        return true;
                     }
-                }
-            };
-            let finish = {
-                let pointer = pointer.clone();
-                move |at, cancel, window: &mut Window, cx: &mut App| {
-                    let Some(p) = pointer.take() else { return };
-                    if p.touch && p.phase == Phase::Scrolling {
-                        let end = if cancel {
-                            TouchPhase::Cancelled
-                        } else {
-                            TouchPhase::Ended
-                        };
-                        forward_pan(p.start, end, Pixels::ZERO, window, cx);
-                    } else if let Some(index) =
-                        p.finish(behavior.keep_selection, cancel, selected, hit(at))
-                    {
-                        select(index, window, cx);
+                    pointer.contact.set(Some(press));
+                    if press.phase == Phase::Selecting {
+                        pointer.hold.set(None);
+                        select(hit(at, pointer_event.bounds()), window, cx);
                     }
-                }
-            };
-            let mouse = area.clone();
-            let press = down.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.bubble()
-                    && active(window)
-                    && e.button == MouseButton::Left
-                    && mouse.is_hovered(window)
-                    && !window.last_input_was_touch()
-                    && !window.default_prevented()
-                {
-                    press(e.position, false, window, cx);
-                    cx.stop_propagation();
-                }
-            });
-            let mouse = pointer.clone();
-            let update = drag.clone();
-            let cancel = finish.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() && mouse.contact.get().is_some_and(|p| !p.touch) {
-                    if e.pressed_button == Some(MouseButton::Left) {
-                        update(e.position, window, cx);
-                    } else {
-                        cancel(e.position, true, window, cx);
-                    }
-                }
-            });
-            let mouse = pointer.clone();
-            let release = finish.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture()
-                    && e.button == MouseButton::Left
-                    && mouse.contact.get().is_some_and(|p| !p.touch)
-                {
-                    release(e.position, false, window, cx);
-                }
-            });
-            let mouse = pointer.clone();
-            let cancel = finish.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.capture()
-                    && lost_mouse_press(e)
-                    && let Some(p) = mouse.contact.get().filter(|p| !p.touch)
-                {
-                    cancel(p.last, true, window, cx);
-                }
-            });
-            window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                if e.phase == TouchPhase::Started {
-                    if !active(window) || !area.is_hovered(window) || window.default_prevented() {
-                        return;
-                    }
-                } else if !pointer.contact.get().is_some_and(|p| p.touch) {
-                    return;
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-                match e.phase {
-                    TouchPhase::Started => down(e.start_position, true, window, cx),
-                    TouchPhase::Moved => drag(e.position, window, cx),
-                    TouchPhase::Ended => finish(e.position, false, window, cx),
-                    TouchPhase::Cancelled => finish(e.position, true, window, cx),
-                }
-            });
+                    true
+                },
+            );
         },
     )
     .absolute()
@@ -329,13 +235,13 @@ mod tests {
 
     #[test]
     fn vertical_scroll_and_horizontal_selection_lock_on_the_first_axis() {
-        let mut pan = Contact::new(Location::default(), true);
+        let mut pan = Contact::new(Location::default(), TouchId(1));
         pan.advance(point(px(6.), px(18.)), px(8.));
         pan.advance(point(px(42.), px(10.)), px(8.));
         assert_eq!(pan.phase, Phase::Scrolling);
         assert_eq!(pan.finish(true, false, None, Some(3)), None);
 
-        let mut drag = Contact::new(Location::default(), false);
+        let mut drag = Contact::new(Location::default(), TouchId(2));
         drag.advance(point(px(18.), px(3.)), px(8.));
         drag.advance(point(px(3.), px(44.)), px(8.));
         assert_eq!(drag.phase, Phase::Selecting);
@@ -346,7 +252,7 @@ mod tests {
     #[test]
     fn diagonal_touch_yields_to_the_page_unless_a_hold_already_won() {
         let at = point(px(12.), px(12.));
-        let mut press = Contact::new(Location::default(), true);
+        let mut press = Contact::new(Location::default(), TouchId(1));
         let mut held = press;
         held.phase = Phase::Selecting;
         press.advance(at, px(8.));
@@ -360,17 +266,14 @@ mod tests {
         for keep in [true, false] {
             for phase in [Phase::Pending, Phase::Selecting] {
                 let pointer = Pointer::default();
-                let mut press = Contact::new(Location::default(), false);
+                let mut press = Contact::new(Location::default(), TouchId(2));
                 press.phase = phase;
                 pointer.contact.set(Some(press));
                 if !keep {
                     pointer.clear.set(Some(Rc::new(|_, _, _| {})));
                 }
                 let interrupted = pointer.interrupt();
-                assert_eq!(
-                    matches!(interrupted, Some(Interruption::Deselect(_))),
-                    !keep && phase == Phase::Selecting
-                );
+                assert_eq!(interrupted.is_some(), !keep && phase == Phase::Selecting);
                 assert!(pointer.contact.get().is_none());
                 assert!(pointer.take().is_none());
             }
@@ -378,20 +281,20 @@ mod tests {
     }
 
     #[test]
-    fn losing_the_window_cancels_a_forwarded_touch_pan_once_at_its_origin() {
+    fn losing_the_window_during_parent_scroll_does_not_synthesize_another_pan() {
         let pointer = Pointer::default();
         let start = point(px(20.), px(24.));
-        let mut press = Contact::new(start, true);
+        let mut press = Contact::new(start, TouchId(1));
         press.advance(point(px(20.), px(8.)), px(8.));
         pointer.contact.set(Some(press));
-        assert!(matches!(pointer.interrupt(), Some(Interruption::Pan(at)) if at == start));
+        assert!(pointer.interrupt().is_none());
         assert!(pointer.interrupt().is_none());
         assert!(pointer.take().is_none());
     }
 
     #[test]
     fn only_persistent_charts_toggle_on_short_taps() {
-        let tap = Contact::new(Location::default(), false);
+        let tap = Contact::new(Location::default(), TouchId(2));
         assert_eq!(tap.finish(false, false, None, Some(0)), None);
         assert_eq!(tap.finish(true, false, Some(0), Some(0)), Some(None));
         assert_eq!(tap.finish(true, false, Some(0), Some(2)), Some(Some(2)));

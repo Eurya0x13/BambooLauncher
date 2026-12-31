@@ -3,14 +3,14 @@ use super::{
     skin::{self, Model},
 };
 use bamboo_design::design_system::{spring_phase, tokens::*};
+use bamboo_design::pointer::{Transform2d, transform_2d};
 use bamboo_ui_widgets::column;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, Window,
     div, img, px,
 };
 use gpui_kit::{
-    HitboxBehavior, MouseButton, MouseExitEvent, MouseMoveEvent, Point, Render, RenderImage,
-    TouchDragEvent, TouchPhase, canvas,
+    HitboxBehavior, MouseExitEvent, MouseMoveEvent, Point, Render, RenderImage, TouchPhase, canvas,
 };
 use std::{
     f32::consts::{FRAC_PI_2, PI, TAU},
@@ -542,42 +542,34 @@ impl Render for Player {
             .child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, _| {
-                        // Claim only drags starting on the visible stage. Elsewhere
-                        // the page scroll and wardrobe long presses keep priority.
-                        let touch = player.clone();
-                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                            if !phase.bubble() {
-                                return;
-                            }
-
-                            if e.phase == TouchPhase::Started {
-                                if window.default_prevented() || !hitbox.is_hovered(window) {
-                                    return;
-                                }
-
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                let _ = touch.update(cx, |this, cx| {
-                                    this.begin_rotation(e.start_position, cx)
-                                });
-                            } else {
-                                let _ = touch.update(cx, |this, cx| {
-                                    if this.drag.is_none() {
-                                        return;
-                                    }
-
-                                    if e.phase != TouchPhase::Cancelled {
-                                        this.rotate_to(e.position, window, cx);
-                                    }
-
-                                    if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
-                                    {
+                    move |bounds, hitbox, window, cx| {
+                        let motion = player.clone();
+                        transform_2d(
+                            "player-transform",
+                            &hitbox,
+                            false,
+                            window,
+                            cx,
+                            move |step, window, cx| {
+                                let (phase, position) = match step {
+                                    Transform2d::Drag {
+                                        phase, position, ..
+                                    } => (phase, position),
+                                    // The portrait has a fixed camera distance. Follow the
+                                    // centroid without changing the scale of the model.
+                                    Transform2d::Pinch(e) => (e.phase, e.position),
+                                };
+                                let _ = motion.update(cx, |this, cx| match phase {
+                                    TouchPhase::Started => this.begin_rotation(position, cx),
+                                    TouchPhase::Moved => this.rotate_to(position, window, cx),
+                                    TouchPhase::Ended => {
+                                        this.rotate_to(position, window, cx);
                                         this.end_rotation(cx);
                                     }
+                                    TouchPhase::Cancelled => this.end_rotation(cx),
                                 });
-                            }
-                        });
+                            },
+                        );
                         let exit = player.clone();
                         window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                             if phase.capture() {
@@ -590,14 +582,9 @@ impl Render for Player {
                             }
 
                             let _ = player.update(cx, |this, cx| {
-                                if let Some(button) = e.pressed_button {
-                                    if button == MouseButton::Left && this.drag.is_some() {
-                                        this.rotate_to(e.position, window, cx);
-                                        cx.stop_propagation();
-                                    }
+                                if e.pressed_button.is_some() {
                                     return;
                                 }
-
                                 if this.turn.is_some()
                                     || this.drag.is_some()
                                     || this.view.0.cos() <= 0.
@@ -619,24 +606,7 @@ impl Render for Player {
                 .absolute()
                 .size_full(),
             )
-            .children(self.frame.clone().map(|frame| img(frame).size(side)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
-                    // The backdrop has a second hitbox under the player.
-                    // Claim the gesture before its mouse-down handler runs.
-                    cx.stop_propagation();
-                    this.begin_rotation(e.position, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_rotation(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_rotation(cx)),
-            );
+            .children(self.frame.clone().map(|frame| img(frame).size(side)));
 
         column().w_full().child(stage)
     }

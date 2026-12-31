@@ -1,13 +1,13 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 //! MochiIndexBar.kt (8cecc3d1). Sampling affects the labels, never the pointer map.
-use crate::design_system::{MotionPreset, MotionSpring, palette, tokens::*};
+use crate::design_system::{AxisDrag, MotionPreset, MotionSpring, palette, tokens::*};
 use crate::staging::line_width;
+use bamboo_design::pointer::axis_drag;
 use gpui_kit::{
-    App, Bounds, ElementId, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign, TouchDragEvent,
-    TouchPhase, WeakFocusHandle, Window,
+    App, Bounds, ElementId, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _,
+    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TextAlign, TouchId, TouchPhase, WeakFocusHandle, Window,
     base::{LayoutDirection, LogicalStyledExt as _},
     canvas, div, fill, point, px, size,
 };
@@ -79,7 +79,7 @@ impl Geometry {
 
 #[derive(Clone, Copy)]
 struct Contact {
-    touch: bool,
+    id: TouchId,
     index: usize,
     y: f32,
 }
@@ -230,38 +230,46 @@ impl IndexBar {
                         bar.paint(bounds, geometry, current, scale, window, cx);
                         let view = window.current_view();
                         let state = bar.state;
-                        let dispatch = Rc::new(
-                            move |phase: TouchPhase,
-                                  touch: bool,
-                                  y: Pixels,
-                                  window: &mut Window,
-                                  cx: &mut App| {
+                        axis_drag(
+                            &hit,
+                            AxisDrag::Vertical,
+                            window,
+                            move |pointer, window, cx| {
+                                let e = &pointer.event;
                                 let contact = state.contact.get();
-                                if phase == TouchPhase::Started {
+                                if e.phase == TouchPhase::Started {
                                     if contact.is_some()
                                         || !window.is_window_active()
                                         || cx.has_active_drag()
                                     {
-                                        return;
+                                        return false;
                                     }
                                     state
                                         .focus
                                         .replace(window.focused(cx).map(|f| f.downgrade()));
-                                } else if !contact.is_some_and(|p| p.touch == touch) {
-                                    return;
-                                } else if state.lost_focus(window, cx)
-                                    || window.default_prevented()
-                                    || cx.has_active_drag()
-                                {
+                                } else if !contact.is_some_and(|p| p.id == e.id) {
+                                    return false;
+                                } else if state.lost_focus(window, cx) || cx.has_active_drag() {
                                     state.cancel();
                                     cx.notify(view);
-                                    return;
+                                    return false;
                                 }
-                                match phase {
+
+                                match e.phase {
                                     TouchPhase::Started | TouchPhase::Moved => {
-                                        let y = f32::from(y - bounds.top());
-                                        let index = geometry.index(y);
-                                        let point = Contact { touch, index, y };
+                                        let rail = pointer.bounds();
+                                        let y = f32::from(e.position.y - rail.top());
+                                        let current = Geometry::new(
+                                            rail.size.height.into(),
+                                            geometry.count,
+                                            f32::from(TEXT_MICRO.line_height) * scale,
+                                            logical::SPACE_S1 * scale,
+                                        );
+                                        let point = Contact {
+                                            id: e.id,
+                                            index: current.index(y),
+                                            y,
+                                        };
                                         state.contact.set(Some(point));
                                         state.last.set(Some(point));
                                     }
@@ -275,53 +283,9 @@ impl IndexBar {
                                     TouchPhase::Cancelled => state.cancel(),
                                 }
                                 cx.notify(view);
-                                window.prevent_default();
-                                cx.stop_propagation();
+                                true
                             },
                         );
-                        let down = dispatch.clone();
-                        let area = hit.clone();
-                        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                            if phase.bubble()
-                                && e.button == MouseButton::Left
-                                && !window.last_input_was_touch()
-                                && area.is_hovered(window)
-                                && !window.default_prevented()
-                            {
-                                down(TouchPhase::Started, false, e.position.y, window, cx);
-                            }
-                        });
-                        let drag = dispatch.clone();
-                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                            if phase.capture() {
-                                let step = if e.pressed_button == Some(MouseButton::Left) {
-                                    TouchPhase::Moved
-                                } else {
-                                    TouchPhase::Cancelled
-                                };
-                                drag(step, false, e.position.y, window, cx);
-                            }
-                        });
-                        let up = dispatch.clone();
-                        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                            if phase.capture() && e.button == MouseButton::Left {
-                                up(TouchPhase::Ended, false, e.position.y, window, cx);
-                            }
-                        });
-                        let exit = dispatch.clone();
-                        window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                            if phase.capture() && e.pressed_button != Some(MouseButton::Left) {
-                                exit(TouchPhase::Cancelled, false, bounds.top(), window, cx);
-                            }
-                        });
-                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                            if phase.bubble()
-                                && (e.phase != TouchPhase::Started
-                                    || (hit.is_hovered(window) && !window.default_prevented()))
-                            {
-                                dispatch(e.phase, true, e.position.y, window, cx);
-                            }
-                        });
                     },
                 )
                 .size_full(),
@@ -490,7 +454,7 @@ mod tests {
         let bar = IndexBar::new(["A".into(), "B".into()]);
         let state = &bar.state;
         let contact = Some(Contact {
-            touch: true,
+            id: TouchId(1),
             index: 1,
             y: 55.,
         });
@@ -523,7 +487,7 @@ mod tests {
         let state = &bar.state;
         let start = Instant::now();
         state.contact.set(Some(Contact {
-            touch: false,
+            id: TouchId(2),
             index: 0,
             y: 24.,
         }));

@@ -1,10 +1,11 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
-// M3Switch.kt's m3ThumbDrag, adapted to GPUI's mouse and claimed touch streams.
+// M3Switch.kt's m3ThumbDrag, adapted to the shared pointer stream.
 
 use super::*;
-use crate::design_system::VelocityTracker;
-use crate::design_system::motion::lost_mouse_press;
+use crate::design_system::{AxisDrag, VelocityTracker, gesture_tuning};
+use crate::pointer::axis_drag;
+use gpui_kit::PointerKind;
 
 // ComposeSceneMediator.DesktopViewConfiguration uses 18 dp for mouse input.
 const DESKTOP_SLOP: f32 = 18.;
@@ -123,10 +124,7 @@ fn track_bounds(hit: Bounds<Pixels>, rem: Pixels) -> Bounds<Pixels> {
 
 struct Gesture {
     motion: Rc<Cell<Motion>>,
-    bounds: Bounds<Pixels>,
-    track: Bounds<Pixels>,
-    rtl: bool,
-    reduce: bool,
+    scale: f32,
     checked: bool,
     change: Change,
 }
@@ -139,23 +137,7 @@ impl Gesture {
             .is_some_and(|c| c.touch_slop.is_some() == touch)
     }
 
-    fn begin(&self, at: Point<Pixels>, touch_slop: Option<Pixels>) {
-        let mut state = self.motion.get();
-        state.start(at, touch_slop, Instant::now());
-        self.motion.set(state);
-    }
-
-    fn move_to(&self, at: Point<Pixels>, window: &mut Window) {
-        let mut state = self.motion.get();
-        let scale = self.track.size.width / SWITCH_TRACK_WIDTH;
-        state.drag(at, scale, self.rtl, self.reduce, Instant::now());
-        self.motion.set(state);
-        if state.contact.is_some_and(|c| c.base.is_some()) {
-            window.prevent_default();
-        }
-    }
-
-    fn end(&self, cancel: bool, window: &mut Window, cx: &mut App) {
+    fn end(&self, cancel: bool, claimed: bool, window: &mut Window, cx: &mut App) {
         let mut state = self.motion.get();
         #[cfg(target_os = "android")]
         let touch = self.active(true);
@@ -163,7 +145,12 @@ impl Gesture {
             state.cancel();
             None
         } else {
-            state.release(self.checked)
+            // A short mouse drag may cross the shared desktop threshold before
+            // the M3 thumb moves. GPUI omits the click once movement is claimed.
+            let short_mouse = claimed && !state.suppress_click && self.active(false);
+            state
+                .release(self.checked)
+                .or(short_mouse.then_some(!self.checked))
         };
         self.motion.set(state);
         if let Some(next) = change {
@@ -180,12 +167,6 @@ impl Gesture {
             (self.change)(&next, window, cx);
         }
     }
-
-    fn release(&self, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        let cancel = !window.is_window_active()
-            || (!self.bounds.contains(&at) && !self.motion.get().suppress_click);
-        self.end(cancel, window, cx);
-    }
 }
 
 pub(super) fn gesture_sensor(
@@ -199,81 +180,46 @@ pub(super) fn gesture_sensor(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hit, window, _| {
             let view = window.current_view();
-            let gesture = Rc::new(Gesture {
+            let gesture = Gesture {
                 motion,
-                bounds,
-                track: track_bounds(bounds, window.rem_size()),
+                scale: track_bounds(bounds, window.rem_size()).size.width / SWITCH_TRACK_WIDTH,
                 checked,
-                rtl,
-                reduce,
                 change,
-            });
-            let down = gesture.clone();
-            let area = hit.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                if phase.capture()
-                    && e.button == MouseButton::Left
-                    && !window.last_input_was_touch()
-                    && !window.default_prevented()
-                    && area.is_hovered(window)
-                    && !down.active(true)
-                {
-                    down.begin(e.position, None);
-                    cx.notify(view);
-                }
-            });
-            let moving = gesture.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() && moving.active(false) {
-                    if e.pressed_button == Some(MouseButton::Left)
-                        && !window.default_prevented()
-                        && !cx.has_active_drag()
-                    {
-                        moving.move_to(e.position, window);
-                    } else {
-                        moving.end(true, window, cx);
-                    }
-                    cx.notify(view);
-                }
-            });
-            let up = gesture.clone();
-            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && e.button == MouseButton::Left && up.active(false) {
-                    if window.default_prevented() || cx.has_active_drag() {
-                        up.end(true, window, cx);
-                    } else {
-                        up.release(e.position, window, cx);
-                    }
-                    cx.notify(view);
-                }
-            });
-            let exit = gesture.clone();
-            window.on_mouse_event(move |e: &MouseExitEvent, phase, window, cx| {
-                if phase.capture() && lost_mouse_press(e) && exit.active(false) {
-                    exit.end(true, window, cx);
-                    cx.notify(view);
-                }
-            });
-            crate::design_system::AxisDrag::Horizontal.observe(
-                hit,
-                window,
-                move |e, window, cx| {
-                    if e.phase == TouchPhase::Started {
-                        let slop = crate::design_system::gesture_tuning(window).touch_slop;
-                        gesture.begin(e.start_position, Some(slop));
-                    } else if !gesture.active(true) {
+            };
+            let mut clock = None;
+            axis_drag(&hit, AxisDrag::Horizontal, window, move |e, window, cx| {
+                let touch = e.kind == PointerKind::Touch;
+                let mut state = gesture.motion.get();
+                if e.phase == TouchPhase::Started {
+                    if state.held() {
                         return false;
                     }
-                    match e.phase {
-                        TouchPhase::Started => {}
-                        TouchPhase::Moved => gesture.move_to(e.position, window),
-                        TouchPhase::Cancelled => gesture.end(true, window, cx),
-                        TouchPhase::Ended => gesture.release(e.position, window, cx),
+                    let now = Instant::now();
+                    clock = Some((e.time_ns, now));
+                    let slop = touch.then(|| gesture_tuning(window).touch_slop);
+                    state.start(e.position, slop, now);
+                    gesture.motion.set(state);
+                } else if !gesture.active(touch) {
+                    return false;
+                } else if e.phase == TouchPhase::Moved {
+                    let Some((start, at)) = clock else {
+                        return false;
+                    };
+                    let dt = Duration::from_nanos(e.time_ns.saturating_sub(start));
+                    let sample = at.checked_add(dt).unwrap_or(at);
+                    state.drag(e.position, gesture.scale, rtl, reduce, sample);
+                    gesture.motion.set(state);
+                } else {
+                    let cancel = e.phase == TouchPhase::Cancelled
+                        || (!e.bounds().contains(&e.position) && !state.suppress_click);
+                    if e.phase == TouchPhase::Ended && (touch || state.suppress_click || cancel) {
+                        e.consume_down();
                     }
-                    cx.notify(view);
-                    true
-                },
-            );
+                    gesture.end(cancel, e.move_consumed(), window, cx);
+                }
+                cx.notify(view);
+                true
+            });
         },
     )
     .absolute()

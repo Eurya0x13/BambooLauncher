@@ -4,6 +4,7 @@ use gpui_kit::{point, px};
 
 fn press(x: f32, touch: bool, deadline: Instant) -> Contact {
     Contact {
+        id: TouchId(1),
         start: point(px(x), px(0.)),
         slop: px(11.),
         touch,
@@ -55,29 +56,19 @@ fn cancelled_strokes_cannot_arm_a_replacement_or_turn_on_late_release() {
 }
 
 #[test]
-fn diagonal_motion_before_hold_hands_off_one_pan_and_cancels_mouse() {
+fn diagonal_motion_before_hold_yields_the_original_contact_without_a_synthetic_pan() {
     let pointer = Pointer::default();
     let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
-    let touch = press(0., true, deadline);
-    let slop = f32::from(touch.slop);
-    pointer.contact.set(Some(touch));
-    assert_eq!(input(&pointer, slop, 0., false), Effect::Yield);
-    assert_eq!(
-        input(&pointer, slop, slop, false),
-        Effect::Pan(TouchPhase::Started, px(slop))
-    );
-    assert!(!pointer.arm(deadline));
-    assert_eq!(
-        input(&pointer, slop, slop + 2., false),
-        Effect::Pan(TouchPhase::Moved, px(2.))
-    );
-    assert_eq!(
-        input(&pointer, 0., 0., true),
-        Effect::Pan(TouchPhase::Ended, px(0.))
-    );
-    pointer.contact.set(Some(press(0., false, deadline)));
-    assert_eq!(input(&pointer, slop, slop, false), Effect::Yield);
-    assert!(pointer.contact.get().is_none());
+    for touch in [true, false] {
+        let p = press(0., touch, deadline);
+        let slop = f32::from(p.slop);
+        pointer.contact.set(Some(p));
+        assert_eq!(input(&pointer, slop, 0., false), Effect::Yield);
+        assert!(pointer.contact.get().is_some());
+        assert_eq!(input(&pointer, slop, slop, false), Effect::Yield);
+        assert!(pointer.contact.get().is_none());
+        assert!(!pointer.arm(deadline));
+    }
 }
 
 #[test]
@@ -147,8 +138,8 @@ fn touch_slop_stays_in_window_pixels_when_ui_scale_changes() {
         let beyond = p.slop + px(1.);
         assert_eq!(
             pointer.advance(p, at(beyond), false, px(0.), scale, 1.),
-            Effect::Pan(TouchPhase::Started, beyond)
+            Effect::Yield
         );
-        pointer.take();
+        assert!(pointer.take().is_none());
     }
 }
