@@ -71,6 +71,7 @@ static struct {
     bool movement_available;
     bool text_window;
     unsigned editor_epoch;
+    unsigned polled_editor_epoch;
     int keyboard_offset_y;
     int text_request, text_bottom;
     int tapped_y;
@@ -230,23 +231,38 @@ static BambooLegacyGlProc legacy_zig_backend_proc(const char *name) {
 }
 #endif
 
-static void reset_input(void) {
-    input_queue.pending.count = 0;
+enum {
+    TEXT_INPUT_START = 1,
+    TEXT_INPUT_AREA = 2,
+    TEXT_INPUT_STOP = 3,
+    TEXT_INPUT_RESTART = 4,
+};
+
+static void reset_input(bool keep_editor) {
+    if (keep_editor) {
+        bamboo_input_keep_edits(&input_queue.pending);
+        if (input_queue.text_request != TEXT_INPUT_STOP) input_queue.text_request = 0;
+    } else {
+        input_queue.pending.count = 0;
+        input_queue.editor_epoch++;
+        input_queue.text_request = 0;
+    }
+
     input_queue.wait.wake_delay_ns = 0;
     input_queue.epoch++;
     input_queue.controls_ready = false;
-    input_queue.editor_epoch++;
-    input_queue.text_request = 0;
     input_queue.last_editor_tap_ns = 0;
 }
 
 // Lifecycle changes hold host.lock first. Motion events never wait on EGL presentation.
 static void sync_input(bool reset) {
     pthread_mutex_lock(&input_queue.lock);
-    input_queue.enabled = host.surface.resumed && host.focused && host.pending && !host.stopped;
+    const bool live = host.surface.resumed && host.pending && !host.stopped;
+    input_queue.enabled = live && host.focused;
 
     if (reset || !input_queue.enabled) {
-        reset_input();
+        // Only a focus change on the same resumed Surface keeps the editor ticket.
+        reset_input(!reset && live && !input_queue.panel_active);
     }
 
     bamboo_event_wake(&input_queue.wait);
@@ -259,7 +275,7 @@ static void enqueue_input(InputEvent event) {
 
     if (!bamboo_input_push(&input_queue.pending, event)) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to grow the game input queue");
-        reset_input();
+        reset_input(false);
     }
 
     // Overlay motion and menu touches must wake glfwWaitEvents just like keys.
@@ -279,7 +295,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePanelActive(
     pthread_mutex_lock(&input_queue.lock);
     input_queue.panel_active = active == JNI_TRUE;
     if (input_queue.panel_active) {
-        reset_input();
+        reset_input(false);
         bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
@@ -367,14 +383,14 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_motion(
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_key(
-        JNIEnv *env, jclass cls, jint code, jboolean down, jint mods, jint cp) {
+        JNIEnv *env, jclass cls, jlong session, jint code, jboolean down, jint mods, jint cp) {
     (void)env;
     (void)cls;
     if (code < -3 || code > GLFW_KEY_LAST || !code) return;
 
     pthread_mutex_lock(&input_queue.lock);
 
-    if (input_queue.enabled) {
+    if (session && session == pad_session_locked()) {
         enqueue_input((InputEvent){.type = down ? INPUT_EXTERNAL_DOWN : INPUT_EXTERNAL_UP,
                                    .key = {.binding = code, .mods = mods}});
 
@@ -386,14 +402,14 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_key(
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_wheel(
-        JNIEnv *env, jclass cls, jdouble dx, jdouble dy) {
+        JNIEnv *env, jclass cls, jlong session, jdouble dx, jdouble dy) {
     (void)env;
     (void)cls;
     if (!isfinite(dx) || !isfinite(dy)) return;
 
     pthread_mutex_lock(&input_queue.lock);
 
-    if (input_queue.enabled) {
+    if (session && session == pad_session_locked()) {
         enqueue_input((InputEvent){.type = INPUT_SCROLL, .look = {.dx = dx, .dy = dy}});
     }
 
@@ -449,12 +465,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuMouse(
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-enum {
-    TEXT_INPUT_START = 1,
-    TEXT_INPUT_AREA = 2,
-    TEXT_INPUT_STOP = 3,
-};
-
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeViewport(
         JNIEnv *env, jclass cls, jint width, jint height, jint buffer_width, jint buffer_height) {
     (void)env;
@@ -483,6 +493,7 @@ void bamboo_text_input_area(int bottom) {
 
 void bamboo_text_input_stop(void) {
     pthread_mutex_lock(&input_queue.lock);
+    input_queue.editor_epoch++;
     input_queue.text_request = TEXT_INPUT_STOP;
     input_queue.text_bottom = -1;
     pthread_mutex_unlock(&input_queue.lock);
@@ -511,11 +522,18 @@ void bamboo_text_input_clicked(void) {
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_takeRequest(JNIEnv *env, jclass cls) {
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_takeRequest(
+        JNIEnv *env, jclass cls, jlong ticket) {
     (void)env;
     (void)cls;
     pthread_mutex_lock(&input_queue.lock);
-    jlong request = ((jlong)input_queue.text_request << 32) | (uint32_t)input_queue.text_bottom;
+    // A stop or capture cycle can be followed by a fresh click between two UI polls.
+    int kind = input_queue.text_request;
+    if (ticket && ticket != input_queue.editor_epoch) {
+        kind = kind == TEXT_INPUT_START ? TEXT_INPUT_RESTART : TEXT_INPUT_STOP;
+    }
+    jlong request = ((jlong)kind << 32) | (uint32_t)input_queue.text_bottom;
+    input_queue.polled_editor_epoch = input_queue.editor_epoch;
     input_queue.text_request = 0;
     pthread_mutex_unlock(&input_queue.lock);
 
@@ -530,7 +548,10 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jc
     jlong ticket = 0;
     pthread_mutex_lock(&input_queue.lock);
 
-    if (input_queue.enabled && input_queue.text_window) {
+    // Only the explicit keyboard button starts independently of the UI thread's last poll.
+    // A STOP or capture change after that poll must not turn an old click into a new ticket.
+    bool current = open_chat || input_queue.polled_editor_epoch == input_queue.editor_epoch;
+    if (current && input_queue.enabled && input_queue.text_window) {
         if (input_queue.movement_available) {
             if (open_chat) {
                 enqueue_key(GLFW_KEY_T, INPUT_OPEN_CHAT);
@@ -557,9 +578,11 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(JNIEnv *env, jcla
     pthread_mutex_lock(&input_queue.lock);
 
     if (ticket > 0 && ticket == input_queue.editor_epoch && input_queue.enabled &&
-        input_queue.text_window && !input_queue.movement_available) {
+        input_queue.text_window && !input_queue.movement_available &&
+        input_queue.text_request != TEXT_INPUT_STOP) {
         for (jsize i = 0; i < length; ++i)
-            enqueue_input((InputEvent){.type = INPUT_CHARACTER, .codepoint = (unsigned)values[i]});
+            enqueue_input((InputEvent){
+                .type = INPUT_IME_CHARACTER, .codepoint = (unsigned)values[i]});
 
         for (jint i = 0; key && i < count; ++i)
             enqueue_input((InputEvent){.type = INPUT_EDITOR_KEY, .key = {key, mods}});
@@ -752,7 +775,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNI
 void bamboo_set_focus(bool focused) {
     pthread_mutex_lock(&host.lock);
     host.focused = focused;
-    sync_input(!focused);
+    sync_input(false);
     __android_log_print(ANDROID_LOG_INFO, TAG, "Window focus %s", focused ? "gained" : "lost");
     unlock_and_update_scheduling();
 }
@@ -1769,7 +1792,7 @@ static void destroy_window(_GLFWwindow *window) {
         input_state = (InputState){.generation = publish_movement_mode(false)};
         pthread_mutex_lock(&input_queue.lock);
         input_queue.text_window = false;
-        reset_input();
+        reset_input(false);
         pthread_mutex_unlock(&input_queue.lock);
         game_window = NULL;
         memset(&ime, 0, sizeof(ime));
@@ -1830,6 +1853,9 @@ static unsigned publish_movement_mode(bool available) {
 
     if (input_queue.movement_available != available) {
         input_queue.editor_epoch++;
+        // A pending click belongs to the old cursor mode, even if it changes back before poll.
+        input_queue.last_editor_tap_ns = 0;
+        if (input_queue.text_request != TEXT_INPUT_STOP) input_queue.text_request = 0;
         input_queue.movement_available = available;
         movement_generation++;
     }
@@ -1908,10 +1934,14 @@ static void poll_events_inner(void) {
     const bool surface_changed = egl_binding.handle && !bamboo_window_current(&egl_binding);
 
     pthread_mutex_lock(&input_queue.lock);
-    InputQueue events = input_queue.pending;
-    input_queue.pending = render_events;
-    input_queue.pending.count = 0;
-    render_events = events;
+    InputQueue events = {0};
+    if (input_queue.enabled) {
+        events = input_queue.pending;
+        input_queue.pending = render_events;
+        input_queue.pending.count = 0;
+        render_events = events;
+    }
+
     unsigned epoch = input_queue.epoch;
     double density_scale = input_queue.density_scale;
     bool focused = input_queue.enabled;

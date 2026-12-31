@@ -509,7 +509,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceLive = false;
-        if (settingsWindow != null) settingsWindow.dismiss();
+        if (gamePanel != null) gamePanel.suspendSettings();
         syncWindowRefreshRate();
         if (textInput != null) textInput.cancel();
 
@@ -577,7 +577,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         if (performance != null) performance.pause();
 
         syncWindowRefreshRate();
-        clearOverlays();
+        pauseOverlays();
         nativeSurfacePaused();
         super.onPause();
     }
@@ -771,6 +771,13 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                 isDestroyed())
             return;
 
+        // Preserve the panel and its undo history until the user actually closes it.
+        // A temporary game Surface loss can outlast onResume or window focus.
+        if (gamePanel != null) {
+            if (surfaceLive) gamePanel.resumeSettings();
+            return;
+        }
+
         if (startupFinished || !getIntent().hasExtra(LAUNCH_REQUEST)) {
             showProbeDebugButton();
             refreshControlOverlay();
@@ -917,11 +924,16 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     }
 
     private void clearOverlays() {
+        pauseOverlays();
+        if (settingsWindow != null) settingsWindow.dismiss();
+    }
+
+    private void pauseOverlays() {
+        if (gamePanel != null) gamePanel.suspendSettings();
         if (textInput != null) textInput.cancel();
 
         uiHandler.removeCallbacks(pollStartup);
         dismissStartup();
-        if (settingsWindow != null) settingsWindow.dismiss();
 
         stopControlOverlay();
         stopFrameRates();
@@ -1115,6 +1127,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setAnimationStyle(0);
         window.setClippingEnabled(false);
+        window.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
         window.setTouchModal(false);
         window.setSplitTouchEnabled(true);
 
@@ -1162,7 +1175,8 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     }
 
     boolean acceptsPanelInput(GamePanel panel) {
-        return panel == gamePanel && resumed && hasWindowFocus() && !isFinishing();
+        return panel == gamePanel && resumed && surfaceLive && panel.isShown()
+                && hasWindowFocus() && !isFinishing();
     }
 
     @Override
@@ -1347,6 +1361,8 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         // A focusable window makes GLFW pause Minecraft before a tool can run.
         PopupWindow popup = new PopupWindow(panel, ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT, false);
+        // Keep game focus, but let the system IME draw and receive taps above the panel.
+        popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
         popup.setAnimationStyle(0);
         popup.setClippingEnabled(false);
         popup.setSplitTouchEnabled(false);

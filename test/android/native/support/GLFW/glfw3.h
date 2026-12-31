@@ -2,6 +2,7 @@
 #define BAMBOO_TEST_GLFW_H
 typedef struct GLFWwindow GLFWwindow;
 #define GLFW_KEY_T 84
+#define GLFW_KEY_LEFT 263
 #define GLFW_KEY_LEFT_SHIFT 340
 #define GLFW_KEY_LEFT_CONTROL 341
 #define GLFW_KEY_LAST 348

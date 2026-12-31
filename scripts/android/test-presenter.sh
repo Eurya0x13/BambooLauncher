@@ -140,6 +140,9 @@ javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerforma
     "$root/android/java/dev/bamboo/game/GyroLook.java" "$tests/java/GyroLookTest.java"
 java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest
 java -ea -cp "$scratch" dev.bamboo.game.GyroLookTest
+javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/PanelKeyboard.java" \
+    "$tests/java/PanelKeyboardTest.java"
+java -ea -cp "$scratch" dev.bamboo.game.PanelKeyboardTest
 
 source "$root/scripts/android/toolchain.sh"
 # Key codes are compile-time constants. Only javac needs the SDK stubs.

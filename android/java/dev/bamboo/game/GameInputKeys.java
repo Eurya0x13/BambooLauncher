@@ -5,6 +5,7 @@ import static android.view.KeyEvent.*;
 import android.view.InputDevice;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 
 /** Translate Android editing gestures to GLFW. Selection is interpreted by the game. */
 final class GameInputKeys {
@@ -169,6 +170,32 @@ final class GameInputKeys {
                 && (c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE);
     }
 
+    /** Event times and device notifications share Android's uptime clock. */
+    static final class InputTimes {
+        private long sessionStart;
+        private final HashMap<Integer, Long> reset = new HashMap<>();
+
+        void start(long now) {
+            sessionStart = now;
+            reset.clear();
+        }
+
+        void retire(int device, long now) {
+            reset.put(device, now);
+        }
+
+        void added(int device, long now) {
+            // A first attachment may already have queued its first key before the callback.
+            // Only advance the cutoff for an ID retired in this session.
+            reset.replace(device, now);
+        }
+
+        long since(int device) {
+            Long time = reset.get(device);
+            return time == null ? sessionStart : time;
+        }
+    }
+
     /** Physical key codes are positive. Stick and mouse slots belong to separate streams. */
     static final class Held {
         static final int MOUSE_LEFT = -10;
@@ -201,6 +228,11 @@ final class GameInputKeys {
         }
 
         void bind(int device, int physical, int code, boolean down, int mods, int character) {
+            bind(device, physical, code, down, mods, character, false);
+        }
+
+        boolean bind(int device, int physical, int code, boolean down, int mods, int character,
+                boolean repeat) {
             for (int i = 0; i < presses.size(); i++) {
                 Press press = presses.get(i);
                 if (press.device != device || press.physical != physical) continue;
@@ -210,14 +242,16 @@ final class GameInputKeys {
                     sink.key(press.code, true, mods, character);
                 }
 
-                return;
+                return true;
             }
 
-            if (!down || code == 0) return;
+            // A repeat from a previous surface, device or editor cannot start a new press.
+            if (!down || repeat || code == 0) return false;
 
             boolean first = !owned(code);
             presses.add(new Press(device, physical, code));
             if (first) sink.key(code, true, mods, character);
+            return true;
         }
 
         private void release(int index, int mods) {

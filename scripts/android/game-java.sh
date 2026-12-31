@@ -18,5 +18,6 @@ game_java_inputs=(
     "$game_java_dir/ControlOverlayView.java"
     "$game_java_dir/Motion.java"
     "$game_java_dir/GamePanel.java"
+    "$game_java_dir/PanelKeyboard.java"
     "$game_java_dir/FrameRateHud.java"
 )

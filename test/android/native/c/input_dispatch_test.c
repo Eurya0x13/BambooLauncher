@@ -255,6 +255,30 @@ static void external_input(void) {
     expect(&f, 2, 'k', 'W');
 }
 
+static void external_capture_cycle(void) {
+    Fixture f = {0};
+    InputEvent down = {.type = INPUT_EXTERNAL_DOWN, .generation = 1, .key.binding = 'W'};
+    bamboo_input_cursor(&f.state, true, 1);
+    dispatch(&f, &down, 1);
+    expect(&f, 0, 'K', 'W');
+    bamboo_input_cursor(&f.state, false, 2);
+    assert(f.count == 1);
+    dispatch(&f, &down, 1);
+    assert(f.count == 2);
+    expect(&f, 1, 'k', 'W');
+
+    down.generation = 2;
+    dispatch(&f, &down, 1);
+    expect(&f, 2, 'K', 'W');
+    InputEvent up = {.type = INPUT_EXTERNAL_UP, .generation = 1, .key.binding = 'W'};
+    dispatch(&f, &up, 1);
+    assert(f.count == 3);
+    up.generation = 2;
+    dispatch(&f, &up, 1);
+    expect(&f, 3, 'k', 'W');
+    assert(f.count == 4);
+}
+
 static void inventory_transition(void) {
     Fixture f = {0};
     bamboo_input_cursor(&f.state, true, 1);
@@ -273,7 +297,36 @@ static void inventory_transition(void) {
     assert(f.count == 4);
 }
 
+static void focus_gap_keeps_only_edits(void) {
+    Fixture f = {0};
+    InputEvent events[] = {
+        finger(TOUCH_DOWN, 70, 0),
+        {.type = INPUT_IME_CHARACTER, .codepoint = 0x4e2d},
+        {.type = INPUT_CHARACTER, .codepoint = 'x'},
+        {.type = INPUT_PAD_PRESS, .key.binding = 'W'},
+        {.type = INPUT_EDITOR_KEY, .key.binding = GLFW_KEY_LEFT},
+        {.type = INPUT_IME_CHARACTER, .codepoint = 0x1f642},
+    };
+    InputQueue queue = {.events = events, .count = sizeof(events) / sizeof(events[0])};
+    bamboo_input_keep_edits(&queue);
+    bamboo_input_keep_edits(&queue);
+    assert(queue.count == 3);
+    dispatch(&f, events, queue.count);
+    assert(f.count == 4);
+    expect(&f, 0, 'C', 0x4e2d);
+    expect(&f, 1, 'K', GLFW_KEY_LEFT);
+    expect(&f, 2, 'k', GLFW_KEY_LEFT);
+    expect(&f, 3, 'C', 0x1f642);
+
+    bamboo_input_cursor(&f.state, true, 1);
+    bamboo_input_cursor(&f.state, false, 2);
+    dispatch(&f, events, queue.count);
+    assert(f.count == 4);
+}
+
 int main(void) {
+    external_capture_cycle();
+    focus_gap_keeps_only_edits();
     inventory_transition();
     external_input();
     ordered_burst();

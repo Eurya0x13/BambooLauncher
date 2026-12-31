@@ -23,6 +23,18 @@ bool bamboo_input_push(InputQueue *queue, InputEvent event) {
     return true;
 }
 
+// A system popup can take focus between an IME commit and the next GLFW poll.
+void bamboo_input_keep_edits(InputQueue *queue) {
+    size_t kept = 0;
+    for (size_t i = 0; i < queue->count; ++i) {
+        const InputType type = queue->events[i].type;
+        if (type == INPUT_EDITOR_KEY || type == INPUT_IME_CHARACTER)
+            queue->events[kept++] = queue->events[i];
+    }
+
+    queue->count = kept;
+}
+
 // A GLFW button/key stays down until the last source lets go. Negative bindings
 // denote mouse buttons (-1 = left). Update ownership before invoking client code.
 enum { PAD = 1, DEVICE = 2, GESTURE = 4, SYNTHETIC = 8, EXTERNAL = 16 };
@@ -74,7 +86,7 @@ void bamboo_input_cursor(InputState *state, bool captured, unsigned generation) 
 static void release_old_controls(InputState *state, const InputSink *sink, void *window) {
     if (state->release_controls) {
         state->release_controls = false;
-        clear_bindings(state, sink, window, GESTURE | PAD);
+        clear_bindings(state, sink, window, GESTURE | PAD | EXTERNAL);
     }
 }
 
@@ -186,6 +198,7 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
             break;
         case INPUT_EXTERNAL_DOWN:
         case INPUT_EXTERNAL_UP:
+            if (event->generation != state->generation) break;
             binding(state, sink, window, event->key.binding, EXTERNAL,
                     event->type == INPUT_EXTERNAL_DOWN, event->key.mods);
             break;
@@ -234,6 +247,7 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
             if (!state->captured && event->generation == state->generation)
                 editor_key(state, sink, window, event->key.binding, event->key.mods);
             break;
+        case INPUT_IME_CHARACTER:
         case INPUT_CHARACTER:
             if (!state->captured && event->generation == state->generation)
                 sink->character(window, event->codepoint);

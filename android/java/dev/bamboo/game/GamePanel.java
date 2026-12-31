@@ -31,11 +31,10 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private boolean hudOnly;
     private int controlsEpoch;
     private boolean controlsDrawn;
-    private final Runnable attachTimeout = () -> {
-        if (!closed && !ready()) ((GameActivity) getContext()).panelFailed(this);
-    };
+    private boolean retryOnResume;
+    private final Runnable attachTimeout = this::onAttachTimeout;
     private int count;
-    Runnable releaseKeyboard;
+    final PanelKeyboard keyboard = new PanelKeyboard();
 
     private static native boolean nativeOpen(GameActivity owner, String privateDir,
             long session, String options);
@@ -130,6 +129,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     private void enableControls() {
         if (!ready()) return;
+        retryOnResume = false;
         removeCallbacks(attachTimeout);
         if (acceptsControls()) controls.setVisibility(VISIBLE);
     }
@@ -161,9 +161,46 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     void back() {
-        if (closed) return;
+        if (closed || !ready() || !((GameActivity) getContext()).acceptsPanelInput(this)) return;
         cancel();
         nativeInput(session, 0);
+    }
+
+    // Android destroys and recreates the SurfaceView's surface when visibility changes.
+    // Keep the GPUI session alive, but never carry touches or IME ownership across a pause.
+    void suspendSettings() {
+        if (closed || getVisibility() != VISIBLE) return;
+        cancel();
+        removeCallbacks(attachTimeout);
+        keyboard.detach();
+        setVisibility(INVISIBLE);
+    }
+
+    void resumeSettings() {
+        if (closed || getVisibility() == VISIBLE) return;
+        setVisibility(VISIBLE);
+        if (attached) keyboard.attach();
+        retryOnResume = !ready();
+        removeCallbacks(attachTimeout);
+        if (retryOnResume) postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
+    }
+
+    private void onAttachTimeout() {
+        if (closed || getVisibility() != VISIBLE || ready()) return;
+        // A slow first frame after backgrounding must not discard an open editor.
+        // Rebind only the display once, keeping the session and undo stack intact.
+        if (retryOnResume) {
+            retryOnResume = false;
+            SurfaceHolder holder = getHolder();
+            if (holder.getSurface().isValid()) {
+                surfaceDestroyed(holder);
+                bindSurface(holder);
+            } else {
+                postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
+            }
+            return;
+        }
+        ((GameActivity) getContext()).panelFailed(this);
     }
 
     void close() {
@@ -172,7 +209,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         removeCallbacks(attachTimeout);
         getHolder().removeCallback(this);
         cancel();
-        if (releaseKeyboard != null) releaseKeyboard.run();
+        keyboard.detach();
         nativeInput(session, 3);
         surfaceDestroyed(getHolder());
     }
@@ -188,7 +225,11 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (closed || width <= 0 || height <= 0) return;
+        if (closed || getVisibility() != VISIBLE || width <= 0 || height <= 0) return;
+        bindSurface(holder);
+    }
+
+    private void bindSurface(SurfaceHolder holder) {
         if (!attached) generation = NEXT.incrementAndGet();
         boolean accepted;
         try {
@@ -207,6 +248,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
             // GPU initialization runs asynchronously. A returned ANativeWindow
             // alone does not mean the controls are visible.
             attached = true;
+            if (getVisibility() == VISIBLE) keyboard.attach();
             if (controls == null) {
                 removeCallbacks(attachTimeout);
                 postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
@@ -217,6 +259,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         if (!attached) return;
+        keyboard.detach();
         removeCallbacks(attachTimeout);
         if (controls != null) {
             controls.setVisibility(INVISIBLE);

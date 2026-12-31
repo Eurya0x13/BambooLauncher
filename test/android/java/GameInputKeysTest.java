@@ -8,6 +8,40 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class GameInputKeysTest {
+    private static void checkInputTimes() {
+        GameInputKeys.InputTimes times = new GameInputKeys.InputTimes();
+        times.start(100);
+        times.added(7, 110);
+        assert times.since(7) == 100;
+        times.retire(7, 120);
+        assert times.since(7) == 120;
+        assert times.since(8) == 100;
+        times.added(7, 140);
+        assert times.since(7) == 140;
+        assert times.since(8) == 100;
+        times.start(150);
+        assert times.since(7) == 150;
+        assert times.since(8) == 150;
+    }
+
+    private static void checkRepeatOwnership() {
+        List<String> events = new ArrayList<>();
+        GameInputKeys.Held held = new GameInputKeys.Held((code, down, mods, cp) ->
+                events.add(down ? "down" : "up"));
+        held.bind(1, KEYCODE_W, 'W', true, 0, 'w', false);
+        held.bind(1, KEYCODE_W, 'W', true, 0, 'w', true);
+        held.clear();
+        held.bind(1, KEYCODE_W, 'W', true, 0, 'w', true);
+        held.bind(1, KEYCODE_W, 'W', false, 0, 0, false);
+        assert events.equals(Arrays.asList("down", "down", "up")) : events;
+
+        events.clear();
+        held.bind(2, KEYCODE_W, 'W', true, 0, 'w', false);
+        held.bind(1, KEYCODE_W, 'W', true, 0, 'w', true);
+        held.releaseDevice(2);
+        assert events.equals(Arrays.asList("down", "up")) : events;
+    }
+
     private static void checkRelease() {
         List<String> events = new ArrayList<>();
         GameInputKeys.Held held = new GameInputKeys.Held((code, down, mods, cp) ->
@@ -43,6 +77,17 @@ public final class GameInputKeysTest {
         assert events.equals(Arrays.asList("down -1", "down -2", "up -2", "up -1")) : events;
     }
 
+    private static void checkSourceChange() {
+        List<Integer> events = new ArrayList<>();
+        GameInputKeys.Held held = new GameInputKeys.Held((code, down, mods, cp) ->
+                events.add(down ? code : -code));
+        assert held.bind(1, KEYCODE_BUTTON_A, 32, true, 0, 0, false);
+        assert !held.bind(2, KEYCODE_BUTTON_A, 0, false, 0, 0, false);
+        assert held.bind(1, KEYCODE_BUTTON_A, 0, false, 0, 0, false);
+        assert !held.bind(1, KEYCODE_BUTTON_A, 0, false, 0, 0, false);
+        assert events.equals(Arrays.asList(32, -32)) : events;
+    }
+
     private static void settings() {
         String a = Integer.toString(KEYCODE_BUTTON_A);
         String b = Integer.toString(KEYCODE_BUTTON_B);
@@ -72,7 +117,10 @@ public final class GameInputKeysTest {
     }
 
     public static void main(String[] args) {
+        checkInputTimes();
+        checkRepeatOwnership();
         checkRelease();
+        checkSourceChange();
         settings();
         assert GameInputKeys.captureDevice(SOURCE_MOUSE, true, false);
         assert GameInputKeys.captureDevice(SOURCE_MOUSE_RELATIVE | SOURCE_KEYBOARD, true, false);

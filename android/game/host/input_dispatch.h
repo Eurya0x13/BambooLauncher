@@ -9,7 +9,8 @@ typedef enum {
     INPUT_KEY_PRESS, INPUT_KEY_RELEASE, INPUT_KEY_TAP, INPUT_OPEN_CHAT,
     INPUT_PAD_PRESS, INPUT_PAD_RELEASE, INPUT_PAD_LOOK,
     INPUT_MENU_PAD_PRESS, INPUT_MENU_PAD_RELEASE,
-    INPUT_EDITOR_KEY, INPUT_CHARACTER, INPUT_EXTERNAL_DOWN, INPUT_EXTERNAL_UP, INPUT_SCROLL,
+    INPUT_EDITOR_KEY, INPUT_IME_CHARACTER, INPUT_CHARACTER,
+    INPUT_EXTERNAL_DOWN, INPUT_EXTERNAL_UP, INPUT_SCROLL,
 } InputType;
 
 typedef struct {
@@ -55,6 +56,7 @@ static inline uint64_t bamboo_pad_session(bool ready, unsigned epoch, unsigned g
 }
 
 bool bamboo_input_push(InputQueue *queue, InputEvent event);
+void bamboo_input_keep_edits(InputQueue *queue);
 void bamboo_input_cursor(InputState *state, bool captured, unsigned generation);
 void bamboo_input_release(InputState *state, const InputSink *sink, void *window);
 void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *window,

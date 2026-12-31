@@ -14,6 +14,12 @@ abstract class GameWindow extends BambooGpuiActivity {
     static native long validInputSlots(int[] values);
 
     abstract GamePanel currentPanel();
+    abstract boolean acceptsPanelInput(GamePanel panel);
+
+    private void releasePanelKeyboard(long session) {
+        super.gpuiHideKeyboard(session);
+        invalidatePanelInput(session);
+    }
 
     @Override
     protected Insets safeArea(WindowInsets insets, Insets defaults) {
@@ -26,9 +32,11 @@ abstract class GameWindow extends BambooGpuiActivity {
     public void gpuiShowKeyboard(int type, long session, boolean multiline, boolean masked) {
         GamePanel panel = currentPanel();
         if (panel == null) return;
+        Object token = panel.keyboard.token();
         runOnUiThread(() -> {
-            if (panel != currentPanel() || !resumed || !hasWindowFocus()) return;
-            panel.releaseKeyboard = () -> super.gpuiHideKeyboard(session);
+            if (!acceptsPanelInput(panel)) return;
+            if (!panel.keyboard.show(token, session, () -> releasePanelKeyboard(session))) return;
+
             super.gpuiShowKeyboard(type, session, multiline, masked);
         });
     }
@@ -37,9 +45,11 @@ abstract class GameWindow extends BambooGpuiActivity {
     public void gpuiResetComposition(long session) {
         GamePanel panel = currentPanel();
         if (panel == null) return;
+        Object token = panel.keyboard.token();
         runOnUiThread(() -> {
-            if (panel != currentPanel() || panel.releaseKeyboard == null) return;
-            panel.releaseKeyboard = () -> super.gpuiHideKeyboard(session);
+            if (!acceptsPanelInput(panel) || !panel.keyboard.owned()) return;
+            if (!panel.keyboard.show(token, session, () -> releasePanelKeyboard(session))) return;
+
             super.gpuiResetComposition(session);
         });
     }
@@ -48,9 +58,10 @@ abstract class GameWindow extends BambooGpuiActivity {
     public void gpuiHideKeyboard(long session) {
         GamePanel panel = currentPanel();
         if (panel == null) return;
+        Object token = panel.keyboard.token();
         runOnUiThread(() -> {
-            if (panel != currentPanel()) return;
-            panel.releaseKeyboard = null;
+            if (panel != currentPanel() || !panel.keyboard.hide(token, session)) return;
+
             super.gpuiHideKeyboard(session);
         });
     }

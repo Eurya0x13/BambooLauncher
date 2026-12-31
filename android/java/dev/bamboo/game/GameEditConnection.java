@@ -1,5 +1,7 @@
 package dev.bamboo.game;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.text.Editable;
 import android.text.Selection;
 import android.view.KeyEvent;
@@ -7,11 +9,17 @@ import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.TextAttribute;
+
+import java.util.HashSet;
+import java.util.function.Supplier;
 
 final class GameEditConnection extends BaseInputConnection {
     // Some IMEs suppress Backspace when the local editor appears empty.
     static final char SENTINEL = '\u200B';
     static final int SENTINEL_CURSOR = 1;
+    // One request expands into individual GLFW key pairs while the input lock is held.
+    private static final int MAX_DELETE_KEYS = 1024;
 
     interface Destination {
         void edit(int[] codePoints, int key, int mods, int count);
@@ -20,19 +28,45 @@ final class GameEditConnection extends BaseInputConnection {
     private final View target;
     private final InputMethodManager imm;
     private final Destination destination;
+    private final Supplier<CharSequence> clipboard;
+    private final HashSet<Long> physicalKeys = new HashSet<>();
     private boolean active = true;
     private int batchDepth;
 
     GameEditConnection(View target, Destination destination) {
+        this(target, destination, () -> readClipboard(target));
+    }
+
+    GameEditConnection(View target, Destination destination, Supplier<CharSequence> clipboard) {
         super(target, true);
         this.target = target;
         this.imm = target.getContext().getSystemService(InputMethodManager.class);
         this.destination = destination;
+        this.clipboard = clipboard;
         resetToSentinel(false);
+    }
+
+    private static CharSequence readClipboard(View target) {
+        if (!target.hasWindowFocus() || !target.isFocused()) return null;
+        ClipboardManager manager = target.getContext().getSystemService(ClipboardManager.class);
+        if (manager == null) return null;
+        try {
+            ClipData clip = manager.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return null;
+            // Never open a content URI or dispatch an Intent for a game text field.
+            return clip.getItemAt(0).getText();
+        } catch (SecurityException denied) {
+            return null;
+        }
     }
 
     void invalidate() {
         active = false;
+        releaseKeys();
+    }
+
+    void releaseKeys() {
+        physicalKeys.clear();
     }
 
     private static boolean validChar(int codePoint) {
@@ -106,6 +140,7 @@ final class GameEditConnection extends BaseInputConnection {
 
     @Override
     public boolean beginBatchEdit() {
+        if (!active) return false;
         batchDepth++;
         return true;
     }
@@ -155,6 +190,26 @@ final class GameEditConnection extends BaseInputConnection {
         maybeSyncSelection();
 
         return result;
+    }
+
+    @Override
+    public boolean replaceText(int start, int end, CharSequence text, int cursor,
+            TextAttribute attributes) {
+        return replaceRange(start, end, text, cursor);
+    }
+
+    private boolean replaceRange(int start, int end, CharSequence text, int cursor) {
+        if (!active || start < 0 || end < 0) return false;
+
+        // API 34's BaseInputConnection replaces the local Editable without calling commitText.
+        Editable ed = getEditable();
+        int lo = Math.max(SENTINEL_CURSOR, Math.min(ed.length(), Math.min(start, end)));
+        int hi = Math.max(SENTINEL_CURSOR, Math.min(ed.length(), Math.max(start, end)));
+        if (splitsPair(ed, lo) || splitsPair(ed, hi)) return false;
+
+        removeComposingSpans(ed);
+        Selection.setSelection(ed, lo, hi);
+        return commitText(text, cursor);
     }
 
     @Override
@@ -213,6 +268,7 @@ final class GameEditConnection extends BaseInputConnection {
         ensureSentinel();
         Editable ed = getEditable();
         if (ed.length() == SENTINEL_CURSOR) {
+            if (before > MAX_DELETE_KEYS || after > MAX_DELETE_KEYS - before) return false;
             if (before > 0) destination.edit(null, GameInputKeys.BACKSPACE, 0, before);
             if (after > 0) destination.edit(null, GameInputKeys.DELETE, 0, after);
             return true;
@@ -254,6 +310,41 @@ final class GameEditConnection extends BaseInputConnection {
                 && Character.isSurrogatePair(text.charAt(index - 1), text.charAt(index));
     }
 
+    private boolean deleteKey(boolean backward) {
+        Editable ed = getEditable();
+        int a = Selection.getSelectionStart(ed);
+        int b = Selection.getSelectionEnd(ed);
+        if (a == b) return deleteSurroundingTextInCodePoints(backward ? 1 : 0, backward ? 0 : 1);
+        if (a < SENTINEL_CURSOR || b < SENTINEL_CURSOR || splitsPair(ed, a) || splitsPair(ed, b))
+            return false;
+
+        // A physical key deletes the selection. IME surrounding-text requests preserve it.
+        ed.delete(Math.min(a, b), Math.max(a, b));
+        if (ed.length() == SENTINEL_CURSOR) resetToSentinel(true);
+        else maybeSyncSelection();
+        return true;
+    }
+
+    @Override
+    public boolean performContextMenuAction(int id) {
+        if (!active) return false;
+        if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+            CharSequence text = clipboard.get();
+            if (text == null || text.length() == 0) return false;
+            Editable ed = getEditable();
+            int a = Selection.getSelectionStart(ed);
+            int b = Selection.getSelectionEnd(ed);
+            return a == b ? commitText(text.toString(), 1) : replaceRange(a, b, text.toString(), 1);
+        }
+        if (id == android.R.id.selectAll) {
+            if (getEditable().length() > SENTINEL_CURSOR)
+                return setSelection(SENTINEL_CURSOR, getEditable().length());
+            destination.edit(null, 'A', 2, 1);
+            return true;
+        }
+        return super.performContextMenuAction(id);
+    }
+
     void flushAndEnter() {
         if (!active) return;
         finishComposingText();
@@ -278,12 +369,32 @@ final class GameEditConnection extends BaseInputConnection {
         if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null)
             return commitText(event.getCharacters(), 1);
 
+        // Repeats can outlive the connection that received the original physical key down.
+        if (event.getDeviceId() > 0) {
+            long id = ((long) event.getDeviceId() << 32) | (code & 0xffffffffL);
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                physicalKeys.remove(id);
+            } else if (event.getRepeatCount() == 0) {
+                physicalKeys.add(id);
+            } else if (!physicalKeys.contains(id)) {
+                return true;
+            }
+        }
+
+        if (code == KeyEvent.KEYCODE_PASTE || (mods == 2 && key == 'V')) {
+            if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0)
+                return true;
+            if (performContextMenuAction(android.R.id.paste)) return true;
+        }
+        if (mods == 2 && key == 'A' && event.getAction() == KeyEvent.ACTION_DOWN)
+            return performContextMenuAction(android.R.id.selectAll);
+
         if (key == 0 && !validChar(event.getUnicodeChar())) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
         if (key == GameInputKeys.ENTER) return performEditorAction(EditorInfo.IME_ACTION_GO);
         if (mods == 0 || getEditable().length() > SENTINEL_CURSOR) {
-            if (key == GameInputKeys.BACKSPACE) return deleteSurroundingTextInCodePoints(1, 0);
-            if (key == GameInputKeys.DELETE) return deleteSurroundingTextInCodePoints(0, 1);
+            if (key == GameInputKeys.BACKSPACE) return deleteKey(true);
+            if (key == GameInputKeys.DELETE) return deleteKey(false);
         }
 
         if (key != 0) {

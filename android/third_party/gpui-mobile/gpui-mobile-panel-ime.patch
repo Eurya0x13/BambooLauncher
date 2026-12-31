@@ -1,0 +1,30 @@
+diff --git a/src/android/host.rs b/src/android/host.rs
+--- a/src/android/host.rs
++++ b/src/android/host.rs
+@@ -239,6 +239,11 @@
+                     }
+                 }
+                 Command::Paused => {
++                    if OVERLAY.load(Ordering::Acquire) {
++                        // A game panel keeps its editor. Reopen the IME only on a tap.
++                        super::text_input::cancel_keyboard_request();
++                        super::jni::keyboard_hidden_by_user();
++                    }
+                     platform.did_enter_background();
+                     if let Some(win) = platform.primary_window() {
+                         win.set_active(false);
+diff --git a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+--- a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -471,6 +471,11 @@
+
+     private static native void nativeIme(long session, int kind, String text, int start, int end);
+
++    // A suspended game overlay keeps its editor, but retires the proxy connection.
++    protected void invalidatePanelInput(long session) {
++        if (input != null && input.session == session) input.reset(0);
++    }
++
+     private static native void nativeInsetsChanged();
+
+     private static native void nativeA11yClients(boolean connected);

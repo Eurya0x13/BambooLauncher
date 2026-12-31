@@ -3,6 +3,7 @@ package dev.bamboo.game;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.input.InputManager;
+import android.os.SystemClock;
 import android.util.SparseIntArray;
 import android.view.Choreographer;
 import android.view.InputDevice;
@@ -12,9 +13,9 @@ import android.view.View;
 
 /** Physical inputs share GLFW's event thread, but never own a touch button. */
 final class ExternalInput implements InputManager.InputDeviceListener, Choreographer.FrameCallback {
-    private static native void key(int binding, boolean down, int mods, int codepoint);
+    private static native void key(long session, int binding, boolean down, int mods, int cp);
 
-    private static native void wheel(double x, double y);
+    private static native void wheel(long session, double x, double y);
 
     private static native void motion(long session, double dx, double dy);
 
@@ -23,8 +24,10 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
     final GameInputKeys.Settings settings;
     private final InputManager devices;
     private final View surface;
-    private final GameInputKeys.Held held = new GameInputKeys.Held(ExternalInput::key);
     private long session, lastFrame;
+    private final GameInputKeys.InputTimes inputTimes = new GameInputKeys.InputTimes();
+    private final GameInputKeys.Held held = new GameInputKeys.Held(
+            (code, down, mods, cp) -> key(session, code, down, mods, cp));
     private int stick = -1;
     private float lookX, lookY, deadZone, speed;
     private final SparseIntArray mapping = new SparseIntArray();
@@ -61,6 +64,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         if ((next & 1) == 0 && surface.hasPointerCapture()) surface.releasePointerCapture();
         if (next == 0) return;
 
+        inputTimes.start(SystemClock.uptimeMillis());
         deadZone = settings.deadzone() / 100f;
         speed = settings.speed() * 9f;
         for (int i = 0; i < GameInputKeys.BUTTONS.length; i++) {
@@ -92,6 +96,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
 
     @Override
     public void onInputDeviceAdded(int id) {
+        inputTimes.added(id, SystemClock.uptimeMillis());
         updateCapture();
     }
 
@@ -108,6 +113,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
     }
 
     private void release(int device) {
+        inputTimes.retire(device, SystemClock.uptimeMillis());
         if (stick == device) resetStick();
         held.releaseDevice(device);
     }
@@ -122,21 +128,35 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
                 event.isFromSource(InputDevice.SOURCE_JOYSTICK);
         int code = pad ? mapping.get(physical) : GameInputKeys.hardware(physical);
 
-        if (code == 0) return false;
+        int id = event.getDeviceId();
+        if (id > 0 && event.getDevice() == null) {
+            release(id);
+            return true;
+        }
+        if (event.getDownTime() < inputTimes.since(id)) return true;
 
         int mods = (event.isShiftPressed() ? 1 : 0) | (event.isCtrlPressed() ? 2 : 0)
                 | (event.isAltPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0);
         int cp = pad || (mods & 10) != 0 ? 0 : event.getUnicodeChar();
-        held.bind(event.getDeviceId(), physical, code, event.getAction() == KeyEvent.ACTION_DOWN,
-                mods, GameInputKeys.printable(cp) ? cp : 0);
+        // Source flags may change between DOWN and UP. Release by original physical owner.
+        boolean handled = held.bind(id, physical, code, event.getAction() == KeyEvent.ACTION_DOWN,
+                mods, GameInputKeys.printable(cp) ? cp : 0, event.getRepeatCount() > 0);
 
-        return true;
+        return handled || code != 0;
     }
 
     boolean mouse(MotionEvent event) {
         if (session == 0) return false;
+        int id = event.getDeviceId();
+        if (id > 0 && event.getDevice() == null) {
+            release(id);
+            return true;
+        }
+        long since = inputTimes.since(id);
+        if (event.getEventTime() < since) return true;
+
         if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
-            wheel(event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+            wheel(session, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
                     event.getAxisValue(MotionEvent.AXIS_VSCROLL));
             return true;
         }
@@ -148,7 +168,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
                 ? 0 : event.getButtonState();
 
         for (int i = 0; i < 3; i++) {
-            held.bind(event.getDeviceId(), GameInputKeys.Held.MOUSE_LEFT - i,
+            held.bind(id, GameInputKeys.Held.MOUSE_LEFT - i,
                     -1 - i, (buttons & (1 << i)) != 0, 0, 0);
         }
 
@@ -158,6 +178,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
             int history = event.getHistorySize();
 
             for (int h = 0; h < history; h++) {
+                if (event.getHistoricalEventTime(h) < since) continue;
                 dx += event.getHistoricalX(0, h);
                 dy += event.getHistoricalY(0, h);
             }
@@ -175,31 +196,43 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         if ((session & 1) == 0 || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false;
 
         int id = event.getDeviceId();
+        InputDevice device = event.getDevice();
+        if (id > 0 && device == null) {
+            release(id);
+            return true;
+        }
+        if (event.getEventTime() < inputTimes.since(id)) return true;
+
         if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             held.releaseStick(id);
             if (stick == id) resetStick();
             return true;
         }
 
+        float x = axis(event, device, MotionEvent.AXIS_X);
+        float y = axis(event, device, MotionEvent.AXIS_Y);
+        boolean z = device != null && device.getMotionRange(MotionEvent.AXIS_Z) != null;
+        float rx = axis(event, device, z ? MotionEvent.AXIS_Z : MotionEvent.AXIS_RX);
+        float ry = axis(event, device, z ? MotionEvent.AXIS_RZ : MotionEvent.AXIS_RY);
+        boolean right = event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > 0.5f;
+        boolean left = event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f;
+
+        if (stick != id && Math.abs(x) <= 0.25f && Math.abs(y) <= 0.25f &&
+                rx == 0 && ry == 0 && !right && !left) return true;
         if (stick != id && stick != -1) {
             held.releaseStick(stick);
             resetStick();
         }
 
         stick = id;
-        float x = axis(event, MotionEvent.AXIS_X), y = axis(event, MotionEvent.AXIS_Y);
         held.bind(id, -1, 'A', x < -0.25f, 0, 0);
         held.bind(id, -2, 'D', x > 0.25f, 0, 0);
         held.bind(id, -3, 'W', y < -0.25f, 0, 0);
         held.bind(id, -4, 'S', y > 0.25f, 0, 0);
-        held.bind(id, -5, mapping.get(KeyEvent.KEYCODE_BUTTON_R2),
-                event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > 0.5f, 0, 0);
-        held.bind(id, -6, mapping.get(KeyEvent.KEYCODE_BUTTON_L2),
-                event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.5f, 0, 0);
-        InputDevice device = event.getDevice();
-        boolean z = device != null && device.getMotionRange(MotionEvent.AXIS_Z) != null;
-        lookX = axis(event, z ? MotionEvent.AXIS_Z : MotionEvent.AXIS_RX);
-        lookY = axis(event, z ? MotionEvent.AXIS_RZ : MotionEvent.AXIS_RY);
+        held.bind(id, -5, mapping.get(KeyEvent.KEYCODE_BUTTON_R2), right, 0, 0);
+        held.bind(id, -6, mapping.get(KeyEvent.KEYCODE_BUTTON_L2), left, 0, 0);
+        lookX = rx;
+        lookY = ry;
 
         if (!pending && (lookX != 0 || lookY != 0)) {
             pending = true;
@@ -210,8 +243,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         return true;
     }
 
-    private float axis(MotionEvent event, int axis) {
-        InputDevice device = event.getDevice();
+    private float axis(MotionEvent event, InputDevice device, int axis) {
         InputDevice.MotionRange range = device == null ? null : device.getMotionRange(axis);
         float flat = range == null ? 0 : range.getFlat();
 

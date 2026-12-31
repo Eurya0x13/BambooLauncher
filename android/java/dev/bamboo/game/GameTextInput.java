@@ -20,12 +20,12 @@ import android.view.inputmethod.InputMethodManager;
  * Only a docked IME moves the game layer. The framebuffer remains at its original size.
  */
 final class GameTextInput extends SurfaceView {
-    private static final int START = 1, AREA = 2, STOP = 3;
+    private static final int START = 1, AREA = 2, STOP = 3, RESTART = 4;
     private static final int CHAT_BOTTOM = Integer.MAX_VALUE;
 
     private static native long begin(boolean openChat);
 
-    private static native long takeRequest();
+    private static native long takeRequest(long ticket);
 
     private static native void edit(long session, int[] codePoints, int key, int mods, int count);
 
@@ -122,10 +122,18 @@ final class GameTextInput extends SurfaceView {
     }
 
     void cursorChanged(boolean captured) {
-        long request = takeRequest();
+        long request = takeRequest(session);
         int kind = (int)(request >>> 32);
         int position = (int)request;
 
+        // A confirmed click is newer than the overlay's capture snapshot. The native queue
+        // drops stale clicks on every capture change and begin() rechecks the current mode.
+        if (kind == START || kind == RESTART) captured = false;
+        if (kind == RESTART) {
+            // Retire the stale connection without hiding the IME between fields.
+            endSession();
+            kind = START;
+        }
         if (kind == STOP || (captured && session != 0)) cancel();
         if (awaitingChatUntil != 0) {
             if (SystemClock.uptimeMillis() > awaitingChatUntil) {
@@ -260,6 +268,12 @@ final class GameTextInput extends SurfaceView {
                 edit(ticket, characters, key, mods, count));
 
         return connection;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused && connection != null) connection.releaseKeys();
     }
 
     @Override
