@@ -8,13 +8,17 @@
   <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>Desktop releases</strong></a> ·
   <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>Android test builds</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#language-and-theme">Language and theme</a> ·
+  <a href="#android">Android</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
 
-Keep your survival server on Fabric 1.21.4 while you try a new modpack. Each **instance** can use its own game version, loader, Java runtime and mods. Pick a recent instance on the home screen and press **Play**.
+Keep your survival server setup and a new modpack in separate **instances**. Each has its own game version, loader, Java runtime and mods. Pick a recent instance on Home and press **Play** to jump back in.
 
-[![BambooLauncher in the default dark theme, with Sodium Plus selected](ui/docs/previews/launcher-home-en.png)](ui/docs/previews/launcher-home-en.png)
+[![Android emulator showing the new instance and import actions on Home](ui/docs/previews/android-home.webp)](ui/docs/previews/android-home.webp)
+
+- **Build a collection.** Filter Modrinth by version and loader, then install into the instance you choose.
+- **Try updates safely.** Create a restore point before changing a modpack, or back up a single world.
+- **Play together.** Save servers per instance or invite a friend to a local world with Terracotta.
 
 ## Download
 
@@ -26,10 +30,13 @@ Keep your survival server on Fabric 1.21.4 while you try a new modpack. Each **i
 
 On desktop, go to **Settings → About → Check updates**. If no release is available for your platform, you can [build from source](#build-from-source).
 
+> [!IMPORTANT]
+> Android test and release builds use different signing keys. **Export your instances before switching.** Android blocks updates across signatures, and uninstalling deletes app-specific data.
+
 ## Quick start
 
 1. **Add an account.** Open **Accounts** in the lower left and select **Add account**. Choose Microsoft sign-in, an offline account or an external provider.
-2. **Set up an instance.** Select **New instance** on the home screen, then choose a game version and loader. Select **Vanilla** to play without a loader. You can also import an existing instance or modpack from **Instances**.
+2. **Set up an instance.** Select **New instance** on the home screen, then choose a game version and loader. Select **Play vanilla** to play without a loader. You can also import an existing instance or modpack from **Instances**.
 3. **Play.** Once installation finishes, select the instance and press **Play**. On desktop, use **Settings → Java runtimes** to add a local Java installation or download a JRE.
 
 <details>
@@ -38,16 +45,30 @@ On desktop, go to **Settings → About → Check updates**. If no release is ava
 Offline and Microsoft accounts share imported skins on this device. Offline accounts share a local cape library. Each Microsoft account shows only its own official capes. Equipped items are saved separately for each account.
 
 - **Microsoft sign-in** opens your browser for authorization. Use **Skin and capes** to upload or reset a skin and equip or hide a cape you own.
-- **Offline accounts** can use Steve, Alex or a local PNG. In **Skin and capes**, import a 64×32 PNG (up to 1 MiB) into the cape library. Preview it and select **Wear cape**. Offline skins and capes are visible only on your device. The agent is bundled.
+- **Offline accounts** can use Steve, Alex or a local PNG. In **Skin and capes**, import a 64×32 PNG (up to 1 MiB) into the cape library. Preview it and select **Save look**. Offline skins and capes are visible only on your device. The agent is bundled.
 - **External sign-in** requires a trusted provider's HTTPS Yggdrasil API URL and separate credentials. The first launch downloads [authlib-injector](https://github.com/yushijinhun/authlib-injector). **Never enter your Microsoft password on a skin provider's site.**
 
-Preview both sides of your skin before saving or uploading. Legacy 64×32 skins require classic arms. The launcher checks both Java components against pinned versions and SHA-256 hashes.
+Preview both sides of your skin before saving or uploading. Legacy 64×32 skins require classic arms. The launcher verifies the SHA-256 hash of the pinned authlib-injector download.
 
 </details>
 
-## Language and theme
+## Android
 
-The screenshots show the default dark theme at 100% scale with a solid background.
+The launcher shares its GPUI interface with desktop and uses Android’s native touch input. On narrow screens, swipe the toolbar sideways to reach more actions. In a multi-select list, press Back to clear the selection first.
+
+| Instances · sample data | Discover · Modrinth |
+| :---: | :---: |
+| [![Three sample instances in the island view](ui/docs/previews/android-list.webp)](ui/docs/previews/android-list.webp) | [![Search results with filters and install buttons](ui/docs/previews/android-discover.webp)](ui/docs/previews/android-discover.webp) |
+
+*Home and both views above were captured on an Android emulator. Select an image to view it at full size.*
+
+- **Controls and chat.** Arrange virtual keys, choose built-in SVG icons and use the system keyboard (IME) in chat.
+- **Game startup.** Follow [startup progress](android/docs/startup-progress.md) through Java initialization and resource loading. Available stages depend on the game and loader.
+- **In game.** Turn on the [performance HUD](android/docs/game-host.md) to see frame rate, CPU usage and memory. When Android requests memory, the launcher can release cached island scenes.
+
+## Language and appearance
+
+The Mochi navigation rail and settings pages share the same controls across desktop and Android. Use the search field in Settings to find an option by name.
 
 | Preference | Where to change it |
 | --- | --- |
@@ -55,11 +76,9 @@ The screenshots show the default dark theme at 100% scale with a solid backgroun
 | Minecraft language | Under **General**, turn off **Match Minecraft language** to keep the game's language independent. |
 | Appearance | **Settings → Appearance**. Switch between Dark, Light and System, choose an accent color or set a wallpaper. |
 
-[View the default appearance settings](ui/docs/previews/launcher-theme-en.png)
-
 ## Manage instances
 
-Open an instance and select **Mods**, **Resource packs** or **Worlds** to manage its content. To add mods, filter by game version and loader in [Discover](ui/docs/previews/launcher-resources-en.png) and check the target instance before installing.
+Open an instance and select **Mods**, **Resource packs** or **Worlds** to manage its content. To add mods, filter by game version and loader in **Discover** and check the target instance before installing.
 
 **Updating a modpack?** Create a snapshot under **Tools → Instance restore points**. To back up one world, open **Worlds → World backups**.
 
@@ -123,7 +142,7 @@ For Android, see the [APK build guide](android/docs/README.md#构建验证-apk) 
 
 The launcher ships with a [Microsoft Entra application ID](core/assets/microsoft-client-id.txt). Independently distributed forks can set `BAMBOO_MICROSOFT_CLIENT_ID` at build time to use their own approved ID. The registration must support personal Microsoft accounts and public client flows and have Minecraft Java Game Service API approval.
 
-Update the versions in `core/Cargo.toml`, `ui/Cargo.toml` and `Cargo.lock`, then push the matching `vX.Y.Z` tag. The [release workflow](.github/workflows/release.yml) attaches Linux and Windows x86_64 packages to a draft GitHub release. Publish the draft to make the update available to desktop users.
+Update `workspace.package.version` in the root `Cargo.toml` and refresh `Cargo.lock`, then push the matching `vX.Y.Z` tag. The [release workflow](.github/workflows/release.yml) attaches Linux and Windows x86_64 packages to a draft GitHub release. Publish the draft to make the update available to desktop users.
 
 </details>
 
