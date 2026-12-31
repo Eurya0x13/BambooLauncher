@@ -81,16 +81,26 @@ fn target(index: usize, count: usize) -> Target {
     }
 }
 
+// Validate the layout and project visible faces in one pass. An empty
+// iterator never enables input, even if the metrics HUD already presented.
+fn faces(data: &[f32], count: usize, density: f32) -> impl Iterator<Item = (Target, Sample)> + '_ {
+    let valid = data.len() == (count + 2) * STRIDE && density.is_finite() && density > 0.;
+    let rows = if valid { data } else { &[] };
+    rows.chunks_exact(STRIDE)
+        .enumerate()
+        .filter_map(move |(index, row)| Some((target(index, count), Sample::read(row, density)?)))
+}
+
 #[cfg(target_os = "android")]
-pub(super) fn draw(profile: &TouchProfile, data: &[f32], window: &Window, theme: Palette) -> Div {
+pub(super) fn draw(
+    profile: &TouchProfile,
+    data: &[f32],
+    window: &Window,
+    theme: Palette,
+) -> (Div, bool) {
     let board = div().relative().size_full().overflow_hidden();
     let count = profile.widgets.len();
     let density = window.scale_factor();
-    // Ignore a stale batch while changing profiles rather than matching a
-    // keyboard action to the old profile's last button.
-    if data.len() != (count + 2) * STRIDE || !density.is_finite() || density <= 0. {
-        return board;
-    }
     // A stable dark backing and a bright rim survive bright sky and dark caves.
     // Pressed keys keep the launcher's accessible accent / foreground pair.
     let colors = Palette {
@@ -111,11 +121,9 @@ pub(super) fn draw(profile: &TouchProfile, data: &[f32], window: &Window, theme:
     };
 
     let mut board = board;
-    for (index, row) in data.chunks_exact(STRIDE).enumerate() {
-        let Some(sample) = Sample::read(row, density) else {
-            continue;
-        };
-        let key = target(index, count);
+    let mut drawn = false;
+    for (key, sample) in faces(data, count, density) {
+        drawn = true;
         let widget = match key {
             Target::Widget(i) => &profile.widgets[i],
             Target::Input => &keyboard,
@@ -135,7 +143,7 @@ pub(super) fn draw(profile: &TouchProfile, data: &[f32], window: &Window, theme:
         }
         board = board.child(sample.face.draw(key, widget, colors, Some(window)));
     }
-    board
+    (board, drawn)
 }
 
 #[cfg(target_os = "android")]
@@ -197,6 +205,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn input_requires_the_current_layout_and_at_least_one_drawn_control() {
+        let mut data = [0.; STRIDE * 3];
+        assert_eq!(faces(&[], 1, 2.).count(), 0);
+        assert_eq!(faces(&data, 1, 2.).count(), 0);
+        data[STRIDE..STRIDE + 5].copy_from_slice(&[1., 10., 10., 80., 80.]);
+        assert_eq!(faces(&data, 0, 2.).count(), 0);
+        assert_eq!(faces(&data, 1, 0.).count(), 0);
+        assert_eq!(faces(&data, 1, 2.).next().unwrap().0, Target::Input);
+        data[STRIDE + 1] = f32::NAN;
+        assert_eq!(faces(&data, 1, 2.).count(), 0);
+
+        // Menu assistance may hide every user-defined control.
+        for row in data[STRIDE..].chunks_exact_mut(STRIDE) {
+            row[..5].copy_from_slice(&[1., 10., 10., 80., 80.]);
+        }
+        let keys: Vec<_> = faces(&data, 1, 2.).map(|(key, _)| key).collect();
+        assert_eq!(keys, [Target::Input, Target::Settings]);
+    }
 
     #[test]
     fn floating_stick_and_locked_target_share_one_surface_coordinate_system() {

@@ -1053,13 +1053,16 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         // against the live layer, without reassigning an existing drag to a new screen.
         view.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if ((action == android.view.MotionEvent.ACTION_DOWN
-                    || action == android.view.MotionEvent.ACTION_POINTER_DOWN)
-                    && controlOverlay == view && nativePadSession() != controlSession) {
+            boolean down = action == MotionEvent.ACTION_DOWN
+                    || action == MotionEvent.ACTION_POINTER_DOWN;
+            if (down && controlOverlay == view && nativePadSession() != controlSession) {
                 refreshControlOverlay();
             }
 
-            return controlOverlay != view;
+            // Rechecking capture above may have changed this same popup to HUD-only.
+            // Still allow an existing gesture to receive UP/CANCEL across a resize.
+            return controlOverlay != view || livePanel == null || controlSession == 0
+                    || (down && !livePanel.acceptsControls());
         });
         view.setSink(new ControlOverlayView.Sink() {
             @Override
@@ -1243,6 +1246,12 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     // Called from the GPUI thread. A stale callback must never operate a later popup.
     public void bambooGameAction(long session, String action, int value, String data) {
         runOnUiThread(() -> {
+            if ("controls_ready".equals(action)) {
+                if (livePanel != null && livePanel.session == session) {
+                    livePanel.controlsReady(value);
+                }
+                return;
+            }
             GamePanel panel = gamePanel;
             if (panel == null || panel.session != session || isFinishing()) return;
             Context strings = StartupPanel.localizedContext(this, getIntent());

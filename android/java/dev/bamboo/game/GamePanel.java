@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private static final AtomicLong NEXT = new AtomicLong();
     private static final long ATTACH_TIMEOUT_MS = 5000;
+    private static final float[] NO_CONTROLS = new float[0];
     final long session = NEXT.incrementAndGet();
     private final ControlOverlayView controls;
     private final float[] contacts = new float[32 * 3];
@@ -27,7 +28,9 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private boolean closed;
     private long generation;
     private boolean presented;
-    private boolean published;
+    private boolean hudOnly;
+    private int controlsEpoch;
+    private boolean controlsDrawn;
     private final Runnable attachTimeout = () -> {
         if (!closed && !ready()) ((GameActivity) getContext()).panelFailed(this);
     };
@@ -38,7 +41,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
             long session, String options);
     private static native boolean nativeSurface(Surface surface, float density, long generation);
     private static native void nativeDetach();
-    private static native void nativeDisplay(long session, float[] data);
+    private static native void nativeDisplay(long session, int epoch, float[] data);
     private static native void nativeTouch(int action, int index, long nanos,
             int count, float[] points);
     private static native void nativeStartup(long session, String snapshot);
@@ -102,16 +105,21 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     private void display(float[] snapshot) {
         // The overlay reuses its buffer. JNI copies it during this call.
-        if (!attached || closed) return;
-        nativeDisplay(session, snapshot);
-        if (!published) {
-            published = true;
-            enableControls();
-        }
+        if (attached && !closed && !hudOnly) nativeDisplay(session, controlsEpoch, snapshot);
     }
 
     private boolean ready() {
-        return attached && presented && (controls == null || published);
+        return attached && presented && (controls == null || hudOnly || controlsDrawn);
+    }
+
+    boolean acceptsControls() {
+        return !closed && !hudOnly && controls != null && ready();
+    }
+
+    void controlsReady(int epoch) {
+        if (closed || !attached || hudOnly || controls == null || epoch != controlsEpoch) return;
+        controlsDrawn = true;
+        enableControls();
     }
 
     void presented(long token) {
@@ -123,7 +131,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private void enableControls() {
         if (!ready()) return;
         removeCallbacks(attachTimeout);
-        if (controls != null) controls.setVisibility(VISIBLE);
+        if (acceptsControls()) controls.setVisibility(VISIBLE);
     }
 
     void startup(JSONObject snapshot) {
@@ -131,7 +139,25 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     void showHudOnly(boolean only) {
-        if (!closed) nativeInput(session, only ? 5 : 6);
+        if (closed || controls == null || hudOnly == only) return;
+        hudOnly = only;
+        if (attached) bindControls();
+    }
+
+    // Publishing a pose is not proof that its buttons have been rendered.
+    // Epoch zero clears the board without waking the hidden input view.
+    private void bindControls() {
+        controls.setVisibility(INVISIBLE);
+        controlsDrawn = false;
+        removeCallbacks(attachTimeout);
+        if (hudOnly) {
+            controls.setDisplaySink(null);
+            nativeDisplay(session, 0, NO_CONTROLS);
+        } else {
+            controlsEpoch = controlsEpoch == Integer.MAX_VALUE ? 1 : controlsEpoch + 1;
+            controls.setDisplaySink(this::display);
+        }
+        if (!ready()) postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
     }
 
     void back() {
@@ -181,10 +207,12 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
             // GPU initialization runs asynchronously. A returned ANativeWindow
             // alone does not mean the controls are visible.
             attached = true;
-            removeCallbacks(attachTimeout);
-            postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
+            if (controls == null) {
+                removeCallbacks(attachTimeout);
+                postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
+            }
         }
-        if (controls != null) controls.setDisplaySink(this::display);
+        if (controls != null) bindControls();
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
@@ -196,7 +224,7 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
             controls.releaseAllInputs();
         }
         presented = false;
-        published = false;
+        controlsDrawn = false;
         cancel();
         attached = false;
         nativeDetach();

@@ -188,9 +188,10 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeDisplay(
     mut env: EnvUnowned<'_>,
     _: jclass,
     session: jlong,
+    epoch: jint,
     data: JFloatArray<'_>,
 ) {
-    const STRIDE: usize = 11;
+    const STRIDE: usize = game::DISPLAY_STRIDE;
     const LIMIT: usize = (bamboo_core::touch_controls::MAX_WIDGETS + 2) * STRIDE;
     env.with_env(|env| -> Result<_, jni::errors::Error> {
         let len = data.len(env)?;
@@ -198,8 +199,10 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeDisplay(
             return Ok(());
         }
         let mut samples = [0.; LIMIT];
-        data.get_region(env, 0, &mut samples[..len])?;
-        game::display(session, &samples[..len]);
+        if len != 0 {
+            data.get_region(env, 0, &mut samples[..len])?;
+        }
+        game::display(session, epoch, &samples[..len]);
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()

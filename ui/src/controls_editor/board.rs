@@ -353,6 +353,6 @@ pub(crate) fn live_board(
     data: &[f32],
     window: &Window,
     cx: &gpui_kit::App,
-) -> Div {
+) -> (Div, bool) {
     live::draw(profile, data, window, palette(cx))
 }

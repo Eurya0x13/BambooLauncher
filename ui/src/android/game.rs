@@ -75,7 +75,6 @@ enum Event {
     Progress(Box<startup::Progress>),
     Frame,
     Hud(hud::Sample),
-    HudOnly(bool),
     Back,
     Edited(Option<Box<TouchProfile>>),
     Close,
@@ -93,11 +92,13 @@ static EVENTS: LazyLock<(
 #[derive(Default)]
 struct Pending {
     session: Option<i64>,
+    epoch: i32,
     values: Vec<f32>,
 }
 
 static LATEST: std::sync::Mutex<Pending> = std::sync::Mutex::new(Pending {
     session: None,
+    epoch: 0,
     values: Vec::new(),
 });
 
@@ -112,9 +113,12 @@ pub fn publish_hud(session: i64, mask: i32, rates: i64, cpu: i32, rss: i64, temp
     let _ = EVENTS.0.try_send((session, Event::Hud(sample)));
 }
 
-pub fn display(session: i64, values: &[f32]) {
+pub const DISPLAY_STRIDE: usize = 11;
+
+pub fn display(session: i64, epoch: i32, values: &[f32]) {
     let mut pending = LATEST.lock().unwrap_or_else(|error| error.into_inner());
     let wake = pending.session.replace(session) != Some(session);
+    pending.epoch = epoch;
     pending.values.clear();
     pending.values.extend_from_slice(values);
     drop(pending);
@@ -150,7 +154,6 @@ pub fn input(id: i64, action: i32) {
     let event = match action {
         0 => Event::Back,
         3 => Event::Close,
-        5 | 6 => Event::HudOnly(action == 5),
         _ => return,
     };
     let _ = EVENTS.0.try_send((id, event));
@@ -266,7 +269,8 @@ struct Settings {
     fields: Vec<Range>,
     frame: Vec<f32>,
     hud: hud::Bar,
-    hud_only: bool,
+    controls_epoch: i32,
+    acknowledged: i32,
     saving: bool,
     close_after_save: bool,
 }
@@ -297,7 +301,8 @@ impl Settings {
             fields: Vec::new(),
             frame: Vec::new(),
             hud: hud::Bar::default(),
-            hud_only: false,
+            controls_epoch: 0,
+            acknowledged: 0,
             saving: false,
             close_after_save: false,
         };
@@ -445,14 +450,17 @@ impl Settings {
         }
         match event {
             Event::Hud(sample) if self.options.live => self.hud.update(sample, window),
-            Event::HudOnly(only) if self.options.live => self.hud_only = only,
             Event::Frame if self.options.live => {
                 let mut next = LATEST.lock().unwrap_or_else(|error| error.into_inner());
                 if next.session != Some(self.session) {
                     return;
                 }
                 next.session = None;
-                std::mem::swap(&mut self.frame, &mut next.values);
+                self.controls_epoch = next.epoch;
+                // Keep the previous geometry for HUD spacing while the IME is visible.
+                if next.epoch != 0 {
+                    std::mem::swap(&mut self.frame, &mut next.values);
+                }
             }
             Event::Back => {
                 if AppShell::dismiss_menu(window, cx) {
@@ -732,10 +740,24 @@ impl Render for Settings {
             return startup.render(window, cx);
         }
         if self.options.live {
-            let board = if self.hud_only {
+            let epoch = self.controls_epoch;
+            let board = if epoch <= 0 {
                 div().relative().size_full()
             } else {
-                crate::controls_editor::live_board(&self.options.profile, &self.frame, window, cx)
+                let (board, drawn) = crate::controls_editor::live_board(
+                    &self.options.profile,
+                    &self.frame,
+                    window,
+                    cx,
+                );
+                // A HUD-only present cannot arm the underlying native buttons.
+                // on_next_frame wakes the platform once, after this layout is rendered.
+                if drawn && self.acknowledged != epoch {
+                    self.acknowledged = epoch;
+                    let (send, session) = (self.send, self.session);
+                    window.on_next_frame(move |_, _| send(session, "controls_ready", epoch, ""));
+                }
+                board
             };
             return board.children(self.hud.draw(&self.frame, window));
         }
