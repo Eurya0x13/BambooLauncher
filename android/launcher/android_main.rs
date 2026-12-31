@@ -119,6 +119,14 @@ fn android_main(app: AndroidApp) {
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeTrimMemory(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    bamboo_ui::android::trim_memory();
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBack(
     _env: *mut JNIEnv,
     _class: jclass,

@@ -50,6 +50,7 @@ public final class LauncherActivity extends BambooGpuiActivity {
     private final IslandMotion islandMotion = new IslandMotion();
     private boolean islandVisible;
     private boolean screenOff;
+    private boolean trimmedWhileHidden;
     private View launcherCover;
     private volatile long gameId;
     private final BroadcastReceiver screenPower = new BroadcastReceiver() {
@@ -81,6 +82,8 @@ public final class LauncherActivity extends BambooGpuiActivity {
     private static native void nativeLauncherSurfaceCreated(long surface);
 
     private static native void nativeBack();
+
+    private static native void nativeTrimMemory();
 
     private static native void nativeBackGesture(int phase, float x, float y, float progress,
             boolean fromRight);
@@ -298,6 +301,34 @@ public final class LauncherActivity extends BambooGpuiActivity {
         // background rather than letting system Back finish() the Activity when launched from
         // another app or OEM task transitions.
         moveTaskToBack(true);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        trimmedWhileHidden = false;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations()) trimHidden();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == TRIM_MEMORY_UI_HIDDEN) {
+            trimHidden();
+        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            nativeTrimMemory();
+        }
+    }
+
+    private void trimHidden() {
+        if (trimmedWhileHidden) return;
+        trimmedWhileHidden = true;
+        nativeTrimMemory();
     }
 
     @Override

@@ -45,6 +45,18 @@ pub(crate) fn take_download_action() -> Option<bool> {
     }
 }
 
+// Coalesce pressure callbacks until the GPUI thread can release its assets.
+static MEMORY: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    std::sync::LazyLock::new(|| async_channel::bounded(1));
+
+pub fn trim_memory() {
+    let _ = MEMORY.0.try_send(());
+}
+
+pub(crate) fn memory_requests() -> async_channel::Receiver<()> {
+    MEMORY.1.clone()
+}
+
 struct DownloadStatus {
     counts: (i32, i32),
     publish: fn(i32, i32),

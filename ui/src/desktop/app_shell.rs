@@ -268,6 +268,13 @@ impl AppShell {
         }
 
         view.refresh_wallpaper(window, cx);
+        #[cfg(not(target_os = "android"))]
+        cx.observe_window_visibility(window, |view, visibility, _, cx| {
+            if !visibility.is_visible() {
+                view.trim_memory(cx);
+            }
+        })
+        .detach();
         #[cfg(target_os = "android")]
         {
             view.restore_room(window, cx);
@@ -290,6 +297,15 @@ impl AppShell {
                 }
             })
             .detach();
+            let memory = crate::android::memory_requests();
+            cx.spawn(async move |view, cx| {
+                while memory.recv().await.is_ok() {
+                    if view.update(cx, |view, cx| view.trim_memory(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
             let pending_back = crate::android::pending_back();
             cx.spawn_in(window, async move |view, cx| {
                 while let Ok(input) = pending_back.recv().await {
@@ -304,6 +320,11 @@ impl AppShell {
             .detach();
         }
         view
+    }
+
+    fn trim_memory(&self, cx: &mut Context<Self>) {
+        bamboo_ui_assets::ModrinthIcon::clear(cx);
+        self.home.scene.read(cx).trim_memory(cx);
     }
 }
 
