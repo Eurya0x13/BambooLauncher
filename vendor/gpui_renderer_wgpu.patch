@@ -668,7 +668,7 @@ index 29fe202..82efd6d 100644
      }
  
 diff --git a/src/wgpu_context.rs b/src/wgpu_context.rs
-index a8642f8..ab4a3cc 100644
+index a8642f8..25544dc 100644
 --- a/src/wgpu_context.rs
 +++ b/src/wgpu_context.rs
 @@ -15,6 +15,7 @@ pub struct WgpuContext {
@@ -679,6 +679,15 @@ index a8642f8..ab4a3cc 100644
      backend: WgpuBackend,
      dual_source_blending: bool,
      color_texture_format: wgpu::TextureFormat,
+@@ -150,7 +151,7 @@ impl WgpuContext {
+     }
+ 
+     #[cfg(not(target_family = "wasm"))]
+-    fn new_with_options(
++    pub(crate) fn new_with_options(
+         instance: wgpu::Instance,
+         surface: &wgpu::Surface<'_>,
+         config: &WgpuSurfaceConfig,
 @@ -183,7 +184,12 @@ impl WgpuContext {
  
      #[cfg(all(
@@ -693,7 +702,7 @@ index a8642f8..ab4a3cc 100644
      ))]
      pub(crate) fn new_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
          // Creating a device takes tens of milliseconds, and benchmarks create a headless
-@@ -205,7 +211,12 @@ impl WgpuContext {
+@@ -205,18 +211,42 @@ impl WgpuContext {
  
      #[cfg(all(
          not(target_family = "wasm"),
@@ -706,8 +715,40 @@ index a8642f8..ab4a3cc 100644
 +        )
      ))]
      fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
-         let instance = Self::instance(None);
-@@ -271,7 +282,12 @@ impl WgpuContext {
+-        let instance = Self::instance(None);
++        Self::probe_native(false, Self::headless_on)
++    }
++
++    #[cfg(all(
++        not(target_family = "wasm"),
++        any(
++            test,
++            feature = "headless",
++            feature = "bench-support",
++            feature = "test-support"
++        )
++    ))]
++    fn headless_on(
++        backends: wgpu::Backends,
++        reject_software: bool,
++    ) -> anyhow::Result<(Self, wgpu::TextureFormat)> {
++        let instance = Self::instance_for(backends, None);
+         let device_id_filter = Self::device_id_filter();
+         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
+             gpui::block_on(async {
+-                let mut adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
++                let mut adapters = instance.enumerate_adapters(backends).await;
+                 Self::sort_adapters(&mut adapters, device_id_filter, None);
+ 
+                 for adapter in adapters {
+                     let adapter_info = adapter.get_info();
++                    if reject_software && adapter_info.device_type == wgpu::DeviceType::Cpu {
++                        continue;
++                    }
+                     let Some(target_format) = Self::headless_target_format(&adapter) else {
+                         log::warn!(
+                             "Adapter {:?} has no supported headless render target format",
+@@ -271,7 +301,12 @@ impl WgpuContext {
  
      #[cfg(all(
          not(target_family = "wasm"),
@@ -721,7 +762,7 @@ index a8642f8..ab4a3cc 100644
      ))]
      /// Both candidates are 8-bit RGBA-ordered or BGRA-ordered formats: headless readback
      /// copies rows as 4 bytes per pixel and only swizzles, so no other formats may be added
-@@ -315,6 +331,7 @@ impl WgpuContext {
+@@ -315,6 +350,7 @@ impl WgpuContext {
              adapter,
              device: Arc::new(device),
              queue: Arc::new(queue),
@@ -729,7 +770,7 @@ index a8642f8..ab4a3cc 100644
              backend,
              dual_source_blending,
              color_texture_format,
-@@ -426,6 +443,7 @@ impl WgpuContext {
+@@ -426,6 +462,7 @@ impl WgpuContext {
              adapter,
              device: Arc::new(device),
              queue: Arc::new(queue),
@@ -737,7 +778,46 @@ index a8642f8..ab4a3cc 100644
              backend,
              dual_source_blending,
              color_texture_format,
-@@ -736,6 +754,11 @@ impl WgpuContext {
+@@ -490,8 +527,37 @@ impl WgpuContext {
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
++        Self::instance_for(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
++    }
++
++    // Each probe owns its instance and surface. Even creating a mixed instance
++    // eagerly loads the GL stack, before adapter selection can prefer Vulkan.
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn probe_native<T>(
++        recovering: bool,
++        mut probe: impl FnMut(wgpu::Backends, bool) -> anyhow::Result<T>,
++    ) -> anyhow::Result<T> {
++        use wgpu::Backends;
++
++        if cfg!(any(target_os = "linux", target_os = "freebsd")) {
++            match probe(Backends::VULKAN, true) {
++                Ok(ready) => return Ok(ready),
++                Err(error) => log::info!("No usable hardware Vulkan device: {error:#}, trying GL"),
++            }
++        }
++
++        // Retain the original adapter ranking on fallback, including Vulkan-only
++        // software systems. Device recovery must still reject all CPU adapters.
++        probe(Backends::VULKAN | Backends::GL, recovering)
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn instance_for(
++        backends: wgpu::Backends,
++        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++    ) -> wgpu::Instance {
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
++            backends,
+             flags: wgpu::InstanceFlags::default(),
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+@@ -736,6 +802,11 @@ impl WgpuContext {
              rgba_features.allowed_usages,
          ))
      }
@@ -749,8 +829,38 @@ index a8642f8..ab4a3cc 100644
      pub fn backend(&self) -> WgpuBackend {
          self.backend
      }
+@@ -795,6 +866,29 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
+ mod tests {
+     use super::{DeviceErrorState, parse_pci_id};
+ 
++    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++    #[test]
++    fn native_probe_is_lazy_and_recovery_rejects_software() {
++        use wgpu::Backends as B;
++
++        let fallback = B::VULKAN | B::GL;
++        for (recovering, success, expected) in [
++            (false, 1, vec![(B::VULKAN, true)]),
++            (false, 2, vec![(B::VULKAN, true), (fallback, false)]),
++            (true, 2, vec![(B::VULKAN, true), (fallback, true)]),
++            (true, 3, vec![(B::VULKAN, true), (fallback, true)]),
++        ] {
++            let mut attempts = Vec::new();
++            let result = super::WgpuContext::probe_native(recovering, |mask, hardware| {
++                attempts.push((mask, hardware));
++                anyhow::ensure!(attempts.len() == success, "surface unavailable");
++                Ok(())
++            });
++            assert_eq!(attempts, expected);
++            assert_eq!(result.is_ok(), expected.len() == success);
++        }
++    }
++
+     #[test]
+     fn device_errors_are_observed_independently() {
+         let errors = DeviceErrorState::default();
 diff --git a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
-index b25f2f4..bded98d 100644
+index b25f2f4..445a8f5 100644
 --- a/src/wgpu_renderer.rs
 +++ b/src/wgpu_renderer.rs
 @@ -228,7 +228,12 @@ struct WgpuRendererCore {
@@ -767,7 +877,64 @@ index b25f2f4..bded98d 100644
      ))]
      target_format: wgpu::TextureFormat,
      max_texture_size: u32,
-@@ -506,6 +511,7 @@ impl WgpuRenderer {
+@@ -309,43 +314,24 @@ impl WgpuRenderer {
+             .window_handle()
+             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+ 
+-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+-            // Fall back to the display handle already provided via InstanceDescriptor::display.
+-            raw_display_handle: None,
+-            raw_window_handle: window_handle.as_raw(),
+-        };
+-
+-        // Use the existing context's instance if available, otherwise create a new one.
+-        // The surface must be created with the same instance that will be used for
+-        // adapter selection, otherwise wgpu will panic.
+-        let instance = gpu_context
+-            .borrow()
+-            .as_ref()
+-            .map(|ctx| ctx.instance.clone())
+-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+-
+-        // Safety: The caller guarantees that the window handle is valid for the
+-        // lifetime of this renderer. In practice, the RawWindow struct is created
+-        // from the native window handles and the surface is dropped before the window.
+-        let surface = unsafe {
+-            instance
+-                .create_surface_unsafe(target)
+-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
+-        };
+-
+         let mut ctx_ref = gpu_context.borrow_mut();
+         let surface_configured = ctx_ref.is_none();
+-        let context = match ctx_ref.as_mut() {
++        let (context, surface) = match ctx_ref.as_mut() {
+             Some(context) => {
++                let surface = create_surface(&context.instance, window_handle.as_raw())?;
+                 context.check_compatible_with_surface(&surface)?;
+-                context
++                (context, surface)
++            }
++            None => {
++                let (context, surface) = create_window_context(
++                    window,
++                    window_handle.as_raw(),
++                    &config,
++                    compositor_gpu,
++                    false,
++                )?;
++                (ctx_ref.insert(context), surface)
+             }
+-            None => ctx_ref.insert(WgpuContext::new(
+-                instance,
+-                &surface,
+-                &config,
+-                compositor_gpu,
+-            )?),
+         };
+ 
+         let atlas = Arc::new(WgpuAtlas::from_context(context));
+@@ -506,6 +492,7 @@ impl WgpuRenderer {
          let alpha_mode = surface_config.alpha_mode;
          let max_texture_size = context.device.limits().max_texture_dimension_2d;
          let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
@@ -775,7 +942,7 @@ index b25f2f4..bded98d 100644
  
          Ok(Self {
              context: gpu_context,
-@@ -1303,7 +1309,12 @@ impl WgpuRendererCore {
+@@ -1303,7 +1290,12 @@ impl WgpuRendererCore {
              depth_texture: None,
              #[cfg(all(
                  not(target_family = "wasm"),
@@ -789,7 +956,7 @@ index b25f2f4..bded98d 100644
              ))]
              target_format,
              max_texture_size,
-@@ -1689,9 +1700,16 @@ impl WgpuRendererCore {
+@@ -1689,9 +1681,16 @@ impl WgpuRendererCore {
              }
          }
  
@@ -807,7 +974,25 @@ index b25f2f4..bded98d 100644
  
          for texture_id in texture_ids {
              let Some(texture_info) = self.atlas.get_texture_info(texture_id) else {
-@@ -2269,7 +2287,12 @@ impl WgpuRenderer {
+@@ -2227,13 +2226,12 @@ impl WgpuRenderer {
+             // may need more time to come back (e.g. after suspend/resume).
+             std::thread::sleep(std::time::Duration::from_millis(350));
+ 
+-            let instance = WgpuContext::instance(Some(Box::new(window.clone())));
+-            let surface = create_surface(&instance, window_handle.as_raw())?;
+-            let new_context = WgpuContext::new_rejecting_software(
+-                instance,
+-                &surface,
++            let (new_context, surface) = create_window_context(
++                window,
++                window_handle.as_raw(),
+                 &config,
+                 self.compositor_gpu,
++                true,
+             )?;
+             *gpu_context.borrow_mut() = Some(new_context);
+             surface
+@@ -2269,7 +2267,12 @@ impl WgpuRenderer {
  
  #[cfg(all(
      not(target_family = "wasm"),
@@ -821,7 +1006,7 @@ index b25f2f4..bded98d 100644
  ))]
  struct HeadlessRenderTarget {
      texture: wgpu::Texture,
-@@ -2278,7 +2301,12 @@ struct HeadlessRenderTarget {
+@@ -2278,7 +2281,12 @@ struct HeadlessRenderTarget {
  
  #[cfg(all(
      not(target_family = "wasm"),
@@ -835,7 +1020,7 @@ index b25f2f4..bded98d 100644
  ))]
  impl HeadlessRenderTarget {
      fn size(&self) -> Size<DevicePixels> {
-@@ -2291,7 +2319,12 @@ impl HeadlessRenderTarget {
+@@ -2291,7 +2299,12 @@ impl HeadlessRenderTarget {
  
  #[cfg(all(
      not(target_family = "wasm"),
@@ -849,7 +1034,7 @@ index b25f2f4..bded98d 100644
  ))]
  pub struct WgpuHeadlessRenderer {
      context: WgpuContext,
-@@ -2517,7 +2550,12 @@ impl QueryPool {
+@@ -2517,7 +2530,12 @@ impl QueryPool {
  
  #[cfg(all(
      not(target_family = "wasm"),
@@ -863,7 +1048,7 @@ index b25f2f4..bded98d 100644
  ))]
  impl WgpuHeadlessRenderer {
      pub fn new() -> anyhow::Result<Self> {
-@@ -2545,6 +2583,31 @@ impl WgpuHeadlessRenderer {
+@@ -2545,6 +2563,31 @@ impl WgpuHeadlessRenderer {
          })
      }
  
@@ -895,3 +1080,35 @@ index b25f2f4..bded98d 100644
      fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
          anyhow::ensure!(
              size.width.0 > 0 && size.height.0 > 0,
+@@ -2808,6 +2851,31 @@ fn instance_range(range: Range<usize>) -> Range<u32> {
+     range.start as u32..range.end as u32
+ }
+ 
++#[cfg(not(target_family = "wasm"))]
++fn create_window_context<W>(
++    window: &W,
++    handle: raw_window_handle::RawWindowHandle,
++    config: &WgpuSurfaceConfig,
++    compositor_gpu: Option<CompositorGpuHint>,
++    recovering: bool,
++) -> anyhow::Result<(WgpuContext, wgpu::Surface<'static>)>
++where
++    W: HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
++{
++    WgpuContext::probe_native(recovering, |backends, reject_software| {
++        let instance = WgpuContext::instance_for(backends, Some(Box::new(window.clone())));
++        let surface = create_surface(&instance, handle)?;
++        let context = WgpuContext::new_with_options(
++            instance,
++            &surface,
++            config,
++            compositor_gpu,
++            reject_software,
++        )?;
++        Ok((context, surface))
++    })
++}
++
+ #[cfg(not(target_family = "wasm"))]
+ fn create_surface(
+     instance: &wgpu::Instance,
