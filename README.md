@@ -1,8 +1,9 @@
 <h1 align="center">
-  <img src="ui/docs/previews/bamboo-launcher.svg" width="560" alt="BambooLauncher">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme-dark.webp">
+    <img src="ui/docs/previews/readme-light.webp" width="100%" alt="BambooLauncher">
+  </picture>
 </h1>
-
-<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center">
   <strong>一个实例，一座岛。</strong><br>
@@ -10,149 +11,158 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>下载桌面版</strong></a> ·
-  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>获取 Android 验证版</strong></a>
-</p>
-<p align="center">
-  <a href="#下载与安装">安装说明</a> ·
-  <a href="#第一次启动">快速开始</a> ·
-  <a href="#android">Android</a> ·
-  <a href="#排查与反馈">排查与反馈</a> ·
-  <a href="#从源码构建">源码构建</a>
+  <a href="#下载与安装"><strong>安装</strong></a> ·
+  <a href="#第一次启动">上手</a> ·
+  <a href="#排查与反馈">帮助</a> ·
+  <a href="README.en.md">English</a>
 </p>
 
-[![Android 模拟器中的实例列表，三座小岛分别代表三个原版 1.21 示例实例](ui/docs/previews/android-list.webp)](ui/docs/previews/android-list.webp)
-
-<p align="center"><sub>Android 模拟器 · 实例岛屿视图 · 示例数据</sub></p>
-
-给常玩的生存服留一座岛，再开一座试试新整合包。每个**实例**单独配置游戏版本、加载器、Java 和模组。下次回到首页，从「最近游玩」选中熟悉的岛，点击「启动游戏」。
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><strong>搭配模组</strong><br>在 Modrinth 按游戏版本和加载器筛选，把模组装进指定实例。</td>
-    <td width="50%" valign="top"><strong>更新前留一份备份</strong><br>为整个实例创建恢复点，或只备份一个世界。</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><strong>邀请朋友</strong><br>按实例保存服务器地址，或用陶瓦邀请朋友加入本地世界。</td>
-    <td width="50%" valign="top"><strong>排查模组冲突</strong><br>先检查实例健康状况，再用安全启动临时停用模组。</td>
-  </tr>
-</table>
+给原版生存选云杉，给朋友的模组服选樱花。每座岛代表一个**实例**，保存游戏版本、加载器和启动设置。
 
 ## 下载与安装
 
-| 平台 | 下载 | 安装 |
-| --- | --- | --- |
-| Windows · x86_64 | [桌面发布页](https://github.com/Eurya0x13/BambooLauncher/releases) | 下载以 `windows-x86_64.zip` 结尾的压缩包，解压后运行 `BambooLauncher.exe`。 |
-| Linux · x86_64 | [桌面发布页](https://github.com/Eurya0x13/BambooLauncher/releases) | 下载以 `linux-x86_64.tar.gz` 结尾的压缩包，解压后运行 `./bamboo-launcher`。 |
-| Android 10+ · ARM64 | [主分支构建](https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain) | 打开一次成功的构建，在 **Artifacts** 下载 `bamboo-android-arm64-validation`，解压后安装 APK。 |
+**Windows 和 Linux · x86_64**<br>
+[从源码运行桌面版](#从源码构建)。预编译包发布后可在 [GitHub Releases][releases] 下载。
 
-桌面版可在「设置 → 关于」检查更新。发布页还没有适用的软件包时，可以[从源码构建](#从源码构建)。
+<details>
+<summary>桌面发布包的文件名和安装方法</summary>
+
+- **Windows**：下载以 `windows-x86_64.zip` 结尾的压缩包，解压后打开 `BambooLauncher.exe`。
+- **Linux**：下载以 `linux-x86_64.tar.gz` 结尾的压缩包，解压后运行 `./bamboo-launcher`。
+
+在「设置 → 关于」检查更新。
+
+</details>
+
+**Android 10+ · ARM64 · 验证版**<br>
+登录 GitHub，在[主分支构建列表][builds]中打开一次成功的构建。从 **Artifacts** 下载 `bamboo-android-arm64-validation`，解压后安装 APK。[手机上的存档与触控](#android)
 
 > [!IMPORTANT]
-> Android 验证版与正式版使用不同签名，无法相互覆盖安装。卸载会删除应用专属数据，**切换前请先导出实例并另行备份需要保留的世界、触控布局和设置**；不要把只含清单的导出包当成完整备份。
+> GitHub Actions 每次构建验证包都会生成新的签名密钥，正式包另行签名。签名不同的 APK 无法覆盖安装。
+>
+> **卸载会清除应用专属数据。** 换包前请导出实例，把存档、触控布局和设置另存到应用目录外。导出 `.mrpack` 时，「包含存档」和「包含本地内容」默认关闭。
 
 ## 第一次启动
 
-1. **添加账户。** 点击左下角的账户入口，选择「添加账户」。支持微软登录、离线账户和外置登录。
-2. **准备游戏。** 在首页点击「新建实例」，选择游戏版本和加载器。玩原版就选「不装，玩原版」。已有游戏目录或整合包时，可从「实例」页导入。
-3. **启动游戏。** 安装完成后，在首页选中实例，核对版本并点击「启动游戏」。桌面端缺少所需 Java 时，可在「设置 → Java 运行时」添加本地路径或下载 JRE。
+1. **添加账户。** 打开「账户 → 添加账户」，选择微软登录、离线账户或外置登录。
+2. **创建实例。** 在首页点「新建实例」。选好游戏版本后点「选择加载器」，选一个加载器或「不装，玩原版」。点「看看成品」，起名、挑选地景，再点「创建实例」。
+3. **开始游玩。** 安装完成后，在首页选中实例，点击「启动游戏」。下次可以在「最近游玩」找到这座岛。
 
-**更新前备份：** 在「工具 → 实例恢复点」创建快照。只备份一个世界时，打开「世界存档 → 备份管理」。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme/desktop-home-dark-zh.webp">
+  <img src="ui/docs/previews/readme/desktop-home-light-zh.webp" width="100%" alt="桌面首页，当前选中松风山居，下方是最近游玩的五座岛">
+</picture>
 
-## 桌面版预览
+<p align="center">
+  <a href="ui/docs/previews/readme/desktop-home-light-zh.webp">浅色首页</a> ·
+  <a href="ui/docs/previews/readme/desktop-home-dark-zh.webp">深色首页</a> ·
+  <a href="ui/docs/previews/readme/desktop-detail-dark-zh.webp">实例详情</a><br>
+  <sub>Linux 桌面开发版 · 实例与游玩记录均为示例</sub>
+</p>
 
-先在实例概览核对游戏版本和加载器，再到「资源」筛选模组。安装前确认目标实例。点击截图可查看原图。
+**已有游戏目录或整合包？** 打开「实例 → 导入」，选择「导入实例」或「导入整合包」。窄屏上点「新建实例」旁的下拉箭头。
 
-| 桌面 · 实例概览 | 桌面 · 资源搜索 |
-| :---: | :---: |
-| [![桌面实例概览中的游戏版本、加载器、Java 要求与已安装内容](ui/docs/previews/launcher-overview.png)](ui/docs/previews/launcher-overview.png) | [![桌面资源页中的 Modrinth 搜索框和版本、加载器筛选项](ui/docs/previews/launcher-resources.png)](ui/docs/previews/launcher-resources.png) |
+**想让两个原版实例的存档分开？** 通过「新建实例」创建的原版实例默认共用游戏目录。创建前，在「设置 → 常规 → 全局版本隔离」选择「隔离所有实例」。已有实例沿用原来的目录。
 
-在实例详情中管理模组、材质包和世界存档。[界面档案](ui/docs/previews/README.md)记录了截图时的布局，当前入口见[实例详情设计](ui/docs/DESIGN_SYSTEM.md#独立实例详情)。
+## 模组与整合包
+
+在「资源 → 模组」选择已装有兼容加载器的**目标实例**。游戏版本和加载器筛选默认跟随实例。在 Modrinth 搜索模组，点击「安装」，核对版本后「确认安装」。安装整合包则会创建新实例。
+
+**更新前，备份世界。** 先退出游戏，在实例详情的「世界存档」里点击世界旁的「备份」。窄屏上可在「更多操作」中找到它。在「备份管理」里可以「恢复为副本」或「导出 ZIP」。
+
+**更新后遇到问题？** 更新模组、整合包或更换加载器时，启动器会自动记录恢复点。打开「工具 → 实例恢复点」，核对变更后选择「回滚」。回滚保留世界存档和更新后自行添加的文件。若相关文件已被修改，回滚会停止。
 
 ## Android
 
-桌面与 Android 共用 Rust 核心和 GPUI 界面。手机端接入原生触摸：窄屏上横滑工具栏即可找到更多操作，多选时按返回键先退出多选。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme/pixel7-instances-dark-zh.webp">
+  <img src="ui/docs/previews/readme/pixel7-instances-light-zh.webp" width="100%" alt="Pixel 7 模拟器的横屏实例页，四座岛代表四个示例实例，下方是启动栏">
+</picture>
 
-| Android 模拟器 · 首页 | Android 模拟器 · 资源搜索 |
-| :---: | :---: |
-| [![Android 模拟器首页上的新建实例和导入按钮](ui/docs/previews/android-home.webp)](ui/docs/previews/android-home.webp) | [![Android 模拟器中的 Modrinth 搜索结果、筛选和安装按钮](ui/docs/previews/android-discover.webp)](ui/docs/previews/android-discover.webp) |
+<p align="center">
+  <a href="ui/docs/previews/readme/pixel7-instances-light-zh.webp">浅色实例页</a> ·
+  <a href="ui/docs/previews/readme/pixel7-instances-dark-zh.webp">深色实例页</a> ·
+  <a href="ui/docs/previews/readme/pixel7-home-light-zh.webp">手机首页</a><br>
+  <sub>Pixel 7 模拟器 · 2400 × 1080 · 420 dpi · 示例数据</sub>
+</p>
 
-- **边跑边转向。** 从经典二指、四指爪或滑切十字键开始，调整虚拟按键和 SVG 图标。把摇杆上推至「跑」标记并松手可锁定疾跑，按住动作键也能拖动转向。聊天可用系统输入法。详见[触控说明](android/docs/game-host.md#触控)。
-- **看清启动进度。** 从 Java 初始化到资源加载，[启动界面](android/docs/startup-progress.md)按阶段显示进度。具体阶段取决于游戏版本和加载器。
-- **查看游戏负载。** [性能浮窗](android/docs/game-host.md)显示帧率、CPU 和内存占用。系统请求回收内存时，启动器可释放缓存的岛屿场景。
+### 把电脑上的世界带到手机
 
-**真机验证。** 本页 Android 截图均来自模拟器。[旧版游戏真机记录](android/docs/lwjgl2-compat.md)另行确认了 Minecraft 1.8.9 和 1.12.2 保存后正常退出。
+两台设备连入同一局域网，退出游戏。两端各选一个已有实例，确保 Minecraft 版本、加载器及其版本一致。在实例详情中打开「工具 → 局域网传输」。
+
+1. **电脑端**选择「发送」，勾选「包含存档」。这会分享该游戏目录下的**所有可用世界**。只传存档时，取消勾选「模组、资源包和光影」。点击「生成配对码」，保持分享页面打开。
+2. **手机端**选择「接收」，输入配对码，点击「核对文件」。模组能执行代码，请确认配对码来自可信设备，核对文件列表后再点「确认接收」。
+
+### 触控与游戏画面
+
+- **边跑边转向。** 从「经典二指」「四指爪」或「滑切十字键」开始调整[触控布局](android/docs/game-host.md#触控)。把摇杆推到「跑」标记再松手可锁定疾跑，按住动作键也能拖动转向。聊天可用系统输入法。
+- **查看进度和负载。** [启动画面](android/docs/startup-progress.md)按阶段显示进度。进入游戏后，可在性能浮窗查看帧率、CPU 和内存占用。
 
 <details>
-<summary><strong>Android 兼容性与随包 Java</strong></summary>
+<summary>随包 Java、原生模组与真机记录</summary>
 
-Android 10 及以上，仅支持 ARM64。随包提供 BambooJDK 8、17、21 和 25。使用自定义临时目录时，不启用模组自带 JNI 库扫描。
+APK 随附 BambooJDK 8、17、21 和 25 的 ARM64 运行时。启动器会扫描模组 JAR 中的 Linux ARM64 JNI 库；自定义临时目录会关闭这项扫描。详见[游戏宿主与 glibc 兼容性](android/docs/game-host.md#glibc-模组兼容)。
 
-Android 普通实例可加载模组 JAR 中的 Linux ARM64 glibc JNI 库。Fabric 1.21.4 搭配原版 Simple Voice Chat 已验证可进入世界。随包 Java 8、17、21、25 均通过原版 LZ4 JNI 回归。详见 [Android 游戏宿主](android/docs/game-host.md#glibc-模组兼容)。
+本页 Android 截图取自运行验证版 APK 的 Pixel 7 模拟器，使用示例数据。[旧版游戏的真机记录](android/docs/lwjgl2-compat.md)确认了 Minecraft 1.8.9 和 1.12.2 保存后正常退出。
 
 </details>
 
 ## 游玩指南
 
 <details>
-<summary><strong>多人联机与陶瓦邀请</strong></summary>
+<summary><strong>连接服务器，或邀请朋友加入本地世界</strong></summary>
 
-已有服务器地址时，打开「多人联机 → 实例服务器」，选择目标实例后添加服务器。想和朋友一起玩本地存档时，可以用 [陶瓦联机](https://github.com/burningtnt/Terracotta)。
+有服务器地址时，在「多人联机」选好实例，点击「添加服务器」。输入地址并「保存」，再点服务器旁的「进入」。
 
-| 房主 | 访客 |
-| --- | --- |
-| 选择目标实例并点击「创建房间」。进入世界后选择「对局域网开放」，等节点连通后点击「复制邀请」。 | 选择匹配的实例，把邀请粘贴到「加入朋友的房间」，点击「加入房间」。使用旧版陶瓦时，可请房主改发房间码。 |
+想一起玩本地存档时，可以用[陶瓦联机](https://github.com/burningtnt/Terracotta)：
 
-联机期间请保持启动器运行。建房会尝试陶瓦默认节点和 EasyTier 社区节点 `et.sumnight.top`。
+- **房主**选择实例并点击「创建房间」。进入世界后选择「对局域网开放」，等节点连通后点击「复制邀请」。
+- **访客**选择匹配的实例，在「加入朋友的房间」粘贴邀请，点击「加入」。房间就绪后，点击「启动并连接」。使用旧版陶瓦时，可请房主选择「仅复制房间码」。
 
-陶瓦房间支持 Windows、macOS、Linux 的 x86_64 和 ARM64，以及 Android ARM64。Android 仅转发游戏端口，无需系统 VPN 权限。
-
-</details>
-
-<details>
-<summary><strong>账户、皮肤与披风</strong></summary>
-
-离线账户和微软账户共用本机导入的皮肤。离线账户共用本地披风库，每个微软账户只显示自己拥有的官方披风。每个账户独立保存穿戴状态。
-
-- **微软账户**通过系统浏览器授权。在「皮肤与披风」里可上传或重置皮肤，也可穿戴或隐藏已有披风。
-- **离线账户**可选内置的 Steve、Alex 或本地 PNG。在「皮肤与披风」的披风库导入 64×32 PNG（最大 1 MiB），试穿后点击「保存外观」。离线皮肤和披风仅本机可见，无需额外下载组件。
-- **外置登录**使用可信皮肤站提供的 HTTPS Yggdrasil API 根地址和专用凭据。首次启动会下载 [authlib-injector](https://github.com/yushijinhun/authlib-injector)。**请勿向皮肤站提供微软密码。**
-
-选择 PNG 后可以先查看角色正反面，再决定是否保存或上传。64×32 的旧版皮肤仅支持粗手臂。外置登录使用固定版本的 authlib-injector，下载后校验 SHA-256。
-
-[查看皮肤预览示例](ui/docs/previews/skin-pending.png)
+联机期间请保持启动器运行。建房会尝试陶瓦默认节点和 EasyTier 社区节点 `et.sumnight.top`。Android 只转发游戏端口，无需系统 VPN 权限。
 
 </details>
 
 <details>
-<summary><strong>语言与外观</strong></summary>
+<summary><strong>登录、更换皮肤与披风</strong></summary>
 
-桌面和 Android 的侧栏与设置页共用 Mochi 控件。打开设置后，可用搜索框按名称查找选项。
+微软账户和离线账户共享本机导入的皮肤，分别保存穿戴状态。选择 PNG 后可以先预览角色正反面。
 
-| 偏好 | 设置位置 |
-| --- | --- |
-| 界面语言 | 在「设置 → 常规 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
-| 游戏语言 | 在「设置 → 常规」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
-| 外观 | 在「设置 → 外观」切换深色、浅色或跟随系统，也可以更换主题色和壁纸。 |
+- **微软登录**通过系统浏览器授权。在「皮肤与披风」里可上传或重置皮肤，穿戴或隐藏账户已有的官方披风。
+- **离线账户**可用内置的 Steve、Alex 或本地皮肤。导入披风时选择 64×32 PNG（最大 1 MiB），试穿后点「保存外观」。离线外观仅本机可见。
+- **外置登录**使用可信皮肤站的 HTTPS Yggdrasil API 根地址和单独的凭据。首次启动会下载并校验 [authlib-injector](https://github.com/yushijinhun/authlib-injector)。**请勿向皮肤站提供微软密码。**
+
+</details>
+
+<details>
+<summary><strong>调整语言、主题和壁纸</strong></summary>
+
+在「设置 → 常规 → 启动器语言」选择简体中文、English (US) 或跟随系统。关闭「游戏语言跟随启动器」后，可以在 Minecraft 里单独设置语言。
+
+「设置 → 外观」可切换深色、浅色或跟随系统，也可更换主题色和壁纸。
 
 </details>
 
 ## 排查与反馈
 
-**启动失败？** 先运行「工具 → 实例健康检查」。怀疑模组冲突时，用「安全启动」临时停用模组。在「日志」选择对应的启动时间，查看检查结果、游戏输出和退出原因。
+**游戏启动失败？** 打开对应的实例详情：
 
-**磁盘快满了？** 在「设置 → 存储」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
+1. 在「工具 → 实例健康检查」查看 Java、游戏文件和模组依赖的检查结果。桌面端可在「设置 → Java」添加本地路径或下载 JRE。
+2. 怀疑模组冲突时，打开「工具 → 安全启动」，只勾选「模组」，再点「安全启动」。这次启动使用独立目录，暂时停用模组，不载入原存档。
+3. 在「日志」按启动时间找到失败记录，查看启动检查、游戏输出和退出原因。
 
-在 [GitHub Issues](https://github.com/Eurya0x13/BambooLauncher/issues) 反馈时，请附上平台、启动器版本、游戏版本、加载器和复现步骤。Android 可参考[诊断采集指南](android/docs/collect-debug.md)。分享日志前请移除个人信息和凭据。
+**磁盘快满了？** 在「设置 → 存储」查看各目录的空间占用。Linux 默认数据目录是 `~/.local/share/BambooLauncher`，其中 `minecraft/` 存放共享文件，`instances/` 存放实例配置和隔离的游戏文件。
+
+[提交问题][issues]时请附上平台、启动器版本、游戏版本、加载器和复现步骤。Android 可参考[诊断采集指南](android/docs/collect-debug.md)。分享日志前请移除个人信息和凭据。
 
 ## 从源码构建
 
-桌面端需要 Rust 稳定版、Git 和 Python 3.11 或更高版本。Linux 用户请先安装下方依赖。
+桌面端需要稳定版 Rust、Git 和 Python 3.11+。Linux 用户请先安装系统依赖。
 
 <details>
-<summary><strong>Linux 构建依赖</strong></summary>
+<summary>Linux 构建依赖</summary>
 
-x86_64 Linux 使用仓库配置的 Clang 和 mold 链接。Ubuntu 24.04 可参考[构建工作流](.github/workflows/build-test.yml)安装开发包。
+仓库在 x86_64 Linux 上使用 Clang 和 mold。Ubuntu 24.04 可按[构建工作流](.github/workflows/build-test.yml)安装：
 
 ```sh
 sudo apt install clang mold pkg-config libfontconfig1-dev libxkbcommon-dev \
@@ -160,49 +170,48 @@ sudo apt install clang mold pkg-config libfontconfig1-dev libxkbcommon-dev \
   libxcb-shape0-dev libxcb-xfixes0-dev
 ```
 
-Void Linux 对应的基础包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fontconfig-devel`。
+Void Linux 的基础包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fontconfig-devel`。
 
 </details>
 
-在仓库根目录运行以下命令。日常开发使用继承 Release 的 `fast` 配置，保留调试信息。构建缓存和产物放在仓库的 `target/` 下。
-
-平台构建会自动[准备补丁依赖](docs/README.md#上游依赖补丁)。首次检出、清空 `target/` 或更改补丁后，若要直接使用 Cargo 或 rust-analyzer，请先运行 `cargo build-platform prepare`。
+在仓库根目录构建并运行桌面版。`fast` 继承 Release 配置并保留调试信息，产物在 `target/fast/`。
 
 ```sh
 cargo build-platform desktop --profile fast --locked
-cargo run --profile fast -p bamboo-launcher
-cargo test --profile fast --workspace --locked
+cargo run --profile fast --locked -p bamboo-launcher
 ```
 
-桌面正式构建使用 `cargo build-platform desktop --release --locked`，产物和调试符号保留在 `target/release/`。
-
-Android 的工具链、验证目录和签名配置见 [构建验证 APK](android/docs/README.md#构建验证-apk)。
+构建 Android 版请按[验证 APK 指南](android/docs/README.md#构建验证-apk)准备工具链、验证目录和签名。
 
 <details>
-<summary><strong>派生版本与桌面发布流程</strong></summary>
+<summary>准备依赖、运行测试和构建桌面发布版</summary>
 
-Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配置](core/assets/microsoft-client-id.txt)。独立发布的派生版本可在构建时用 `BAMBOO_MICROSOFT_CLIENT_ID` 指定自己获批的应用 ID。该注册需要支持个人 Microsoft 账户和公共客户端流程，并通过 Minecraft Java Game Service API 审核。
+平台构建会自动[准备补丁依赖](docs/README.md#上游依赖补丁)。首次检出、清空 `target/` 或修改补丁后，若要直接调用 Cargo 或启动 rust-analyzer，请先在仓库根目录运行 `cargo build-platform prepare`。
 
-发布时更新根目录 `Cargo.toml` 的 `workspace.package.version` 和 `Cargo.lock`，
-再推送匹配的 `vX.Y.Z` 标签。[发布工作流](.github/workflows/release.yml)
-会将 Linux 和 Windows x86_64 软件包上传到 GitHub Release 草稿。发布草稿后，桌面端即可检查更新。
+```sh
+cargo test --profile fast --workspace --locked
+cargo build-platform desktop --release --locked
+```
+
+可执行文件和调试符号保留在 `target/release/`。[发布工作流](.github/workflows/release.yml)会核对 `vX.Y.Z` 标签与工作区版本，并将两个平台的压缩包附到 GitHub Release 草稿。
+
+独立分发的派生版本可在构建时用 `BAMBOO_MICROSOFT_CLIENT_ID` 指定自己获批的 Microsoft Entra 应用 ID。注册需支持个人 Microsoft 账户、公共客户端流程，并通过 Minecraft Java Game Service API 审核。
 
 </details>
 
 ## 开发文档
 
-以下文档主要使用简体中文。
+桌面与 Android 共用 Rust 核心和 GPUI 界面。
 
-| 开发方向 | 参考资料 |
-| --- | --- |
-| 构建和测试 | [仓库结构与回归](docs/README.md) · [测试矩阵](.github/workflows/test.yml) |
-| 核心功能 | [实例、下载与 Java](core/docs/README.md) |
-| 界面与交互 | [设计系统](ui/docs/DESIGN_SYSTEM.md) · [界面实拍](ui/docs/previews/README.md) · [设计参数](ui/assets/design/tokens.toml) |
-| Android | [验证 APK](android/docs/README.md) · [游戏宿主](android/docs/game-host.md) · [帧同步](android/docs/frame-pacing.md) |
-| Lua 扩展 | [原生模块](core/docs/lua-modules.md) · [窗口组件](ui/docs/lua-widgets.md) · [主题](ui/docs/lua-themes.md) |
+- **构建与测试** · [仓库指南](docs/README.md) · [测试矩阵](.github/workflows/test.yml) · [实例、下载与 Java](core/docs/README.md)
+- **界面** · [设计系统](ui/docs/DESIGN_SYSTEM.md) · [设计令牌](ui/assets/design/tokens.toml) · [地景资源](crates/ui-home/assets/README.md) · [桌面实拍](#第一次启动) · [手机实拍](#android)
+- **Android** · [游戏宿主](android/docs/game-host.md) · [帧同步](android/docs/frame-pacing.md) · [触摸验证](android/docs/touch-validation.md)
+- **Lua** · [原生模块](core/docs/lua-modules.md) · [窗口组件](ui/docs/lua-widgets.md) · [主题](ui/docs/lua-themes.md)
 
 ## 项目与字体许可
 
-BambooLauncher 采用 [GNU GPL v3](LICENSE)。
+BambooLauncher 采用 [GNU GPL v3](LICENSE)。随应用分发的字体：[Google Sans](ui/assets/fonts/google-sans/OFL.txt)、[Google Sans Code](ui/assets/fonts/google-sans-code/OFL.txt) 和 [Bamboo Title Serif（Noto Serif SC 子集）](ui/assets/fonts/noto-serif-sc/OFL.txt)。
 
-界面使用 [Google Sans](ui/assets/fonts/google-sans/OFL.txt)，JVM 参数使用 [Google Sans Code](ui/assets/fonts/google-sans-code/OFL.txt)。字体随应用分发，链接指向各自的许可文件。
+[releases]: https://github.com/Eurya0x13/BambooLauncher/releases
+[builds]: https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain
+[issues]: https://github.com/Eurya0x13/BambooLauncher/issues

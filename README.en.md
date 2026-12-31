@@ -1,8 +1,9 @@
 <h1 align="center">
-  <img src="ui/docs/previews/bamboo-launcher.svg" width="560" alt="BambooLauncher">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme-dark.webp">
+    <img src="ui/docs/previews/readme-light.webp" width="100%" alt="BambooLauncher">
+  </picture>
 </h1>
-
-<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
   <strong>An island for every instance.</strong><br>
@@ -10,148 +11,158 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>Desktop releases</strong></a> ·
-  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>Android validation builds</strong></a>
-</p>
-<p align="center">
-  <a href="#download-and-install">Install</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#android">Android</a> ·
-  <a href="#support">Support</a> ·
-  <a href="#build-from-source">Build from source</a>
+  <a href="#download-and-install"><strong>Install</strong></a> ·
+  <a href="#quick-start">Play</a> ·
+  <a href="#support">Help</a> ·
+  <a href="README.md">简体中文</a>
 </p>
 
-[![Android emulator showing three islands for three sample vanilla 1.21 instances](ui/docs/previews/android-list.webp)](ui/docs/previews/android-list.webp)
-
-<p align="center"><sub>Android emulator · Instances in island view · Sample data</sub></p>
-
-Keep one island for your survival server and start another for a new modpack. Each **instance** has its own game version, loader, Java settings and mods. To pick up where you left off, choose an island under **Recently played** on Home and press **Play**.
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><strong>Build a mod list</strong><br>Filter Modrinth by version and loader, then install mods into the instance you choose.</td>
-    <td width="50%" valign="top"><strong>Back up before an update</strong><br>Create a restore point for the whole instance or back up just one world.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><strong>Invite friends</strong><br>Save servers per instance or share a local world with a Terracotta invitation.</td>
-    <td width="50%" valign="top"><strong>Track down a conflict</strong><br>Check instance health, then try Safe launch to temporarily disable mods.</td>
-  </tr>
-</table>
+Pick a spruce island for vanilla survival and a cherry blossom island for your friends’ modded server. Each island represents an **instance** with its own game version, loader and launch settings.
 
 ## Download and install
 
-| Platform | Get the build | Install |
-| --- | --- | --- |
-| Windows · x86_64 | [Releases](https://github.com/Eurya0x13/BambooLauncher/releases) | Extract the archive ending in `windows-x86_64.zip` and run `BambooLauncher.exe`. |
-| Linux · x86_64 | [Releases](https://github.com/Eurya0x13/BambooLauncher/releases) | Extract the archive ending in `linux-x86_64.tar.gz` and run `./bamboo-launcher`. |
-| Android 10+ · ARM64 | [Main branch builds](https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain) | Open a successful run. Under **Artifacts**, download `bamboo-android-arm64-validation`, unzip it and install the APK. |
+**Windows and Linux · x86_64**<br>
+[Run the desktop launcher from source](#build-from-source). Check [GitHub Releases][releases] for packaged builds as they ship.
 
-On desktop, go to **Settings → About → Check updates**. If no release is available for your platform, you can [build from source](#build-from-source).
+<details>
+<summary>Desktop package names and installation</summary>
+
+- **Windows:** Extract the archive ending in `windows-x86_64.zip` and open `BambooLauncher.exe`.
+- **Linux:** Extract the archive ending in `linux-x86_64.tar.gz` and run `./bamboo-launcher`.
+
+Check for updates in **Settings → About**.
+
+</details>
+
+**Android 10+ · ARM64 · Validation build**<br>
+Sign in to GitHub and open a successful [build on main][builds]. Under **Artifacts**, download `bamboo-android-arm64-validation`, unzip it and install the APK. [Worlds and touch controls on Android](#android)
 
 > [!IMPORTANT]
-> Android test and release builds use different signing keys. **Export your instances and separately back up any worlds, touch layouts and settings you want to keep before switching.** Android blocks updates across signatures, and uninstalling deletes app-specific data. A manifest-only export is not a full backup.
+> Each GitHub Actions run signs the validation APK with a new key. Release builds use a separate key. Android blocks in-place updates across signatures.
+>
+> **Uninstalling erases app-specific data.** Before switching builds, export your instances and back up worlds, touch layouts and settings outside the app directory. The `.mrpack` options **Include worlds** and **Include local content** are off by default.
 
 ## Quick start
 
-1. **Add an account.** Open **Accounts** in the lower left and select **Add account**. Choose Microsoft sign-in, an offline account or an external provider.
-2. **Set up an instance.** Select **New instance** on the home screen, then choose a game version and loader. Select **Play vanilla** to play without a loader. You can also import an existing instance or modpack from **Instances**.
-3. **Play.** Once installation finishes, select the instance and press **Play**. On desktop, use **Settings → Java runtimes** to add a local Java installation or download a JRE.
+1. **Add an account.** Open **Accounts → Add account** and choose Microsoft sign-in, an offline account or external sign-in.
+2. **Create an instance.** On **Home**, select **New instance**. Pick a game version, then select **Choose loader**. Pick a loader or **Play vanilla**. Select **Review** to name your instance and choose a landscape, then **Create instance**.
+3. **Start playing.** Once installation finishes, select the instance on **Home** and press **Play**. Next time, look for your island under **Recently played**.
 
-**Before updating a pack**, take a snapshot in **Tools → Instance restore points**. For a single world, use **Worlds → World backups**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme/desktop-home-dark-en.webp">
+  <img src="ui/docs/previews/readme/desktop-home-light-en.webp" width="100%" alt="Desktop home screen with Pine Hollow selected and five recently played islands below">
+</picture>
 
-## Desktop preview
+<p align="center">
+  <a href="ui/docs/previews/readme/desktop-home-light-en.webp">Light</a> ·
+  <a href="ui/docs/previews/readme/desktop-home-dark-en.webp">Dark</a> ·
+  <a href="ui/docs/previews/readme/desktop-detail-dark-en.webp">Instance details</a><br>
+  <sub>Linux dev build · Sample instances and history</sub>
+</p>
 
-Check the game version and loader in the instance overview, then use those filters in **Discover**. Confirm the target instance before installing. Select a screenshot for the full-size view.
+**Already have a game folder or modpack?** Open **Instances → Import** and choose **Import instance** or **Import modpack**. On narrow screens, use the arrow next to **New instance**.
 
-| Desktop · Instance overview | Desktop · Discover |
-| :---: | :---: |
-| [![Desktop overview with Minecraft version, loader, Java requirement and installed content](ui/docs/previews/launcher-overview-en.png)](ui/docs/previews/launcher-overview-en.png) | [![Desktop Modrinth search with game version and loader filters](ui/docs/previews/launcher-resources-en.png)](ui/docs/previews/launcher-resources-en.png) |
+**Want separate saves for two vanilla instances?** By default, vanilla instances created with **New instance** share a game folder. Before creating them, set **Settings → General → Instance isolation** to **All instances**. Existing instances keep their folders.
 
-Manage mods, resource packs and worlds in the instance details. The [screenshot archive](ui/docs/previews/README.md) shows layouts at capture time; see the [current instance view](ui/docs/DESIGN_SYSTEM.md#独立实例详情) for navigation.
+## Mods and modpacks
+
+In **Discover → Mods**, choose a **target instance** with a compatible mod loader. The game version and loader filters match the instance by default. Search Modrinth for a mod, select **Install**, review the version and select **Confirm install**. Installing a modpack creates a new instance.
+
+**Before an update, back up your world.** Close Minecraft, open **Worlds** in the instance details and select **Back up** next to the world. On narrow screens, look under **More actions**. In **World backups**, choose **Restore a copy** or **Export ZIP**.
+
+**Problems after an update?** BambooLauncher records a restore point when you update a mod or modpack, or switch loaders. Open **Tools → Instance restore points**, review the changes and select **Roll back**. Rollback keeps your worlds and files you added after the update. It stops if any affected files have been modified.
 
 ## Android
 
-Android shares the desktop Rust core and GPUI interface and uses native touch input. Swipe a narrow toolbar sideways for more actions. In a multi-select list, Back clears the selection first.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="ui/docs/previews/readme/pixel7-instances-dark-en.webp">
+  <img src="ui/docs/previews/readme/pixel7-instances-light-en.webp" width="100%" alt="Four sample islands above the launch bar on the Instances screen in a Pixel 7 emulator">
+</picture>
 
-| Android emulator · Home | Android emulator · Discover |
-| :---: | :---: |
-| [![Android emulator Home with New instance and Import buttons](ui/docs/previews/android-home.webp)](ui/docs/previews/android-home.webp) | [![Android emulator showing Modrinth results, filters and install buttons](ui/docs/previews/android-discover.webp)](ui/docs/previews/android-discover.webp) |
+<p align="center">
+  <a href="ui/docs/previews/readme/pixel7-instances-light-en.webp">Light</a> ·
+  <a href="ui/docs/previews/readme/pixel7-instances-dark-en.webp">Dark</a> ·
+  <a href="ui/docs/previews/readme/pixel7-home-light-en.webp">Home</a><br>
+  <sub>Pixel 7 emulator · 2400 × 1080 · 420 dpi</sub>
+</p>
 
-- **Move and look around together.** Start with a two-finger, four-finger claw or sliding D-pad layout. Reposition keys, choose SVG icons, push up to the sprint marker and release to lock sprint or drag an action key to turn. Chat uses the system keyboard. See [touch controls](android/docs/game-host.md#触控).
-- **Follow startup.** The [progress screen](android/docs/startup-progress.md) shows stages from Java initialization to resource loading. Stages vary by game version and loader.
-- **Watch resource use.** The [in-game HUD](android/docs/game-host.md) shows frame rate, CPU and memory usage. When Android requests memory, the launcher can release cached island scenes.
+### Take your worlds from your computer to your phone
 
-**Hardware testing.** All Android screenshots here come from an emulator. Separate [on-device tests](android/docs/lwjgl2-compat.md) confirmed that Minecraft 1.8.9 and 1.12.2 exited normally after saving.
+Connect both devices to the same local network and close Minecraft on both. Choose an existing instance on each device with the same Minecraft version, loader and loader version. In the instance details, open **Tools → LAN transfer**.
+
+1. **On your computer**, choose **Send** and enable **Include worlds**. This shares **all available worlds** in the game folder. To send only worlds, clear **Mods, resource packs and shaders**. Select **Create pairing code** and keep the sharing page open.
+2. **On your phone**, choose **Receive**, enter the code and select **Review files**. Mods can run code. Make sure the code came from a trusted device and check the file list before selecting **Accept transfer**.
+
+### Touch controls and game display
+
+- **Sprint and turn.** Customize a [touch layout](android/docs/game-host.md#触控) starting with **Two-Finger**, **Four-Finger Claw** or **Swipe D-Pad**. Push the stick up to the sprint marker and release to lock sprint. Drag an action key to turn while holding it. Chat uses the system keyboard.
+- **Watch startup and resource use.** The [startup screen](android/docs/startup-progress.md) shows progress by stage. In game, the performance overlay shows frame rate, CPU and memory usage.
 
 <details>
-<summary><strong>Android compatibility and bundled Java</strong></summary>
+<summary>Bundled Java, native mod libraries and device tests</summary>
 
-Android 10 or later, ARM64 only. The APK includes BambooJDK 8, 17, 21 and 25. A custom temporary directory disables scanning for bundled mod JNI libraries.
+The APK includes ARM64 runtimes from BambooJDK 8, 17, 21 and 25. The launcher scans mod JARs for Linux ARM64 JNI libraries. A custom temporary directory disables this scan. See [the game host and glibc compatibility](android/docs/game-host.md#glibc-模组兼容).
 
-Android instances can load Linux ARM64 glibc JNI libraries bundled inside mod JARs. Testing covered entering a world with Fabric 1.21.4 and Simple Voice Chat, plus LZ4 JNI checks with Java 8, 17, 21 and 25. See the [Android game host notes](android/docs/game-host.md#glibc-模组兼容).
+The Android screenshots show sample instances in the validation build on a Pixel 7 emulator. Separate [on-device tests of older versions](android/docs/lwjgl2-compat.md) confirmed that Minecraft 1.8.9 and 1.12.2 exited normally after saving.
 
 </details>
 
 ## Play guides
 
 <details>
-<summary><strong>Multiplayer and Terracotta invitations</strong></summary>
+<summary><strong>Join a server or invite friends to a local world</strong></summary>
 
-To join an existing server, select the target instance in **Multiplayer → Instance servers** and add its address. To share a local world, use [Terracotta](https://github.com/burningtnt/Terracotta).
+If you have a server address, choose an instance in **Multiplayer** and select **Add server**. Enter the address, select **Save**, then **Join** next to the server.
 
-- **Host** — Choose an instance, select **Create room** and open your world to LAN. Once connected, select **Copy invitation** and send it to your friend.
-- **Guest** — Select a compatible instance, paste the invitation into **Join a friend's room** and select **Join room**. For older clients, ask the host to use **Copy room code**.
+To share a local world, use [Terracotta](https://github.com/burningtnt/Terracotta):
 
-Keep BambooLauncher running while you play. Room creation tries the default Terracotta nodes and the EasyTier community node `et.sumnight.top`.
+- **Host:** Choose an instance and select **Create room**. Enter the world and choose **Open to LAN**. Once connected, select **Copy invitation**.
+- **Guest:** Choose a matching instance, paste the invitation into **Join a friend's room** and select **Join**. Once the room is ready, select **Launch and connect**. For older Terracotta clients, ask the host to select **Copy code only**.
 
-Terracotta rooms support x86_64 and ARM64 on Windows, macOS and Linux, plus ARM64 on Android. Android forwards only the game port and requires no system VPN permission.
-
-</details>
-
-<details>
-<summary><strong>Accounts, skins and capes</strong></summary>
-
-Offline and Microsoft accounts share imported skins on this device. Offline accounts share a local cape library. Each Microsoft account shows only its own official capes. Equipped items are saved separately for each account.
-
-- **Microsoft sign-in** opens your browser for authorization. Use **Skin and capes** to upload or reset a skin and equip or hide a cape you own.
-- **Offline accounts** can use Steve, Alex or a local PNG. In **Skin and capes**, import a 64×32 PNG (up to 1 MiB) into the cape library. Preview it and select **Save look**. Offline skins and capes are visible only on your device. The skin agent is bundled.
-- **External sign-in** requires a trusted provider's HTTPS Yggdrasil API URL and separate credentials. The first launch downloads [authlib-injector](https://github.com/yushijinhun/authlib-injector). **Never enter your Microsoft password on a skin provider's site.**
-
-Preview both sides of your skin before saving or uploading. Legacy 64×32 skins require classic arms. The launcher verifies the SHA-256 hash of the pinned authlib-injector download.
-
-[Preview a skin](ui/docs/previews/skin-pending.png)
+Keep the launcher running while you play. Room creation tries the default Terracotta nodes and the EasyTier community node `et.sumnight.top`. Android forwards only the game port and requires no system VPN permission.
 
 </details>
 
 <details>
-<summary><strong>Language and appearance</strong></summary>
+<summary><strong>Sign in and change skins or capes</strong></summary>
 
-The Mochi navigation rail and settings pages share the same controls across desktop and Android. Use the search field in Settings to find an option by name.
+Microsoft and offline accounts share imported skins on this device. Each account saves its own look. After choosing a PNG, you can preview your skin from the front and back.
 
-| Preference | Where to change it |
-| --- | --- |
-| Interface language | **Settings → General → Language**. Choose English (US), Simplified Chinese or Auto to follow your system. |
-| Minecraft language | Under **General**, turn off **Match Minecraft language** to keep the game's language independent. |
-| Appearance | **Settings → Appearance**. Switch between Dark, Light and System, choose an accent color or set a wallpaper. |
+- **Microsoft sign-in** opens your browser. In **Skin and capes**, upload or reset your skin and equip or hide an official cape you own.
+- **Offline accounts** can use Steve, Alex or a local skin. To import a cape, choose a 64×32 PNG (up to 1 MiB), try it on and select **Save look**. Offline skins and capes are visible only on your device.
+- **External sign-in** requires a trusted provider’s HTTPS Yggdrasil API root URL and separate credentials. The first launch downloads and verifies [authlib-injector](https://github.com/yushijinhun/authlib-injector). **Never give your Microsoft password to a skin provider.**
+
+</details>
+
+<details>
+<summary><strong>Change the language, theme or wallpaper</strong></summary>
+
+In **Settings → General → Launcher language**, choose English (US), Simplified Chinese or the system language. Turn off **Match Minecraft language** to set the game language separately in Minecraft.
+
+In **Settings → Appearance**, choose Dark, Light or System, change the accent color or set a wallpaper.
 
 </details>
 
 ## Support
 
-**Game won't start?** Run **Tools → Instance health**. Try **Safe launch** to temporarily disable mods, then open **Logs** and select the failed launch to inspect the checks, game output and exit reason.
+**Game won’t start?** Open the affected instance:
 
-**Running out of space?** Open **Settings → Storage** to see [disk usage](ui/docs/previews/settings-directories-after.png). On Linux, the default data directory is `~/.local/share/BambooLauncher`. Shared files live in `minecraft/` and instance data in `instances/`.
+1. Run **Tools → Instance health** to check Java, game files and mod dependencies. On desktop, use **Settings → Java** to add a local installation or download a JRE.
+2. If you suspect a mod conflict, open **Tools → Safe launch**. Leave only **Mods** checked, then select **Safe launch**. Minecraft starts once in a separate folder without mods or your original worlds.
+3. In **Logs**, find the failed launch by time to inspect the launch checks, game output and exit reason.
 
-When reporting a problem in [GitHub Issues](https://github.com/Eurya0x13/BambooLauncher/issues), include your platform, launcher version, game version, loader and steps to reproduce. For Android, see [collecting diagnostics](android/docs/collect-debug.md). Remove personal information and credentials before sharing logs.
+**Running out of space?** Check disk usage by folder in **Settings → Storage**. On Linux, the default data directory is `~/.local/share/BambooLauncher`. Shared files live in `minecraft/` and instance settings and isolated game files live in `instances/`.
+
+When [reporting an issue][issues], include the platform, launcher version, game version, loader and steps to reproduce. For Android, see [collecting diagnostics](android/docs/collect-debug.md). Remove personal information and credentials before sharing logs.
 
 ## Build from source
 
-Install stable Rust, Git and Python 3.11 or newer. On Linux, install the system dependencies first.
+Desktop builds require stable Rust, Git and Python 3.11+. On Linux, install the system dependencies first.
 
 <details>
-<summary><strong>Linux dependencies</strong></summary>
+<summary>Linux build dependencies</summary>
 
-The x86_64 Linux configuration uses Clang and mold. For Ubuntu 24.04, see the [build workflow](.github/workflows/build-test.yml).
+The x86_64 Linux configuration uses Clang and mold. On Ubuntu 24.04, install the packages from the [build workflow](.github/workflows/build-test.yml):
 
 ```sh
 sudo apt install clang mold pkg-config libfontconfig1-dev libxkbcommon-dev \
@@ -163,41 +174,44 @@ On Void Linux, start with `clang`, `mold`, `libxkbcommon-devel` and `fontconfig-
 
 </details>
 
-From the repository root, use the `fast` profile for development. It inherits the release profile and keeps debug symbols. Keep build artifacts in `target/`.
-
-Platform builds [prepare the patched dependencies](docs/README.md#上游依赖补丁) automatically. Before using Cargo directly or starting rust-analyzer, run `cargo build-platform prepare` after a fresh checkout, a patch change or removal of `target/`.
+Build and run the desktop launcher from the repository root. The `fast` profile inherits from `release` and keeps debug symbols. Build outputs go to `target/fast/`.
 
 ```sh
 cargo build-platform desktop --profile fast --locked
-cargo run --profile fast -p bamboo-launcher
-cargo test --profile fast --workspace --locked
+cargo run --profile fast --locked -p bamboo-launcher
 ```
 
-For desktop releases, run `cargo build-platform desktop --release --locked`. The executable and debug symbols stay in `target/release/`.
-
-For Android, see the [APK build guide](android/docs/README.md#构建验证-apk) for toolchain, validation directory and signing requirements.
+For Android, see the [validation APK guide](android/docs/README.md#构建验证-apk) for toolchain, validation directory and signing requirements.
 
 <details>
-<summary><strong>Forks and desktop releases</strong></summary>
+<summary>Prepare dependencies, run tests and build a desktop release</summary>
 
-The launcher ships with a [Microsoft Entra application ID](core/assets/microsoft-client-id.txt). Independently distributed forks can set `BAMBOO_MICROSOFT_CLIENT_ID` at build time to use their own approved ID. The registration must support personal Microsoft accounts and public client flows and have Minecraft Java Game Service API approval.
+Platform builds automatically [prepare patched dependencies](docs/README.md#上游依赖补丁). After a fresh checkout, a patch change or removal of `target/`, run `cargo build-platform prepare` from the repository root before using Cargo directly or starting rust-analyzer.
 
-Update `workspace.package.version` in the root `Cargo.toml` and refresh `Cargo.lock`, then push the matching `vX.Y.Z` tag. The [release workflow](.github/workflows/release.yml) attaches Linux and Windows x86_64 packages to a draft GitHub release. Publish the draft to make the update available to desktop users.
+```sh
+cargo test --profile fast --workspace --locked
+cargo build-platform desktop --release --locked
+```
+
+The executable and debug symbols stay in `target/release/`. The [release workflow](.github/workflows/release.yml) checks the `vX.Y.Z` tag against the workspace version and attaches both desktop archives to a draft GitHub release.
+
+Independently distributed forks can set `BAMBOO_MICROSOFT_CLIENT_ID` at build time to use their own approved Microsoft Entra application ID. The registration must support personal Microsoft accounts and public client flows and have Minecraft Java Game Service API approval.
 
 </details>
 
 ## Developer documentation
 
-The linked guides are primarily in Chinese.
+Desktop and Android share a Rust core and a GPUI interface. The linked guides are primarily in Chinese.
 
-| Area | References |
-| --- | --- |
-| Build and test | [Repository guide](docs/README.md) · [Test matrix](.github/workflows/test.yml) |
-| Core | [Instances, downloads and Java](core/docs/README.md) |
-| Interface | [Design system](ui/docs/DESIGN_SYSTEM.md) · [Screenshots](ui/docs/previews/README.md) · [Design tokens](ui/assets/design/tokens.toml) |
-| Android | [Validation APK](android/docs/README.md) · [Game host](android/docs/game-host.md) · [Frame pacing](android/docs/frame-pacing.md) |
-| Lua | [Native modules](core/docs/lua-modules.md) · [Widgets](ui/docs/lua-widgets.md) · [Themes](ui/docs/lua-themes.md) |
+- **Build and test** · [Repository guide](docs/README.md) · [Test matrix](.github/workflows/test.yml) · [Instances, downloads and Java](core/docs/README.md)
+- **Interface** · [Design system](ui/docs/DESIGN_SYSTEM.md) · [Design tokens](ui/assets/design/tokens.toml) · [Landscapes](crates/ui-home/assets/README.md) · [Desktop screenshots](#quick-start) · [Phone screenshots](#android)
+- **Android** · [Game host](android/docs/game-host.md) · [Frame pacing](android/docs/frame-pacing.md) · [Touch testing](android/docs/touch-validation.md)
+- **Lua** · [Native modules](core/docs/lua-modules.md) · [Widgets](ui/docs/lua-widgets.md) · [Themes](ui/docs/lua-themes.md)
 
 ## License and fonts
 
-BambooLauncher uses the [GNU GPL v3](LICENSE). The interface uses [Google Sans](ui/assets/fonts/google-sans/OFL.txt), and JVM arguments use [Google Sans Code](ui/assets/fonts/google-sans-code/OFL.txt). Both fonts ship under their respective licenses.
+BambooLauncher uses the [GNU GPL v3](LICENSE). Bundled fonts: [Google Sans](ui/assets/fonts/google-sans/OFL.txt), [Google Sans Code](ui/assets/fonts/google-sans-code/OFL.txt) and [Bamboo Title Serif (a subset of Noto Serif SC)](ui/assets/fonts/noto-serif-sc/OFL.txt).
+
+[releases]: https://github.com/Eurya0x13/BambooLauncher/releases
+[builds]: https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain
+[issues]: https://github.com/Eurya0x13/BambooLauncher/issues
