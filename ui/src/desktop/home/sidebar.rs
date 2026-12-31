@@ -2,9 +2,7 @@
 use super::*;
 use crate::{
     design_system::{
-        ButtonMotion, Curve, MarkerFrame, action_glyph,
-        content::text::{InlineText, marquee_text},
-        selection_amount,
+        Curve, MarkerFrame, SidebarLayout, SidebarRow, action_glyph, content::text::InlineText,
     },
     desktop::{accounts::account_head, settings::ThemePreference},
 };
@@ -37,10 +35,12 @@ impl Presence {
         }
     }
 
-    fn width(self) -> f32 {
+    fn width(self, scale: f32) -> f32 {
         match self {
             Self::Hidden => 0.,
-            Self::Rail => logical::METRIC_SIDEBAR_RAIL,
+            Self::Rail => {
+                logical::METRIC_SIDEBAR_RAIL.max(logical::CONTROL_TOUCH_MIN_TARGET / scale)
+            }
             Self::Full => logical::METRIC_SIDEBAR,
         }
     }
@@ -52,6 +52,13 @@ pub(in crate::desktop) struct Sidebar {
     pub width: f32,
     presence: Presence,
     touch: bool,
+}
+
+impl Sidebar {
+    /// Only fade the frame when hiding navigation, never when folding it into the rail.
+    pub(in crate::desktop) fn exposure(self, scale: f32) -> f32 {
+        (self.width / (Presence::Rail.width(scale) * scale)).clamp(0., 1.)
+    }
 }
 
 /// One row of the sidebar in window units.
@@ -80,41 +87,6 @@ struct Entry {
     active: bool,
 }
 
-/// MochiNavigationRail selectedLabelOnly. Only the two destinations changing state
-/// reveal a label, even when the moving marker crosses other rows.
-#[derive(Clone, Copy)]
-struct RailLabel {
-    lift: f32,
-    top: f32,
-    alpha: f32,
-    side: f32,
-}
-
-impl RailLabel {
-    fn layout(height: f32, side: f32, scale: f32, progress: f32) -> Self {
-        let line = f32::from(TEXT_MICRO.line_height) * scale;
-        let inset = logical::SPACE_MICRO * scale;
-        let room = height - line - inset * 2.;
-        let minimum = f32::from(ICON_SMALL) * scale;
-        let t = if room < minimum {
-            0.
-        } else {
-            progress.clamp(0., 1.)
-        };
-        let gap = (room - side).clamp(0., logical::SPACE_S1 * scale);
-        let side = side + (room - side).min(0.) * t;
-        let lift = (line + gap) * 0.5 * t;
-        let top = (height + side + gap - line) * 0.5 + logical::SPACE_S2 * scale * (1. - t);
-        let fade = ((t - 0.35) / 0.65).clamp(0., 1.);
-        Self {
-            lift,
-            top,
-            alpha: fade * fade * (3. - 2. * fade),
-            side,
-        }
-    }
-}
-
 impl AppShell {
     /// Measure the sidebar for this frame. `width` and `height` are inside the system insets.
     pub(in crate::desktop) fn measure_sidebar(
@@ -134,7 +106,7 @@ impl AppShell {
         };
 
         let now = Instant::now();
-        let target = presence.width();
+        let target = presence.width(scale);
         let duration = if cx.reduce_motion() {
             Duration::ZERO
         } else {
@@ -161,8 +133,7 @@ impl AppShell {
         &self,
         entry: Entry,
         marker: &MarkerFrame,
-        full: bool,
-        scale: f32,
+        layout: SidebarLayout,
         window: &mut Window,
         cx: &mut App,
     ) -> Button {
@@ -172,146 +143,68 @@ impl AppShell {
             rail_label,
             detail,
             lead,
-            row: place,
+            row,
             active,
         } = entry;
-        let colors = self.home.lighting.frame.colors;
-        let reduced = cx.reduce_motion();
-        let cover = marker.coverage(place.top, place.height);
-        let presence = if full { Presence::Full } else { Presence::Rail };
-        let pad = if full {
-            logical::SPACE_S3
-        } else {
-            logical::SPACE_S2
+        let icon_size = match &lead {
+            Lead::Island(_) => logical::METRIC_SIDEBAR_ART,
+            Lead::Art(_) => logical::METRIC_TOPBAR_FACE_COMPACT,
+            _ => logical::ICON_LARGE,
         };
-        let width = (presence.width() - pad * 2.) * scale;
-        let art_row = matches!(lead, Lead::Island(_));
-        let side = match &lead {
-            Lead::Island(_) => METRIC_SIDEBAR_ART,
-            Lead::Art(_) => METRIC_TOPBAR_FACE_COMPACT,
-            _ => ICON_MEDIUM,
+        let title = match &lead {
+            Lead::Status(_, _, count) if *count > 1 => Some(
+                InlineText::new("task-count")
+                    .number_in("count", label.clone(), *count as u64)
+                    .into_any_element(),
+            ),
+            _ => None,
         };
-        let progress = if full || matches!(lead, Lead::Status(..)) {
-            0.
-        } else {
-            selection_amount(id.clone(), active, window, cx)
-        };
-        let rail = RailLabel::layout(place.height, f32::from(side) * scale, scale, progress);
-        let caption =
-            (rail.alpha > 0.).then(|| rail_label.map_or_else(|| label.clone(), SharedString::from));
-        let text = match &lead {
-            Lead::Status(_, _, count) if *count > 1 => InlineText::new("task-count")
-                .number_in("count", label.clone(), *count as u64)
-                .into_any_element(),
-            _ => label.clone().into_any_element(),
-        };
-        let task = matches!(lead, Lead::Status(..));
-        let bounds = [place.top, place.height];
-        let icon = ICON_MEDIUM * scale;
-
-        marker
-            .button(
-                id,
-                label,
-                bounds,
-                active,
-                colors,
-                move |mut motion: ButtonMotion| {
-                    if reduced {
-                        motion.icon_depth = 0.;
-                        motion.icon_hover = 0.;
-                    }
-
-                    let glyph = |glyph, ink| {
-                        div()
-                            .flex_none()
-                            .relative()
-                            .top(px(motion.icon_depth))
-                            .text_color(ink)
-                            .child(action_glyph(glyph, px(rail.side), motion))
-                            .into_any_element()
-                    };
-                    let rest = colors.text_muted;
-                    let lead = match lead {
-                        Lead::Glyph(name) => {
-                            glyph(name, rest.blend(colors.accent_ink.opacity(cover)))
-                        }
-                        Lead::Status(name, ink, _) => glyph(name, ink),
-                        Lead::Art(art) => art,
-                        Lead::Island(island) => div()
-                            .relative()
-                            .flex_none()
-                            .size(px(rail.side))
-                            .child(island)
-                            .into_any_element(),
-                    };
-                    // Pictures may be wider than a glyph. They keep the same center.
-                    let lead = if art_row {
-                        div().flex_none().child(lead)
-                    } else {
-                        row().flex_none().w(icon).justify_center().child(lead)
-                    };
-                    let content = row().w(px(width)).h(px(place.height)).gap(SPACE_S3 * scale);
-
-                    if !full {
-                        return content
-                            .relative()
-                            .overflow_hidden()
-                            .justify_center()
-                            .child(lead.relative().top(px(-rail.lift)))
-                            .children(caption.map(|label| {
-                                div()
-                                    .absolute()
-                                    .left(px(logical::SPACE_MICRO * scale))
-                                    .right(px(logical::SPACE_MICRO * scale))
-                                    .top(px(rail.top))
-                                    .text_center()
-                                    .text_size(TEXT_MICRO.size * scale)
-                                    .line_height(TEXT_MICRO.line_height * scale)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .opacity(rail.alpha)
-                                    .child(marquee_text("rail-caption", label))
-                            }));
-                    }
-
-                    content.px(SPACE_S3 * scale).child(lead).child(
-                        column()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_size(TEXT_ACTION.size * scale)
-                                    .line_height(TEXT_ACTION.line_height * scale)
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .child(text),
-                            )
-                            .children(detail.map(|detail| {
-                                let detail = if task {
-                                    InlineText::new("task-progress")
-                                        .counter_label(detail)
-                                        .into_any_element()
-                                } else {
-                                    detail.into_any_element()
-                                };
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_size(TEXT_CAPTION.size * scale)
-                                    .line_height(TEXT_CAPTION.line_height * scale)
-                                    .text_color(colors.text_muted)
-                                    .child(detail)
-                            })),
-                    )
-                },
-            )
-            .full_width()
+        let detail = detail.map(|text| {
+            if matches!(lead, Lead::Status(..)) {
+                InlineText::new("task-progress")
+                    .counter_label(text)
+                    .into_any_element()
+            } else {
+                text.into_any_element()
+            }
+        });
+        SidebarRow {
+            id,
+            label,
+            short_label: rail_label.map(SharedString::from),
+            title,
+            detail,
+            bounds: [row.top, row.height],
+            selected: active,
+            icon_size,
+        }
+        .button(
+            layout,
+            marker,
+            self.home.lighting.sidebar,
+            window,
+            cx,
+            move |motion, ink, side| {
+                let glyph = |name, color| {
+                    div()
+                        .relative()
+                        .top(px(motion.icon_depth))
+                        .text_color(color)
+                        .child(action_glyph(name, px(side), motion))
+                        .into_any_element()
+                };
+                match lead {
+                    Lead::Glyph(name) => glyph(name, ink),
+                    Lead::Status(name, color, _) => glyph(name, color),
+                    Lead::Art(art) => art,
+                    Lead::Island(island) => div()
+                        .relative()
+                        .size(px(side))
+                        .child(island)
+                        .into_any_element(),
+                }
+            },
+        )
     }
 
     pub(in crate::desktop) fn sidebar(
@@ -323,52 +216,35 @@ impl AppShell {
     ) -> impl IntoElement + use<> {
         let scale = self.appearance.ui_scale();
         let full = bar.presence == Presence::Full;
-        let colors = self.home.lighting.frame.colors;
-        let pad = if full {
-            logical::SPACE_S3
-        } else {
-            logical::SPACE_S2
-        } * scale;
-        let width = bar.presence.width() * scale;
-        let gap = logical::SPACE_MICRO * scale;
+        let colors = self.home.lighting.sidebar;
+        let width = bar.presence.width(scale) * scale;
         let summary = self.task_summary();
-
-        // A short phone shares its height between every destination.
-        let bottom_rows = 2. + f32::from(summary.is_some()) + f32::from(!bar.touch);
-        let rows = 4. + bottom_rows;
-        let ideal = if bar.touch {
-            logical::METRIC_SIDEBAR_TOUCH_ROW
-        } else {
-            logical::METRIC_SIDEBAR_ROW
-        } * scale;
-        let slot = ideal.min((height - pad * 2. - gap * rows) / rows).max(1.);
-
-        let head = if bar.touch {
-            0.
-        } else if full {
-            logical::METRIC_SIDEBAR_HEAD * scale
-        } else {
-            (logical::METRIC_SIDEBAR_HEAD + logical::METRIC_SIDEBAR_ROW) * scale
-        };
-        let start = pad + head;
+        let tools = 2 + usize::from(summary.is_some()) + usize::from(!bar.touch);
+        let layout = SidebarLayout::new(full, bar.touch, scale, height, 4 + tools);
+        let pad = layout.inset;
+        let gap = layout.gap;
+        let slot = layout.row;
+        let start = layout.margin + layout.header;
+        let end = layout.height - layout.margin;
         let place = |index: usize| Row {
             top: start + index as f32 * (slot + gap),
             height: slot,
         };
         let from_end = |index: usize| Row {
-            top: height - pad - (index + 1) as f32 * slot - index as f32 * gap,
+            top: end - (index + 1) as f32 * slot - index as f32 * gap,
             height: slot,
         };
 
         // Instances take only the room between the pages and the tools.
         let nav_end = start + 4. * (slot + gap);
-        let tools_top = height - pad - bottom_rows * (slot + gap);
+        let tools_top = end - tools as f32 * (slot + gap);
         let caption = if full {
             logical::METRIC_SIDEBAR_CAPTION
         } else {
             logical::SPACE_S4
         } * scale;
-        let art_row = logical::METRIC_SIDEBAR_INSTANCE * scale;
+        let art_row =
+            (logical::METRIC_SIDEBAR_INSTANCE * scale).max(logical::CONTROL_TOUCH_MIN_TARGET);
         let list_top = nav_end + caption;
         let room = tools_top - logical::SPACE_S3 * scale - list_top;
         let limit = if bar.touch {
@@ -418,7 +294,7 @@ impl AppShell {
             (None, route) => pages.iter().position(|item| item.0 == route).map(place),
         };
         let marker = self.home.nav.frame(
-            goal.map(|row| [row.top, row.height]),
+            goal.map(|row| layout.face([row.top, row.height])),
             Curve::Control,
             window,
             cx,
@@ -446,7 +322,7 @@ impl AppShell {
                 active,
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, window, cx)
+                .sidebar_entry(entry, &marker, layout, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if route == Route::Resources {
                         view.open_resources(window, cx);
@@ -461,11 +337,12 @@ impl AppShell {
             children.push(
                 div()
                     .absolute()
-                    .left(px(pad) + SPACE_S3 * scale)
+                    .left(px(pad) + METRIC_SIDEBAR_PADDING * scale)
                     .top(px(list_top) - (TEXT_CAPTION.line_height + SPACE_S1) * scale)
                     .text_size(TEXT_CAPTION.size * scale)
                     .line_height(TEXT_CAPTION.line_height * scale)
                     .text_color(colors.text_muted)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(if favorites {
                         tr!("已收藏")
                     } else {
@@ -492,7 +369,7 @@ impl AppShell {
                 active: opened == Some(index),
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, window, cx)
+                .sidebar_entry(entry, &marker, layout, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.open_detail(id, window, cx);
                 }));
@@ -500,7 +377,7 @@ impl AppShell {
         }
 
         // Tools stack upwards from the account.
-        let account = self.sidebar_account(from_end(0), &marker, full, scale, window, cx);
+        let account = self.sidebar_account(from_end(0), &marker, layout, window, cx);
         children.push(hold(from_end(0), account));
         let settings = Entry {
             id: "home-settings".into(),
@@ -512,7 +389,7 @@ impl AppShell {
             active: current == Route::Settings,
         };
         let settings = self
-            .sidebar_entry(settings, &marker, full, scale, window, cx)
+            .sidebar_entry(settings, &marker, layout, window, cx)
             .on_click(
                 cx.listener(|view, _, window, cx| view.navigate(Route::Settings, window, cx)),
             );
@@ -535,7 +412,7 @@ impl AppShell {
                 active: false,
             };
             let button = self
-                .sidebar_entry(entry, &marker, full, scale, window, cx)
+                .sidebar_entry(entry, &marker, layout, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| view.set_theme(mode, window, cx)));
             children.push(hold(from_end(next), button.into_any_element()));
             next += 1;
@@ -544,11 +421,11 @@ impl AppShell {
             let row = from_end(next);
             children.push(hold(
                 row,
-                self.sidebar_task(row, summary, &marker, full, window, cx),
+                self.sidebar_task(row, summary, &marker, layout, window, cx),
             ));
         }
         if !bar.touch {
-            children.push(self.sidebar_head(bar, pad, window, cx));
+            children.push(self.sidebar_head(bar, layout, window, cx));
         }
 
         let backing = div()
@@ -570,25 +447,33 @@ impl AppShell {
             .role(Role::Navigation)
             .aria_label(tr!("主导航"))
             .occlude()
+            .when(layout.height > height, |bar| bar.overflow_y_scroll())
             .child(
                 div()
-                    .absolute()
-                    // The panel leaves as one piece. Its rows never squeeze.
-                    .right_0()
+                    .relative()
+                    .flex_none()
+                    .left(px(bar.width - width))
                     .w(px(width))
-                    .h_full()
+                    .h(px(layout.height))
                     .opacity((bar.width / width).clamp(0., 1.))
                     .child(backing)
                     .children(children),
             )
     }
 
-    fn sidebar_head(&self, bar: Sidebar, pad: f32, window: &Window, cx: &Context<Self>) -> Div {
+    fn sidebar_head(
+        &self,
+        bar: Sidebar,
+        layout: SidebarLayout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         use chrono::Datelike as _;
 
         let scale = self.appearance.ui_scale();
         let full = bar.presence == Presence::Full;
-        let side = logical::METRIC_SIDEBAR_ROW * scale;
+        let pad = layout.inset;
+        let side = layout.toggle;
         let height = logical::METRIC_SIDEBAR_HEAD * scale;
         let date = chrono::Local::now().date_naive();
         let brand = Brand {
@@ -621,12 +506,12 @@ impl AppShell {
             .absolute()
             .left(px(pad))
             .right(px(pad))
-            .top(px(pad * 0.5))
+            .top(px(layout.margin))
             .flex()
             .items_center();
 
         if full {
-            head.h(px(height))
+            head.h(px(layout.header))
                 .justify_between()
                 .pl(SPACE_S2 * scale)
                 .child(brand)
@@ -640,8 +525,7 @@ impl AppShell {
         &self,
         place: Row,
         marker: &MarkerFrame,
-        full: bool,
-        scale: f32,
+        layout: SidebarLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -652,7 +536,8 @@ impl AppShell {
             .into();
         let lead = match user {
             Some(user) => {
-                let head = account_head(user, METRIC_TOPBAR_FACE_COMPACT * scale, window, cx);
+                let side = layout.artwork_size(logical::METRIC_TOPBAR_FACE_COMPACT);
+                let head = account_head(user, px(side), window, cx);
                 Lead::Art(div().flex_none().child(head).into_any_element())
             }
             None => Lead::Glyph(IconName::UserRound),
@@ -666,7 +551,7 @@ impl AppShell {
             row: place,
             active: self.current_navigation() == Route::Accounts,
         };
-        self.sidebar_entry(entry, marker, full, scale, window, cx)
+        self.sidebar_entry(entry, marker, layout, window, cx)
             .on_click(cx.listener(|view, _, window, cx| view.navigate(Route::Accounts, window, cx)))
             .into_any_element()
     }
@@ -677,12 +562,11 @@ impl AppShell {
         place: Row,
         (task, count): (tasks::Task, usize),
         marker: &MarkerFrame,
-        full: bool,
+        layout: SidebarLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = self.appearance.ui_scale();
-        let ink = task.ink(self.home.lighting.frame.colors);
+        let ink = task.ink(self.home.lighting.sidebar);
         let (label, detail) = if count > 1 {
             let label = tr_format!("进行中的任务，共 {count} 项", count = count);
             (label, None)
@@ -698,7 +582,7 @@ impl AppShell {
             row: place,
             active: false,
         };
-        let button = self.sidebar_entry(entry, marker, full, scale, window, cx);
+        let button = self.sidebar_entry(entry, marker, layout, window, cx);
         if count > 1 {
             return self.dropdown("task-picker", popup::Menu::Tasks, move |_| button, cx);
         }
@@ -718,22 +602,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selected_caption_fits_without_resizing_the_hit_area() {
-        for scale in [0.875, 1., 1.2] {
-            for (height, side) in [(40., 20.), (48., 36.), (40., 24.)] {
-                let h = height * scale;
-                let side = side * scale;
-                let off = RailLabel::layout(h, side, scale, 0.);
-                assert_eq!((off.lift, off.alpha, off.side), (0., 0., side));
-                let on = RailLabel::layout(h, side, scale, 1.);
-                let bottom = on.top + f32::from(TEXT_MICRO.line_height) * scale;
-                let top = (h - on.side) * 0.5 - on.lift;
-                assert!((top - (h - bottom)).abs() < 0.001);
-                assert!(top >= 0. && top + on.side <= on.top + 0.001);
-                assert_eq!(on.alpha, 1.);
-            }
+    fn only_hiding_the_rail_reveals_the_canvas_at_the_window_edges() {
+        for scale in [0.7, 1., 1.5] {
+            let rail = Presence::Rail.width(scale) * scale;
+            let exposure = |width| {
+                Sidebar {
+                    width,
+                    presence: Presence::Rail,
+                    touch: true,
+                }
+                .exposure(scale)
+            };
+            assert_eq!(exposure(0.), 0.);
+            assert_eq!(exposure(rail * 0.5), 0.5);
+            assert_eq!(exposure(rail), 1.);
+            assert_eq!(exposure(Presence::Full.width(scale) * scale), 1.);
         }
-        assert_eq!(RailLabel::layout(26., 20., 1., 1.).alpha, 0.);
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub struct Motion {
     sample: Instant,
     input: Option<Instant>,
     precise: bool,
+    touch_row: Option<usize>,
 }
 
 impl Motion {
@@ -26,10 +27,30 @@ impl Motion {
             sample: Instant::now(),
             input: None,
             precise: false,
+            touch_row: None,
         }
     }
 
+    pub fn track_touch(&mut self, touch: bool) {
+        self.touch_row = touch.then_some(self.position.round() as usize);
+    }
+
+    #[cfg(any(test, target_os = "android"))]
+    pub fn tick(&mut self) -> bool {
+        let Some(previous) = self.touch_row else {
+            return false;
+        };
+        // WheelGeometry.hapticIndex: keep the last detent through midpoint jitter.
+        let nearest = self.position.round() as usize;
+        if nearest == previous || (self.position - previous as f32).abs() < 0.56 {
+            return false;
+        }
+        self.touch_row = Some(nearest);
+        true
+    }
+
     pub fn select(&mut self, index: usize, now: Instant) {
+        self.touch_row = None;
         self.target = index.min(self.last);
         self.rate = RATE;
         let distance = self.target as f32 - self.position;
@@ -64,6 +85,11 @@ impl Motion {
     }
 
     pub fn pan(&mut self, rows: f32, now: Instant) {
+        self.touch_row = None;
+        self.drag_by(rows, now);
+    }
+
+    pub fn drag_by(&mut self, rows: f32, now: Instant) {
         self.rate = RATE;
         self.position = (self.position + rows).clamp(0., self.last as f32);
         self.velocity = 0.;
@@ -77,7 +103,9 @@ impl Motion {
     /// for the landing animation and for a click on Next during deceleration.
     pub fn release(&mut self, speed: f32, now: Instant) {
         let travel = (speed * 0.14).clamp(-9., 9.);
+        let touch_row = self.touch_row;
         self.select((self.position + travel).round() as usize, now);
+        self.touch_row = touch_row;
         let distance = self.target as f32 - self.position;
         if speed * distance > 0. {
             self.rate = 15.;
@@ -167,6 +195,28 @@ impl Drag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_ticks_resist_jitter_follow_inertia_and_stop_on_rollback_or_scroll() {
+        let mut wheel = Motion::new(0, 8);
+        let now = Instant::now();
+        wheel.track_touch(true);
+        for (position, tick) in [(0.51, false), (0.57, true), (0.48, false), (0.4, true)] {
+            wheel.drag_by(position - wheel.position, now);
+            assert_eq!(wheel.tick(), tick);
+        }
+        wheel.release(20., now);
+        wheel.advance(now + Duration::from_secs(1), true);
+        assert!(wheel.tick());
+        assert!(!wheel.tick());
+        wheel.track_touch(true);
+        wheel.select(0, now);
+        wheel.advance(now + Duration::from_secs(1), true);
+        assert!(!wheel.tick());
+        wheel.track_touch(true);
+        wheel.pan(2., now);
+        assert!(!wheel.tick());
+    }
 
     #[test]
     fn a_drag_never_reverts_to_a_click_and_a_pause_cancels_momentum() {

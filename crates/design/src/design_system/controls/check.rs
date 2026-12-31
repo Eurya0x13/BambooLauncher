@@ -5,6 +5,11 @@ use super::*;
 use crate::design_system::MotionPreset;
 use crate::design_system::{cubic_bezier as easing, motion::response::Spring};
 
+#[cfg(any(test, target_os = "android"))]
+pub(super) fn confirm(event: &gpui_kit::ClickEvent, current: Option<bool>, next: bool) -> bool {
+    matches!(event, gpui_kit::ClickEvent::Touch(tap) if !tap.long_press) && current != Some(next)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Check {
     on: bool,
@@ -250,6 +255,22 @@ pub(super) fn indicator(pose: Check, disabled: bool, focused: bool, colors: Pale
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirm_only_a_touch_tap_changing_the_checkbox_state() {
+        let tap = |long_press| {
+            gpui_kit::ClickEvent::Touch(gpui_kit::TouchClickEvent {
+                position: Default::default(),
+                tap_count: 1,
+                long_press,
+            })
+        };
+        assert!(confirm(&tap(false), Some(false), true));
+        assert!(confirm(&tap(false), Some(true), false));
+        assert!(confirm(&tap(false), None, false));
+        assert!(!confirm(&tap(false), Some(true), true));
+        assert!(!confirm(&tap(true), Some(false), true));
+    }
 
     #[test]
     fn trim_is_measured_along_the_whole_mark() {

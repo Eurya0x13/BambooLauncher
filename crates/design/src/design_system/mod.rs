@@ -66,7 +66,7 @@ pub use motion::{
     lost_mouse_press, motion_progress, popup_entry, resize_content, selection_amount,
     settle_offset, state_feedback,
 };
-pub use navigation::{MarkerFrame, NavigationMarker, TabScroll};
+pub use navigation::{MarkerFrame, NavigationMarker, SidebarLayout, SidebarRow, TabScroll};
 pub use press::{ButtonFace, ButtonMotion};
 pub use scaled_panel::scaled_panel;
 pub use segmented::{Indicator, PickerBar, segmented};

@@ -431,10 +431,12 @@ impl AppShell {
 
         column()
             .w_full()
+            .min_h(height)
             .items_center()
+            .justify_center()
+            .text_center()
             .gap(SPACE_S3)
-            .pt(height * 0.07)
-            .pb(SPACE_S4)
+            .py(SPACE_S4)
             .children(scene.map(|scene| {
                 div()
                     .relative()
@@ -506,6 +508,7 @@ impl AppShell {
             list.result_count = 0;
             return PageScaffold::new("instances-page", Route::Instances.title(), SPACE_S5)
                 .headerless()
+                .body_bottom(SPACE_S0)
                 .body(
                     self.no_instances(height, cx)
                         .opacity(self.relay.exposure(Route::Instances).scene),

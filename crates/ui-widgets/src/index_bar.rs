@@ -92,14 +92,15 @@ struct State {
 }
 
 impl State {
-    fn track(&self, mut point: Contact, preview: bool) {
+    fn track(&self, mut point: Contact, preview: bool) -> bool {
         // Move the bubble immediately, keeping the original tap target until
         // the finger actually owns the rail.
         if preview && let Some(start) = self.contact.get() {
             point.index = start.index;
         }
-        self.contact.set(Some(point));
+        let previous = self.contact.replace(Some(point));
         self.last.set(Some(point));
+        previous.is_none_or(|p| p.index != point.index)
     }
 
     fn lost_focus(&self, window: &Window, cx: &App) -> bool {
@@ -280,7 +281,12 @@ impl IndexBar {
                                             index: current.index(y),
                                             y,
                                         };
-                                        state.track(point, preview);
+                                        let _changed = state.track(point, preview);
+                                        #[cfg(target_os = "android")]
+                                        if _changed && pointer.kind == gpui_kit::PointerKind::Touch
+                                        {
+                                            bamboo_design::android::tick_feedback(cx);
+                                        }
                                     }
                                     TouchPhase::Ended => {
                                         // Commit the preview, never a fresh row from a stray up.
@@ -423,11 +429,12 @@ mod tests {
             y: 41.,
             ..first
         };
-        bar.state.track(first, false);
-        bar.state.track(next, true);
+        assert!(bar.state.track(first, false));
+        assert!(!bar.state.track(next, true));
         assert_eq!(bar.state.last.get().unwrap().y, 41.);
         assert_eq!(bar.preview(), Some(0));
-        bar.state.track(next, false);
+        assert!(bar.state.track(next, false));
+        assert!(!bar.state.track(next, false));
         assert_eq!(bar.preview(), Some(1));
     }
 

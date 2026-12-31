@@ -588,10 +588,17 @@ mod tests {
     }
 
     #[test]
-    fn paper_stands_out_from_the_canvas() {
+    fn shell_canvas_and_paper_form_distinct_neutral_layers() {
         for colors in [Palette::light(), Palette::dark()] {
-            assert_eq!(colors.paper().a, 1.);
-            assert!((colors.paper().l - colors.canvas.l).abs() > 0.03);
+            for layer in [colors.shell, colors.canvas, colors.paper()] {
+                assert_eq!(layer.a, 1.);
+                assert_eq!(layer.s, 0.);
+            }
+
+            assert!(colors.canvas.l - colors.shell.l > 0.03);
+            assert!(colors.paper().l - colors.canvas.l > 0.03);
+            assert!(colors.surface_selected.l - colors.shell.l > 0.03);
+            assert_ne!(colors.surface_hover, colors.shell);
         }
     }
 

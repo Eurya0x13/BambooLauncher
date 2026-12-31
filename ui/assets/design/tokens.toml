@@ -18,7 +18,7 @@ wallpaper_control_opacity = 0.92
 # 自定义颜色只影响强调角色，见 design_system/theme/accent.rs。
 # Copyright 2026 mochi-compose contributors, Apache-2.0
 [theme.dark]
-shell = "#131313"
+shell = "#050505"
 canvas = "#131313"
 surface = "#212121"
 secondary_label = "#A8A8A8FF"
@@ -62,7 +62,7 @@ scrim = "#00000080"
 shadow = "#00000055"
 
 [theme.light]
-shell = "#F2F2F2"
+shell = "#DCDCDC"
 canvas = "#F2F2F2"
 surface = "#FFFFFF"
 secondary_label = "#666666FF"
@@ -444,7 +444,9 @@ quick_shadow = 16
 sidebar = 232
 sidebar_rail = 68
 sidebar_head = 48
-sidebar_row = 40
+sidebar_row = 44
+sidebar_padding = 14
+sidebar_tile = 64
 sidebar_touch_row = 48
 sidebar_caption = 44
 sidebar_instance = 48

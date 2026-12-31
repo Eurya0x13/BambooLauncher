@@ -63,6 +63,18 @@ impl LightFrame {
         }
     }
 
+    /// The shell and canvas cross the light/dark ink threshold at different times.
+    fn sidebar_colors(self) -> Palette {
+        let mut c = self.colors;
+        let shell = luminance(c.shell);
+        let selected = luminance(c.surface_selected);
+        c.text = readable(c.text, shell);
+        c.text_muted = readable(c.text_muted, shell);
+        c.on_selected = readable(c.on_selected, selected);
+        c.accent_ink = readable(c.accent_ink, selected);
+        c
+    }
+
     fn transition(self, to: Self, ms: f32) -> Self {
         use crate::design_system::spring_phase;
         use bamboo_ui_home::motion::rise;
@@ -142,6 +154,7 @@ impl LightFrame {
 pub(super) struct Lighting {
     dark: bool,
     pub frame: LightFrame,
+    pub sidebar: Palette,
     change: Option<(std::time::Instant, LightFrame)>,
     /// The sky blends independently of the shorter text transition.
     sky: Spring,
@@ -150,16 +163,23 @@ pub(super) struct Lighting {
 impl Lighting {
     pub fn new(cx: &App) -> Self {
         let dark = super::night(cx);
+        let colors = palette(cx);
         Self {
             sky: Spring::rest(f32::from(dark), std::time::Instant::now()),
             dark,
-            frame: LightFrame::new(palette(cx), dark),
+            frame: LightFrame::new(colors, dark),
+            sidebar: colors,
             change: None,
         }
     }
 
     pub fn update(&mut self, night: bool, window: &gpui_kit::Window, cx: &App) {
         self.blend(window, cx);
+        self.sidebar = if self.change.is_some() {
+            self.frame.sidebar_colors()
+        } else {
+            self.frame.colors
+        };
 
         let now = std::time::Instant::now();
         let duration = if cx.reduce_motion() { 0 } else { SKY_MS };
@@ -273,7 +293,13 @@ mod tests {
             for ms in 0..=PAPER_MS.max(TURN_MS) as u32 {
                 let frame = from.transition(to, ms as f32);
                 let c = frame.colors;
+                let nav = frame.sidebar_colors();
+                assert!(c.shell.l < c.canvas.l);
                 for (ink, bg) in [
+                    (nav.text, nav.shell),
+                    (nav.text_muted, nav.shell),
+                    (nav.on_selected, nav.surface_selected),
+                    (nav.accent_ink, nav.surface_selected),
                     (c.text, c.canvas),
                     (c.text_muted, c.canvas),
                     (c.on_accent, frame.ink.fill),

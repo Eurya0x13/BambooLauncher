@@ -37,6 +37,32 @@ fn taps_use_the_down_half_and_rounded_live_position_without_wrapping() {
 }
 
 #[test]
+fn only_touch_page_changes_tick_and_a_hold_takes_priority_on_the_same_move() {
+    for touch in [false, true] {
+        let pointer = Pointer::default();
+        pointer.layout.set((3, false));
+        let deadline = Instant::now() + MOTION_PAGE_SCRUB_HOLD;
+        let tap = press(5., touch, deadline);
+        assert!(pointer.start(tap));
+        let next = input(&pointer, 5., 0., true);
+        assert_eq!(next.should_tick(tap, false), touch);
+
+        let edge = press(-5., touch, deadline);
+        assert!(pointer.start(edge));
+        assert!(!input(&pointer, -5., 0., true).should_tick(edge, false));
+
+        assert!(pointer.start(tap));
+        let armed = pointer.arm_on_move(tap, deadline);
+        let first = input(&pointer, 50., 0., false);
+        assert_eq!(first, Effect::Select(2, true));
+        assert!(!first.should_tick(tap, armed));
+        assert!(!input(&pointer, 50., 0., false).should_tick(tap, false));
+        assert_eq!(input(&pointer, -50., 0., false).should_tick(tap, false), touch);
+        assert!(!input(&pointer, -50., 0., true).should_tick(tap, false));
+    }
+}
+
+#[test]
 fn cancelled_strokes_cannot_arm_a_replacement_or_turn_on_late_release() {
     let pointer = Pointer::default();
     pointer.layout.set((4, false));

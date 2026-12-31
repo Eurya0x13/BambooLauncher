@@ -1,6 +1,8 @@
 mod bar;
 pub(super) mod follow;
+mod sidebar;
 mod tabs;
+pub use sidebar::{SidebarLayout, SidebarRow};
 
 use super::{
     Button, ButtonMotion, Continuous, Curve,
@@ -10,7 +12,7 @@ use super::{
 };
 use follow::Ink;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Div, ElementId, ParentElement as _, SharedString, Styled, Window, div};
+use gpui_kit::{App, Div, ElementId, Hsla, ParentElement as _, SharedString, Styled, Window, div};
 use std::{cell::Cell, time::Instant};
 pub use tabs::TabScroll;
 
@@ -28,47 +30,35 @@ pub struct MarkerFrame {
 
 impl MarkerFrame {
     /// The sidebar label takes the selected color as the marker covers it.
-    pub fn button(
+    fn sidebar_button(
         &self,
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         bounds: [f32; 2],
+        inset: f32,
         active: bool,
         c: Palette,
-        content: impl FnOnce(super::ButtonMotion) -> Div + 'static,
+        content: impl FnOnce(ButtonMotion, Hsla) -> Div + 'static,
     ) -> Button {
         let curve = self.curve;
         let cover = self.coverage(bounds[0], bounds[1]);
-
-        // MochiSidebar.SidebarRow keeps a separate press layer even on a selected row.
-        let press_alpha = if c.canvas.l < 0.5 { 0.10 } else { 0.06 };
         let duration = super::ICON_HOVER_MS;
         Button::animated(id, label, duration, move |f| {
-            let rest = c.text_muted.blend(c.text.opacity(f.tint));
-            let press = if f.contact.is_some() {
-                f.depth.clamp(0., 1.)
-            } else {
-                0.
-            };
+            let [hover, press] = sidebar_feedback(f, active, cover);
+            let (overlay, muted) = sidebar_contact(&c, press);
+            let rest = muted.blend(c.text.opacity(f.tint));
 
             // G2 appends its paint layer. Install it before the label and glyph.
-            div()
+            let face = div()
                 .relative()
-                .bg(c
-                    .surface_hover
-                    .opacity(if active { 0. } else { f.hover * (1. - cover) }))
+                .bg(c.surface_hover.opacity(hover))
                 .g2(curve)
                 .text_color(rest.blend(c.on_selected.opacity(cover)))
                 .when(press > 0., |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(c.text.opacity(press_alpha * press))
-                            .g2(curve),
-                    )
+                    row.child(div().absolute().inset_0().bg(overlay).g2(curve))
                 })
-                .child(content(f))
+                .child(content(f, muted));
+            div().py(gpui_kit::px(inset)).child(face)
         })
         .focus_curve(curve)
         .selected_in_content(active)
@@ -232,6 +222,23 @@ fn tab_intensity(contact: PressContact) -> f32 {
     (contact.from + (1. - contact.from) * down) * (1. - up)
 }
 
+// MochiSidebar keeps a separate press layer even on a selected row. On touch
+// there is no hover tint to keep muted labels readable through that layer.
+fn sidebar_contact(c: &Palette, press: f32) -> (Hsla, Hsla) {
+    let alpha = if c.canvas.l < 0.5 { 0.10 } else { 0.06 };
+    let muted = c.text_muted.blend(c.text.opacity(press));
+    (c.text.opacity(alpha * press), muted)
+}
+
+fn sidebar_feedback(motion: ButtonMotion, selected: bool, cover: f32) -> [f32; 2] {
+    let hover = if selected || motion.touch {
+        0.
+    } else {
+        motion.hover * (1. - cover)
+    };
+    [hover, motion.contact.map_or(0., tab_intensity)]
+}
+
 fn tab_overlay(motion: ButtonMotion) -> f32 {
     let hover = if motion.touch {
         0.
@@ -246,6 +253,70 @@ mod tests {
     use super::*;
     use crate::design_system::tokens::MOTION_FAST;
     use std::time::Duration;
+
+    #[test]
+    fn sidebar_labels_stay_readable_through_the_press_layer() {
+        use crate::design_system::theme::contrast;
+
+        for c in [Palette::light(), Palette::dark()] {
+            for press in [0., 0.5, 1.] {
+                let (overlay, muted) = sidebar_contact(&c, press);
+                for base in [c.shell, c.surface_hover, c.surface_selected] {
+                    assert!(contrast(muted, base.blend(overlay)) >= 4.5);
+                }
+                assert!(contrast(c.on_selected, c.surface_selected.blend(overlay)) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_contact_is_independent_of_selection_and_clears_on_cancel() {
+        let mut motion = ButtonMotion::default();
+        motion.hover = 1.;
+        motion.depth = 1.;
+        motion.contact = Some(PressContact {
+            elapsed: MOTION_FADE_IN,
+            release: None,
+            reduced: false,
+            from: 0.,
+        });
+        assert_eq!(sidebar_feedback(motion, true, 1.), [0., 1.]);
+        assert_eq!(sidebar_feedback(motion, false, 0.5), [0.5, 1.]);
+        motion.touch = true;
+        assert_eq!(sidebar_feedback(motion, false, 0.), [0., 1.]);
+        motion.contact = None;
+        assert_eq!(sidebar_feedback(motion, true, 1.), [0.; 2]);
+    }
+
+    #[test]
+    fn sidebar_reversal_and_disappearing_selection_stop_requesting_frames() {
+        let now = Instant::now();
+        let home = [2., 44.];
+        let account = [318., 60.];
+        let idle = Ink::change(None, home, now, false, false);
+        assert!(!idle.moving());
+        let away = Ink::change(Some(idle), account, now, false, false);
+        let at = now + Duration::from_millis(38);
+        let before = Ink::change(Some(away), account, at, false, false);
+        let back = Ink::change(Some(away), home, at, false, false);
+        assert_eq!(back.sample(), before.sample());
+        assert_eq!(back.lag(), before.lag());
+        let hidden = [24., 0.];
+        let cancel = Ink::change(Some(back), hidden, at, false, false);
+        assert_eq!(cancel.sample(), before.sample());
+        let mut ink = cancel;
+        for step in 1..=180 {
+            ink = Ink::change(
+                Some(ink),
+                hidden,
+                at + Duration::from_millis(step * 16),
+                false,
+                false,
+            );
+        }
+        assert_eq!(ink.sample(), hidden);
+        assert!(!ink.moving());
+    }
 
     #[test]
     fn tab_hover_and_press_share_one_overlay_without_a_touch_hover() {

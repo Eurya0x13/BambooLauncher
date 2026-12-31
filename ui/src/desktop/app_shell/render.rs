@@ -296,9 +296,13 @@ impl Render for AppShell {
         let header = page
             .is_some()
             .then(|| div().flex_none().h(px(chrome.header)));
-        let live_bar = (sidebar.width > 0. && self.downloads.iter().any(|job| job.in_progress()))
-            .then_some(sidebar);
-        let sidebar = (sidebar.width > 0. && live_bar.is_none())
+
+        let canvas = self.tide_canvas(cx);
+        let shell_color = mix_color(canvas, self.home.shell_color(), sidebar.exposure(scale));
+        let show_sidebar = sidebar.width > 0.;
+        let live_bar =
+            (show_sidebar && self.downloads.iter().any(|job| job.in_progress())).then_some(sidebar);
+        let sidebar = (show_sidebar && live_bar.is_none())
             .then(|| self.sidebar(sidebar, window_height, window, cx));
         let content = if staged && !matches!(self.route, Route::Launch(_)) {
             self.island_content()
@@ -363,7 +367,7 @@ impl Render for AppShell {
             .min_w_0()
             .min_h_0()
             .relative()
-            .bg(self.home.shell_color())
+            .bg(shell_color)
             .text_color(colors.text)
             .when(home.is_some(), |el| {
                 el.on_key_down(cx.listener(Self::home_keys))
@@ -412,7 +416,7 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(self.tide_canvas(cx))
+            .bg(canvas)
             .children(backdrop.map(|(image, opacity)| {
                 div().absolute().inset_0().overflow_hidden().child(
                     img(image)
@@ -440,7 +444,7 @@ impl Render for AppShell {
             })
             .when(
                 !matches!(self.route, Route::Download(_) | Route::Resources),
-                |sheet| sheet.child(sheet_corners(RADIUS_PANEL, self.home.shell_color())),
+                |sheet| sheet.child(sheet_corners(RADIUS_PANEL, shell_color)),
             );
         let shell = shell.child(sheet);
 
@@ -463,7 +467,7 @@ impl Render for AppShell {
             chrome,
             transition,
             opacity: self.surfacing() * content,
-            color: self.home.shell_color(),
+            shell_color,
             layout,
             motion,
             backed,
@@ -473,13 +477,14 @@ impl Render for AppShell {
             let exposure = self.relay.exposure(Route::Resources);
             let frame = (compact || content > 0.).then_some((workspace, wings, exposure));
             self.resources.update(cx, |view, cx| {
-                // A scene or keyboard can move the sheet without a shell state change.
+                // A theme transition can repaint the sheet corners without moving the page.
                 let placement = |(frame, _, exposure): (Workspace, Wings, PageExposure)| {
                     (
                         frame.origin,
                         frame.size,
                         frame.opacity,
                         frame.shift,
+                        frame.shell_color,
                         exposure,
                     )
                 };
@@ -504,7 +509,10 @@ impl Render for AppShell {
             });
         }
         self.monitor.update(cx, |monitor, cx| {
-            if monitor.page.is_some_and(|old| old.shift != shift) {
+            if monitor
+                .page
+                .is_some_and(|old| old.shift != shift || old.shell_color != shell_color)
+            {
                 cx.notify();
             }
             monitor.sidebar =
@@ -546,7 +554,7 @@ pub(in crate::desktop) struct Workspace {
     pub chrome: bamboo_ui_home::layout::Layout,
     transition: PageTransition,
     opacity: f32,
-    color: gpui_kit::Hsla,
+    shell_color: gpui_kit::Hsla,
     layout: WorkspaceLayout,
     motion: Option<PageMotion>,
     backed: bool,
@@ -584,7 +592,7 @@ impl Workspace {
                     self.opacity,
                     Some(page),
                 ))
-                .child(sheet_corners(RADIUS_PANEL, self.color)),
+                .child(sheet_corners(RADIUS_PANEL, self.shell_color)),
         )
     }
 }

@@ -243,9 +243,12 @@ impl Roller {
                         }),
                 )
             }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
+                let touch = matches!(event, ClickEvent::Touch(tap) if !tap.long_press)
+                    && index != this.motion.target;
                 this.input(|m| m.select(index, Instant::now()), cx);
+                this.motion.track_touch(touch);
                 cx.stop_propagation();
             }))
     }
@@ -271,6 +274,7 @@ impl Roller {
                 if self.drag.is_some() || GlobalState::is_in_deferred_context(cx) {
                     return false;
                 }
+                self.motion.track_touch(false);
                 self.drag = Some(Drag::begin(self.motion.target, y, e.time_ns));
             }
             TouchPhase::Moved => {
@@ -279,11 +283,16 @@ impl Roller {
                 };
                 if !drag.moved {
                     self.focus.focus(window, cx);
+                    self.motion.track_touch(e.kind == PointerKind::Touch);
                 }
                 // Only preview during the stroke. A cancellation must not change
                 // the wizard's pending version or the target of its Next button.
                 let delta = drag.update(y, stride, e.time_ns);
-                self.motion.pan(delta, Instant::now());
+                self.motion.drag_by(delta, Instant::now());
+                #[cfg(target_os = "android")]
+                if self.motion.tick() {
+                    bamboo_design::android::tick_feedback(cx);
+                }
             }
             TouchPhase::Ended => {
                 let Some(drag) = self.drag.take() else {
@@ -322,9 +331,16 @@ impl Render for Roller {
         }
         let preview = self.years.as_ref().and_then(Years::preview);
         let target = preview.unwrap_or(self.motion.target);
+        if preview.is_some() || !window.is_window_active() || !window.is_visible() {
+            self.motion.track_touch(false);
+        }
         if self.drag.is_none() && preview.is_none() {
             if self.motion.advance(Instant::now(), reduced) {
                 self.settle(window, cx);
+            }
+            #[cfg(target_os = "android")]
+            if self.motion.tick() {
+                bamboo_design::android::tick_feedback(cx);
             }
             if self.motion.moving() {
                 window.request_animation_frame();

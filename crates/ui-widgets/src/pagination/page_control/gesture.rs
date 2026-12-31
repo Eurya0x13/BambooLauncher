@@ -152,7 +152,9 @@ impl Pointer {
                     && pending.arm(deadline)
                 {
                     #[cfg(target_os = "android")]
-                    bamboo_design::android::long_press_feedback(cx);
+                    if touch {
+                        bamboo_design::android::long_press_feedback(cx);
+                    }
                     cx.notify(view);
                 }
             });
@@ -225,10 +227,12 @@ fn active(window: &Window) -> bool {
     window.is_visible() && window.is_window_active()
 }
 
-fn choose(select: &Select, index: usize, scrub: bool, window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "android")]
-    bamboo_design::android::tick_feedback(cx);
-    select(index, scrub, window, cx);
+#[cfg(any(test, target_os = "android"))]
+impl Effect {
+    fn should_tick(&self, contact: Contact, armed_on_move: bool) -> bool {
+        // A delayed hold can arm and cross a page in the same move. The hold wins.
+        contact.touch && !armed_on_move && matches!(self, Self::Select(..))
+    }
 }
 
 fn key_page(pager: Pagination, rtl: bool, key: &str) -> Option<usize> {
@@ -273,7 +277,7 @@ pub(super) fn bind(
         if let Some(index) = key_page(pager, rtl, key) {
             keys.cancel(window);
             if index != pager.current {
-                choose(&step, index, false, window, cx);
+                step(index, false, window, cx);
             }
         } else if key == "escape" && keys.contact.get().is_some() {
             keys.cancel(window);
@@ -290,7 +294,7 @@ pub(super) fn bind(
             if active(window) {
                 reader.cancel(window);
                 if let Some(index) = pager.neighbor(next) {
-                    choose(&step, index, false, window, cx);
+                    step(index, false, window, cx);
                 }
             }
         });
@@ -350,19 +354,27 @@ pub(super) fn bind(
                         return false;
                     }
                     let end = e.phase == TouchPhase::Ended;
-                    if !end && pointer.arm_on_move(p, Instant::now()) {
+                    let armed = !end && pointer.arm_on_move(p, Instant::now());
+                    if armed {
                         event.consume_move();
                         #[cfg(target_os = "android")]
-                        bamboo_design::android::long_press_feedback(cx);
+                        if p.touch {
+                            bamboo_design::android::long_press_feedback(cx);
+                        }
                         cx.notify(view);
                         p.phase = Phase::Scrub(pointer.pager().current);
                     }
                     let center = event.bounds().center().x;
                     let scale = f32::from(window.rem_size()) / 16.;
-                    match pointer.advance(p, e.position, end, center, scale, zoom) {
+                    let effect = pointer.advance(p, e.position, end, center, scale, zoom);
+                    #[cfg(target_os = "android")]
+                    if effect.should_tick(p, armed) {
+                        bamboo_design::android::tick_feedback(cx);
+                    }
+                    match effect {
                         Effect::Yield => return pointer.contact.get().is_some(),
                         Effect::Consume => {}
-                        Effect::Select(index, scrub) => choose(&select, index, scrub, window, cx),
+                        Effect::Select(index, scrub) => select(index, scrub, window, cx),
                         Effect::Release => cx.notify(view),
                     }
                     if end {

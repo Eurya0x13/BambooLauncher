@@ -77,9 +77,17 @@ struct Pointer {
     contact: Cell<Option<Contact>>,
     hold: Cell<Option<Task<()>>>,
     clear: Cell<Option<Select>>,
+    #[cfg(any(test, target_os = "android"))]
+    last_index: Cell<Option<usize>>,
 }
 
 impl Pointer {
+    #[cfg(any(test, target_os = "android"))]
+    fn tick(&self, touch: bool, index: Option<usize>, tap: bool) -> bool {
+        let previous = self.last_index.replace(index);
+        touch && previous != index && (index.is_some() || tap)
+    }
+
     fn take(&self) -> Option<Contact> {
         self.hold.set(None);
         self.clear.set(None);
@@ -154,6 +162,8 @@ pub(super) fn interact(
                         }
                         let press = Contact::new(at, event.id);
                         pointer.contact.set(Some(press));
+                        #[cfg(target_os = "android")]
+                        pointer.last_index.set(selected);
                         pointer
                             .clear
                             .set((!behavior.keep_selection).then(|| select.clone()));
@@ -184,7 +194,12 @@ pub(super) fn interact(
                                 }
                                 p.phase = Phase::Selecting;
                                 pending.contact.set(Some(p));
-                                select(hit(p.last, bounds), window, cx);
+                                let index = hit(p.last, bounds);
+                                #[cfg(target_os = "android")]
+                                if pending.tick(touch, index, false) {
+                                    crate::android::tick_feedback(cx);
+                                }
+                                select(index, window, cx);
                             });
                         });
                         pointer.hold.set(Some(hold));
@@ -208,6 +223,10 @@ pub(super) fn interact(
                             hit(at, pointer_event.bounds()),
                         ) {
                             pointer_event.consume_down();
+                            #[cfg(target_os = "android")]
+                            if pointer.tick(touch, index, press.phase == Phase::Pending) {
+                                crate::android::tick_feedback(cx);
+                            }
                             select(index, window, cx);
                         }
                         return true;
@@ -215,7 +234,12 @@ pub(super) fn interact(
                     pointer.contact.set(Some(press));
                     if press.phase == Phase::Selecting {
                         pointer.hold.set(None);
-                        select(hit(at, pointer_event.bounds()), window, cx);
+                        let index = hit(at, pointer_event.bounds());
+                        #[cfg(target_os = "android")]
+                        if pointer.tick(touch, index, false) {
+                            crate::android::tick_feedback(cx);
+                        }
+                        select(index, window, cx);
                     }
                     true
                 },
@@ -231,6 +255,18 @@ pub(super) fn interact(
 mod tests {
     use super::*;
     use gpui_kit::{point, px};
+
+    #[test]
+    fn ticks_follow_touch_changes_between_paints_and_explicit_deselection() {
+        let p = Pointer::default();
+        assert!(p.tick(true, Some(1), true));
+        assert!(!p.tick(true, Some(1), false));
+        assert!(p.tick(true, Some(2), false));
+        assert!(!p.tick(true, None, false));
+        assert!(!p.tick(false, Some(2), true));
+        assert!(p.tick(true, None, true));
+        assert!(!p.tick(true, None, true));
+    }
 
     #[test]
     fn vertical_scroll_and_horizontal_selection_lock_on_the_first_axis() {

@@ -48,6 +48,14 @@ fn closes(y: f32, speed: f32, threshold: f32) -> bool {
     y.abs() >= threshold || speed.abs() >= DISMISS_SPEED
 }
 
+#[cfg(any(test, target_os = "android"))]
+fn crossed_threshold(event: &Contact, before: f32, after: f32) -> bool {
+    let limit = f32::from(event.threshold);
+    event.touch
+        && event.phase == TouchPhase::Moved
+        && (before.abs() >= limit) != (after.abs() >= limit)
+}
+
 fn closing_speed(speed: f32, height: Pixels) -> Option<f32> {
     (height > px(1.)).then(|| -(speed.abs() / f32::from(height)).min(4.))
 }
@@ -366,9 +374,15 @@ pub(super) fn surface(
                                     height: view.height,
                                     scale: f32::from(window.rem_size()) / 16.,
                                 };
-                                if let Some(action) =
-                                    v.motion.step(&event, time, cx.reduce_motion())
-                                {
+                                #[cfg(target_os = "android")]
+                                let before = v.motion.y.value();
+                                let action = v.motion.step(&event, time, cx.reduce_motion());
+                                #[cfg(target_os = "android")]
+                                if crossed_threshold(&event, before, v.motion.y.value()) {
+                                    use bamboo_design::android::{Haptic, feedback};
+                                    feedback(cx, Haptic::GestureThreshold);
+                                }
+                                if let Some(action) = action {
                                     v.act(action, window, cx);
                                 }
                             }
@@ -411,6 +425,20 @@ mod tests {
             height: view.height,
             scale: 1.,
         }
+    }
+
+    #[test]
+    fn dismissal_feedback_only_crosses_the_distance_boundary_during_touch_moves() {
+        let mut e = contact();
+        e.phase = TouchPhase::Moved;
+        assert!(crossed_threshold(&e, 103., 104.));
+        assert!(crossed_threshold(&e, -104., -103.));
+        assert!(!crossed_threshold(&e, 104., 150.));
+        e.touch = false;
+        assert!(!crossed_threshold(&e, 103., 104.));
+        e.touch = true;
+        e.phase = TouchPhase::Cancelled;
+        assert!(!crossed_threshold(&e, 150., 0.));
     }
 
     #[test]

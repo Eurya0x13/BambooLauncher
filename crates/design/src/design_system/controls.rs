@@ -356,8 +356,16 @@ impl RenderOnce for CheckBox {
             .flex_row()
             .track_focus(&focus)
             .when(!disabled, |el| el.cursor_pointer())
-            .on_change(move |state, _, window, cx| {
-                (self.on_change)(&(state == CheckboxState::Checked), window, cx)
+            .on_change(move |state, _event, window, cx| {
+                let next = state == CheckboxState::Checked;
+                #[cfg(target_os = "android")]
+                if !disabled
+                    && window.is_window_active()
+                    && check::confirm(&_event, (!mixed).then_some(self.checked), next)
+                {
+                    crate::android::feedback(cx, crate::android::Haptic::Confirm);
+                }
+                (self.on_change)(&next, window, cx)
             })
             .child(indicator)
             .children(self.children);
