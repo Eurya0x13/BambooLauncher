@@ -70,8 +70,9 @@ final class RoomConnection {
 
                 // Keep the connection for unbind even if Android rejects the binding.
                 binding = new Binding();
-                int flags = starting ? Context.BIND_AUTO_CREATE : 0;
-                if (!context.bindService(intent, binding, flags)) {
+                // Passive binds can succeed without a callback. An idle bound service
+                // answers "waiting" without starting foreground work or loading Terracotta.
+                if (!context.bindService(intent, binding, Context.BIND_AUTO_CREATE)) {
                     closing = true;
                     if (!starting) return "{\"state\":\"waiting\"}";
                     throw new IllegalStateException("Cannot bind room service");

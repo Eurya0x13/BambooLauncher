@@ -12,16 +12,21 @@ public final class RoomConnectionTest {
         boolean room;
         boolean disconnectBeforeConnect;
         boolean rejectBinding;
+        int foregroundStarts;
         String waiting = "{\"state\":\"waiting\"}";
 
         public ComponentName startForegroundService(Intent intent) {
+            foregroundStarts++;
             running = true;
             return null;
         }
 
         public boolean bindService(Intent intent, ServiceConnection next, int flags) {
             connection = next;
-            if (rejectBinding || (!running && flags == 0)) return false;
+            if (rejectBinding) return false;
+
+            // Android can accept a passive binding without ever starting the service.
+            if (!running && (flags & BIND_AUTO_CREATE) == 0) return true;
 
             if (disconnectBeforeConnect) {
                 new Thread(() -> {
@@ -63,9 +68,13 @@ public final class RoomConnectionTest {
         FakeContext context = new FakeContext();
         RoomConnection first = new RoomConnection();
         assert first.execute(context, "state", "", "").contains("waiting");
+        assert first.execute(context, "stop", "", "").contains("waiting");
+        assert context.foregroundStarts == 0;
         assert context.connection == null && !context.running;
 
         context.rejectBinding = true;
+        assert first.execute(context, "state", "", "").contains("waiting");
+        assert context.connection == null;
         assert first.execute(context, "host", "", "player").contains("Cannot bind");
         assert context.connection == null && !context.running;
         context.rejectBinding = false;

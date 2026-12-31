@@ -85,9 +85,6 @@ impl AppShell {
     }
 
     pub(super) fn prepare_multiplayer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "android")]
-        self.restore_room(window, cx);
-
         // The room column is too narrow for the full placeholder.
         self.multiplayer.room.code.update(cx, |code, cx| {
             code.set_placeholder(tr!("粘贴邀请或房间码"), window, cx);
