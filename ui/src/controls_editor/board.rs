@@ -11,7 +11,13 @@ use gpui_kit::{
 };
 
 impl ControlsEditor {
-    fn contact(&mut self, event: &PointerEvent, bounds: Bounds<Pixels>, area: Canvas) -> bool {
+    fn contact(
+        &mut self,
+        event: &PointerEvent,
+        bounds: Bounds<Pixels>,
+        area: Canvas,
+        window: &Window,
+    ) -> bool {
         use TouchPhase::*;
         let sample = &event.event;
         let id = sample.id.0;
@@ -41,8 +47,13 @@ impl ControlsEditor {
                     event.consume_move();
                     self.model.test_move(id, x, y, area);
                 }
-                Ended => self.model.test_up(id),
-                Cancelled => self.model.test_cancel(),
+                // GPUI sends a whole-stream cancellation one finger at a time.
+                // The terminal count still includes the current finger.
+                Cancelled if event.button.is_none() => {
+                    self.model
+                        .test_cancel_contact(id, window.active_touch_count());
+                }
+                Ended | Cancelled => self.model.test_up(id),
             }
             return true;
         }
@@ -84,12 +95,12 @@ impl ControlsEditor {
         let plane = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hit, window, _| {
-                window.on_pointer(&hit, move |event, pass, _, cx| {
+                window.on_pointer(&hit, move |event, pass, window, cx| {
                     if pass != PointerPass::Main {
                         return;
                     }
                     let _ = owner.update(cx, |view, cx| {
-                        if view.contact(event, bounds, area) {
+                        if view.contact(event, bounds, area, window) {
                             cx.notify();
                         }
                     });

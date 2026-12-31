@@ -59,6 +59,16 @@ impl Editor {
         self.preview.toggled.clear();
     }
 
+    /// Like the in-game overlay, a rejected finger releases only its own hold.
+    /// Toggles latch on DOWN and reset only when the entire stream is cancelled.
+    pub fn test_cancel_contact(&mut self, id: u64, active_touches: usize) {
+        if active_touches == 1 {
+            self.test_cancel();
+        } else {
+            self.test_up(id);
+        }
+    }
+
     pub fn test_up(&mut self, id: u64) {
         self.preview.fingers.remove(&id);
     }

@@ -229,6 +229,64 @@ fn test_mode_owns_fingers_independently_and_never_modifies_the_store() {
 }
 
 #[test]
+fn rejected_button_leaves_the_other_finger_steering_until_full_cancel() {
+    let mut model = editor();
+    let c = canvas();
+    model.add(WidgetKind::Joystick);
+    let joystick = model.selected().unwrap();
+    model.add(WidgetKind::Button);
+    let button = model.selected().unwrap();
+    model.set_testing(true);
+
+    model.test_down(0, 400., 180., c);
+    model.test_down(1, 200., 100., c);
+    assert!(model.pressed(button));
+    model.test_cancel_contact(0, 2);
+    assert!(!model.pressed(button));
+    assert_eq!(model.joystick_center(joystick), Some((200., 100.)));
+    model.test_move(1, 200., 10., c);
+    assert_eq!(model.joystick(joystick), Some((0., -1.)));
+    model.test_cancel_contact(1, 1);
+    assert!(model.joystick(joystick).is_none());
+}
+
+#[test]
+fn rejected_toggle_keeps_its_latch_and_the_other_fingers_dpad_swipe() {
+    let mut model = editor();
+    let c = canvas();
+    model.add(WidgetKind::Dpad);
+    let first = model.selected().unwrap();
+    model.duplicate();
+    let second = model.selected().unwrap();
+    model.nudge(82., -18., c);
+    model.add(WidgetKind::Button);
+    let toggle = model.selected().unwrap();
+    model.nudge(200., 0., c);
+    model.edit(|w| w.trigger = TriggerMode::Toggle);
+    let (x, y) = model.bounds(toggle, c).unwrap().center();
+    model.set_testing(true);
+
+    model.test_down(0, x, y, c);
+    model.test_down(1, 400., 180., c);
+    model.test_cancel_contact(0, 2);
+    assert!(model.pressed(toggle));
+    assert!(model.pressed(first));
+    model.test_move(1, 500., 180., c);
+    assert!(!model.pressed(first));
+    assert!(model.pressed(second));
+
+    // Reusing the rejected ID must be a new press and flip the latch off.
+    model.test_down(0, x, y, c);
+    model.test_cancel_contact(0, 2);
+    assert!(!model.pressed(toggle));
+    model.test_down(0, x, y, c);
+    model.test_up(0);
+    model.test_cancel_contact(1, 1);
+    assert!(!model.pressed(toggle));
+    assert!(!model.pressed(second));
+}
+
+#[test]
 fn toggle_and_swipe_preview_clear_on_cancel() {
     let mut model = editor();
     let c = canvas();
