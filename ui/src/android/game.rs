@@ -1,6 +1,7 @@
 //! One embedded GPUI window per game process. Popup sessions own their views and drafts.
 use super::*;
 mod hud;
+mod startup;
 use crate::{
     controls_editor::ControlsEditor,
     design_system::{
@@ -32,6 +33,7 @@ type SendAction = fn(i64, &str, i32, &str);
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Options {
+    startup: Option<startup::Startup>,
     live: bool,
     zh: bool,
     reduce: bool,
@@ -68,6 +70,7 @@ impl Options {
 
 enum Event {
     Open(Box<Options>),
+    Progress(Box<startup::Progress>),
     Frame,
     Hud(hud::Sample),
     HudOnly(bool),
@@ -120,7 +123,7 @@ pub fn display(session: i64, values: &[f32]) {
 
 pub fn open(id: i64, json: &str) -> bool {
     match serde_json::from_str::<Options>(json) {
-        Ok(options) if options.file.is_absolute() => EVENTS
+        Ok(options) if options.startup.is_some() || options.file.is_absolute() => EVENTS
             .0
             .try_send((id, Event::Open(Box::new(options))))
             .is_ok(),
@@ -129,6 +132,15 @@ pub fn open(id: i64, json: &str) -> bool {
             false
         }
         _ => false,
+    }
+}
+
+pub fn startup_progress(id: i64, json: &str) {
+    match serde_json::from_str(json) {
+        Ok(progress) => {
+            let _ = EVENTS.0.try_send((id, Event::Progress(progress)));
+        }
+        Err(error) => log::warn!("Invalid startup snapshot: {error}"),
     }
 }
 
@@ -265,7 +277,9 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        if options.startup.is_none() {
+            focus.focus(window, cx);
+        }
         let mut view = Self {
             session,
             send,
@@ -283,7 +297,7 @@ impl Settings {
             saving: false,
             close_after_save: false,
         };
-        if !view.options.live {
+        if !view.options.live && view.options.startup.is_none() {
             view.ranges(window, cx);
         }
         view
@@ -418,6 +432,13 @@ impl Settings {
     }
 
     fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(startup) = &mut self.options.startup {
+            if let Event::Progress(progress) = event {
+                startup.progress = *progress;
+                cx.notify();
+            }
+            return;
+        }
         match event {
             Event::Hud(sample) if self.options.live => self.hud.update(sample, window),
             Event::HudOnly(only) if self.options.live => self.hud_only = only,
@@ -703,6 +724,9 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::InteractiveElement as _;
+        if let Some(startup) = &self.options.startup {
+            return startup.render(window, cx);
+        }
         if self.options.live {
             let board = if self.hud_only {
                 div().relative().size_full()

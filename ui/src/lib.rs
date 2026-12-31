@@ -6,6 +6,9 @@ pub mod android;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "android/game/hud.rs"]
 mod game_hud;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/game/startup.rs"]
+mod game_startup;
 #[cfg(target_os = "android")]
 use bamboo_design::android_insets;
 use bamboo_design::{design_system, i18n};

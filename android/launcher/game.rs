@@ -112,6 +112,16 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeDetach(_: *mut JNIEnv, _
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dev_bamboo_game_GamePanel_nativeStartup(
+    _: *mut JNIEnv,
+    _: jclass,
+    session: jlong,
+    snapshot: JString<'_>,
+) {
+    game::startup_progress(session, &snapshot.to_string());
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dev_bamboo_game_GamePanel_nativeInput(
     _: *mut JNIEnv,
     _: jclass,

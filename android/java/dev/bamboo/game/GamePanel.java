@@ -41,22 +41,34 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private static native void nativeDisplay(long session, float[] data);
     private static native void nativeTouch(int action, int index, long nanos,
             int count, float[] points);
+    private static native void nativeStartup(long session, String snapshot);
     private static native void nativeInput(long session, int action);
     private static native void nativeKey(int code, int action, int meta);
 
     GamePanel(GameActivity owner, ControlProfile.Profile profile, FrameRateHud.Options hud,
             File file, boolean bound, boolean zh, boolean reduce, ControlOverlayView controls)
             throws JSONException {
-        super(owner);
-        this.controls = controls;
-        setZOrderOnTop(true);
-        getHolder().setFormat(PixelFormat.TRANSLUCENT);
-        getHolder().addCallback(this);
+        this(owner, controls, configuration(owner, profile, hud, file, bound, zh, reduce,
+                controls));
+    }
+
+    private static JSONObject configuration(GameActivity owner, ControlProfile.Profile profile,
+            FrameRateHud.Options hud, File file, boolean bound, boolean zh, boolean reduce,
+            ControlOverlayView controls) throws JSONException {
         JSONObject config = new JSONObject()
                 .put("live", controls != null)
                 .put("zh", zh).put("reduce", reduce).put("bound", bound)
                 .put("file", file.getAbsolutePath()).put("profile", profile.toJson());
         if (controls == null) appendSettings(owner, config, hud);
+        return config;
+    }
+
+    GamePanel(GameActivity owner, ControlOverlayView controls, JSONObject config) {
+        super(owner);
+        this.controls = controls;
+        setZOrderOnTop(true);
+        getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        getHolder().addCallback(this);
         if (!nativeOpen(owner, owner.getFilesDir().getAbsolutePath(), session, config.toString())) {
             throw new IllegalStateException("Cannot open GPUI game panel");
         }
@@ -112,6 +124,10 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         if (!ready()) return;
         removeCallbacks(attachTimeout);
         if (controls != null) controls.setVisibility(VISIBLE);
+    }
+
+    void startup(JSONObject snapshot) {
+        if (!closed) nativeStartup(session, snapshot.toString());
     }
 
     void showHudOnly(boolean only) {

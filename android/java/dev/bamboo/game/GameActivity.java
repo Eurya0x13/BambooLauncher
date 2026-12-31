@@ -139,7 +139,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     private ThermalMonitor thermal;
     private boolean surfaceLive, startupFinished;
     private boolean resultSent;
-    private View fadingPanel;
+    private StartupPanel fadingPanel;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final CapturePermission microphone = new CapturePermission(() -> checkSelfPermission(
             Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -798,9 +798,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                 StartupPanel panel = startupPanel;
                 panel.update(stage, 100, 100, snapshot[3], snapshot[4]);
                 fadingPanel = panel;
-                panel.animate().alpha(0f).setDuration(180)
-                        .setInterpolator(Motion.PHASE)
-                        .withEndAction(() -> confirmGameFrame(panel, stage));
+                panel.fadeOut(() -> confirmGameFrame(panel, stage));
             }
 
             return;
@@ -849,17 +847,15 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
             getWindowManager().addView(panel, window);
             startupPanel = panel;
         } catch (WindowManager.BadTokenException ignored) {
+            panel.close();
+            uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
         }
     }
 
     private void cancelFade() {
-        View panel = fadingPanel;
+        StartupPanel panel = fadingPanel;
         fadingPanel = null;
-
-        if (panel != null) {
-            panel.animate().withEndAction(null).cancel();
-            panel.setAlpha(1f);
-        }
+        if (panel != null) panel.cancelFade();
     }
 
     private void dismissStartup() {
@@ -868,6 +864,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         if (startupPanel != null) {
             StartupPanel panel = startupPanel;
             startupPanel = null;
+            panel.close();
             try {
                 getWindowManager().removeViewImmediate(panel);
             } catch (IllegalArgumentException ignored) {
@@ -1139,6 +1136,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     // Called from the render thread. A late frame cannot enable a replacement surface.
     public void bambooGameFramePresented(long generation) {
         runOnUiThread(() -> {
+            if (startupPanel != null) startupPanel.presented(generation);
             if (livePanel != null) livePanel.presented(generation);
             if (gamePanel != null) gamePanel.presented(generation);
         });
@@ -1150,6 +1148,8 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
             dismissControlOverlay();
         } else if (gamePanel == panel && settingsWindow != null) {
             settingsWindow.dismiss();
+        } else if (startupPanel != null) {
+            startupPanel.failed(panel);
         }
     }
 
