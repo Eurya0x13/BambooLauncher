@@ -75,11 +75,7 @@ impl AppShell {
             return true;
         }
 
-        if self.appearance.compact && self.step_back_library(window, cx) {
-            return true;
-        }
-
-        if self.exit_instance_multi_select(cx) {
+        if self.step_back_library(window, cx) {
             return true;
         }
 

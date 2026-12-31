@@ -61,12 +61,13 @@ impl DownloadPage<'_> {
         let back = Button::back("back-from-download", self.parent.title())
             .on_click(self.actions.click(Action::Back));
 
-        let Some(job) = self.downloads.iter().find(|job| job.id == id) else {
+        let Some(position) = self.downloads.iter().position(|job| job.id == id) else {
             let mut page = PageScaffold::new("no-downloads", tr!("下载"), pad);
             page.place_back(back);
             return page.body(empty(tr!("暂无活动下载。"), cx));
         };
 
+        let job = &self.downloads[position];
         let (title, configuration) = self.description(job);
         let mut page = PageScaffold::new(("download-page", id), title, pad)
             .frame_width(ui_length(INSTALL_MAX_WIDTH).to_pixels(window.rem_size()));
@@ -74,12 +75,29 @@ impl DownloadPage<'_> {
         if layout.short {
             page = page.header_padding(SPACE_S1, SPACE_S2);
         }
+
         if self.downloads.len() > 1 {
+            // Reveal the active task on navigation or reflow. Progress updates must leave
+            // the strip alone while the user scrolls to another task.
+            let focus = (id, position, area.width, pad, window.rem_size());
+            let state = window.use_keyed_state("download-task-strip", cx, |_, _| {
+                (ScrollHandle::new(), None)
+            });
+            let scroll = state.update(cx, |(scroll, last), _| {
+                if *last != Some(focus) {
+                    scroll.scroll_to_item(position);
+                    *last = Some(focus);
+                }
+
+                scroll.clone()
+            });
+
             let tasks = row()
                 .id("download-tasks")
                 .gap(SPACE_S2)
                 .min_w_0()
                 .overflow_x_scroll()
+                .track_scroll(&scroll)
                 .children(self.downloads.iter().map(|other| {
                     let name = other.title.clone();
                     let task = Button::new(("download-task", other.id), name)

@@ -73,6 +73,7 @@ impl ListLayout {
 }
 
 pub(super) struct RowState {
+    scale: f32,
     downloads: Option<u64>,
     action: QuickAction,
     layout: ListLayout,
@@ -217,6 +218,7 @@ impl ResourcesView {
         cx: &App,
     ) -> RowState {
         RowState {
+            scale: self.scale,
             downloads,
             action: if !self.resource_installed(id, cx) {
                 QuickAction::Ready(tr!("安装"))

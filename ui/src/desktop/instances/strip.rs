@@ -54,9 +54,19 @@ impl AppShell {
         let id = item.id;
         let detail = self.route == Route::Detail(id);
         let scale = self.appearance.ui_scale();
-        let size = LaunchSize::standard(self.appearance.compact, scale);
-        let launch_width = (size.main + size.side) / scale;
+        let mut size = LaunchSize::standard(self.appearance.compact, scale);
         let gap = logical::SPACE_S4;
+        let tight = detail
+            && width
+                < (size.main + size.side) / scale + logical::CONTROL_TOUCH_MIN_TARGET + 3. * gap;
+        if tight {
+            let mut style = window.text_style();
+            style.font_weight = FontWeight::MEDIUM;
+            let text = line_width(tr!("启动游戏"), TEXT_ACTION.size * scale, &style, window);
+            size.main = LaunchSize::toolbar((text / scale).ceil(), scale).main;
+        }
+
+        let launch_width = (size.main + size.side) / scale;
         let available = width - launch_width - gap;
         let edges = 2. * gap + 1. / window.scale_factor() / scale;
         let shortcuts = self.strip_shortcuts(item, available - edges, window, cx);
@@ -100,6 +110,28 @@ impl AppShell {
             }
             _ => self.launch_control(size, id, cx),
         };
+
+        if tight {
+            // Keep the split control together. The identity and overflow menu stay reachable.
+            let actions_width =
+                launch_width + logical::SPACE_S1 + logical::CONTROL_TOUCH_MIN_TARGET;
+            let controls = row()
+                .id("detail-narrow-actions")
+                .w_full()
+                .overflow_x_scroll()
+                .gap(ui_length(SPACE_S1))
+                .child(launch)
+                .children(shortcuts.map(|(buttons, _)| buttons))
+                .child(
+                    div()
+                        .w(units(MEASURE_ISLAND_MIN))
+                        .ml(units((width - actions_width).max(0.)))
+                        .flex_none()
+                        .child(identity),
+                );
+
+            return div().w_full().min_w_0().child(controls);
+        }
 
         row()
             .w_full()

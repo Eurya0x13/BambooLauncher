@@ -86,6 +86,7 @@ mod platform {
     use crate::android::BackInput;
     use crate::design_system::{BackPreview, tokens::SPACE_S8};
     use crate::desktop::app_shell::{AppShell, Route, SettingsTab};
+    use crate::desktop::instances::LibraryBack;
     use bamboo_ui_model::DetailTab;
     use gpui_kit::{App, Context, FocusHandle, PlatformInput, WeakEntity, Window};
 
@@ -124,16 +125,12 @@ mod platform {
                 Layer::Dialog
             } else if self.home.composer.is_some() {
                 Layer::Composer
-            } else if self.appearance.compact && self.instance_list.filters_open {
-                Layer::Drawer
-            } else if self.appearance.compact
-                && self.route == Route::Instances
-                && (self.instance_list.search_open
-                    || !self.instance_list.query.read(cx).value().is_empty())
-            {
-                Layer::Search
-            } else if self.has_instance_multi_select() {
-                Layer::Selection
+            } else if let Some(layer) = self.library_back_layer(cx) {
+                match layer {
+                    LibraryBack::Filters => Layer::Drawer,
+                    LibraryBack::Selection => Layer::Selection,
+                    LibraryBack::Search => Layer::Search,
+                }
             } else {
                 match self.route {
                     Route::Resources => match self.resources.read(cx).back_layer() {

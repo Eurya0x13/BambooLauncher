@@ -68,6 +68,29 @@ use mods::ModPage;
 
 pub(super) use bamboo_ui_instances::InstanceList;
 use bamboo_ui_instances::{Order, Scope, loader_choices, version_choices};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LibraryBack {
+    Filters,
+    Selection,
+    Search,
+}
+
+impl LibraryBack {
+    // Selection operates on the filtered list. Keep that list intact until selection ends.
+    fn top(filters: bool, selection: bool, search: bool) -> Option<Self> {
+        if filters {
+            Some(Self::Filters)
+        } else if selection {
+            Some(Self::Selection)
+        } else if search {
+            Some(Self::Search)
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) fn new_list(
     instances: &[Instance],
     window: &mut Window,
@@ -803,15 +826,31 @@ impl AppShell {
         open
     }
 
-    /// Back closes the panel above the page first, then the search in the toolbar.
+    pub(super) fn library_back_layer(&self, cx: &App) -> Option<LibraryBack> {
+        if self.route != Route::Instances {
+            return None;
+        }
+
+        let compact = self.appearance.compact;
+        let list = &self.instance_list;
+        LibraryBack::top(
+            compact && list.filters_open,
+            list.multi_select,
+            compact && (list.search_open || !list.query.read(cx).value().is_empty()),
+        )
+    }
 
     pub(super) fn step_back_library(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.close_instance_filters(window, cx)
-            || self.route == Route::Instances && self.close_instance_search(window, cx)
+        match self.library_back_layer(cx) {
+            Some(LibraryBack::Filters) => self.close_instance_filters(window, cx),
+            Some(LibraryBack::Selection) => self.exit_instance_multi_select(cx),
+            Some(LibraryBack::Search) => self.close_instance_search(window, cx),
+            None => false,
+        }
     }
 
     pub(super) fn has_instance_multi_select(&self) -> bool {
@@ -1205,5 +1244,21 @@ impl AppShell {
             .status(instance.id)
             .or_else(|| self.instance_install_state(instance.id))
             .unwrap_or((tr!("已安装"), StatusTone::Success))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LibraryBack;
+
+    #[test]
+    fn back_dismisses_selection_before_its_search() {
+        use LibraryBack::{Filters, Search, Selection};
+
+        assert_eq!(LibraryBack::top(true, true, true), Some(Filters));
+        assert_eq!(LibraryBack::top(false, true, true), Some(Selection));
+        assert_eq!(LibraryBack::top(false, true, false), Some(Selection));
+        assert_eq!(LibraryBack::top(false, false, true), Some(Search));
+        assert_eq!(LibraryBack::top(false, false, false), None);
     }
 }

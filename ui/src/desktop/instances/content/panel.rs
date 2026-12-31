@@ -14,6 +14,21 @@ use gpui_kit::{
     component::tooltip::Tooltip, uniform_list,
 };
 
+// The tab already names this category. Fold its heading into the filters if the
+// fixed controls would leave less than one complete touch row in the list.
+fn fold_content_heading(height: f32, two_fields: bool) -> bool {
+    let control = f32::from(BUTTON_MEDIUM);
+    let heading = super::super::panel::panel_inset(true) + control + logical::SPACE_S2;
+    let filters = if two_fields {
+        control * 2. + logical::SPACE_S1
+    } else {
+        control
+    };
+
+    let reserved = heading + filters + logical::SPACE_S2 + logical::SPACE_S3;
+    height < reserved + logical::CONTROL_TOUCH_MIN_TARGET
+}
+
 fn matches_query(query: &str, name: &str, file: &str, version: &str) -> bool {
     query.is_empty()
         || [name, file, version]
@@ -111,9 +126,10 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
-        compact: bool,
+        height: f32,
         cx: &Context<Self>,
     ) -> PageScaffold {
+        let compact = self.appearance.compact;
         let state = &self.detail.content;
         if let Some(backups) = &state.backups {
             return self.world_backups(page, instance, backups, cx);
@@ -135,7 +151,13 @@ impl AppShell {
         } = matching_rows(instance, kind, world, &search);
         let data = kind == ResourceKind::Data;
         let choose_world = data && state.world_options.len() > 1;
-        let separate = compact && choose_world;
+        // Keep the query editable when switching to an empty world.
+        let show_search = in_target || (has_content && !search.is_empty());
+        let fold = compact
+            && (show_search || choose_world)
+            && fold_content_heading(height, show_search && choose_world);
+        let separate = compact && choose_world && !fold;
+
         let target = match state.world_options.as_ref() {
             [only] if data => Some(TEXT_DETAIL.apply(muted(only.text(), cx).min_w_0().truncate())),
             _ => None,
@@ -160,19 +182,19 @@ impl AppShell {
         let world_tab = kind == ResourceKind::World;
         let actions = actions
             .children((compact && world_tab).then(|| self.content_backups_button(id, true, cx)))
-            .child(self.content_add(id, kind, compact && (has_content || separate), cx));
-        // Keep the current query editable when switching to an empty world.
-        let show_search = in_target || (has_content && !search.is_empty());
+            .child(self.content_add(id, kind, compact && (has_content || choose_world), cx));
+
         let mut query = show_search.then(|| {
             let input =
                 ToolbarSearch::new("installed-content-query", tr!("搜索内容"), &state.query);
             div().flex_1().min_w_0().child(input.render(false))
         });
         let back = self.world_data_back(cx);
-        let show_fields = show_search || choose_world || back.is_some() || (!compact && world_tab);
+        let has_back = back.is_some();
+        let show_fields = show_search || choose_world || has_back || (!compact && world_tab);
         let fields = show_fields.then(|| {
             row()
-                .gap(if compact { SPACE_S1 } else { SPACE_S2 })
+                .gap(ui_length(if compact { SPACE_S1 } else { SPACE_S2 }))
                 .when(!has_content, |bar| bar.justify_end())
                 .children(back)
                 .when(!separate, |bar| bar.children(query.take()))
@@ -207,11 +229,44 @@ impl AppShell {
                     .child(row().child(field))
             })
         });
-        let page = page
-            .title_count(count)
-            .title_companion(target)
-            .actions(actions)
-            .body_header(fields);
+
+        let page = if fold {
+            let minimum = logical::CONTROL_TOUCH_MIN_TARGET + f32::from(BUTTON_MEDIUM + SPACE_S2);
+            let padding = ((height - minimum) * 0.5).clamp(0., logical::SPACE_S1);
+            let padding = gpui_kit::px(padding);
+            // Leave the input room for its prefix, text and clear button. Very narrow
+            // windows can pan the toolbar without scrolling the installed items.
+            let mut minimum_width = METRIC_TOOLBAR_SEARCH_MIN;
+            if show_search && choose_world {
+                minimum_width += METRIC_TOOLBAR_SEARCH_MIN + SPACE_S1;
+            }
+            if has_back {
+                minimum_width += BUTTON_MEDIUM + SPACE_S1;
+            }
+
+            let toolbar = row()
+                .id("installed-content-toolbar")
+                // Keep horizontal drags here out of the detail tab pager underneath.
+                .occlude()
+                .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .pt(ui_length(padding))
+                .gap(ui_length(SPACE_S2))
+                .children(fields.map(|bar| bar.flex_1().min_w(ui_length(minimum_width))))
+                .child(TEXT_DETAIL.apply(muted(count.to_string(), cx).flex_none()))
+                .child(actions);
+
+            page.headerless()
+                .body_header(Some(toolbar))
+                .body_bottom(padding)
+        } else {
+            page.title_count(count)
+                .title_companion(target)
+                .actions(actions)
+                .body_header(fields)
+        };
+
         if items.is_empty() {
             let searched = in_target;
             let note = if data && has_content && world.is_none() && compact {
@@ -239,8 +294,7 @@ impl AppShell {
         }
 
         let row_height = if compact {
-            // Two 46-unit touch rows and their dividers fit under two toolbar lines.
-            48.
+            logical::CONTROL_TOUCH_MIN_TARGET
         } else {
             60.
         };
@@ -480,6 +534,15 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_content_panel_keeps_room_for_a_row() {
+        assert!(fold_content_heading(118., false));
+        assert!(fold_content_heading(118., true));
+        assert!(!fold_content_heading(164., false));
+        assert!(fold_content_heading(164., true));
+        assert!(!fold_content_heading(206., true));
+    }
 
     #[test]
     fn names_versions_and_files_are_searchable() {

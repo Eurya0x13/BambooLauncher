@@ -28,11 +28,23 @@ pub(in crate::desktop) struct DetailLayout {
 impl DetailLayout {
     fn new(span: f32, height: f32, compact: bool) -> Self {
         let inset = Grid::gutter(span, compact);
-        let [top, bottom, gap] = Grid::frame(compact);
-        let strip = Grid::strip_height(compact);
+        let [mut top, mut bottom, mut gap] = Grid::frame(compact);
+        let mut strip = Grid::strip_height(compact);
+        let header = f32::from(BUTTON_LARGE);
+        let target = logical::CONTROL_TOUCH_MIN_TARGET;
+        let body = height - top - bottom - strip - 2. * gap - header;
+
+        // In a letterboxed window, spend the gutters before clipping the only row.
+        if compact && body < target + f32::from(BUTTON_MEDIUM + SPACE_S4) {
+            top = 0.;
+            bottom = 0.;
+            gap = 0.;
+            strip = target;
+        }
+
         Self {
             width: (span - inset * 2.).max(1.),
-            body_height: height - top - bottom - strip - 2. * gap - f32::from(BUTTON_LARGE),
+            body_height: height - top - bottom - strip - 2. * gap - header,
             inset,
             top,
             bottom,
@@ -70,16 +82,29 @@ impl AppShell {
         let label = line_width(parent, TEXT_ACTION.size * scale, &style, window) / scale;
         let back_width = (label.ceil() + f32::from(BUTTON_PADDING * 2. + ICON_INLINE + SPACE_S2))
             .max(f32::from(BUTTON_MIN_WIDTH_MEDIUM));
-        let back = Button::back("back-from-instance", parent)
+        let gap = Grid::frame(self.appearance.compact)[2];
+        let divider = 1. / window.scale_factor() / scale;
+        let available = layout.width - gap * 2. - divider;
+        let (back, back_width) = if available - back_width < logical::CONTROL_TOUCH_MIN_TARGET {
+            let button = Button::icon_only(
+                "back-from-instance",
+                tr_format!("返回{}", parent),
+                IconName::ArrowLeft,
+            )
+            .variant(ButtonVariant::Tonal);
+            (button, f32::from(BUTTON_MEDIUM))
+        } else {
+            (Button::back("back-from-instance", parent), back_width)
+        };
+        let back = back
             .track_focus(&self.detail.back_focus)
             .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
-        let remaining =
-            layout.width - back_width - layout.gap * 2. - 1. / window.scale_factor() / scale;
+        let remaining = available - back_width;
         let (tabs, body) = self.detail_tabs(instance, remaining.max(1.), page, window, cx);
         let header = row()
             .w_full()
             .flex_none()
-            .gap(units(layout.gap))
+            .gap(units(gap))
             .child(div().w(units(back_width)).flex_none().child(back))
             .child(Divider::Vertical)
             .child(tabs);
@@ -207,6 +232,14 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letterboxed_detail_keeps_a_touch_row_and_the_launch_actions() {
+        let layout = DetailLayout::new(200., 186., true);
+        let controls = f32::from(BUTTON_MEDIUM + SPACE_S2);
+        assert!(layout.body_height >= controls + logical::CONTROL_TOUCH_MIN_TARGET);
+        assert!(layout.strip >= logical::CONTROL_TOUCH_MIN_TARGET);
+    }
 
     #[test]
     fn detail_and_library_use_the_same_edges_and_launch_height() {

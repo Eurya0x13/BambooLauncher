@@ -48,6 +48,19 @@ struct ResourceRow<'a> {
     remote_icon: Option<&'a str>,
 }
 
+// Providers trim the query. Editing only its outer whitespace must not reset
+// the page, pending request or scroll position.
+fn search_edit(previous: Option<&str>, input: &str) -> Option<SearchAction> {
+    let query = input.trim();
+    if previous == Some(query) {
+        None
+    } else if query.is_empty() {
+        Some(SearchAction::Browse)
+    } else {
+        Some(SearchAction::Type)
+    }
+}
+
 fn new_browser(window: &mut Window, cx: &mut Context<ResourcesView>) -> ResourceBrowser {
     let query = cx.new(|cx| {
         let placeholder =
@@ -56,12 +69,21 @@ fn new_browser(window: &mut Window, cx: &mut Context<ResourcesView>) -> Resource
     });
     cx.subscribe_in(&query, window, |view, field, event, window, cx| {
         if matches!(event, InputEvent::Change) && view.active {
-            let action = if field.read(cx).value().trim().is_empty() {
-                SearchAction::Browse
-            } else {
-                SearchAction::Type
+            let browser = &view.resources;
+            let previous = match browser.source() {
+                ResourceSource::Modrinth => {
+                    browser.remote.key.as_ref().map(|key| key.query.as_str())
+                }
+                ResourceSource::CurseForge => browser
+                    .curseforge
+                    .key
+                    .as_ref()
+                    .map(|key| key.query.as_str()),
             };
-            view.refresh_resource_results(action, window, cx);
+
+            if let Some(action) = search_edit(previous, &field.read(cx).value()) {
+                view.refresh_resource_results(action, window, cx);
+            }
         }
     })
     .detach();
@@ -288,5 +310,19 @@ impl ResourcesView {
                     .child(elastic_list(scroll, rows, self.resources.wheel.clone())),
             )
             .child(scrollbar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_effective_query_changes_restart_results() {
+        assert!(search_edit(Some("fabric"), " fabric  ").is_none());
+        assert!(search_edit(Some(""), "　").is_none());
+        assert!(search_edit(Some("fabric"), "fab ric") == Some(SearchAction::Type));
+        assert!(search_edit(Some("fabric"), " ") == Some(SearchAction::Browse));
+        assert!(search_edit(None, "fabric") == Some(SearchAction::Type));
     }
 }

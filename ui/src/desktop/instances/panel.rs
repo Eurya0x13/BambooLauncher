@@ -66,7 +66,7 @@ impl AppShell {
                 cx,
             ),
             DetailTab::Mods => self.mods_panel(page, instance, width, window, cx),
-            DetailTab::Content => self.content_page(page, instance, mobile, cx),
+            DetailTab::Content => self.content_page(page, instance, height, cx),
             DetailTab::Tools => self.tool_list(page.headerless(), id, cx),
             DetailTab::Logs => self.instance_logs(page, id, layout.width, height, window, cx),
         }

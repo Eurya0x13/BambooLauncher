@@ -39,6 +39,10 @@ impl RowSlots {
         }
     }
 
+    fn icon_size(self, scale: f32) -> gpui_kit::Pixels {
+        px(self.edge * scale)
+    }
+
     fn text() -> Div {
         column().flex_1().min_w_0().gap(ui_length(SPACE_MICRO))
     }
@@ -146,7 +150,12 @@ pub(in crate::desktop::resources) fn result_row(
             .font_weight(FontWeight::SEMIBOLD)
             .child(item.title.trim().chars().take(1).collect::<String>())
     } else {
-        resource_mark(item.remote_icon, item.icon, px(edge), cx)
+        resource_mark(
+            item.remote_icon,
+            item.icon,
+            slots.icon_size(state.scale),
+            cx,
+        )
     };
     let downloads = state.downloads.filter(|_| !compact).map(|count| {
         TEXT_LABEL
@@ -201,6 +210,11 @@ mod tests {
                     let slots = RowSlots::new(layout, locale);
                     assert_eq!(slots.compact, compact);
                     assert_eq!(slots.edge, edge);
+                    for scale in [0.88, 1., 1.32, 1.5] {
+                        let placeholder = units(slots.edge).to_pixels(px(16.) * scale);
+                        assert_eq!(slots.icon_size(scale), placeholder);
+                    }
+
                     assert_eq!(slots.install_width, width);
                     assert!((slots.height * rows as f32 - viewport).abs() < 0.001);
                 }
