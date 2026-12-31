@@ -7,6 +7,24 @@ use jni::{EnvUnowned, errors::ThrowRuntimeExAndDefault};
 use ndk::native_window::NativeWindow;
 use std::sync::Once;
 
+static PANEL_SURFACE: AtomicI64 = AtomicI64::new(0);
+
+fn bind_panel_present() -> window::FirstPresentCallback {
+    // The host binds this token while creating the swapchain, not at callback time.
+    let generation = PANEL_SURFACE.load(Ordering::Acquire);
+    Box::new(move || {
+        call_activity_void("GPUI game panel first frame", |env, activity| {
+            env.call_method(
+                activity,
+                jni::jni_str!("bambooGameFramePresented"),
+                jni::jni_sig!("(J)V"),
+                &[JValue::Long(generation)],
+            )?;
+            Ok(())
+        });
+    })
+}
+
 fn send(session: i64, action: &str, value: i32, text: &str) {
     call_activity_void("Game settings", |env, activity| {
         let action = env.new_string(action)?;
@@ -49,6 +67,7 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeOpen(
             );
             activity::install_panic_hook();
             bamboo_core::android::init_host_files(PathBuf::from(private_dir.to_string()));
+            window::set_first_present_callback(bind_panel_present);
             host::enable_overlay();
             host::start_with_assets(game::LauncherAssets, |cx| {
                 if let Some(platform) = activity::shared_platform() {
@@ -74,11 +93,13 @@ extern "system" fn Java_dev_bamboo_game_GamePanel_nativeSurface(
     _: jclass,
     surface: jni::sys::jobject,
     density: jfloat,
+    generation: jlong,
 ) -> jboolean {
     // The Java callback owns a live Surface for this call. NDK takes its own reference.
     let Some(window) = (unsafe { NativeWindow::from_surface(env.cast(), surface.cast()) }) else {
         return false.into();
     };
+    PANEL_SURFACE.store(generation, Ordering::Release);
     host::surface_created(window, density);
     host::resumed();
     true.into()

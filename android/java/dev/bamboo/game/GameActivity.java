@@ -64,6 +64,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     private static volatile CapturePermission activeMicrophone;
     private static final long STARTUP_POLL_MS = 80;
     private static final long CONTROL_OVERLAY_POLL_MS = 100;
+    private static final long CONTROL_RETRY_MS = 2000;
     private static final long FRAME_RATE_POLL_MS = 1000;
     private static final int[] NO_DISPLAY_MODES = new int[0];
 
@@ -120,6 +121,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     private PopupWindow controlOverlayWindow;
     private PopupWindow settingsWindow;
     private GamePanel livePanel;
+    private long retryPanelAt;
     private volatile GamePanel gamePanel;
     private final java.util.HashMap<Long, Long> panelKeys = new java.util.HashMap<>();
 
@@ -1023,7 +1025,8 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     }
 
     private void ensureControlOverlay(View decor) {
-        if (settingsWindow != null || controlOverlayWindow != null) return;
+        if (settingsWindow != null || controlOverlayWindow != null
+                || SystemClock.uptimeMillis() < retryPanelAt) return;
 
         String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
         boolean zh = lang == null || lang.startsWith("zh");
@@ -1092,7 +1095,15 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         FrameLayout root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(false);
         GamePanel panel = createPanel(view);
-        if (panel != null) root.addView(panel);
+        if (panel == null) {
+            view.setSink(null);
+            retryPanelAt = SystemClock.uptimeMillis() + CONTROL_RETRY_MS;
+            return;
+        }
+        // Keep the view measured for the initial native geometry snapshot.
+        // Only a presented GPUI frame may expose it to new touch streams.
+        view.setVisibility(View.INVISIBLE);
+        root.addView(panel);
         root.addView(view);
         PopupWindow window = new PopupWindow(root,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -1114,10 +1125,27 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
             controlOverlayWindow = window;
             applyOverlayRefreshRate(view, appliedPreferredModeId, appliedPreferredRefreshRate);
         } catch (WindowManager.BadTokenException ignored) {
-            if (panel != null) panel.close();
+            panel.close();
             view.setSink(null);
             controlOverlay = null;
             controlOverlayWindow = null;
+        }
+    }
+
+    // Called from the render thread. A late frame cannot enable a replacement surface.
+    public void bambooGameFramePresented(long generation) {
+        runOnUiThread(() -> {
+            if (livePanel != null) livePanel.presented(generation);
+            if (gamePanel != null) gamePanel.presented(generation);
+        });
+    }
+
+    void panelFailed(GamePanel panel) {
+        if (livePanel == panel) {
+            retryPanelAt = SystemClock.uptimeMillis() + CONTROL_RETRY_MS;
+            dismissControlOverlay();
+        } else if (gamePanel == panel && settingsWindow != null) {
+            settingsWindow.dismiss();
         }
     }
 

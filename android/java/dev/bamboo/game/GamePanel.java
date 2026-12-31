@@ -21,17 +21,24 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Owns the second Surface only. Never submit GPUI frames to Minecraft's native window. */
 final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     private static final AtomicLong NEXT = new AtomicLong();
+    private static final long ATTACH_TIMEOUT_MS = 5000;
     final long session = NEXT.incrementAndGet();
     private final ControlOverlayView controls;
     private final float[] contacts = new float[32 * 3];
     private boolean attached;
     private boolean closed;
+    private long generation;
+    private boolean presented;
+    private boolean published;
+    private final Runnable attachTimeout = () -> {
+        if (!closed && !ready()) ((GameActivity) getContext()).panelFailed(this);
+    };
     private int count;
     Runnable releaseKeyboard;
 
     private static native boolean nativeOpen(GameActivity owner, String privateDir,
             long session, String options);
-    private static native boolean nativeSurface(Surface surface, float density);
+    private static native boolean nativeSurface(Surface surface, float density, long generation);
     private static native void nativeDetach();
     private static native void nativeDisplay(long session, float[] data);
     private static native void nativeTouch(int action, int index, long nanos,
@@ -89,7 +96,28 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     private void display(float[] snapshot) {
         // The overlay reuses its buffer. JNI copies it during this call.
-        if (attached && !closed) nativeDisplay(session, snapshot);
+        if (!attached || closed) return;
+        nativeDisplay(session, snapshot);
+        if (!published) {
+            published = true;
+            enableControls();
+        }
+    }
+
+    private boolean ready() {
+        return attached && presented && (controls == null || published);
+    }
+
+    void presented(long token) {
+        if (closed || !attached || token != generation) return;
+        presented = true;
+        enableControls();
+    }
+
+    private void enableControls() {
+        if (!ready()) return;
+        removeCallbacks(attachTimeout);
+        if (controls != null) controls.setVisibility(VISIBLE);
     }
 
     void back() {
@@ -105,11 +133,18 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     void close() {
         if (closed) return;
         closed = true;
+        removeCallbacks(attachTimeout);
         getHolder().removeCallback(this);
         cancel();
         if (releaseKeyboard != null) releaseKeyboard.run();
         nativeInput(session, 3, "");
         surfaceDestroyed(getHolder());
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        // A failed Surface allocation may never produce surfaceChanged.
+        if (!closed && !attached) postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
@@ -118,18 +153,40 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (closed || width <= 0 || height <= 0) return;
-        if (nativeSurface(holder.getSurface(), getResources().getDisplayMetrics().density)) {
-            attached = true;
-            // Rebind even on resize: the renderer needs a full snapshot on each surface.
-            if (controls != null) controls.setDisplaySink(this::display);
-        } else if (controls == null) {
-            back();
+        if (!attached) generation = NEXT.incrementAndGet();
+        boolean accepted;
+        try {
+            float density = getResources().getDisplayMetrics().density;
+            accepted = nativeSurface(holder.getSurface(), density, generation);
+        } catch (RuntimeException | UnsatisfiedLinkError failure) {
+            android.util.Log.e("BambooGame", "GPUI surface failed", failure);
+            accepted = false;
         }
+        if (!accepted) {
+            surfaceDestroyed(holder);
+            post(attachTimeout);
+            return;
+        }
+        if (!attached) {
+            // GPU initialization runs asynchronously. A returned ANativeWindow
+            // alone does not mean the controls are visible.
+            attached = true;
+            removeCallbacks(attachTimeout);
+            postDelayed(attachTimeout, ATTACH_TIMEOUT_MS);
+        }
+        if (controls != null) controls.setDisplaySink(this::display);
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         if (!attached) return;
-        if (controls != null) controls.setDisplaySink(null);
+        removeCallbacks(attachTimeout);
+        if (controls != null) {
+            controls.setVisibility(INVISIBLE);
+            controls.setDisplaySink(null);
+            controls.releaseAllInputs();
+        }
+        presented = false;
+        published = false;
         cancel();
         attached = false;
         nativeDetach();
@@ -141,14 +198,14 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     void key(KeyEvent event) {
-        if (attached && !closed && event.getAction() != KeyEvent.ACTION_MULTIPLE) {
+        if (ready() && !closed && event.getAction() != KeyEvent.ACTION_MULTIPLE) {
             nativeKey(event.getKeyCode(), event.getAction(), event.getMetaState());
         }
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         // In live mode the sibling ControlOverlayView is the sole touch recognizer.
-        if (controls != null || !attached || closed) return true;
+        if (controls != null || !ready() || closed) return true;
         GameActivity owner = (GameActivity) getContext();
         if (!owner.acceptsPanelInput(this)) {
             cancel();
