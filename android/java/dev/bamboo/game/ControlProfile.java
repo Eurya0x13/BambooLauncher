@@ -14,7 +14,6 @@ import java.util.List;
 /** Native game input layout and safe-area placement. Rust owns editing and persistence. */
 public final class ControlProfile {
     private static final String TAG = "BambooControls";
-    public static final int SCHEMA_VERSION = 1;
     public static final int MAX_PROFILES = 8;
     public static final int MAX_WIDGETS = 48;
 
@@ -123,25 +122,9 @@ public final class ControlProfile {
 
             return s;
         }
-
-        public JSONObject toJson() throws JSONException {
-            JSONObject obj = new JSONObject();
-            obj.put("sensitivity_x", sensitivityX);
-            obj.put("sensitivity_y", sensitivityY);
-            obj.put("accel_mode", accelMode);
-            obj.put("invert_y", invertY);
-            obj.put("slop_dp", round2(slopDp));
-            obj.put("left_zone_blocks_look", leftZoneBlocksLook);
-            obj.put("camera_handoff", cameraHandoff);
-            obj.put("edge_guard_dp", round2(edgeGuardDp));
-            obj.put("menu_assist_enabled", menuAssistEnabled);
-
-            return obj;
-        }
     }
 
     public static final class Widget {
-        public String id = "";
         public String kind = "button";         // button | joystick | dpad
         public String visibility = "in_game";  // in_game | menu | always
         public String anchor = "bottom_right"; // 9 anchors
@@ -150,10 +133,7 @@ public final class ControlProfile {
         public float width = 52f;
         public float height = 52f;
         public float hitboxPad = 6f;
-        public float opacity = 0.78f;
         public String shape = "rounded";       // rounded | circle
-        public String label = "";
-        public String description = "";
         public int binding = BINDING_NONE;
         public String trigger = "hold";        // hold | down | up | toggle
         public boolean dragLook = false;
@@ -185,7 +165,6 @@ public final class ControlProfile {
             width = clampFloat(width, min, max, min);
             height = clampFloat(height, min, max, min);
             hitboxPad = clampFloat(hitboxPad, 0f, 24f, 6f);
-            opacity = clampFloat(opacity, 0.15f, 1.0f, 0.78f);
             deadzone = clampFloat(deadzone, 0.08f, 0.45f, 0.18f);
             if (!"joystick".equals(kind) && !"dpad".equals(kind)) kind = "button";
             if (!"menu".equals(visibility) && !"always".equals(visibility)) visibility = "in_game";
@@ -198,7 +177,6 @@ public final class ControlProfile {
             Widget w = new Widget();
             if (obj == null) return w;
 
-            w.id = obj.optString("id", "");
             w.kind = obj.optString("kind", "button");
             w.visibility = obj.optString("visibility", "in_game");
             w.anchor = obj.optString("anchor", "bottom_right");
@@ -207,10 +185,7 @@ public final class ControlProfile {
             w.width = (float) obj.optDouble("width", 52.0);
             w.height = (float) obj.optDouble("height", 52.0);
             w.hitboxPad = (float) obj.optDouble("hitbox_pad", 6.0);
-            w.opacity = (float) obj.optDouble("opacity", 0.78);
             w.shape = obj.optString("shape", "rounded");
-            w.label = obj.optString("label", "");
-            w.description = obj.optString("description", w.label);
             w.binding = obj.optInt("binding", BINDING_NONE);
             w.trigger = obj.optString("trigger", "hold");
             w.dragLook = obj.optBoolean("drag_look", false);
@@ -223,39 +198,11 @@ public final class ControlProfile {
 
             return w;
         }
-
-        public JSONObject toJson() throws JSONException {
-            JSONObject obj = new JSONObject();
-            obj.put("id", id);
-            obj.put("kind", kind);
-            obj.put("visibility", visibility);
-            obj.put("anchor", anchor);
-            obj.put("x", round1(x));
-            obj.put("y", round1(y));
-            obj.put("width", round1(width));
-            obj.put("height", round1(height));
-            obj.put("hitbox_pad", round1(hitboxPad));
-            obj.put("opacity", round2(opacity));
-            obj.put("shape", shape);
-            obj.put("label", label);
-            obj.put("description", description);
-            obj.put("binding", binding);
-            obj.put("trigger", trigger);
-            obj.put("drag_look", dragLook);
-            obj.put("swipe_through", swipeThrough);
-            obj.put("floating", floating);
-            obj.put("sprint_lock", sprintLock);
-            obj.put("deadzone", round2(deadzone));
-            obj.put("sprint_binding", sprintBinding);
-
-            return obj;
-        }
     }
 
     // Host control: only the anchor and offsets cross the serialization boundary.
     static Widget settingsButton(JSONObject saved) {
         Widget button = new Widget();
-        button.id = "bamboo:settings";
         button.visibility = "always";
         button.shape = "circle";
         button.width = button.height = 40f;
@@ -270,9 +217,7 @@ public final class ControlProfile {
 
     static Widget inputButton(JSONObject saved) {
         Widget button = settingsButton(saved);
-        button.id = "bamboo:input";
         button.x = saved == null ? 60f : (float) saved.optDouble("x", 60);
-        button.opacity = saved == null ? 0.85f : (float) saved.optDouble("opacity", 0.85);
 
         if (saved != null) {
             button.shape = saved.optString("shape", "circle");
@@ -286,14 +231,26 @@ public final class ControlProfile {
     }
 
     public static final class Profile {
-        public String id = "two-finger";
-        public String name = "经典二指";
-        public String preset = "two_finger";
-        public LookSettings look = new LookSettings();
-        public final List<Widget> widgets = new ArrayList<>();
-        Widget settings = settingsButton(null);
+        // Only the input projection is decoded in Java. Forward the same document
+        // to GPUI so optional host buttons, extension fields and fractions survive.
+        private final JSONObject snapshot;
+        final LookSettings look;
+        final List<Widget> widgets = new ArrayList<>();
+        final Widget settings;
+        final Widget input;
 
-        Widget input = inputButton(null);
+        private Profile(JSONObject source) throws JSONException {
+            JSONArray controls = source.getJSONArray("widgets");
+            if (controls.length() > MAX_WIDGETS) throw new JSONException("Too many controls");
+
+            snapshot = source;
+            settings = settingsButton(source.optJSONObject("settings_button"));
+            input = inputButton(source.optJSONObject("input_button"));
+            look = LookSettings.fromJson(source.optJSONObject("look"));
+            for (int i = 0; i < controls.length(); i++) {
+                widgets.add(Widget.fromJson(controls.getJSONObject(i)));
+            }
+        }
 
         static final int HOST_BUTTONS = 2;
 
@@ -311,132 +268,39 @@ public final class ControlProfile {
             return widgets.get(index);
         }
 
-        public void sanitize() {
-            look.clamp();
-            while (widgets.size() > MAX_WIDGETS) widgets.remove(widgets.size() - 1);
-            for (int i = 0; i < widgets.size(); i++) {
-                Widget w = widgets.get(i);
-                if (w.id == null || w.id.trim().isEmpty()) w.id = "widget-" + (i + 1);
-                w.clamp();
-            }
+        public static Profile fromJson(JSONObject obj) throws JSONException {
+            return new Profile(obj);
         }
 
-        public static Profile fromJson(JSONObject obj) {
-            Profile p = new Profile();
-            if (obj == null) return p;
-
-            p.id = obj.optString("id", "two-finger");
-            p.name = obj.optString("name", "Profile");
-            p.preset = obj.optString("preset", "two_finger");
-            p.settings = settingsButton(obj.optJSONObject("settings_button"));
-            p.input = inputButton(obj.optJSONObject("input_button"));
-            p.look = LookSettings.fromJson(obj.optJSONObject("look"));
-            JSONArray array = obj.optJSONArray("widgets");
-            if (array != null) {
-                for (int i = 0; i < array.length() && i < MAX_WIDGETS; i++) {
-                    JSONObject item = array.optJSONObject(i);
-                    if (item != null) p.widgets.add(Widget.fromJson(item));
-                }
-            }
-
-            p.sanitize();
-
-            return p;
-        }
-
-        public JSONObject toJson() throws JSONException {
-            JSONObject obj = new JSONObject();
-            obj.put("id", id);
-            obj.put("name", name);
-            obj.put("preset", preset);
-            obj.put("look", look.toJson());
-            obj.put("input_button", new JSONObject().put("anchor", input.anchor).put("x",
-                    round1(input.x)).put("y", round1(input.y)).put("size", round1(input.width))
-                    .put("opacity", round2(input.opacity)).put("shape", input.shape));
-            obj.put("settings_button", new JSONObject().put("anchor", settings.anchor)
-                    .put("x", round1(settings.x)).put("y", round1(settings.y)));
-            JSONArray array = new JSONArray();
-            for (Widget w : widgets) array.put(w.toJson());
-
-            obj.put("widgets", array);
-
-            return obj;
-        }
-    }
-
-    public static final class Store {
-        public int version = SCHEMA_VERSION;
-        public String activeProfileId = "two-finger";
-        public final List<Profile> profiles = new ArrayList<>();
-
-        public Profile active() {
-            for (Profile p : profiles) {
-                if (p.id.equals(activeProfileId)) return p;
-            }
-
-            return profiles.get(0);
-        }
-
-        public void sanitize(boolean zh) {
-            version = SCHEMA_VERSION;
-            while (profiles.size() > MAX_PROFILES) profiles.remove(profiles.size() - 1);
-            if (profiles.isEmpty()) {
-                Store def = defaultStore(zh);
-                profiles.addAll(def.profiles);
-                activeProfileId = def.activeProfileId;
-                return;
-            }
-
-            for (int i = 0; i < profiles.size(); i++) {
-                Profile p = profiles.get(i);
-                if (p.id == null || p.id.trim().isEmpty()) p.id = "profile-" + (i + 1);
-                if (p.name == null || p.name.trim().isEmpty()) p.name = "Profile " + (i + 1);
-
-                p.sanitize();
-            }
-
-            boolean found = false;
-            for (Profile p : profiles) {
-                if (p.id.equals(activeProfileId)) {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) activeProfileId = profiles.get(0).id;
-        }
-
-        public static Store fromJson(JSONObject obj, boolean zh) {
-            Store s = new Store();
-            if (obj == null) return defaultStore(zh);
-
-            s.version = obj.optInt("version", SCHEMA_VERSION);
-            s.activeProfileId = obj.optString("active_profile_id", "two-finger");
-            JSONArray array = obj.optJSONArray("profiles");
-            if (array != null) {
-                for (int i = 0; i < array.length() && i < MAX_PROFILES; i++) {
-                    JSONObject item = array.optJSONObject(i);
-                    if (item != null) s.profiles.add(Profile.fromJson(item));
-                }
-            }
-
-            s.sanitize(zh);
-
-            return s;
+        public JSONObject toJson() {
+            return snapshot;
         }
     }
 
     public static Profile parseProfile(String raw, boolean zh) {
-        if (raw == null || raw.trim().isEmpty()) return defaultStore(zh).active();
+        if (raw == null || raw.trim().isEmpty()) return defaultProfile(zh);
         try {
             JSONObject obj = new JSONObject(raw);
             if (obj.has("widgets")) return Profile.fromJson(obj);
-            if (obj.has("profiles")) return Store.fromJson(obj, zh).active();
+
+            // Older launcher requests could embed the entire store. Resolve only
+            // its active entry, without maintaining a second editable store.
+            JSONArray profiles = obj.getJSONArray("profiles");
+            String active = obj.optString("active_profile_id", "two-finger");
+            JSONObject first = null;
+            for (int i = 0; i < profiles.length() && i < MAX_PROFILES; i++) {
+                JSONObject entry = profiles.optJSONObject(i);
+                if (entry == null) continue;
+                if (first == null) first = entry;
+                if (active.equals(entry.optString("id"))) return Profile.fromJson(entry);
+            }
+
+            if (first != null) return Profile.fromJson(first);
         } catch (JSONException e) {
             Log.w(TAG, "Unable to parse control profile JSON, using default", e);
         }
 
-        return defaultStore(zh).active();
+        return defaultProfile(zh);
     }
 
     /** Compute pixel rectangle of a widget inside the safe-area viewport. */
@@ -472,22 +336,8 @@ public final class ControlProfile {
         out.set(left, top, left + pw, top + ph);
     }
 
-    public static Store defaultStore(boolean zh) {
-        Store store = new Store();
-        Profile two = preset("two_finger", zh);
-        Profile four = preset("four_finger", zh);
-        Profile dpad = preset("classic_dpad", zh);
-
-        store.profiles.add(two);
-        store.profiles.add(four);
-        store.profiles.add(dpad);
-        store.activeProfileId = two.id;
-
-        return store;
-    }
-
-    // The same resource is embedded in bamboo-controls. Only defaults and
-    // explicit resets use it. Never replace an existing profile on load.
+    // Rust selects the preset and language before launching the game. Keep the
+    // bundled two-finger fallback for standalone probes and missing requests.
     private static JSONObject templates;
 
     static void installPresets(android.content.res.Resources resources, int source) {
@@ -503,47 +353,34 @@ public final class ControlProfile {
         }
     }
 
-    public static Profile preset(String kind, boolean zh) {
-        Profile p = new Profile();
-        if ("four_finger".equals(kind)) {
-            p.name = zh ? "四指爪" : "Four-Finger Claw";
-            p.preset = kind;
-        } else if ("classic_dpad".equals(kind)) {
-            p.name = zh ? "滑切十字键" : "Swipe D-Pad";
-            p.preset = kind;
-        } else {
-            p.name = zh ? "经典二指" : "Two-Finger";
-        }
-        p.id = p.preset.replace('_', '-');
+    static Profile defaultProfile(boolean zh) {
         try {
-            for (String layer : new String[]{p.preset, "menu"}) {
+            JSONArray widgets = new JSONArray();
+            for (String layer : new String[]{"two_finger", "menu"}) {
                 JSONArray items = templates.getJSONArray(layer);
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject item = items.getJSONObject(i);
-                    Widget widget = Widget.fromJson(item);
                     if (zh) {
-                        widget.label = item.getString("label_zh");
-                        widget.description = item.getString("description_zh");
+                        item = new JSONObject(item.toString());
+                        item.put("label", item.getString("label_zh"));
+                        item.put("description", item.getString("description_zh"));
                     }
-                    p.widgets.add(widget);
+                    widgets.put(item);
                 }
             }
+
+            return Profile.fromJson(new JSONObject()
+                    .put("id", "two-finger")
+                    .put("name", zh ? "经典二指" : "Two-Finger")
+                    .put("preset", "two_finger")
+                    .put("widgets", widgets));
         } catch (JSONException error) {
             throw new IllegalStateException("Invalid built-in controls", error);
         }
-        return p;
     }
 
     private static float clampFloat(float value, float min, float max, float fallback) {
         if (Float.isNaN(value) || Float.isInfinite(value)) return fallback;
         return Math.max(min, Math.min(max, value));
-    }
-
-    private static double round1(float v) {
-        return Math.round(v * 10.0) / 10.0;
-    }
-
-    private static double round2(float v) {
-        return Math.round(v * 100.0) / 100.0;
     }
 }

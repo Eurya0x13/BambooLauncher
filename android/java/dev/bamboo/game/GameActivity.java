@@ -1032,7 +1032,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         boolean zh = lang == null || lang.startsWith("zh");
 
         if (controlProfile == null) {
-            controlProfile = ControlProfile.defaultStore(zh).active();
+            controlProfile = ControlProfile.defaultProfile(zh);
         }
 
         ControlOverlayView view = new ControlOverlayView(this);
