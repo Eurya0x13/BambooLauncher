@@ -24,10 +24,24 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 指定工具链目录。
 
 构建脚本先[准备共享依赖补丁](../../docs/README.md#上游依赖补丁)，再解析启动器清单。
-验证目录提供 `gpui-mobile/` 的[固定版本](../third_party/gpui-mobile/REVISION)
-检出与 `apk/validation.jks`。构建脚本会应用适配官方 GPUI 0.3.0 的补丁和 Android 平台补丁。
-启动器输入框通过 `gpui-mobile-inline-ime.patch` 接入系统输入法。构建会自动迁移
-与旧版补丁完全一致的缓存。若检出带有其他输入修改，脚本会停止并保留这些修改。
+验证目录提供 [gpui-mobile 上游](https://github.com/itsbalamurali/gpui-mobile)
+的[固定版本](../third_party/gpui-mobile/REVISION)检出与 `apk/validation.jks`。
+迁移已有验证目录时，先将旧的 `gpui-mobile/` 整个移到工作区 `target/` 下另存，
+保留签名密钥和其余缓存。在仓库根目录准备新检出并离线验证补丁序列。
+
+```sh
+export VALIDATION_DIR="$PWD/target/android-validation"
+git clone --no-checkout https://github.com/itsbalamurali/gpui-mobile.git \
+  "$VALIDATION_DIR/gpui-mobile"
+revision=$(cat android/third_party/gpui-mobile/REVISION)
+git -C "$VALIDATION_DIR/gpui-mobile" checkout --detach "$revision"
+python3 -B -m unittest discover -s test/build-platform -p test_mobile_patches.py
+```
+
+上游直接依赖官方 GPUI 0.3.0。更新版本时同步检查 Android 启动器锁文件、Java 辅助类和
+[构建脚本](../../scripts/android/build-validation.sh)中的补丁顺序。构建按顺序接入首帧回调、
+文件与目录选择、系统返回、触摸采样、输入法和游戏内透明 Host。补丁测试会从各个中间状态重放到发布树，
+并检查发布构建能拒绝额外改动。真机回归见[触摸检查](touch-validation.md)。
 验收步骤见[横屏软键盘编辑](../../ui/docs/DESIGN_SYSTEM.md#横屏软键盘编辑)。
 从仓库根目录执行以下命令，将 `PATH_TO_VALIDATION` 替换为验证目录。
 

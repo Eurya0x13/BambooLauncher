@@ -19,9 +19,9 @@ bamboo-core = { path = "@PROJECT_ROOT@/core" }
 bamboo-ui = { package = "bamboo-launcher", path = "@PROJECT_ROOT@/ui" }
 jni = "0.22"
 log = "0.4"
+ndk = "0.9"
 
 [dependencies.gpui-mobile]
-package = "gpui-pre-mobile"
 path = "../gpui-mobile"
 default-features = false
 features = ["clipboard", "share"]

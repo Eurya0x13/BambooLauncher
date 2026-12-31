@@ -114,7 +114,7 @@ ndk_bin="$BAMBOO_ANDROID_NDK_BIN"
 build_tools="$BAMBOO_ANDROID_BUILD_TOOLS"
 android_jar="$BAMBOO_ANDROID_JAR"
 mobile="$probe_dir/gpui-mobile"
-java_host="$mobile/example/android/gradle/app/src/main/java/dev/gpui/mobile"
+java_host="$mobile/src/android/java/dev/gpui/mobile"
 apk_dir="$probe_dir/apk"
 # Cargo run exports metadata for the wrapper itself. ring tracks these
 # variables, so forwarding them invalidates an otherwise identical manual build.
@@ -154,55 +154,14 @@ apply_mobile_patches() (
     revision=$(<"$gpui_patches/REVISION")
     [[ $(git rev-parse HEAD) == "$revision" ]] || usage_error "Expected gpui-mobile $revision"
 
-    # Only the exact legacy 0.3.12 and 0.3.14 manifests can be restored from upstream.
-    case "$(git hash-object --no-filters Cargo.toml)" in
-        89c8d1dd871818b417da7753af6853da4cb985fb|7b0ac988b01939c21f989e0b0013594a2b6a8ea3)
-            git restore --worktree --source="$revision" -- Cargo.toml
-            ;;
-    esac
-
-    # Only pristine outputs from retired observer patches can be upgraded.
-    # Other edits remain untouched and must pass the usual patch checks.
-    local window=src/android/window.rs
-    case "$(git hash-object --no-filters "$window")" in
-        d3500c9eef86bb422d995ecbc45736f4b81d52ae|d4e51d79eb36ce81a5c43b9f78649d12495d2caf|\
-        7f76374f11a2559502fad22f042405801f16c0cb|ac6a4e8c8133c0f3034a9ac1a17509a28f0495b2)
-            git restore --worktree --source="$revision" -- "$window"
-            for name in official surface-config inline-ime first-present; do
-                git apply --include="$window" "$gpui_patches/gpui-mobile-$name.patch"
-            done
-            ;;
-    esac
-
     if [[ -n "$release_tag" ]]; then
         export GIT_INDEX_FILE="$staging/gpui-index"
         git read-tree HEAD
     fi
-    # Later touch patches replace earlier hunks. Detect the newest applied
-    # stage in the working tree, and always replay the complete release index.
-    local touch_stage=
-    for name in prediction-batch touch-samples touch-stream; do
-        if git apply --reverse --check "$gpui_patches/gpui-mobile-$name.patch" 2>/dev/null; then
-            touch_stage="$name"
-            break
-        fi
-    done
-    for name in official surface-config inline-ime first-present document-tree \
-            looper-wake system-back contact-reset touch-stream touch-samples prediction-batch \
-            touch; do
+    for name in first-present document-tree system-back touch inline-ime host; do
         patch="$gpui_patches/gpui-mobile-$name.patch"
         if [[ -n "$release_tag" ]]; then
             git apply --cached "$patch"
-        fi
-        if [[ -n "$touch_stage" ]]; then
-            case "$name" in
-                contact-reset|touch-stream|touch-samples|prediction-batch)
-                    if [[ "$name" == "$touch_stage" ]]; then
-                        touch_stage=
-                    fi
-                    continue
-                    ;;
-            esac
         fi
         if ! git apply --reverse --check "$patch" 2>/dev/null; then
             git apply "$patch"
@@ -436,8 +395,10 @@ java_inputs=(
     "$java_sources/$room_package/IslandMotion.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"
     "${game_java_inputs[@]}"
-    "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java" \
-        "$java_host/GpuiClipboard.java"
+    "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java"
+    "$java_host/GpuiCredentials.java" "$java_host/GpuiOpener.java"
+    "$java_host/GpuiPlatformView.java"
+    "$mobile/src/packages/clipboard/java/dev/gpui/mobile/GpuiClipboard.java"
 )
 if [[ "$dev_mode" == dev-shell ]]; then
     java_inputs+=("$android_dir/dev-shell/DevApplication.java")

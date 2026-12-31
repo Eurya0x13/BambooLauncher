@@ -102,15 +102,18 @@ jobs:
           validation_dir="$RUNNER_TEMP/android-validation"
           mkdir "$validation_dir"
           mkdir "$validation_dir/apk"
-          git clone https://github.com/longbridge/gpui-mobile.git "$validation_dir/gpui-mobile"
+          git clone --no-checkout https://github.com/itsbalamurali/gpui-mobile.git \
+            "$validation_dir/gpui-mobile"
           revision=$(<android/third_party/gpui-mobile/REVISION)
-          git -C "$validation_dir/gpui-mobile" checkout "$revision"
+          git -C "$validation_dir/gpui-mobile" checkout --detach "$revision"
           keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android \
             -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 \
             -dname "CN=BambooLauncher CI"
           echo "VALIDATION_DIR=$validation_dir" >> "$GITHUB_ENV"
           echo "VALIDATION_APK=$validation_dir/apk/BambooLauncher-android-arm64-validation.apk" \
             >> "$GITHUB_ENV"
+      - name: Verify Android GPUI patch series
+        run: python3 -B -m unittest discover -s test/build-platform -p test_mobile_patches.py
       - name: Cache verified Android runtime downloads
         uses: actions/cache@v4
         with:
@@ -132,6 +135,13 @@ jobs:
             lib/arm64-v8a/lib{EGL_bamboo_zink,gallium_dri,vulkan_turnip,vulkan_panfrost}.so \
             lib/arm64-v8a/libbamboo_vulkan_{turnip,panvk}.so
           expected=$(mktemp -d)
+          # JNI loads these classes by name, so javac alone cannot catch missing helpers.
+          unzip -p "$VALIDATION_APK" classes.dex > "$expected/classes.dex"
+          "$ANDROID_HOME/build-tools/36.0.0/dexdump" "$expected/classes.dex" \
+            | grep 'Class descriptor' > "$expected/classes"
+          for helper in InputActivity PathPicker Clipboard PlatformView Credentials Opener; do
+            grep -F "Ldev/gpui/mobile/Gpui$helper;" "$expected/classes"
+          done
           source scripts/android/toolchain.sh
           source scripts/android/sdl3/vulkan-driver.sh
           vulkan_driver_config turnip

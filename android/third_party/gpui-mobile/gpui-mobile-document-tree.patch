@@ -1,7 +1,66 @@
-diff --git a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
+diff --git a/src/android/document_picker.rs b/src/android/document_picker.rs
+index e460c80..d55480d 100644
+--- a/src/android/document_picker.rs
++++ b/src/android/document_picker.rs
+@@ -1,7 +1,7 @@
+ //! Android Storage Access Framework bridge returning readable local files.
+
+ use super::jni::{self as jni_helpers, JniExt};
+-use anyhow::{anyhow, Result};
++use anyhow::{Result, anyhow};
+ use futures::channel::oneshot;
+ use gpui::PathPromptOptions;
+ use jni::objects::{JObject, JObjectArray, JValue};
+@@ -14,28 +14,34 @@ pub(super) fn prompt(
+     // Waiting for an Activity result on GPUI's native event thread deadlocks
+     // Android's pause/resume handshakes. The Java helper waits only on this worker.
+     std::thread::spawn(move || {
+-        let result = if !options.files || options.directories {
+-            Err(anyhow!(
+-                "Android file prompts support files only; directory URIs are not filesystem paths"
+-            ))
+-        } else {
+-            pick_files(options.multiple).map_err(|error| anyhow!(error))
+-        };
++        let result =
++            if options.files == options.directories || (options.directories && options.multiple) {
++                Err(anyhow!("Choose one folder or select files"))
++            } else {
++                pick_paths(options.directories, options.multiple).map_err(|error| anyhow!(error))
++            };
+         let _ = sender.send(result);
+     });
+     receiver
+ }
+
+-fn pick_files(multiple: bool) -> std::result::Result<Option<Vec<PathBuf>>, String> {
++fn pick_paths(
++    directory: bool,
++    multiple: bool,
++) -> std::result::Result<Option<Vec<PathBuf>>, String> {
+     jni_helpers::with_env(|env| {
+         let activity = jni_helpers::activity(env)?;
+         let class = jni_helpers::find_app_class(env, "dev.gpui.mobile.GpuiPathPicker")?;
+         let result = env
+             .call_static_method(
+                 &class,
+-                jni::jni_str!("openFiles"),
+-                jni::jni_sig!("(Landroid/app/Activity;Z)[Ljava/lang/String;"),
+-                &[JValue::Object(&activity), JValue::Bool(multiple)],
++                jni::jni_str!("openPaths"),
++                jni::jni_sig!("(Landroid/app/Activity;ZZ)[Ljava/lang/String;"),
++                &[
++                    JValue::Object(&activity),
++                    JValue::Bool(directory),
++                    JValue::Bool(multiple),
++                ],
+             )
+             .and_then(|value| value.l())
+             .map_err(|error| {
+diff --git a/src/android/java/dev/gpui/mobile/GpuiPathPicker.java b/src/android/java/dev/gpui/mobile/GpuiPathPicker.java
 index 722f56a..89d7c9b 100644
---- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
-+++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
+--- a/src/android/java/dev/gpui/mobile/GpuiPathPicker.java
++++ b/src/android/java/dev/gpui/mobile/GpuiPathPicker.java
 @@ -6,6 +6,8 @@ import android.database.Cursor;
  import android.net.Uri;
  import android.os.Bundle;
@@ -9,7 +68,7 @@ index 722f56a..89d7c9b 100644
 +import android.provider.DocumentsContract;
 +import android.provider.DocumentsContract.Document;
  import android.provider.OpenableColumns;
- 
+
  import java.io.File;
 @@ -13,6 +15,7 @@ import java.io.FileOutputStream;
  import java.io.IOException;
@@ -18,7 +77,7 @@ index 722f56a..89d7c9b 100644
 +import java.util.HashSet;
  import java.util.UUID;
  import java.util.concurrent.CountDownLatch;
- 
+
 @@ -25,25 +28,30 @@ public final class GpuiPathPicker extends Activity {
      private static final class Request {
          final CountDownLatch done = new CountDownLatch(1);
@@ -26,13 +85,13 @@ index 722f56a..89d7c9b 100644
 +        final boolean directory;
          String[] paths;
          Exception error;
- 
+
 -        Request(boolean multiple) { this.multiple = multiple; }
 +        Request(boolean directory, boolean multiple) {
 +            this.directory = directory;
 +            this.multiple = multiple;
 +        }
- 
+
 -        synchronized void complete(String[] paths, Exception error) {
 -            if (done.getCount() == 0) return;
 +        synchronized boolean complete(String[] paths, Exception error) {
@@ -43,7 +102,7 @@ index 722f56a..89d7c9b 100644
 +            return true;
          }
      }
- 
+
      /** Called by a Rust worker, never the UI or GPUI event thread. */
 -    public static String[] openFiles(Activity activity, boolean multiple) throws Exception {
 +    public static String[] openPaths(Activity activity, boolean directory, boolean multiple) throws Exception {
@@ -95,7 +154,7 @@ index 722f56a..89d7c9b 100644
 @@ -123,7 +134,7 @@ public final class GpuiPathPicker extends Activity {
          }, "gpui-file-import").start();
      }
- 
+
 -    private File importFile(Uri uri) throws IOException {
 +    private String displayName(Uri uri) {
          String name = null;
@@ -189,64 +248,5 @@ index 722f56a..89d7c9b 100644
 +        if (files != null) for (File file : files) deleteTree(file);
 +        directory.delete();
      }
- 
+
      @Override protected void onDestroy() {
-diff --git a/src/android/document_picker.rs b/src/android/document_picker.rs
-index e460c80..d55480d 100644
---- a/src/android/document_picker.rs
-+++ b/src/android/document_picker.rs
-@@ -1,7 +1,7 @@
- //! Android Storage Access Framework bridge returning readable local files.
- 
- use super::jni::{self as jni_helpers, JniExt};
--use anyhow::{anyhow, Result};
-+use anyhow::{Result, anyhow};
- use futures::channel::oneshot;
- use gpui::PathPromptOptions;
- use jni::objects::{JObject, JObjectArray, JValue};
-@@ -14,28 +14,34 @@ pub(super) fn prompt(
-     // Waiting for an Activity result on GPUI's native event thread deadlocks
-     // Android's pause/resume handshakes. The Java helper waits only on this worker.
-     std::thread::spawn(move || {
--        let result = if !options.files || options.directories {
--            Err(anyhow!(
--                "Android file prompts support files only; directory URIs are not filesystem paths"
--            ))
--        } else {
--            pick_files(options.multiple).map_err(|error| anyhow!(error))
--        };
-+        let result =
-+            if options.files == options.directories || (options.directories && options.multiple) {
-+                Err(anyhow!("Choose one folder or select files"))
-+            } else {
-+                pick_paths(options.directories, options.multiple).map_err(|error| anyhow!(error))
-+            };
-         let _ = sender.send(result);
-     });
-     receiver
- }
- 
--fn pick_files(multiple: bool) -> std::result::Result<Option<Vec<PathBuf>>, String> {
-+fn pick_paths(
-+    directory: bool,
-+    multiple: bool,
-+) -> std::result::Result<Option<Vec<PathBuf>>, String> {
-     jni_helpers::with_env(|env| {
-         let activity = jni_helpers::activity(env)?;
-         let class = jni_helpers::find_app_class(env, "dev.gpui.mobile.GpuiPathPicker")?;
-         let result = env
-             .call_static_method(
-                 &class,
--                jni::jni_str!("openFiles"),
--                jni::jni_sig!("(Landroid/app/Activity;Z)[Ljava/lang/String;"),
--                &[JValue::Object(&activity), JValue::Bool(multiple)],
-+                jni::jni_str!("openPaths"),
-+                jni::jni_sig!("(Landroid/app/Activity;ZZ)[Ljava/lang/String;"),
-+                &[
-+                    JValue::Object(&activity),
-+                    JValue::Bool(directory),
-+                    JValue::Bool(multiple),
-+                ],
-             )
-             .and_then(|value| value.l())
-             .map_err(|error| {

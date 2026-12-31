@@ -9,7 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "android/third_party/gpui-mobile"
-SOURCE = ROOT / "target/android-validation/gpui-mobile"
+VALIDATION = Path(os.environ.get("VALIDATION_DIR", ROOT / "target/android-validation"))
+SOURCE = VALIDATION.resolve() / "gpui-mobile"
 BUILD = ROOT / "scripts/android/build-validation.sh"
 
 # Load only the patch function. Record its release-index inputs in execution order
@@ -34,8 +35,11 @@ apply_mobile_patches "$PWD"
 class MobilePatchesTests(unittest.TestCase):
     def setUp(self):
         if not (SOURCE / ".git").exists():
-            self.skipTest("No local gpui-mobile checkout in target/android-validation")
+            if "VALIDATION_DIR" in os.environ:
+                self.fail(f"Missing gpui-mobile checkout at {SOURCE}")
+            self.skipTest(f"No local gpui-mobile checkout at {SOURCE}")
 
+        (ROOT / "target").mkdir(exist_ok=True)
         tmp = tempfile.TemporaryDirectory(dir=ROOT / "target")
         self.addCleanup(tmp.cleanup)
         self.stage = Path(tmp.name)

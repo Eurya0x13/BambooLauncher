@@ -1,25 +1,9 @@
-diff --git a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
-index ac45129..a053691 100644
---- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
-+++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
-@@ -2,6 +2,7 @@ package dev.gpui.mobile;
-
- import android.app.NativeActivity;
- import android.content.pm.PackageManager;
-+import android.os.Build;
- import android.os.Bundle;
- import android.text.Editable;
- import android.text.InputType;
-@@ -9,6 +10,7 @@ import android.text.Selection;
- import android.text.TextWatcher;
- import android.view.KeyEvent;
- import android.view.ViewGroup;
-+import android.view.WindowInsets;
- import android.view.inputmethod.BaseInputConnection;
- import android.view.inputmethod.EditorInfo;
- import android.view.inputmethod.InputConnection;
-@@ -32,47 +34,75 @@ public class GpuiInputActivity extends NativeActivity {
-         super.onCreate(state);
+diff --git a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+index 71e2258..c9a9511 100644
+--- a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -232,57 +232,75 @@ public class GpuiInputActivity extends NativeActivity {
+         nativeA11yHostOffset(a11yHostX, a11yHostY);
      }
 
 -    public void gpuiShowKeyboard(int keyboardType, long session) {
@@ -64,8 +48,17 @@ index ac45129..a053691 100644
 +                    | (multiline ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE));
              input.requestFocus();
 -            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
--            imm.restartInput(input);
--            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+-            // A proxy added and focused in this same pass has not been laid out, and the IME
+-            // does not treat it as the served view yet, so restarting input and showing the
+-            // keyboard right away are ignored: the first text field never got a keyboard on
+-            // some phones. Do both on the proxy's next turn of the UI loop, unless a hide (which
+-            // clears focus) came in first. The user tapped a text field, so ask explicitly:
+-            // some keyboards ignore SHOW_IMPLICIT.
+-            final InputProxy proxy = input;
+-            proxy.post(() -> {
+-                if (!proxy.hasFocus()) return;
+-                imm.restartInput(proxy);
+-                imm.showSoftInput(proxy, 0);
 +            input.post(() -> {
 +                if (session != lastSession || !input.isAttachedToWindow() || !input.hasFocus()) {
 +                    return;
@@ -76,9 +69,9 @@ index ac45129..a053691 100644
 +                        && input.getWindowInsetsController() != null) {
 +                    input.getWindowInsetsController().show(WindowInsets.Type.ime());
 +                } else {
-+                    ime.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
++                    ime.showSoftInput(input, 0);
 +                }
-+            });
+             });
          });
      }
 
@@ -107,7 +100,7 @@ index ac45129..a053691 100644
          });
      }
 
-@@ -80,9 +110,18 @@ public class GpuiInputActivity extends NativeActivity {
+@@ -290,9 +308,18 @@ public class GpuiInputActivity extends NativeActivity {
          private long session;
          private int depth;
          private boolean marked;
@@ -126,17 +119,19 @@ index ac45129..a053691 100644
              addTextChangedListener(new TextWatcher() {
                  public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                  public void onTextChanged(CharSequence s, int start, int before, int count) {}
-@@ -128,7 +167,8 @@ public class GpuiInputActivity extends NativeActivity {
+@@ -338,8 +365,9 @@ public class GpuiInputActivity extends NativeActivity {
          }
 
          @Override public boolean onKeyPreIme(int code, KeyEvent event) {
 -            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+-                nativeIme(session, 4, "", 0, 0);
 +            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
 +                    && code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
-                 nativeIme(session, 5, "", 0, 0);
++                nativeIme(session, 5, "", 0, 0);
              }
              return super.onKeyPreIme(code, event);
-@@ -203,11 +243,15 @@ public class GpuiInputActivity extends NativeActivity {
+         }
+@@ -413,11 +441,15 @@ public class GpuiInputActivity extends NativeActivity {
                  @Override public boolean sendKeyEvent(KeyEvent event) {
                      if (connectionSession != session) return false;
                      if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
@@ -154,7 +149,7 @@ index ac45129..a053691 100644
                          return true;
                      }
                      return super.sendKeyEvent(event);
-@@ -217,6 +261,8 @@ public class GpuiInputActivity extends NativeActivity {
+@@ -427,6 +459,8 @@ public class GpuiInputActivity extends NativeActivity {
                      if (action == EditorInfo.IME_ACTION_DONE) {
                          finishComposingText();
                          nativeIme(session, 4, "", 0, 0);
@@ -164,23 +159,48 @@ index ac45129..a053691 100644
                      }
                      return commitText("\n", 1);
 diff --git a/src/android/jni.rs b/src/android/jni.rs
-index c72bf2f..0fe7b9d 100644
+index 20dc268..6b9d816 100644
 --- a/src/android/jni.rs
 +++ b/src/android/jni.rs
-@@ -1562,8 +1562,10 @@ pub(crate) fn keyboard_dismissed() -> bool {
- /// Show the keyboard [`keyboard_hidden_by_user`] took away again.
- pub(crate) fn reshow_dismissed_keyboard() {
-     let dismissed = DISMISSED_KEYBOARD.lock().expect("poisoned").take();
--    if let Some(keyboard_type) = dismissed {
--        show_keyboard_android(keyboard_type);
+@@ -2010,6 +2010,37 @@ fn set_system_bar_appearance(
+ /// the IME back; see [`restore_keyboard`].
+ static SHOWN_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> = std::sync::Mutex::new(None);
+
++/// The keyboard the user hid (back) while its text input kept focus.
++///
++/// GPUI asks for the keyboard only when a text input *gains* focus, and the platform
++/// cannot blur it, so after a back-press the field stays focused with no keyboard and
++/// tapping it again changes nothing. [`super::window`] uses this to bring the keyboard
++/// back when a tap lands on the focused field. Cleared by any explicit show or hide.
++static DISMISSED_KEYBOARD: std::sync::Mutex<Option<crate::KeyboardType>> =
++    std::sync::Mutex::new(None);
++
++/// IME event 5: the system already hid the keyboard; remember it for a tap to undo.
++pub(crate) fn keyboard_hidden_by_user() {
++    let shown = SHOWN_KEYBOARD.lock().expect("poisoned").take();
++    if shown.is_some() {
++        *DISMISSED_KEYBOARD.lock().expect("poisoned") = shown;
++    }
++}
++
++pub(crate) fn keyboard_dismissed() -> bool {
++    DISMISSED_KEYBOARD.lock().expect("poisoned").is_some()
++}
++
++/// Show the keyboard [`keyboard_hidden_by_user`] took away again.
++pub(crate) fn reshow_dismissed_keyboard() {
++    let dismissed = DISMISSED_KEYBOARD.lock().expect("poisoned").take();
 +    match dismissed {
 +        Some(crate::KeyboardType::Default) => super::text_input::request_keyboard(),
 +        Some(keyboard_type) => show_keyboard_android(keyboard_type),
 +        None => {}
-     }
- }
-
-@@ -1575,15 +1577,28 @@ pub(crate) fn restore_keyboard() {
++    }
++}
++
+ /// Re-request the keyboard on the current Activity if one was showing.
+ ///
+ /// Called by [`super::host`] once a recreated Activity's surface is attached. A fresh
+@@ -2018,16 +2049,30 @@ pub(crate) fn restore_keyboard() {
      let keyboard_type = *SHOWN_KEYBOARD.lock().expect("poisoned");
      if let Some(keyboard_type) = keyboard_type {
          log::info!("restore_keyboard: re-showing {keyboard_type:?} on the new Activity");
@@ -208,9 +228,11 @@ index c72bf2f..0fe7b9d 100644
 +    masked: bool,
 +) {
      *SHOWN_KEYBOARD.lock().expect("poisoned") = Some(keyboard_type);
-     *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
++    *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
      let kind = match keyboard_type {
-@@ -1600,8 +1615,13 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+         crate::KeyboardType::Default => 0,
+         crate::KeyboardType::EmailAddress => 1,
+@@ -2042,8 +2087,13 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
          env.call_method(
              &activity,
              jni::jni_str!("gpuiShowKeyboard"),
@@ -226,16 +248,18 @@ index c72bf2f..0fe7b9d 100644
          )
          .map_err(|e| e.to_string())?;
          Ok(())
-@@ -1618,6 +1638,7 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+@@ -2061,7 +2111,9 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
  ///
  /// Invalidates queued IME callbacks and clears the native composition buffer.
  pub fn hide_keyboard_android() {
 +    super::text_input::cancel_keyboard_request();
      *SHOWN_KEYBOARD.lock().expect("poisoned") = None;
-     *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
++    *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
      let session = super::text_input::new_session();
+     let _ = with_env(|env| {
+         let activity = activity(env)?;
 diff --git a/src/android/text_input.rs b/src/android/text_input.rs
-index 9fb7639..a9c3c2c 100644
+index 756928d..a9c3c2c 100644
 --- a/src/android/text_input.rs
 +++ b/src/android/text_input.rs
 @@ -1,7 +1,8 @@
@@ -299,18 +323,16 @@ index 9fb7639..a9c3c2c 100644
  pub(super) struct ImeEvent {
      pub session: u64,
      pub kind: i32,
-@@ -47,18 +92,17 @@ pub(super) fn drain(
+@@ -46,11 +91,18 @@ pub(super) fn drain(
+         if event.session != SESSION.load(Ordering::Acquire) {
              continue;
          }
-         if event.kind == 5 {
--            // The user hid the keyboard (back) but the input keeps focus: unlike 4 this
--            // is not an Escape, which would close whatever owns the field (a search
--            // overlay, with its query). See `jni::keyboard_hidden_by_user`.
++        if event.kind == 5 {
 +            // Dismissing the IME keeps the search and its owning surface open.
-             finish_composition(slot);
-             super::jni::keyboard_hidden_by_user();
-             continue;
-         }
++            finish_composition(slot);
++            super::jni::keyboard_hidden_by_user();
++            continue;
++        }
          if event.kind == 4 {
              finish_composition(slot);
 +            super::jni::keyboard_hidden_by_user();
@@ -322,7 +344,7 @@ index 9fb7639..a9c3c2c 100644
                      modifiers: Modifiers::default(),
                  },
 diff --git a/src/android/window.rs b/src/android/window.rs
-index b602f37..39d9ad4 100644
+index 1aa29df..5375e08 100644
 --- a/src/android/window.rs
 +++ b/src/android/window.rs
 @@ -46,7 +46,7 @@ use raw_window_handle::{
@@ -334,7 +356,48 @@ index b602f37..39d9ad4 100644
  use std::collections::HashMap;
  use std::ffi::c_void;
  use std::ptr::NonNull;
-@@ -1444,6 +1444,8 @@ pub struct AndroidPlatformWindow {
+@@ -55,6 +55,40 @@ use std::sync::{Arc, OnceLock};
+
+ use super::{AndroidKeyEvent, Bounds, DevicePixels, Pixels, Point, Size, TouchPoint};
+
++/// A touch that ends within this distance of where it started is a tap, not a drag.
++fn is_tap_distance(start: gpui::Point<gpui::Pixels>, end: gpui::Point<gpui::Pixels>) -> bool {
++    let slop = f32::from(super::platform::gesture_tuning().touch_slop);
++    let (dx, dy) = (f32::from(end.x - start.x), f32::from(end.y - start.y));
++    dx * dx + dy * dy <= slop * slop
++}
++
++/// Whether `position` is on the row of the focused text input, judged by its caret.
++///
++/// The input handler exposes text geometry, not the field's frame; the caret's line is
++/// a close enough stand-in for a single-line field, and stops a tap anywhere else on
++/// screen from popping the keyboard back up.
++fn tap_hits_focused_input(
++    slot: &Rc<RefCell<Option<PlatformInputHandler>>>,
++    position: gpui::Point<gpui::Pixels>,
++) -> bool {
++    // No RefCell borrow may span the handler's GPUI update; same pattern as `text_input`.
++    let Some(mut handler) = slot.borrow_mut().take() else {
++        return false;
++    };
++    let caret = handler
++        .selected_text_range(false)
++        .and_then(|selection| handler.bounds_for_range(selection.range));
++    let mut current = slot.borrow_mut();
++    if current.is_none() {
++        *current = Some(handler);
++    }
++    const ROW_SLOP: f32 = 16.;
++    caret.is_some_and(|caret| {
++        let y = f32::from(position.y);
++        y >= f32::from(caret.top()) - ROW_SLOP && y <= f32::from(caret.bottom()) + ROW_SLOP
++    })
++}
++
+ /// Lightweight, owned window handle for wgpu surface creation.
+ /// Stores the raw ANativeWindow pointer and implements the traits
+ /// required by `WgpuRenderer::new` (`Clone + Debug + Send + Sync + 'static`).
+@@ -1392,6 +1426,8 @@ pub struct AndroidPlatformWindow {
      window: Arc<AndroidWindow>,
      display: Option<Rc<dyn PlatformDisplay>>,
      input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
@@ -343,7 +406,7 @@ index b602f37..39d9ad4 100644
      ime_input_callback:
          Arc<Mutex<Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult + Send>>>,
      title: String,
-@@ -1456,6 +1458,8 @@ impl AndroidPlatformWindow {
+@@ -1407,6 +1443,8 @@ impl AndroidPlatformWindow {
              window,
              display,
              input_handler: Rc::new(RefCell::new(None)),
@@ -351,8 +414,8 @@ index b602f37..39d9ad4 100644
 +            multiline_editor: Rc::new(Cell::new(false)),
              ime_input_callback: Arc::new(Mutex::new(Box::new(|_| DispatchEventResult::default()))),
              title: String::new(),
-         }
-@@ -1562,6 +1566,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+             a11y: RefCell::new(None),
+@@ -1548,6 +1586,11 @@ impl PlatformWindow for AndroidPlatformWindow {
      }
 
      fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
@@ -364,7 +427,7 @@ index b602f37..39d9ad4 100644
          *self.input_handler.borrow_mut() = Some(input_handler);
      }
 
-@@ -1572,13 +1581,18 @@ impl PlatformWindow for AndroidPlatformWindow {
+@@ -1575,13 +1618,18 @@ impl PlatformWindow for AndroidPlatformWindow {
      fn text_input_state_changed(&self, change: gpui::TextInputStateChange) {
          match change {
              gpui::TextInputStateChange::FocusGained => {
@@ -381,10 +444,10 @@ index b602f37..39d9ad4 100644
 +            .set(config.input_action == gpui::TextInputAction::Enter);
 +    }
 +
-     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
-         let handlers =
-             super::accessibility::Handlers::new(callbacks, self.window.host.get().copied());
-@@ -1652,9 +1666,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn prompt(
+         &self,
+         _level: PromptLevel,
+@@ -1642,9 +1690,11 @@ impl PlatformWindow for AndroidPlatformWindow {
      fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
          let input_handler = Rc::clone(&self.input_handler);
          let input_callback = Arc::clone(&self.ime_input_callback);
@@ -395,4 +458,74 @@ index b602f37..39d9ad4 100644
 +            super::text_input::show_requested_keyboard(&input_handler, multiline_editor.get());
              callback(options);
          });
+         // PlatformWindow gives us Box<dyn FnMut(...)> (not Send).
+@@ -1678,14 +1728,51 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn on_input(&self, callback: Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult>) {
+         let input_handler = Rc::clone(&self.input_handler);
+         let mut callback = callback;
+-        let callback: Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult> = Box::new(
+-            move |event| {
+-                if matches!(&event, gpui::PlatformInput::Touch(touch) if touch.phase == gpui::TouchPhase::Started)
+-                {
+-                    // Apply any last IME update to the old input before a tap can
+-                    // change focus. A new native session rejects late IME callbacks.
+-                    super::text_input::drain(&input_handler, &mut callback);
+-                    super::text_input::finish_composition(&input_handler);
++        // Where the current single-finger touch started, to tell a tap from a drag.
++        let mut contact_count = 0usize;
++        let mut tap_start: Option<(gpui::TouchId, gpui::Point<gpui::Pixels>)> = None;
++        let callback: Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult> =
++            Box::new(move |event| {
++                if let gpui::PlatformInput::Touch(touch) = &event {
++                    match touch.phase {
++                        gpui::TouchPhase::Started => {
++                            contact_count += 1;
++                            if contact_count == 1 {
++                                // Finish composition before a tap can move focus.
++                                super::text_input::drain(&input_handler, &mut callback);
++                                super::text_input::finish_composition(&input_handler);
++                                tap_start = Some((touch.id, touch.position));
++                            } else {
++                                // A pinch must never reopen a dismissed keyboard.
++                                tap_start = None;
++                            }
++                        }
++                        gpui::TouchPhase::Moved => {
++                            if tap_start.is_some_and(|(id, start)| {
++                                id == touch.id && !is_tap_distance(start, touch.position)
++                            }) {
++                                tap_start = None;
++                            }
++                        }
++                        gpui::TouchPhase::Ended => {
++                            contact_count = contact_count.saturating_sub(1);
++                            // The user hid the keyboard with back while the field kept
++                            // focus (see `jni::keyboard_hidden_by_user`): tapping that
++                            // field again must bring the keyboard back, as on a native
++                            // EditText. Checked before GPUI handles the tap, against the
++                            // input that is focused now.
++                            if tap_start.take().is_some_and(|(id, _)| id == touch.id)
++                                && super::jni::keyboard_dismissed()
++                                && tap_hits_focused_input(&input_handler, touch.position)
++                            {
++                                super::jni::reshow_dismissed_keyboard();
++                            }
++                        }
++                        gpui::TouchPhase::Cancelled => {
++                            contact_count = contact_count.saturating_sub(1);
++                            tap_start = None;
++                        }
++                    }
+                 }
+                 let key_text = key_down_text(&event).map(str::to_owned);
+                 let result = callback(event);
+@@ -1709,8 +1796,7 @@ impl PlatformWindow for AndroidPlatformWindow {
+                     }
+                 }
+                 result
+-            },
+-        );
++            });
+         // Bridge AndroidWindow touch/key callbacks → gpui::PlatformInput.
+         //
          // PlatformWindow gives us Box<dyn FnMut(...)> (not Send).

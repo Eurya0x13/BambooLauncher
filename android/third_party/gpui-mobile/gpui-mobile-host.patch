@@ -1,0 +1,116 @@
+diff --git a/src/android/host.rs b/src/android/host.rs
+index ec706de..9c0df35 100644
+--- a/src/android/host.rs
++++ b/src/android/host.rs
+@@ -71,8 +71,12 @@ static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
+ /// Set once the render thread is running; guards against a second spawn.
+ static STARTED: OnceLock<()> = OnceLock::new();
+
+-/// Cleared by the render thread once it has released the outgoing surface.
+-static SURFACE_RELEASED: AtomicBool = AtomicBool::new(true);
++/// Opt in before the first surface. Ordinary application hosts remain opaque.
++static OVERLAY: AtomicBool = AtomicBool::new(false);
++
++pub fn enable_overlay() {
++    OVERLAY.store(true, Ordering::Release);
++}
+
+ /// Scale factor of the current surface (`f32` bits), for the platform-view hit test
+ /// in [`motion_event`], which runs on the Java UI thread and must not touch the window.
+@@ -95,7 +99,7 @@ enum Command {
+         window: NativeWindow,
+         scale: f32,
+     },
+-    SurfaceDestroyed,
++    SurfaceDestroyed(std::sync::mpsc::Sender<()>),
+     Resumed,
+     Paused,
+     /// Input arrives on the Java UI thread but GPUI may only be touched from the
+@@ -219,16 +223,17 @@ fn render_thread(launch: Launch) {
+                 Command::SurfaceCreated { window, scale } => {
+                     on_surface_created(&platform, window, scale, &mut app);
+                 }
+-                Command::SurfaceDestroyed => {
++                Command::SurfaceDestroyed(done) => {
+                     if let Some(win) = platform.primary_window() {
+                         // Keeps the renderer (and its atlas) alive; only the surface goes.
+                         win.term_window();
+                     }
+                     CURRENT_SURFACE.store(std::ptr::null_mut(), Ordering::SeqCst);
+-                    SURFACE_RELEASED.store(true, Ordering::SeqCst);
++                    let _ = done.send(());
+                 }
+                 Command::Resumed => {
+                     platform.did_become_active();
++                    super::frame_source::resume();
+                     if let Some(win) = platform.primary_window() {
+                         win.set_active(true);
+                     }
+@@ -288,8 +293,6 @@ fn on_surface_created(
+     scale: f32,
+     app: &mut HostApp,
+ ) {
+-    SURFACE_RELEASED.store(false, Ordering::SeqCst);
+-
+     let incoming = window.ptr().as_ptr();
+     if CURRENT_SURFACE.load(Ordering::SeqCst) == incoming {
+         // `surfaceChanged` for a surface we are already rendering into: the size may
+@@ -319,7 +322,7 @@ fn on_surface_created(
+     }
+
+     // First surface: create the window, then let the host build its UI.
+-    match platform.open_window(window, scale, false) {
++    match platform.open_window(window, scale, OVERLAY.load(Ordering::Acquire)) {
+         Ok(win) => {
+             CURRENT_SURFACE.store(incoming, Ordering::SeqCst);
+             win.set_active(true);
+@@ -353,19 +356,11 @@ pub fn surface_created(window: NativeWindow, scale: f32) {
+ /// framework, otherwise the `Surface` is torn down underneath a thread that may be
+ /// inside `ANativeWindow_lock`.
+ pub fn surface_destroyed() {
+-    post(Command::SurfaceDestroyed);
+-
+-    // Bounded wait: a stuck render thread must not turn into an ANR. 2 s is far below
+-    // the 5 s input-dispatch timeout while being far above a worst-case frame.
+-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+-    while !SURFACE_RELEASED.load(Ordering::SeqCst) {
+-        if std::time::Instant::now() >= deadline {
+-            log::error!(
+-                "gpui-main: timed out waiting for the render thread to release the surface"
+-            );
+-            return;
+-        }
+-        std::thread::sleep(Duration::from_micros(200));
++    // A create may still be queued. Wait for this exact detach, never a previous one.
++    let (done, released) = std::sync::mpsc::channel();
++    post(Command::SurfaceDestroyed(done));
++    if released.recv_timeout(Duration::from_secs(2)).is_err() {
++        log::error!("gpui-main: timed out waiting for surface release");
+     }
+ }
+
+@@ -380,6 +375,15 @@ pub fn surface_destroyed() {
+ /// Returns `false` when the touch lands on a platform view. The host should then
+ /// return `false` from `onTouchEvent` so the Java view hierarchy handles it.
+ pub fn motion_event(action: u32, action_index: usize, pointers: &[Pointer]) -> bool {
++    motion_event_at(action, action_index, pointers, 0)
++}
++
++pub fn motion_event_at(
++    action: u32,
++    action_index: usize,
++    pointers: &[Pointer],
++    event_time_ns: i64,
++) -> bool {
+     let registry = crate::platform_view::PlatformViewRegistry::global();
+     if registry.active_view_count() > 0 {
+         let primary_index = match action {
+@@ -406,6 +410,8 @@ pub fn motion_event(action: u32, action_index: usize, pointers: &[Pointer]) -> b
+             _ => continue,
+         };
+         post(Command::Touch(TouchPoint {
++            event_time_ns,
++            predicted_position: None,
+             id: pointer.id,
+             x: pointer.x,
+             y: pointer.y,

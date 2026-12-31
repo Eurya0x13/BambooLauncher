@@ -48,6 +48,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name="dev.gpui.mobile.GpuiOpener"
+            android:authorities="com.eurya0x13.bamboo.launcher.gpui.opener"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name="dev.gpui.mobile.GpuiPathPicker"
             android:exported="false"
