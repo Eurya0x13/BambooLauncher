@@ -3,7 +3,7 @@
 mod label;
 mod sliders;
 
-use super::ControlsEditor;
+use super::{ControlsEditor, icons};
 use crate::control_binding as binding;
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, Continuous as _, ControlSize, Curve, IconName,
@@ -12,7 +12,8 @@ use crate::design_system::{
 use bamboo_core::{
     editor::{Canvas, Editor, Target},
     touch_controls::{
-        MAX_WIDGETS, TouchWidget, TriggerMode, WidgetKind, WidgetShape, WidgetVisibility,
+        MAX_WIDGETS, TouchWidget, TriggerMode, WidgetIcon, WidgetKind, WidgetShape,
+        WidgetVisibility,
     },
 };
 use bamboo_ui_widgets::{
@@ -163,7 +164,9 @@ impl ControlsEditor {
         }
         if target == Target::Input || (details && widget.kind != WidgetKind::Joystick) {
             if target != Target::Input {
-                section = pane.bindings(section, &widget);
+                section = pane
+                    .bindings(section, &widget)
+                    .child(pane.icons(widget.icon));
             }
             section = section.child(pane.shape(widget.shape));
         }
@@ -284,6 +287,51 @@ impl Pane<'_, '_> {
             edit,
             self.cx,
         ))
+    }
+
+    fn icons(&self, current: Option<WidgetIcon>) -> Div {
+        let choices = icons::choices();
+        let active = choices
+            .iter()
+            .find(|(icon, _)| Some(*icon) == current)
+            .map_or("", |(_, name)| *name);
+        let text = Button::new("control-use-text", tr!("使用文字"))
+            .size(ControlSize::Small)
+            .variant(ButtonVariant::Ghost)
+            .selected(current.is_none())
+            .on_click(self.action(|view, _, _| {
+                view.model.edit(|w| w.icon = None);
+            }));
+        let grid = row()
+            .w_full()
+            .flex_wrap()
+            .gap_0()
+            .justify_center()
+            .children(
+                choices
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (icon, name))| {
+                        let button =
+                            Button::icon_only(("control-icon", index), name, icons::glyph(icon))
+                                .variant(ButtonVariant::Ghost)
+                                .selected(Some(icon) == current)
+                                .on_click(self.action(move |view, _, _| {
+                                    view.model.edit(|w| w.icon = Some(icon));
+                                }));
+                        row()
+                            .size(ui_length(CONTROL_TOUCH_MIN_TARGET))
+                            .flex_none()
+                            .justify_center()
+                            .child(button)
+                    }),
+            );
+        column()
+            .w_full()
+            .gap_0()
+            .py(ui_length(SPACE_S2))
+            .child(SettingRow::control(tr!("按钮图标"), active, text, self.cx))
+            .child(grid)
     }
 
     fn shape(&self, shape: WidgetShape) -> Select {

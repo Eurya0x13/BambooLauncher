@@ -136,6 +136,41 @@ impl TouchLookSettings {
     }
 }
 
+/// Stable profile identifiers. Only the UI maps these to bundled artwork.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetIcon {
+    Up,
+    Left,
+    Down,
+    Right,
+    Jump,
+    Sneak,
+    Sprint,
+    Inventory,
+    Mine,
+    Place,
+    Attack,
+    Shield,
+    Bow,
+    Aim,
+    Perspective,
+    Chat,
+}
+
+impl WidgetIcon {
+    // A newer profile can name an icon this version doesn't ship. Preserve the
+    // label and the rest of the layout even if this optional value is malformed.
+    fn read<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Option<Self>, D::Error> {
+        let value = serde_json::Value::deserialize(source)?;
+        Ok(if value.is_string() {
+            Self::deserialize(value).ok()
+        } else {
+            None
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TouchWidget {
@@ -151,6 +186,12 @@ pub struct TouchWidget {
     pub opacity: f32,
     pub shape: WidgetShape,
     pub label: String,
+    // The old preset fingerprints are hashes of serialized widget lists.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "WidgetIcon::read"
+    )]
+    pub icon: Option<WidgetIcon>,
     pub description: String,
     pub binding: i32,
     pub trigger: TriggerMode,
@@ -177,6 +218,7 @@ impl Default for TouchWidget {
             opacity: 0.78,
             shape: WidgetShape::Rounded,
             label: String::new(),
+            icon: None,
             description: String::new(),
             binding: BINDING_NONE,
             trigger: TriggerMode::Hold,
@@ -208,6 +250,9 @@ impl TouchWidget {
         self.opacity = finite_or(self.opacity, 0.78).clamp(0.15, 1.0);
         self.deadzone = finite_or(self.deadzone, 0.18).clamp(0.08, 0.45);
 
+        if self.kind == WidgetKind::Joystick {
+            self.icon = None;
+        }
         if self.label.len() > 64 {
             self.label = self.label.chars().take(24).collect();
         }

@@ -220,7 +220,7 @@ impl ControlsEditor {
                     Target::Input => IconName::Keyboard,
                     Target::Settings => IconName::Settings,
                     _ if w.kind == WidgetKind::Joystick => IconName::Orbit,
-                    _ => IconName::Square,
+                    _ => w.icon.map(icons::glyph).unwrap_or(IconName::Square),
                 };
                 Some((Action::Choose(t), name.into(), glyph))
             })

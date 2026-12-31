@@ -3,6 +3,7 @@ mod backdrop;
 mod board;
 #[cfg(target_os = "android")]
 pub(crate) use board::{hud_room, live_board};
+mod icons;
 mod inspector;
 mod tools;
 

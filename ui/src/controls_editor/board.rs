@@ -297,13 +297,22 @@ impl Face {
                 )
             }
             Target::Widget(_) => {
-                let label = if w.label.is_empty() { "?" } else { &w.label };
-                let scale = live.map_or(1., |window| label_scale(label, rect, round, window));
-                tile.child(TEXT_ACTION.label_scaled(
-                    div().min_w_0().truncate().text_center(),
-                    label.to_owned(),
-                    scale,
-                ))
+                if let Some(icon) = w.icon {
+                    // Widget bounds are in game dp, independent of launcher text scaling.
+                    let side = px(rect.width.min(rect.height) * 0.5);
+                    tile.child(
+                        crate::design_system::control_glyph(icons::glyph(icon), ICON_MEDIUM)
+                            .size(side),
+                    )
+                } else {
+                    let label = if w.label.is_empty() { "?" } else { &w.label };
+                    let scale = live.map_or(1., |window| label_scale(label, rect, round, window));
+                    tile.child(TEXT_ACTION.label_scaled(
+                        div().min_w_0().truncate().text_center(),
+                        label.to_owned(),
+                        scale,
+                    ))
+                }
             }
         };
         if selected && matches!(target, Target::Widget(_)) {
