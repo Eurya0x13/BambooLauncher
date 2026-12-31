@@ -52,6 +52,24 @@ fn fraction(value: i32, total: i32) -> Option<f32> {
     (total > 0).then(|| value.clamp(0, total) as f32 / total as f32)
 }
 
+#[derive(Debug, PartialEq)]
+enum Lane {
+    Done,
+    Working(Option<f32>),
+    Future,
+}
+
+fn lane(index: i32, plan: i32, done: i32, completed: i32, total: i32) -> Lane {
+    if plan <= 0 {
+        return Lane::Working(None);
+    }
+    match index.cmp(&done) {
+        std::cmp::Ordering::Less => Lane::Done,
+        std::cmp::Ordering::Equal => Lane::Working(fraction(completed, total)),
+        std::cmp::Ordering::Greater => Lane::Future,
+    }
+}
+
 fn insets(safe: [i32; 4], density: f32, padding: f32) -> [f32; 4] {
     let [left, top, right, bottom] = safe.map(|n| n.max(0) as f32 / density);
     let gutter = |n: f32| (n + padding).max(logical::SPACE_S4);
@@ -89,44 +107,58 @@ impl Startup {
         colors
     }
 
-    fn bar(&self, overall: bool, colors: Palette) -> impl gpui_kit::IntoElement {
+    fn progress_bar(&self, colors: Palette) -> impl gpui_kit::IntoElement {
         let p = &self.progress;
-        let (key, label, value) = if overall {
-            (
-                ("startup-overall", p.plan as usize),
-                &self.overall,
-                fraction(p.milestones, p.plan),
-            )
-        } else {
-            // A stage or denominator change must not animate from the old total.
-            let stage = ((p.stage as u64) << 32) | (p.total as u32 as u64);
-            (
-                ("startup-stage", stage as usize),
-                &self.detail,
-                fraction(p.completed, p.total),
-            )
-        };
-        let bar = div()
-            .id(key)
-            .relative()
+        let track = px(self.track);
+        let mut bar = row()
+            .id("startup-overall")
             .w_full()
-            .flex_none()
-            .h(px(self.track))
-            .bg(colors.surface_pressed)
-            .overflow_hidden()
-            .g2(Curve::Pill)
+            .gap(SPACE_S1)
+            .h(track)
             .role(Role::ProgressIndicator)
-            .aria_label(label.clone());
-        if let Some(fraction) = value {
-            bar.aria_min_numeric_value(0.)
-                .aria_max_numeric_value(100.)
-                .aria_numeric_value(f64::from(fraction) * 100.)
-                .child(progress_fill(key.into(), fraction, colors.accent))
-        } else if !overall {
-            bar.child(progress_sweep("startup-wait", colors.accent))
-        } else {
-            bar
+            .aria_label(self.overall.clone());
+        if p.plan > 0 {
+            bar = bar
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value(f64::from(p.plan))
+                .aria_numeric_value(f64::from(p.milestones));
         }
+
+        // Before the JVM reports the plan there is only one indeterminate track.
+        for i in 0..p.plan.max(1) {
+            let mut segment = div()
+                .flex_1()
+                .relative()
+                .h(track)
+                .bg(colors.surface_pressed)
+                .overflow_hidden()
+                .g2(Curve::Pill);
+            match lane(i, p.plan, p.milestones, p.completed, p.total) {
+                Lane::Done => segment = segment.bg(colors.accent),
+                Lane::Future => {}
+                Lane::Working(value) => {
+                    let key = ((p.stage as u64) << 32) | p.total as u32 as u64;
+                    let id = ("startup-stage", key as usize);
+                    let mut stage = segment
+                        .id(id)
+                        .role(Role::ProgressIndicator)
+                        .aria_label(self.detail.clone());
+                    if let Some(percent) = value {
+                        stage = stage
+                            .aria_min_numeric_value(0.)
+                            .aria_max_numeric_value(100.)
+                            .aria_numeric_value(f64::from(percent) * 100.)
+                            .child(progress_fill(id.into(), percent, colors.accent));
+                    } else {
+                        stage = stage.child(progress_sweep("startup-wait", colors.accent));
+                    }
+                    bar = bar.child(stage);
+                    continue;
+                }
+            }
+            bar = bar.child(segment);
+        }
+        bar
     }
 
     pub fn render(&self, window: &Window, cx: &App) -> Div {
@@ -136,106 +168,92 @@ impl Startup {
         let viewport = window.viewport_size();
         let width = (f32::from(viewport.width) - left - right).max(1.);
         let height = (f32::from(viewport.height) - top - bottom).max(1.);
-        let short = height <= BREAKPOINT_LANDSCAPE_HEIGHT;
         let scale = f32::from(window.rem_size()) / 16.;
-        let text_scale = if short {
-            scale.min(1.)
-        } else {
-            scale.min(1.25)
-        };
-        let panel_width = (width * 0.64)
+        let factor = scale.clamp(1., 1.25);
+        let text_scale = factor / scale;
+        let panel_width = (width * 0.54)
             .clamp(
                 f32::from(LAYOUT_ALERT_WIDTH),
                 f32::from(LAYOUT_DIALOG_WIDTH),
             )
             .min(width);
-        let wordmark = (width * 0.085)
-            .min(height * 0.145)
-            .min(logical::METRIC_BRAND_MARK * 2.);
-        let title = TEXT_HERO.label_scaled(
-            div().text_center().flex_none().whitespace_nowrap(),
-            self.title.clone(),
-            wordmark / (scale * f32::from(TEXT_HERO.size)),
-        );
-        let caption = |name: &str, value: &str, ink: Hsla| {
-            let text = |text: &str, slot: Div| {
-                TEXT_DETAIL.label_scaled(slot, text.to_owned(), text_scale / scale)
-            };
-            row()
-                .w_full()
-                .gap(SPACE_S2)
-                .child(text(name, div().min_w_0().flex_1()))
-                .child(text(value, div().flex_none().text_color(ink)))
-        };
-        let panel = column()
-            .w(px(panel_width))
-            .flex_none()
-            .gap(SPACE_TIGHT)
-            .px(if short { SPACE_S4 } else { SPACE_S5 })
-            .py(if short { SPACE_COMPACT } else { SPACE_S4 })
-            .bg(colors.surface)
-            .g2(Curve::Panel)
-            .child(
-                caption(&self.overall, &p.stages, colors.accent)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD),
-            )
-            .child(self.bar(true, colors))
-            .child(caption(&p.label, &p.count, colors.text_muted).mt(if short {
-                SPACE_MICRO
-            } else {
-                SPACE_S2
-            }))
-            .child(self.bar(false, colors));
-        let gap = if short {
-            SPACE_TIGHT
-        } else {
-            px(height / 16.).clamp(SPACE_S4, SPACE_S10)
-        };
-        let center = column()
-            .flex_1()
-            .min_h_0()
-            .items_center()
-            .justify_center()
-            .gap(gap)
-            .child(title)
-            .child(panel);
-
+        let compact = height < f32::from(TEXT_HERO.line_height) * 6. * factor;
         let mark = if luminance(colors.canvas) < 0.3 {
             "desktop/bamboo-dark.png"
         } else {
             "desktop/bamboo-light.png"
         };
-        let side = (width * 0.08)
-            .min(height * 0.16)
-            .clamp(logical::METRIC_BRAND_MARK, logical::SPACE_S10 * 2.);
+        let side = (height * 0.22)
+            .min(width * 0.22)
+            .clamp(logical::METRIC_BRAND_MARK, logical::METRIC_BRAND_MARK * 2.);
         let shift = if !cx.reduce_motion() && window.is_visible() && window.is_window_active() {
             window.request_animation_frame();
             side * sway(self.start.elapsed().as_secs_f32())
         } else {
             0.
         };
-        let notice = column()
-            .flex_1()
-            .gap(SPACE_S1)
-            .child(TEXT_LABEL.label_scaled(div(), self.copyright.clone(), text_scale / scale))
-            .child(TEXT_CAPTION.label_scaled(
-                div().text_color(colors.text_muted),
-                self.affiliation.clone(),
-                text_scale / scale,
+        let logo = img(mark)
+            .flex_none()
+            .size(px(side))
+            .relative()
+            .left(px(shift));
+        let title_size = (height * 0.085)
+            .min(width * 0.085)
+            .clamp(f32::from(TEXT_CARD_TITLE.size), f32::from(TEXT_HERO.size));
+        let title = TEXT_HERO.label_scaled(
+            div().flex_none().whitespace_nowrap(),
+            self.title.clone(),
+            title_size / (scale * f32::from(TEXT_HERO.size)),
+        );
+        let brand = if compact {
+            row().justify_center()
+        } else {
+            column().items_center().gap(SPACE_S2)
+        }
+        .child(logo)
+        .child(title);
+
+        let status = row()
+            .w_full()
+            .gap(SPACE_S2)
+            .child(TEXT_ACTION.label_scaled(
+                div().min_w_0().truncate(),
+                p.label.clone(),
+                text_scale,
+            ))
+            .child(TEXT_ACTION.label_scaled(
+                div().flex_none().text_color(colors.accent),
+                p.count.clone(),
+                text_scale,
+            ))
+            .child(div().flex_1())
+            .child(TEXT_LABEL.label_scaled(
+                div().flex_none().text_color(colors.text_muted),
+                p.stages.clone(),
+                text_scale,
             ));
-        let footer = row()
+        let progress = column()
+            .w(px(panel_width))
+            .gap(SPACE_S2)
+            .child(status)
+            .child(self.progress_bar(colors));
+        let center = column()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap(if compact { SPACE_S3 } else { SPACE_S8 })
+            .child(brand)
+            .child(progress);
+
+        let footer = column()
             .w_full()
             .flex_none()
-            .gap(SPACE_S4)
-            .items_end()
-            .child(notice)
-            .child(
-                img(mark)
-                    .flex_none()
-                    .size(px(side))
-                    .relative()
-                    .left(px(shift)),
-            );
+            .gap(SPACE_MICRO)
+            .text_center()
+            .text_color(colors.text_muted)
+            .child(TEXT_CAPTION.label_scaled(div(), self.copyright.clone(), text_scale))
+            .child(TEXT_CAPTION.label_scaled(div(), self.affiliation.clone(), text_scale));
         column()
             .size_full()
             .gap(SPACE_S2)
@@ -254,6 +272,16 @@ impl Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_current_milestone_uses_the_stage_reading() {
+        assert_eq!(lane(0, 0, 1, 0, 0), Lane::Working(None));
+        assert_eq!(lane(0, 4, 2, 25, 100), Lane::Done);
+        assert_eq!(lane(2, 4, 2, 25, 100), Lane::Working(Some(0.25)));
+        assert_eq!(lane(3, 4, 2, 25, 100), Lane::Future);
+        assert_eq!(lane(3, 4, 3, 0, 0), Lane::Working(None));
+        assert_eq!(lane(3, 4, 4, 0, 0), Lane::Done);
+    }
 
     #[test]
     fn only_measured_progress_gets_a_percentage() {
