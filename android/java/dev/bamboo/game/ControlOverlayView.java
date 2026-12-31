@@ -95,6 +95,7 @@ public final class ControlOverlayView extends View {
     private float joyOriginX, joyOriginY, joyKnobX, joyKnobY, joyRadius;
     private boolean joyW, joyA, joyS, joyD;
     private float joyTargetY;
+    private float joyRearmY = Float.POSITIVE_INFINITY;
     private boolean joySprintHeld, joySprintArmed;
     private boolean walkPending;
     private final Runnable resumeWalk = () -> {
@@ -301,6 +302,7 @@ public final class ControlOverlayView extends View {
             // Keep each pointer's owner and the joystick origin until UP or CANCEL.
             updateSafeInsets(insets);
             recomputeLayout();
+            refreshSprintTarget();
             for (int i = 0; i < MAX_POINTERS; i++) {
                 if (pRole[i] != ROLE_SWIPE_BUTTON) continue;
 
@@ -786,14 +788,41 @@ public final class ControlOverlayView extends View {
 
         joyTargetY = w.sprintLock ? sprintTargetY(widgetIndex, joyOriginX, joyOriginY, joyRadius)
                 : Float.NaN;
+        joyRearmY = Float.POSITIVE_INFINITY;
         widgetPressed[widgetIndex] = 1;
         updateJoystick(x, y);
     }
 
-    // Solve once per gesture. The guide, highlight and release all use this same target.
+    // Keep the stick fixed. Only the guide and its hit test follow the safe area.
+    private void refreshSprintTarget() {
+        int index = joystickWidgetIndex;
+        if (index < 0 || !profile.controlAt(index).sprintLock) return;
+
+        float next = sprintTargetY(index, joyOriginX, joyOriginY, joyRadius);
+        if (Float.compare(next, joyTargetY) == 0) return;
+
+        joyTargetY = next;
+        int slot = joystickPointerSlot;
+        if (slot < 0) return; // Already locked. Relayout must not send any keys.
+
+        float y = pLastY[slot];
+        boolean inside = onSprintTarget(pLastX[slot], y);
+        joySprintArmed &= inside;
+        // UP repeats the last sample. A guide moving under a resting finger is not a pull.
+        joyRearmY = inside && !joySprintArmed ? y - 8f * density : Float.POSITIVE_INFINITY;
+    }
+
+    private boolean onSprintTarget(float x, float y) {
+        return y <= joyTargetY + SPRINT_TARGET_DP * density && insideControls(x, y)
+                && Math.abs(x - joyOriginX) <= joyRadius * 0.65f;
+    }
+
     private float sprintTargetY(int index, float cx, float cy, float radius) {
         float targetRadius = SPRINT_TARGET_DP * density;
         float margin = targetRadius + 6f * density;
+        if (cx - targetRadius < safeLeft || cx + targetRadius > getWidth() - safeRight) {
+            return Float.NaN;
+        }
         float y = Math.max(cy - SPRINT_TARGET_RADII * radius, safeTop + margin);
 
         for (int i = 0; i < widgetRects.size(); i++) {
@@ -806,6 +835,7 @@ public final class ControlOverlayView extends View {
         }
 
         // Never let a cramped floating origin turn ordinary forward movement into a lock.
+        if (y + targetRadius > getHeight() - safeBottom) return Float.NaN;
         return cy - y >= 1.32f * radius + targetRadius ? y : Float.NaN;
     }
 
@@ -854,8 +884,9 @@ public final class ControlOverlayView extends View {
         setJoystickKey('D', nextD, joyD);
         joyD = nextD;
 
-        joySprintArmed = sprint && !Float.isNaN(joyTargetY) &&
-                y <= joyTargetY + SPRINT_TARGET_DP * density && Math.abs(dx) <= joyRadius * 0.65f;
+        boolean onTarget = sprint && onSprintTarget(x, y);
+        joySprintArmed = onTarget && y <= joyRearmY;
+        if (!onTarget || joySprintArmed) joyRearmY = Float.POSITIVE_INFINITY;
 
         if (joySprintHeld != sprint) {
             joySprintHeld = sprint;
