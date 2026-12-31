@@ -43,12 +43,14 @@ Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执
 
 ## CurseForge 开发预览
 
-从仓库根目录构建桌面版后运行本地样例目录。预览使用临时实例目录。
+在仓库根目录构建桌面版后运行本地样例。下例使用 POSIX shell，显式指定 `fast` 产物和临时目录。Windows 的可执行文件名为 `bamboo-launcher.exe`。
 安装样例时，实际游戏文件仍可从 Mojang 和加载器渠道获取。
 
 ```sh
-cargo build-platform desktop --release
-python3 scripts/ui/curseforge_preview.py
+cargo build-platform desktop --profile fast --locked
+mkdir -p target/curseforge-preview
+TMPDIR="$PWD/target/curseforge-preview" python3 -B scripts/ui/curseforge_preview.py \
+  --binary target/fast/bamboo-launcher
 ```
 
 在应用的下载源中选择「CurseForge（预览）」。真实接口读取进程环境中的

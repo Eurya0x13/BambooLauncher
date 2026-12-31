@@ -7,10 +7,10 @@ Rust 构建。桌面脚本可同时使用 `bamboo.*` 的 Core 模块。
 
 ## 运行示例
 
-在仓库根目录运行。示例包含可以编辑的名称、进度预览和暂停选择框。
+先[准备上游依赖](../../docs/README.md#上游依赖补丁)，再在仓库根目录运行。示例包含可以编辑的名称、进度预览和暂停选择框。
 
 ```sh
-cargo run --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lua
+cargo run --profile fast --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lua
 ```
 
 入口执行脚本并打开它返回的窗口。这个版本支持桌面单窗口，脚本需由用户显式运行。
@@ -69,6 +69,8 @@ return ui.window({title = "配色预览"}, ui.column({
 角色会抛出 Lua 错误，已应用的配色继续生效。[颜色角色和主题文件格式](lua-themes.md)
 
 ### 内置对话框
+
+以下是第三方布局接入时的宿主要求。当前 `--run-lua-ui` 的配色仅作用于独立脚本窗口。
 
 选择实例图标、添加账户、下载 JRE 等内置对话框由 Bamboo 宿主定义。触发入口、
 标题、字段、动作、校验以及确认或取消的结果都沿用各自的原生流程。自定义布局

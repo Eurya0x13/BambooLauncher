@@ -5,7 +5,9 @@ Lua 布局通过 `require("bamboo.ui").setTheme({ ... })` 设置自身配色。
 
 ## 编写自己的主题
 
-布局可以用 `require` 读取独立的主题模块，再按布局当前外观调用 `setTheme`。
+桌面 `--run-lua-ui` 的 `require` 只查找宿主预加载的模块。可把下例的 `return {` 改成
+`local theme = {`，放在窗口脚本中，再调用 `require("bamboo.ui").setTheme(theme.dark)`
+或传入 `theme.light`。支持加载独立模块的自建宿主也可用 `require` 读取主题表。
 [Moonlight 示例](../examples/lua/moonlight-theme.lua) 返回包含 `name`、`dark` 和 `light` 的表。
 深浅两套配色按角色覆盖，省略的角色从对应的默认主题继承。
 
@@ -38,14 +40,16 @@ return {
 
 | 用途 | 可覆盖的角色 |
 | --- | --- |
-| 背景 | `canvas`、`surface`、`surface_raised`、`surface_hover`、`surface_pressed`、`surface_selected`、`surface_disabled` |
-| 文字和边框 | `text`、`text_muted`、`text_disabled`、`on_selected`、`border`、`border_control` |
-| 强调与焦点 | `accent`、`accent_hover`、`accent_pressed`、`on_accent`、`focus_ring` |
+| 背景 | `shell`、`canvas`、`surface`、`surface_raised`、`surface_highest`、`surface_bright`、`surface_hover`、`surface_pressed`、`surface_selected`、`surface_disabled` |
+| 文字和边框 | `text`、`text_muted`、`text_disabled`、`secondary_label`、`on_selected`、`border`、`border_control`、`outline` |
+| 容器与填充 | `on_primary_container`、`secondary_container`、`tertiary_fill` |
+| 强调与焦点 | `accent`、`accent_ink`、`accent_hover`、`accent_pressed`、`on_accent`、`focus_ring` |
 | 状态 | `success`、`info`、`warning`、`warning_fill`、`warning_fill_hover`、`warning_fill_pressed`、`on_warning`、`danger`、`danger_hover`、`danger_pressed`、`on_danger` |
 | 进度和浮层 | `memory_used`、`memory_allocated`、`scrim`、`shadow` |
 
 同时修改背景和文字时，可在布局或组件的实际运行界面检查对应深浅配色中的普通、禁用、
 悬停和聚焦状态。[默认颜色与对比度规则](../assets/design/tokens.toml)
 
-`surface_selected` 与 `on_selected` 搭配。旧主题只覆盖 `surface_selected` 或
-`accent` 时，选中前景继续取主题解析后的 `accent`。
+[颜色解析器](../../crates/design/src/design_system/custom_theme.rs)在覆盖 `surface_selected`
+而省略 `on_selected` 时，使用解析后的 `accent` 作为选中前景。只覆盖 `accent` 时保留默认
+`on_selected`，并自动推导图标色 `accent_ink`。

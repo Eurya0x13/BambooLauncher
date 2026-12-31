@@ -18,7 +18,9 @@
 
 ## 构建验证 APK
 
-构建目标为 ARM64，最低 API 为 29。准备 JDK 17、Android SDK Platform 34、
+构建目标为 ARM64，最低 API 为 29。以下按 Linux x86_64 主机说明，
+[原生库脚本](../../scripts/android/lwjgl3/build-native.sh)直接使用 NDK 的 `linux-x86_64` 工具链。
+准备 [Zig 0.16.0](../../scripts/android/ci-install-zig.sh)、JDK 17、Android SDK Platform 34、
 Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 `aarch64-linux-android` 目标。可用 `ANDROID_SDK_ROOT` 或 `ANDROID_NDK_HOME`
 指定工具链目录。
@@ -43,11 +45,23 @@ python3 -B -m unittest discover -s test/build-platform -p test_mobile_patches.py
 文件与目录选择、系统返回、触摸采样、输入法和游戏内透明 Host。补丁测试会从各个中间状态重放到发布树，
 并检查发布构建能拒绝额外改动。真机回归见[触摸检查](touch-validation.md)。
 验收步骤见[横屏软键盘编辑](../../ui/docs/DESIGN_SYSTEM.md#横屏软键盘编辑)。
-从仓库根目录执行以下命令，将 `PATH_TO_VALIDATION` 替换为验证目录。
+
+首次建立验证目录时，按 [CI 的验证签名步骤](../../.github/workflows/build-test.yml)准备本地测试密钥。
+已有 `apk/validation.jks` 时沿用原文件。以下命令使用上文的 `VALIDATION_DIR`，只适用于验证包。
 
 ```sh
-cargo build-platform android PATH_TO_VALIDATION
+: "${VALIDATION_DIR:?请先设置验证目录}"
+mkdir -p "$VALIDATION_DIR/apk"
+if [ ! -e "$VALIDATION_DIR/apk/validation.jks" ]; then
+  keytool -genkeypair -keystore "$VALIDATION_DIR/apk/validation.jks" -storepass android \
+    -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 \
+    -dname "CN=BambooLauncher CI"
+fi
+cargo build-platform android "$VALIDATION_DIR"
 ```
+
+默认制品为验证目录下的 `apk/BambooLauncher-android-arm64-validation.apk`。
+下文的 `PATH_TO_VALIDATION` 均替换为该验证目录。
 
 迭代启动器界面时，可以[安装一次开发壳](#免打包调试启动器)，此后只同步 Rust 库或设计令牌。
 

@@ -6,10 +6,10 @@ BambooLauncher 嵌入 PUC Lua 5.5.1。脚本通过 `require("bamboo.<模块名>"
 
 ## 运行脚本
 
-在仓库根目录用桌面启动器运行[组合示例](../examples/lua/main.lua)。
+先[准备上游依赖](../../docs/README.md#上游依赖补丁)，再在仓库根目录用桌面启动器运行[组合示例](../examples/lua/main.lua)。
 
 ```sh
-cargo run --locked -p bamboo-launcher -- --run-lua core/examples/lua/main.lua
+cargo run --profile fast --locked -p bamboo-launcher -- --run-lua core/examples/lua/main.lua
 ```
 
 示例输出平台、离线账户 UUID、默认完整性检查选项和可用加载器列表。把路径换成自己的
