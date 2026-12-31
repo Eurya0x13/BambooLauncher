@@ -1,25 +1,42 @@
 <h1 align="center">
-  <img src="ui/docs/previews/bamboo-launcher.svg" width="100%" alt="BambooLauncher">
+  <img src="ui/docs/previews/bamboo-launcher.svg" width="560" alt="BambooLauncher">
 </h1>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
-<p align="center">适用于 Windows、Linux 和 Android 的 Minecraft Java 版启动器</p>
+
+<p align="center">
+  <strong>一个实例，一座岛。</strong><br>
+  适用于 Windows、Linux 和 Android 的开源 Minecraft Java 版启动器
+</p>
 
 <p align="center">
   <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>下载桌面版</strong></a> ·
-  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>获取 Android 验证版</strong></a> ·
+  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>获取 Android 验证版</strong></a>
+</p>
+<p align="center">
+  <a href="#下载与安装">安装说明</a> ·
   <a href="#第一次启动">快速开始</a> ·
   <a href="#android">Android</a> ·
+  <a href="#排查与反馈">排查与反馈</a> ·
   <a href="#从源码构建">源码构建</a>
 </p>
 
-给常玩的生存服和新整合包各建一个**实例**，分别管理游戏版本、加载器、Java 和模组。下次打开首页，选中最近玩过的实例，点击「启动游戏」即可继续。
+[![Android 模拟器中的实例列表，三座小岛分别代表三个原版 1.21 示例实例](ui/docs/previews/android-list.webp)](ui/docs/previews/android-list.webp)
 
-[![Android 模拟器上的启动器首页，可新建或导入实例](ui/docs/previews/android-home.webp)](ui/docs/previews/android-home.webp)
+<p align="center"><sub>Android 模拟器 · 实例岛屿视图 · 示例数据</sub></p>
 
-- **搭配模组**　在 Modrinth 按游戏版本和加载器筛选，选好目标实例后直接安装。
-- **尝试更新**　升级整合包前创建实例恢复点，也可以只备份一个世界。
-- **和朋友联机**　按实例保存服务器地址，或通过陶瓦邀请好友加入本地世界。
+给常玩的生存服留一座岛，再开一座试试新整合包。每个**实例**单独配置游戏版本、加载器、Java 和模组。下次回到首页，从「最近游玩」选中熟悉的岛，点击「启动游戏」。
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>搭配模组</strong><br>在 Modrinth 按游戏版本和加载器筛选，把模组装进指定实例。</td>
+    <td width="50%" valign="top"><strong>更新前留一份备份</strong><br>为整个实例创建恢复点，或只备份一个世界。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>邀请朋友</strong><br>按实例保存服务器地址，或用陶瓦邀请朋友加入本地世界。</td>
+    <td width="50%" valign="top"><strong>排查模组冲突</strong><br>先检查实例健康状况，再用安全启动临时停用模组。</td>
+  </tr>
+</table>
 
 ## 下载与安装
 
@@ -32,13 +49,65 @@
 桌面版可在「设置 → 关于」检查更新。发布页还没有适用的软件包时，可以[从源码构建](#从源码构建)。
 
 > [!IMPORTANT]
-> Android 验证版与正式版使用不同签名，无法相互覆盖安装。卸载会删除应用专属数据，**切换前请先导出实例**。
+> Android 验证版与正式版使用不同签名，无法相互覆盖安装。卸载会删除应用专属数据，**切换前请先导出实例并另行备份需要保留的世界、触控布局和设置**；不要把只含清单的导出包当成完整备份。
 
 ## 第一次启动
 
 1. **添加账户。** 点击左下角的账户入口，选择「添加账户」。支持微软登录、离线账户和外置登录。
 2. **准备游戏。** 在首页点击「新建实例」，选择游戏版本和加载器。玩原版就选「不装，玩原版」。已有游戏目录或整合包时，可从「实例」页导入。
 3. **启动游戏。** 安装完成后，在首页选中实例，核对版本并点击「启动游戏」。桌面端缺少所需 Java 时，可在「设置 → Java 运行时」添加本地路径或下载 JRE。
+
+**更新前备份：** 在「工具 → 实例恢复点」创建快照。只备份一个世界时，打开「世界存档 → 备份管理」。
+
+## 桌面版预览
+
+先在实例概览核对游戏版本和加载器，再到「资源」筛选模组。安装前确认目标实例。点击截图可查看原图。
+
+| 桌面 · 实例概览 | 桌面 · 资源搜索 |
+| :---: | :---: |
+| [![桌面实例概览中的游戏版本、加载器、Java 要求与已安装内容](ui/docs/previews/launcher-overview.png)](ui/docs/previews/launcher-overview.png) | [![桌面资源页中的 Modrinth 搜索框和版本、加载器筛选项](ui/docs/previews/launcher-resources.png)](ui/docs/previews/launcher-resources.png) |
+
+在实例详情中管理模组、材质包和世界存档。[界面档案](ui/docs/previews/README.md)记录了截图时的布局，当前入口见[实例详情设计](ui/docs/DESIGN_SYSTEM.md#独立实例详情)。
+
+## Android
+
+桌面与 Android 共用 Rust 核心和 GPUI 界面。手机端接入原生触摸：窄屏上横滑工具栏即可找到更多操作，多选时按返回键先退出多选。
+
+| Android 模拟器 · 首页 | Android 模拟器 · 资源搜索 |
+| :---: | :---: |
+| [![Android 模拟器首页上的新建实例和导入按钮](ui/docs/previews/android-home.webp)](ui/docs/previews/android-home.webp) | [![Android 模拟器中的 Modrinth 搜索结果、筛选和安装按钮](ui/docs/previews/android-discover.webp)](ui/docs/previews/android-discover.webp) |
+
+- **边跑边转向。** 从经典二指、四指爪或滑切十字键开始，调整虚拟按键和 SVG 图标。把摇杆上推至「跑」标记并松手可锁定疾跑，按住动作键也能拖动转向。聊天可用系统输入法。详见[触控说明](android/docs/game-host.md#触控)。
+- **看清启动进度。** 从 Java 初始化到资源加载，[启动界面](android/docs/startup-progress.md)按阶段显示进度。具体阶段取决于游戏版本和加载器。
+- **查看游戏负载。** [性能浮窗](android/docs/game-host.md)显示帧率、CPU 和内存占用。系统请求回收内存时，启动器可释放缓存的岛屿场景。
+
+**真机验证。** 本页 Android 截图均来自模拟器。[旧版游戏真机记录](android/docs/lwjgl2-compat.md)另行确认了 Minecraft 1.8.9 和 1.12.2 保存后正常退出。
+
+<details>
+<summary><strong>Android 兼容性与随包 Java</strong></summary>
+
+Android 10 及以上，仅支持 ARM64。随包提供 BambooJDK 8、17、21 和 25。使用自定义临时目录时，不启用模组自带 JNI 库扫描。
+
+Android 普通实例可加载模组 JAR 中的 Linux ARM64 glibc JNI 库。Fabric 1.21.4 搭配原版 Simple Voice Chat 已验证可进入世界。随包 Java 8、17、21、25 均通过原版 LZ4 JNI 回归。详见 [Android 游戏宿主](android/docs/game-host.md#glibc-模组兼容)。
+
+</details>
+
+## 游玩指南
+
+<details>
+<summary><strong>多人联机与陶瓦邀请</strong></summary>
+
+已有服务器地址时，打开「多人联机 → 实例服务器」，选择目标实例后添加服务器。想和朋友一起玩本地存档时，可以用 [陶瓦联机](https://github.com/burningtnt/Terracotta)。
+
+| 房主 | 访客 |
+| --- | --- |
+| 选择目标实例并点击「创建房间」。进入世界后选择「对局域网开放」，等节点连通后点击「复制邀请」。 | 选择匹配的实例，把邀请粘贴到「加入朋友的房间」，点击「加入房间」。使用旧版陶瓦时，可请房主改发房间码。 |
+
+联机期间请保持启动器运行。建房会尝试陶瓦默认节点和 EasyTier 社区节点 `et.sumnight.top`。
+
+陶瓦房间支持 Windows、macOS、Linux 的 x86_64 和 ARM64，以及 Android ARM64。Android 仅转发游戏端口，无需系统 VPN 权限。
+
+</details>
 
 <details>
 <summary><strong>账户、皮肤与披风</strong></summary>
@@ -55,21 +124,8 @@
 
 </details>
 
-## Android
-
-桌面与 Android 共用 GPUI 界面，手机端接入 Android 原生触摸。窄屏下可以横滑工具栏找到更多操作。列表多选时，按一次系统返回键先退出多选。
-
-| 实例管理 · 示例数据 | 资源搜索 · Modrinth |
-| :---: | :---: |
-| [![岛屿视图中的三个示例实例](ui/docs/previews/android-list.webp)](ui/docs/previews/android-list.webp) | [![资源搜索结果、筛选入口与安装按钮](ui/docs/previews/android-discover.webp)](ui/docs/previews/android-discover.webp) |
-
-*页首和上方两张图片均来自 Android 模拟器，点击可查看大图。*
-
-- **操作与聊天**　按习惯摆放虚拟按键，为按键选择内置 SVG 图标。游戏聊天可使用系统输入法（IME）。
-- **启动进度**　从 Java 初始化到资源加载，按阶段查看[游戏启动进度](android/docs/startup-progress.md)。可显示的阶段取决于游戏版本和加载器。
-- **游戏表现**　开启[性能浮窗（HUD）](android/docs/game-host.md)查看帧率、CPU 和内存占用。系统要求回收内存时，启动器可释放缓存的岛屿场景。
-
-## 语言与外观
+<details>
+<summary><strong>语言与外观</strong></summary>
 
 桌面和 Android 的侧栏与设置页共用 Mochi 控件。打开设置后，可用搜索框按名称查找选项。
 
@@ -79,34 +135,15 @@
 | 游戏语言 | 在「设置 → 常规」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
 | 外观 | 在「设置 → 外观」切换深色、浅色或跟随系统，也可以更换主题色和壁纸。 |
 
-## 管理实例
+</details>
 
-在实例详情中，直接打开「模组」「材质包」或「世界存档」管理内容。要添加模组，在「资源」页筛选游戏版本和加载器，安装前确认目标实例。
-
-**准备更新整合包？** 先在「工具 → 实例恢复点」创建快照。只想备份一个世界时，打开「世界存档 → 备份管理」。
+## 排查与反馈
 
 **启动失败？** 先运行「工具 → 实例健康检查」。怀疑模组冲突时，用「安全启动」临时停用模组。在「日志」选择对应的启动时间，查看检查结果、游戏输出和退出原因。
 
 **磁盘快满了？** 在「设置 → 存储」查看[存储占用和目录明细](ui/docs/previews/settings-directories-after.png)。Linux 默认数据目录为 `~/.local/share/BambooLauncher`，共用文件在 `minecraft/`，实例配置与游戏目录在 `instances/`。
 
-## 多人联机
-
-已有服务器地址时，打开「多人联机 → 实例服务器」，选择目标实例后添加服务器。想和朋友一起玩本地存档时，可以用 [陶瓦联机](https://github.com/burningtnt/Terracotta)。
-
-| 房主 | 访客 |
-| --- | --- |
-| 选择目标实例并点击「创建房间」。进入世界后选择「对局域网开放」，等节点连通后点击「复制邀请」。 | 选择匹配的实例，把邀请粘贴到「加入朋友的房间」，点击「加入房间」。使用旧版陶瓦时，可请房主改发房间码。 |
-
-联机期间请保持启动器运行。建房会尝试陶瓦默认节点和 EasyTier 社区节点 `et.sumnight.top`。
-
-<details>
-<summary><strong>联机平台与 Android 模组兼容性</strong></summary>
-
-陶瓦房间支持 Windows、macOS、Linux 的 x86_64 和 ARM64，以及 Android ARM64。Android 仅转发游戏端口，无需系统 VPN 权限。
-
-Android 普通实例可加载模组 JAR 中的 Linux ARM64 glibc JNI 库。Fabric 1.21.4 搭配原版 Simple Voice Chat 已验证可进入世界。随包 Java 8、17、21、25 均通过原版 LZ4 JNI 回归。详见 [Android 游戏宿主](android/docs/game-host.md#glibc-模组兼容)。
-
-</details>
+在 [GitHub Issues](https://github.com/Eurya0x13/BambooLauncher/issues) 反馈时，请附上平台、启动器版本、游戏版本、加载器和复现步骤。Android 可参考[诊断采集指南](android/docs/collect-debug.md)。分享日志前请移除个人信息和凭据。
 
 ## 从源码构建
 
@@ -154,7 +191,7 @@ Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配�
 
 ## 开发文档
 
-桌面与 Android 共用 Rust 核心库和 GPUI 界面。按任务选择入口。
+以下文档主要使用简体中文。
 
 | 开发方向 | 参考资料 |
 | --- | --- |
