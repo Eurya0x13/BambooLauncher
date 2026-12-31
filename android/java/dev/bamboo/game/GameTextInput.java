@@ -89,6 +89,10 @@ final class GameTextInput extends SurfaceView {
         return session != 0;
     }
 
+    boolean blocksGyro() {
+        return session != 0 || awaitingChatUntil > SystemClock.uptimeMillis();
+    }
+
     private void openAt(int anchor, boolean openChat) {
         bottom = anchor;
 

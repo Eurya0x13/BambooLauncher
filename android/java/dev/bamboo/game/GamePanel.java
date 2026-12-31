@@ -76,7 +76,10 @@ final class GamePanel extends SurfaceView implements SurfaceHolder.Callback {
         String screen = display == null ? "" : display.getMode().getPhysicalWidth() + " × "
                 + display.getMode().getPhysicalHeight() + " · "
                 + Math.round(display.getRefreshRate()) + " Hz";
-        config.put("enabled", hud.enabled).put("metrics", hud.mask)
+        config.put("gyro_available", owner.gyroAvailable())
+                .put("gyro_enabled", owner.gyroEnabled())
+                .put("gyro_sensitivity", owner.gyroSensitivity())
+                .put("enabled", hud.enabled).put("metrics", hud.mask)
                 .put("buttons", buttons).put("bindings", bindings)
                 .put("deadzone", prefs.getInt("deadzone", 18))
                 .put("speed", prefs.getInt("speed", 100))

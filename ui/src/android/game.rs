@@ -35,6 +35,9 @@ struct Options {
     profile: TouchProfile,
     enabled: bool,
     metrics: i32,
+    gyro_available: bool,
+    gyro_enabled: bool,
+    gyro_sensitivity: i32,
     buttons: Vec<(i32, String, i32)>,
     bindings: Vec<(i32, String)>,
     deadzone: i32,
@@ -274,6 +277,13 @@ impl Settings {
             ("y", look.sensitivity_y * 100., 20., 300., 5.),
             ("deadzone", self.options.deadzone as f32, 0., 50., 1.),
             ("speed", self.options.speed as f32, 20., 300., 1.),
+            (
+                "gyro_sensitivity",
+                self.options.gyro_sensitivity as f32,
+                10.,
+                300.,
+                5.,
+            ),
         ] {
             let value = value.round().clamp(min, max);
             let state = cx.new(|_| {
@@ -295,6 +305,7 @@ impl Settings {
                             "x" => view.options.profile.look.sensitivity_x = value / 100.,
                             "y" => view.options.profile.look.sensitivity_y = value / 100.,
                             "deadzone" => view.options.deadzone = value as i32,
+                            "gyro_sensitivity" => view.options.gyro_sensitivity = value as i32,
                             _ => view.options.speed = value as i32,
                         }
                         (view.send)(view.session, action, value as i32, "");
@@ -444,7 +455,35 @@ impl Settings {
             .gap(ui_length(SPACE_S4))
             .child(layout.build())
             .child(look.build())
+            .child(self.gyro(cx))
             .child(external.build())
+    }
+
+    fn gyro(&self, cx: &Context<Self>) -> Div {
+        let opts = &self.options;
+        let title = tr!("陀螺仪瞄准");
+        let hint = if opts.gyro_available {
+            tr!("仅在游戏内控制视角时生效，打开菜单或聊天时暂停。")
+        } else {
+            tr!("设备没有可用的陀螺仪。")
+        };
+        let enabled = opts.gyro_available && opts.gyro_enabled;
+        let switch = toggle(
+            "gyro-enabled",
+            title,
+            enabled,
+            !opts.gyro_available,
+            cx.listener(|view, next, _, cx| {
+                view.options.gyro_enabled = *next;
+                (view.send)(view.session, "gyro_enabled", i32::from(*next), "");
+                cx.notify();
+            }),
+        );
+        Panel::new(true)
+            .section(cx)
+            .child(SettingRow::control(title, hint, switch, cx))
+            .child(self.slider(4, tr!("陀螺仪灵敏度"), cx))
+            .disclosure("gyro-sensitivity", enabled)
     }
 
     fn display(&self, cx: &Context<Self>) -> Div {

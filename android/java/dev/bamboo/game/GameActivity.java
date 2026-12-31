@@ -127,6 +127,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     private ControlOverlayView controlOverlay;
     private ControlProfile.Profile controlProfile;
     private ExternalInput external;
+    private GameGyroscope gyroscope;
     private long controlSession;
     private GameTextInput textInput;
     private FrameRateHud frameRateHud;
@@ -268,6 +269,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
             hudOptions = new FrameRateHud.Options(this);
             textInput = new GameTextInput(this, zh);
             external = new ExternalInput(textInput);
+            gyroscope = new GameGyroscope(this);
             int scale = getIntent().getIntExtra(RENDER_PERCENT, 100);
             if (scale >= 50 && scale < 100) {
                 textInput.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
@@ -935,6 +937,43 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         }
     }
 
+    boolean gyroAvailable() {
+        return gyroscope != null && gyroscope.available();
+    }
+
+    boolean gyroEnabled() {
+        return gyroscope != null && gyroscope.enabled();
+    }
+
+    int gyroSensitivity() {
+        return gyroscope == null ? 100 : gyroscope.sensitivity();
+    }
+
+    void setGyroEnabled(boolean enabled) {
+        if (gyroscope != null) gyroscope.setEnabled(enabled);
+    }
+
+    void setGyroSensitivity(int percent) {
+        if (gyroscope != null) gyroscope.setSensitivity(percent);
+    }
+
+    long gyroSession() {
+        boolean foreground = resumed && surfaceLive && startupFinished && hasWindowFocus()
+                && !isFinishing() && !isDestroyed() && publishedDisplayId != Display.INVALID_DISPLAY;
+        boolean blocked = settingsWindow != null || (textInput != null && textInput.blocksGyro());
+        return GyroLook.session(controlSession, nativePadSession(),
+                nativeGameScene() == GamePerformanceManager.WORLD, foreground, blocked);
+    }
+
+    int gyroRotation() {
+        return publishedRotation;
+    }
+
+    void gyroLook(long session, double dx, double dy) {
+        // The native queue also rejects a capture/session change racing this callback.
+        nativePadLook(session, dx, dy);
+    }
+
     private void refreshControlOverlay() {
         uiHandler.removeCallbacks(pollControlOverlay);
         View decor = getWindow().getDecorView();
@@ -973,6 +1012,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         external.session(session);
         controlSession = session;
         ensureControlOverlay(decor);
+        if (gyroscope != null) gyroscope.sync();
 
         if (controlOverlay != null) {
             controlOverlay.setCaptured(captured);
@@ -1146,6 +1186,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     }
 
     private void dismissControlOverlay() {
+        if (gyroscope != null) gyroscope.stop();
         if (controlOverlay != null) {
             controlOverlay.setDisplaySink(null);
             controlOverlay.setSink(null);
@@ -1197,6 +1238,12 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
                             android.widget.Toast.makeText(strings, R.string.game_sensitivity_failed,
                                     android.widget.Toast.LENGTH_SHORT).show();
                         }
+                        break;
+                    case "gyro_enabled":
+                        setGyroEnabled(value != 0);
+                        break;
+                    case "gyro_sensitivity":
+                        setGyroSensitivity(value);
                         break;
                     case "hud":
                         if ((value & 63) == 0) return;

@@ -2208,6 +2208,11 @@ The game will start. Enter your world and choose Open to LAN to invite friends."
 
 "跑" = "RUN"
 
+"陀螺仪瞄准" = "Gyro aiming"
+"仅在游戏内控制视角时生效，打开菜单或聊天时暂停。" = "Only while looking around in-game. Paused in menus and chat."
+"设备没有可用的陀螺仪。" = "No gyroscope available on this device."
+"陀螺仪灵敏度" = "Gyro sensitivity"
+
 [formats]
 "查看 {} 个实例" = "Show {} instances"
 "{} 个实例" = "{} instances"

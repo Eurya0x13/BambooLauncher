@@ -136,8 +136,10 @@ javac --release 17 -d "$scratch" "$root/android/java/dev/bamboo/terrain/FrameLim
 java -cp "$scratch" dev.bamboo.terrain.FrameLimiterTest
 printf 'GLFW event wait, presentation timing and backend tests passed\n'
 javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerformanceManager.java" \
-    "$tests/java/GamePerformanceManagerTest.java"
+    "$tests/java/GamePerformanceManagerTest.java" \
+    "$root/android/java/dev/bamboo/game/GyroLook.java" "$tests/java/GyroLookTest.java"
 java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest
+java -ea -cp "$scratch" dev.bamboo.game.GyroLookTest
 
 source "$root/scripts/android/toolchain.sh"
 # Key codes are compile-time constants. Only javac needs the SDK stubs.
