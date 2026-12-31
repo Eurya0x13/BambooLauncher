@@ -71,7 +71,6 @@ fn android_main(app: AndroidApp) {
     }
 
     bamboo_ui::android::bind_island_motion(set_island_visible);
-    window::set_touch_observer(bamboo_ui::android::observe_touch);
     window::set_first_present_callback(bind_launcher_first_present);
     activity::init_platform(&app);
     let platform = activity::shared_platform().expect("Android GPUI platform");
