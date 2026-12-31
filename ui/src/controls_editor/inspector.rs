@@ -294,7 +294,7 @@ impl Pane<'_, '_> {
         let active = choices
             .iter()
             .find(|(icon, _)| Some(*icon) == current)
-            .map_or("", |(_, name)| *name);
+            .map_or(tr!("未设置"), |(_, name)| *name);
         let text = Button::new("control-use-text", tr!("使用文字"))
             .size(ControlSize::Small)
             .variant(ButtonVariant::Ghost)
