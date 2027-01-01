@@ -229,6 +229,35 @@ fn test_mode_owns_fingers_independently_and_never_modifies_the_store() {
 }
 
 #[test]
+fn trial_joystick_uses_the_native_radius_for_travel_and_hit_testing() {
+    let c = canvas();
+    for (width, height, floating) in [(180., 100., false), (100., 180., true)] {
+        let mut model = editor();
+        model.add(WidgetKind::Joystick);
+        let stick = model.selected().unwrap();
+        model.edit(|w| {
+            w.width = width;
+            w.height = height;
+            w.floating = floating;
+            w.shape = WidgetShape::Rounded;
+            w.hitbox_pad = 0.;
+        });
+        let (x, y) = model.bounds(stick, c).unwrap().center();
+        let outside = if floating { (x, y + 70.) } else { (x + 70., y) };
+        assert_eq!(model.hit(outside.0, outside.1, c), Some(stick));
+        model.set_testing(true);
+        assert_eq!(model.hit(outside.0, outside.1, c), None);
+        model.test_down(1, x, y, c);
+        model.test_move(1, x + 15., y - 20., c);
+        assert_eq!(model.joystick(stick), Some((0.3, -0.4)));
+        model.test_move(1, x + 60., y - 80., c);
+        assert_eq!(model.joystick(stick), Some((0.6, -0.8)));
+        model.test_up(1);
+        assert_eq!(model.joystick(stick), None);
+    }
+}
+
+#[test]
 fn rejected_button_leaves_the_other_finger_steering_until_full_cancel() {
     let mut model = editor();
     let c = canvas();

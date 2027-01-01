@@ -226,7 +226,8 @@ impl Editor {
             let r = canvas.place(&w);
             let (cx, cy) = r.center();
             let distance = (x - cx).hypot(y - cy);
-            let outside = if self.testing && w.shape == WidgetShape::Circle {
+            let round = w.kind == WidgetKind::Joystick || w.shape == WidgetShape::Circle;
+            let outside = if self.testing && round {
                 distance - r.width.min(r.height) * 0.5
             } else {
                 ((x - cx).abs() - r.width * 0.5).max((y - cy).abs() - r.height * 0.5)

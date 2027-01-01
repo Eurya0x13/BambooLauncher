@@ -28,7 +28,8 @@ impl Stick {
     fn update(&mut self, x: f32, y: f32) {
         let dx = x - self.center.0;
         let dy = y - self.center.1;
-        let length = dx.hypot(dy).max(self.radius * 0.85);
+        // The board already applies the native 85% thumb travel when drawing.
+        let length = dx.hypot(dy).max(self.radius);
         self.offset = (dx / length, dy / length);
     }
 }
