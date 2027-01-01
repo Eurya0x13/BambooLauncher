@@ -486,7 +486,7 @@ impl FileSpec {
                 }
 
                 if let Some(sources) = &spec.local_mod_files {
-                    for source in sources.candidates(spec.size) {
+                    for source in sources.candidates_for(&spec) {
                         local.check_cancelled()?;
 
                         if let Ok(Some(n)) =

@@ -43,6 +43,11 @@ impl LocalModFiles {
         }
 
         if !sources.by_size.is_empty() {
+            for paths in sources.by_size.values_mut().filter(|paths| paths.len() > 1) {
+                control.checkpoint()?;
+                paths.sort_unstable_by(|a, b| mod_name(a).cmp(mod_name(b)));
+            }
+
             let sources = Arc::new(sources);
             for file in files {
                 file.local_mod_files = Some(sources.clone());
@@ -104,20 +109,14 @@ impl LocalModFiles {
 
         for entry in entries.flatten() {
             control.checkpoint()?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
+            let path = entry.path();
 
-            let name = name.strip_suffix(".disabled").unwrap_or(name);
-
-            if valid_mod_filename(name)
-                && let Some(meta) = metadata(&entry.path())
+            if valid_mod_filename(mod_name(&path))
+                && let Some(meta) = metadata(&path)
                 && meta.is_file()
                 && sizes.contains(&meta.len())
             {
-                self.by_size
-                    .entry(meta.len())
-                    .or_default()
-                    .push(entry.path());
+                self.by_size.entry(meta.len()).or_default().push(path);
             }
         }
 
@@ -128,6 +127,28 @@ impl LocalModFiles {
         size.and_then(|size| self.by_size.get(&size))
             .map_or(&[], Vec::as_slice)
     }
+
+    pub(super) fn candidates_for(&self, file: &FileSpec) -> impl Iterator<Item = &PathBuf> {
+        let paths = self.candidates(file.size);
+        // Each attempt writes and hashes a temporary copy. Start at the matching basename,
+        // then wrap around so renamed files remain eligible after a failed verification.
+        let start = if paths.len() > 1 {
+            let name = mod_name(&file.path);
+            paths.partition_point(|path| mod_name(path) < name)
+        } else {
+            0
+        };
+        let (before, rest) = paths.split_at(start);
+        rest.iter().chain(before)
+    }
+}
+
+fn mod_name(path: &Path) -> &str {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    name.strip_suffix(".disabled").unwrap_or(name)
 }
 
 fn metadata(path: &Path) -> Option<Metadata> {

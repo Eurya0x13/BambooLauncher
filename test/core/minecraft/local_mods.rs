@@ -44,6 +44,42 @@ fn modrinth_reuses_a_disabled_mod_by_content_with_an_independent_copy() -> Resul
     Ok(())
 }
 
+#[test]
+fn equal_size_sources_prefer_matching_names_but_still_verify_and_try_renames() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mods = root.path().join("shared-game/game/mods");
+    fs::create_dir_all(&mods)?;
+    fs::write(mods.join("a.jar"), b"good")?;
+    fs::write(mods.join("m.jar"), b"bad1")?;
+    fs::write(mods.join("m.jar.disabled"), b"bad2")?;
+    fs::write(mods.join("z.jar"), b"bad3")?;
+
+    let mut file = FileSpec::new(
+        "mods/m.jar".into(),
+        "unrelated label".into(),
+        String::new(),
+        hex::encode(Sha1::digest(b"good")),
+        Some(4),
+    );
+    let control = Control::default();
+    LocalModFiles::attach(root.path(), None, [&mut file], &control)?;
+    let sources = file.local_mod_files.as_ref().unwrap();
+    let paths: Vec<_> = sources.candidates_for(&file).collect();
+    assert_eq!(paths.len(), 4);
+    assert!(paths[..2].iter().any(|p| p.ends_with("m.jar")));
+    assert!(paths[..2].iter().any(|p| p.ends_with("m.jar.disabled")));
+    assert_eq!(paths.into_iter().collect::<HashSet<_>>().len(), 4);
+
+    let staged = tempfile::tempdir_in(root.path())?;
+    file.fetch(staged.path(), &control, Some(0))?;
+    assert_eq!(fs::read(staged.path().join(&file.path))?, b"good");
+    assert_eq!(control.snapshot().files, 1);
+    assert_eq!(control.snapshot().bytes, 4);
+    assert_eq!(fs::read_dir(staged.path().join("mods"))?.count(), 1);
+
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn local_candidates_ignore_symlinked_mod_files_and_instance_folders() -> Result<()> {
