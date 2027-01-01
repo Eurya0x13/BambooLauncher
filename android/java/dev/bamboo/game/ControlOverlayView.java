@@ -114,6 +114,7 @@ public final class ControlOverlayView extends View {
     private final Runnable displayFrame = this::publishDisplay;
     private float[] display = new float[0];
     private boolean displayPending;
+    private int displayWidget = -1;
     private boolean displayReset;
     private final List<Rect> exclusionRects = new ArrayList<>();
 
@@ -160,7 +161,18 @@ public final class ControlOverlayView extends View {
     }
 
     private void requestDisplay() {
-        if (displayPending || displaySink == null || !isAttachedToWindow()) return;
+        requestDisplay(-1);
+    }
+
+    // A layout change or a second dirty widget promotes the pending frame to a full scan.
+    private void requestDisplay(int widget) {
+        if (displayPending) {
+            if (displayWidget != widget) displayWidget = -1;
+            return;
+        }
+        if (displaySink == null || !isAttachedToWindow()) return;
+
+        displayWidget = widget;
         displayPending = true;
         postOnAnimation(displayFrame);
     }
@@ -186,7 +198,10 @@ public final class ControlOverlayView extends View {
             changed = true;
         }
 
-        for (int i = 0; i < count; i++) {
+        boolean single = !changed && displayWidget >= 0 && displayWidget < count;
+        int first = single ? displayWidget : 0;
+        int end = single ? first + 1 : count;
+        for (int i = first; i < end; i++) {
             ControlProfile.Widget w = profile.controlAt(i);
             RectF r = widgetRects.get(i);
             boolean visible = w.visibleIn(captured, profile.look.menuAssistEnabled);
@@ -640,9 +655,18 @@ public final class ControlOverlayView extends View {
         }
 
         switch (pRole[slot]) {
-            case ROLE_JOYSTICK:
+            case ROLE_JOYSTICK: {
+                float oldX = joyKnobX;
+                float oldY = joyKnobY;
+                boolean armed = joySprintArmed;
                 updateJoystick(x, y);
+
+                // Other fingers can move while this stick stays still or at the rim.
+                if (oldX != joyKnobX || oldY != joyKnobY || armed != joySprintArmed) {
+                    requestDisplay(joystickWidgetIndex);
+                }
                 break;
+            }
             case ROLE_CAMERA:
                 emitLookDelta(slot, x, y, dx, dy, dtNs);
                 break;
@@ -791,6 +815,7 @@ public final class ControlOverlayView extends View {
         joyRearmY = Float.POSITIVE_INFINITY;
         widgetPressed[widgetIndex] = 1;
         updateJoystick(x, y);
+        requestDisplay();
     }
 
     // Keep the stick fixed. Only the guide and its hit test follow the safe area.
@@ -892,8 +917,6 @@ public final class ControlOverlayView extends View {
             joySprintHeld = sprint;
             changeBinding(w.sprintBinding, sprint, false);
         }
-
-        requestDisplay();
     }
 
     private void cancelWalkResume() {
