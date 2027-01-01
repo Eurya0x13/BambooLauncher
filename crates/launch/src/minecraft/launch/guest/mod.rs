@@ -285,30 +285,54 @@ fn cache_image(
 
 type Versions = BTreeMap<String, BTreeSet<String>>;
 
-// An invocation owns its dependency closure. Never add all cached versions to LD_LIBRARY_PATH.
+// The SDK table stays alive through resolution. Borrow each row and only split
+// the version fields of libraries that a mod actually requests.
+type Runtime<'a> = BTreeMap<&'a str, &'a str>;
+
+fn runtime_versions(table: &str) -> Runtime<'_> {
+    table
+        .lines()
+        .map(|line| line.split_once('\t').unwrap_or((line, "")))
+        .collect()
+}
+
+// Each root owns its external dependency closure, including failures and cycles.
 fn resolve(
-    mut needs: Versions,
-    mut available: Versions,
+    root: (String, BTreeSet<String>),
+    runtime: &Runtime<'_>,
     mut get: impl FnMut(&str) -> Result<(String, elf::Image)>,
 ) -> Result<BTreeSet<String>> {
+    let mut pending = Versions::new();
+    let mut fetched = Versions::new();
     let mut paths = BTreeSet::new();
-    while let Some((soname, versions)) = needs.pop_first() {
-        if !available.contains_key(&soname) {
-            let (hash, image) =
-                get(&soname).with_context(|| format!("missing GNU dependency {soname}"))?;
-            ensure!(image.soname.as_deref() == Some(soname.as_str()));
-            paths.insert(hash);
-            available.insert(soname.clone(), image.exports);
+    let mut next = Some(root);
 
-            for (child, required) in image.needs {
-                needs.entry(child).or_default().extend(required);
+    while let Some((soname, versions)) = next {
+        if let Some(exports) = runtime.get(soname.as_str()) {
+            ensure!(
+                versions.iter().all(|v| exports.split('\t').any(|e| e == v)),
+                "incompatible GNU dependency {soname}: {versions:?}"
+            );
+        } else {
+            if !fetched.contains_key(&soname) {
+                let (hash, image) =
+                    get(&soname).with_context(|| format!("missing GNU dependency {soname}"))?;
+                ensure!(image.soname.as_deref() == Some(soname.as_str()));
+                paths.insert(hash);
+                fetched.insert(soname.clone(), image.exports);
+
+                for (child, required) in image.needs {
+                    pending.entry(child).or_default().extend(required);
+                }
             }
+
+            ensure!(
+                versions.is_subset(&fetched[&soname]),
+                "incompatible GNU dependency {soname}: {versions:?}"
+            );
         }
 
-        ensure!(
-            versions.is_subset(&available[&soname]),
-            "incompatible GNU dependency {soname}: {versions:?}"
-        );
+        next = pending.pop_first();
     }
 
     Ok(paths)
@@ -334,17 +358,7 @@ pub(super) fn prepare(
     let mut versions = String::new();
     jar.by_name("bamboo-glibc/versions.tsv")?
         .read_to_string(&mut versions)?;
-    let runtime: Versions = versions
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-
-            Some((
-                fields.next()?.to_owned(),
-                fields.map(str::to_owned).collect(),
-            ))
-        })
-        .collect();
+    let runtime = runtime_versions(&versions);
     let mut budget = Budget::default();
     let mut plan = Plan::default();
     let warn = |msg: String| {
@@ -369,12 +383,8 @@ pub(super) fn prepare(
     }
 
     let mut selected = BTreeSet::new();
-    for (name, requirements) in plan.needs {
-        match resolve(
-            BTreeMap::from([(name, requirements)]),
-            runtime.clone(),
-            |name| Provider::new(private)?.get(name),
-        ) {
+    for root in plan.needs {
+        match resolve(root, &runtime, |name| Provider::new(private)?.get(name)) {
             Ok(paths) => selected.extend(paths),
             Err(err) => warn(format!("{err:#}")),
         }

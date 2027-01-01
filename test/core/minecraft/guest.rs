@@ -25,8 +25,8 @@ fn rejects_wrong_platform_and_unrelated_paths() {
 #[test]
 fn versions_are_scoped_to_one_launch_and_cycles_terminate() {
     for version in ["v1", "v2"] {
-        let needs = BTreeMap::from([("a.so".into(), BTreeSet::from([version.into()]))]);
-        let paths = resolve(needs.clone(), Versions::new(), |name| {
+        let needs = ("a.so".into(), BTreeSet::from([version.into()]));
+        let paths = resolve(needs.clone(), &Runtime::new(), |name| {
             Ok((
                 format!("{version}-{name}"),
                 elf::Image {
@@ -44,15 +44,84 @@ fn versions_are_scoped_to_one_launch_and_cycles_terminate() {
             paths,
             BTreeSet::from([format!("{version}-a.so"), format!("{version}-b.so")])
         );
-        assert!(
-            resolve(
-                needs,
-                BTreeMap::from([("a.so".into(), BTreeSet::new())]),
-                |_| unreachable!()
-            )
-            .is_err()
-        );
+        assert!(resolve(needs, &runtime_versions("a.so"), |_| unreachable!()).is_err());
     }
+}
+
+#[test]
+fn external_roots_recheck_versions_without_polluting_the_sdk() -> Result<()> {
+    let sdk = runtime_versions("libc.so.6\tv1\tv20\nlibc.so.60\tv2");
+    let root = ("codec.so".into(), BTreeSet::new());
+    let mut calls = Vec::new();
+
+    for required in ["v2", "v1"] {
+        let result = resolve(root.clone(), &sdk, |name| {
+            calls.push(name.to_owned());
+            ensure!(name == "codec.so");
+            Ok((
+                "codec".into(),
+                elf::Image {
+                    soname: Some(name.into()),
+                    needs: Versions::from([(
+                        "libc.so.6".into(),
+                        BTreeSet::from([required.into()]),
+                    )]),
+                    ..Default::default()
+                },
+            ))
+        });
+        if required == "v2" {
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("incompatible GNU dependency libc.so.6"));
+        } else {
+            assert_eq!(result?, BTreeSet::from(["codec".into()]));
+        }
+    }
+
+    assert_eq!(calls, ["codec.so", "codec.so"]);
+    Ok(())
+}
+
+// Recreate the staged SDK's TSV rows from the actual ELF version definitions.
+fn verify_sdk_dependencies(needs: Versions, exports: &Versions) -> Result<()> {
+    let mut table = String::new();
+    for (name, versions) in exports {
+        table.push_str(name);
+        for version in versions {
+            table.push('\t');
+            table.push_str(version);
+        }
+        table.push('\n');
+    }
+
+    let runtime = runtime_versions(&table);
+    for root in needs {
+        assert!(resolve(root, &runtime, |n| anyhow::bail!("missing {n}"))?.is_empty());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn sdk_resolution_requires_exact_version_fields_and_sonames() -> Result<()> {
+    let sdk = runtime_versions("liba.so\tv10\tv2\tv3\nlibb.so\n");
+    let required = BTreeSet::from(["v2".into(), "v3".into()]);
+    for root in [
+        ("liba.so".into(), required),
+        ("libb.so".into(), BTreeSet::new()),
+    ] {
+        assert!(resolve(root, &sdk, |_| unreachable!())?.is_empty());
+    }
+
+    let wrong = ("liba.so".into(), BTreeSet::from(["v1".into()]));
+    assert!(resolve(wrong, &sdk, |_| unreachable!()).is_err());
+    let missing = ("liba.so.1".into(), BTreeSet::new());
+    let result = resolve(missing, &sdk, |name| {
+        assert_eq!(name, "liba.so.1");
+        anyhow::bail!("unavailable")
+    });
+    assert!(result.is_err());
+    Ok(())
 }
 
 #[test]
@@ -74,7 +143,8 @@ fn voice_and_cache() -> Result<()> {
         runtime.insert(n.clone(), image.exports);
     }
 
-    assert!(resolve(plan.needs, runtime, |_| unreachable!())?.is_empty());
+    verify_sdk_dependencies(plan.needs, &runtime)?;
+
     let temp = tempfile::tempdir()?;
     let lib = "libm.so.6";
     let bytes = fs::read(Path::new(&sdk).join("glibc-libs").join(lib))?;
@@ -136,9 +206,7 @@ fn debian_payloads() -> Result<()> {
         }
     }
 
-    assert!(resolve(needs, available, |n| anyhow::bail!("missing {n}"))?.is_empty());
-
-    Ok(())
+    verify_sdk_dependencies(needs, &available)
 }
 
 #[test]
