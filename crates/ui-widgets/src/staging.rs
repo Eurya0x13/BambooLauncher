@@ -18,23 +18,23 @@ use gpui_kit::{
     div, px,
 };
 pub use search::ToolbarSearch;
-use std::{cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 pub use tabs::{TabViewport, counted_tabs, scrollable_tab_width, segmented_tabs};
 pub use title::{StageTitle, measured_stage_title};
 pub use toolbar::{FilterSheet, FilterText, filter_button, filter_sheet, filter_toggle};
 pub use toolbar::{choice_chips, clearable_filter, counted_filter, filter_picker};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct LineWidthKey {
-    text: String,
+struct LineWidthKey<'a> {
+    text: Cow<'a, str>,
     family: SharedString,
     size: u32,
     weight: u32,
 }
 
 struct LineWidthCache {
-    newer: HashMap<LineWidthKey, f32>,
-    older: HashMap<LineWidthKey, f32>,
+    newer: HashMap<LineWidthKey<'static>, f32>,
+    older: HashMap<LineWidthKey<'static>, f32>,
 }
 
 impl LineWidthCache {
@@ -47,16 +47,13 @@ impl LineWidthCache {
         }
     }
 
-    fn get(&mut self, key: &LineWidthKey) -> Option<f32> {
-        if let Some(&width) = self.newer.get(key) {
-            return Some(width);
-        }
+    fn promote(&mut self, key: &LineWidthKey<'static>) -> Option<f32> {
         let (owned, width) = self.older.remove_entry(key)?;
         self.insert(owned, width);
         Some(width)
     }
 
-    fn insert(&mut self, key: LineWidthKey, width: f32) {
+    fn insert(&mut self, key: LineWidthKey<'static>, width: f32) {
         if self.newer.len() >= Self::LIMIT {
             self.older = std::mem::take(&mut self.newer);
         }
@@ -70,12 +67,20 @@ thread_local! {
 
 pub fn line_width(text: &str, size: Pixels, style: &TextStyle, window: &Window) -> f32 {
     let key = LineWidthKey {
-        text: text.to_owned(),
+        text: Cow::Borrowed(text),
         family: style.font_family.clone(),
         size: f32::from(size).to_bits(),
         weight: style.font_weight.0.to_bits(),
     };
-    if let Some(width) = LINE_WIDTHS.with_borrow_mut(|cache| cache.get(&key)) {
+    // Borrow the label on hot hits. Only promotion and insertion require a static key.
+    if let Some(width) = LINE_WIDTHS.with_borrow(|cache| cache.newer.get(&key).copied()) {
+        return width;
+    }
+    let key = LineWidthKey {
+        text: Cow::Owned(text.to_owned()),
+        ..key
+    };
+    if let Some(width) = LINE_WIDTHS.with_borrow_mut(|cache| cache.promote(&key)) {
         return width;
     }
 
@@ -86,6 +91,48 @@ pub fn line_width(text: &str, size: Pixels, style: &TextStyle, window: &Window) 
     let width = f32::from(line.width);
     LINE_WIDTHS.with_borrow_mut(|cache| cache.insert(key, width));
     width
+}
+
+#[cfg(test)]
+mod line_width_tests {
+    use super::*;
+
+    fn key(text: &'static str) -> LineWidthKey<'static> {
+        LineWidthKey {
+            text: Cow::Borrowed(text),
+            family: "Test".into(),
+            size: 14f32.to_bits(),
+            weight: 400f32.to_bits(),
+        }
+    }
+
+    #[test]
+    fn borrowed_hits_preserve_style_and_generation_boundaries() {
+        let mut cache = LineWidthCache::new();
+        for i in 0..=LineWidthCache::LIMIT {
+            let owned = LineWidthKey {
+                text: Cow::Owned(i.to_string()),
+                ..key("")
+            };
+            cache.insert(owned, i as f32);
+        }
+
+        assert_eq!(cache.older.len(), LineWidthCache::LIMIT);
+        assert_eq!(cache.promote(&key("0")), Some(0.));
+        assert_eq!(cache.older.len(), LineWidthCache::LIMIT - 1);
+        assert_eq!(cache.newer.get(&key("0")).copied(), Some(0.));
+        assert_eq!(cache.newer.len(), 2);
+
+        let mut larger = key("0");
+        larger.size = 15f32.to_bits();
+        assert!(!cache.newer.contains_key(&larger));
+        let mut bold = key("0");
+        bold.weight = 700f32.to_bits();
+        assert!(!cache.newer.contains_key(&bold));
+        let mut other = key("0");
+        other.family = "Other".into();
+        assert!(!cache.newer.contains_key(&other));
+    }
 }
 
 pub const TOP: f32 = logical::SPACE_S4;
