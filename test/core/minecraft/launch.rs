@@ -257,6 +257,64 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
     Ok(())
 }
 
+#[test]
+fn base_metadata_requires_libraries_and_rejects_same_size_changes() -> Result<()> {
+    use serde_json::json;
+    use sha1::{Digest as _, Sha1};
+
+    let directory = tempfile::tempdir()?;
+    let cache = directory.path();
+    let path = version_file(cache, "base", "json");
+    fs::create_dir_all(path.parent().unwrap())?;
+    let control = Control::default();
+    let checker = ArtifactChecker {
+        cache,
+        control: &control,
+        report: &|_| {},
+        integrity: true,
+        inspect_only: true,
+        checked: 0,
+        total: None,
+        last_update: None,
+        verified_outputs: HashMap::new(),
+    };
+    let read = || read_base(cache, "base", &path, &checker);
+    let mut data = json!({
+        "id": "base",
+        "mainClass": "test.Entry",
+        "downloads": {"client": {"url": "", "sha1": "0".repeat(40), "size": 0}},
+        "assetIndex": {"id": "test", "url": "", "sha1": "0".repeat(40), "size": 0}
+    });
+    fs::write(&path, serde_json::to_vec(&data)?)?;
+    assert!(read().is_err());
+
+    data["libraries"] = json!([]);
+    // An unrecognized extension can contain numbers outside the range of f64.
+    let encode = |value: &serde_json::Value| {
+        let json = value.to_string();
+        format!(r#"{{"extension":1e500,{}"#, &json[1..]).into_bytes()
+    };
+    let original = encode(&data);
+    fs::write(&path, &original)?;
+    loaders::ProfileIntegrity::remember_vanilla(
+        cache,
+        "base",
+        &hex::encode(Sha1::digest(&original)),
+        &control,
+    )?;
+    let (profile, layer) = read()?;
+    assert!(profile.libraries.is_empty());
+    assert_eq!(layer.main_class.as_deref(), Some("test.Entry"));
+
+    data["mainClass"] = json!("test.Other");
+    let altered = encode(&data);
+    assert_eq!(altered.len(), original.len());
+    fs::write(&path, &altered)?;
+    assert!(read().is_err());
+
+    Ok(())
+}
+
 #[cfg(all(unix, not(target_os = "android")))]
 #[test]
 fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -> Result<()> {
@@ -308,9 +366,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     fs::write(&object, asset)?;
     fs::write(&virtual_asset, vec![0; asset.len()])?;
     let client = b"healthy!";
+    let library = b"fixture library";
+    let library_path = cache.join("libraries/fixture/lib.jar");
     let index_path = cache.join("assets/indexes/fixture.json");
     let client_path = version_file(&cache, version, "jar");
 
+    fs::create_dir_all(library_path.parent().unwrap())?;
+    fs::write(&library_path, library)?;
     fs::create_dir_all(index_path.parent().unwrap())?;
     fs::create_dir_all(client_path.parent().unwrap())?;
     fs::write(index_path, &index)?;
@@ -320,7 +382,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             "id": version,
             "mainClass": "test.Fixture",
             "javaVersion": {"majorVersion": 21},
-            "libraries": [],
+            "libraries": [{
+                "name": "fixture:lib:1",
+                "downloads": {"artifact": {
+                    "path": "fixture/lib.jar", "url": "",
+                    "sha1": sha1(library), "size": library.len()
+                }}
+            }],
             "assetIndex": {"id": "fixture", "url": "", "sha1": sha1(&index), "size": index.len()},
             "downloads": {"client": {"url": "", "sha1": sha1(client), "size": client.len()}},
         }))?,
@@ -411,7 +479,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             let saved = fs::read(log_path(&instance))?;
             let (result, ()) = health::inspect_batch(&mut req, true, |_| {}, |_| ())?;
             assert_eq!(result.assets?, 3);
-            assert_eq!(result.files?, 2);
+            assert_eq!(result.files?, 3);
             assert_eq!(fs::read(log_path(&instance))?, saved);
             assert!(!options.with_file_name("launch-args").exists());
             assert_eq!(fs::read_to_string(&options)?, "lang:en_us\nvolume:0.5\n");
@@ -519,6 +587,8 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         let mut expected = vec![Phase::Java, Phase::Files];
         if valid {
             let received = fs::read_to_string(options.with_file_name("launch-args"))?;
+            let classpath = std::env::join_paths([&library_path, &client_path])?;
+            assert!(received.contains(&format!("-cp\n{}\n", classpath.to_string_lossy())));
             #[cfg(target_os = "linux")]
             {
                 let scheduling = fs::read_to_string(log_path(&instance))?;

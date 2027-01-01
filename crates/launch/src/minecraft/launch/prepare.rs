@@ -19,8 +19,30 @@ use super::{
     read_json, version_file,
 };
 use crate::minecraft::manifest::{
-    Artifact, AssetIndex, Library, Platform, Profile, library_path, safe_name,
+    Artifact, AssetIndex, ClientDownloads, JavaVersion, Library, Logging, NamedArtifact, Platform,
+    Profile, library_path, safe_name,
 };
+
+// Decode both views in one pass. Explicit fields let serde skip unknown extensions
+// without buffering them. Only loader layers may omit the library list.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseDocument {
+    id: String,
+    downloads: ClientDownloads,
+    asset_index: NamedArtifact,
+    libraries: Vec<Library>,
+    java_version: Option<JavaVersion>,
+    logging: Option<Logging>,
+    inherits_from: Option<String>,
+    jar: Option<String>,
+    main_class: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    minecraft_arguments: Option<String>,
+    #[serde(default)]
+    arguments: super::Arguments,
+}
 
 pub(super) fn read_base(
     cache: &Path,
@@ -32,18 +54,35 @@ pub(super) fn read_base(
         checker.verify_recorded_file(base_json, &record.profile)?;
     }
 
-    let official: Profile = read_json(base_json)?;
-    let base: Layer = read_json(base_json)?;
+    let document: BaseDocument = read_json(base_json)?;
     ensure!(
-        official.id == game_id
-            && base.id == game_id
-            && base.inherits_from.is_none()
-            && base
+        document.id == game_id
+            && document.inherits_from.is_none()
+            && document
                 .main_class
                 .as_ref()
                 .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-')),
         "原版启动资料与 Minecraft {game_id} 不符，或缺少入口类"
     );
+
+    let official = Profile {
+        id: document.id.clone(),
+        downloads: document.downloads,
+        asset_index: document.asset_index,
+        libraries: document.libraries,
+        java_version: document.java_version,
+        logging: document.logging,
+    };
+    let base = Layer {
+        id: document.id,
+        inherits_from: document.inherits_from,
+        jar: document.jar,
+        main_class: document.main_class,
+        kind: document.kind,
+        minecraft_arguments: document.minecraft_arguments,
+        arguments: document.arguments,
+        libraries: Vec::new(),
+    };
 
     Ok((official, base))
 }
@@ -698,10 +737,10 @@ pub(super) fn classpath(
 ) -> Result<Classpath> {
     #[cfg(target_os = "android")]
     let (libraries, lwjgl) =
-        android_dependencies(&base.id, &base.libraries, loader, platform, os_version)?;
+        android_dependencies(&base.id, &profile.libraries, loader, platform, os_version)?;
     let loader = loader.map(|(layer, _)| layer);
     #[cfg(not(target_os = "android"))]
-    let libraries = launch_libraries(&base.libraries, loader, platform, os_version)?;
+    let libraries = launch_libraries(&profile.libraries, loader, platform, os_version)?;
     #[cfg(target_os = "android")]
     let jna_dispatch = jna::dispatch_library(libraries.iter().filter_map(|entry| {
         (entry.regular.is_some() || !entry.library.has_downloads())
