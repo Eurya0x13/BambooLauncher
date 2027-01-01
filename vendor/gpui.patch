@@ -635,12 +635,13 @@
      native_views: Vec<std::rc::Weak<NativeViewState>>,
      next_native_view_id: u64,
      pub(crate) next_tooltip_id: TooltipId,
-@@ -1586,6 +1862,12 @@
+@@ -1586,6 +1862,13 @@
      pub(crate) window_profiler: profiler::WindowProfiler,
      last_input_modality: InputModality,
      touch_gestures: TouchGestureRecognizer,
 +    momentum_tick_pending: bool,
 +    scroll_depth: usize,
++    horizontal_scroll: bool,
 +    pointer_sessions: Vec<PointerSession>,
 +    next_mouse_pointer: u64,
 +    touch_generation: u64,
@@ -648,7 +649,7 @@
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
      long_press_capture: Option<EntityId>,
-@@ -2521,6 +2803,9 @@
+@@ -2521,6 +2804,9 @@
              move |active| {
                  handle
                      .update(&mut cx, |_, window, cx| {
@@ -658,7 +659,7 @@
                          window.active.set(active);
                          if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                              SystemWindowTabController::sync_tab_group(cx, tabs);
-@@ -2755,7 +3040,8 @@
+@@ -2755,7 +3041,8 @@
              rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
              next_frame_callbacks,
@@ -668,11 +669,12 @@
              native_views: Vec::new(),
              next_native_view_id: 0,
              next_tooltip_id: TooltipId::default(),
-@@ -2784,6 +3070,12 @@
+@@ -2784,6 +3071,13 @@
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
              last_input_modality: InputModality::Mouse,
 +            scroll_depth: 0,
++            horizontal_scroll: false,
 +            pointer_sessions: Vec::new(),
 +            next_mouse_pointer: u64::MAX,
 +            touch_generation: 0,
@@ -681,7 +683,7 @@
              touch_gestures: TouchGestureRecognizer::new(
                  cx.platform
                      .gestures()
-@@ -4291,6 +4583,7 @@
+@@ -4291,6 +4585,7 @@
          let previous_focus_path = self.rendered_frame.focus_path();
          let previous_window_active = self.rendered_frame.window_active;
          mem::swap(&mut self.rendered_frame, &mut self.next_frame);
@@ -689,7 +691,7 @@
          self.scene_animation_interval
              .set(self.rendered_frame.scene.animation_frame_interval());
          self.next_frame.clear();
-@@ -4854,6 +5147,7 @@
+@@ -4854,6 +5149,7 @@
              #[cfg(any(test, feature = "test-support"))]
              debug_bounds_index: self.next_frame.debug_bounds_records.len(),
              mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -697,7 +699,7 @@
              input_handlers_index: self.next_frame.input_handlers.len(),
              cursor_styles_index: self.next_frame.cursor_styles.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-@@ -4889,6 +5183,10 @@
+@@ -4889,6 +5185,10 @@
                  [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
                  .iter_mut()
                  .map(|listener| listener.take()),
@@ -708,7 +710,7 @@
          );
          self.next_frame.accessed_element_states.extend(
              self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-@@ -6282,10 +6580,43 @@
+@@ -6282,10 +6582,43 @@
      ///
      /// This method should only be called as part of the prepaint phase of element drawing.
      pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
@@ -753,7 +755,7 @@
          self.next_hitbox_id = self.next_hitbox_id.next();
          let hitbox = Hitbox {
              id,
-@@ -6740,7 +7071,9 @@
+@@ -6740,7 +7073,9 @@
              PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
          };
  
@@ -764,7 +766,7 @@
              self.dispatch_mouse_event(any_mouse_event, cx);
          } else if let Some(any_key_event) = event.keyboard_event() {
              self.dispatch_key_event(any_key_event, cx);
-@@ -6820,15 +7153,345 @@
+@@ -6820,15 +7155,358 @@
          self.touch_prediction_enabled = enabled;
      }
  
@@ -778,10 +780,23 @@
 +        self.scroll_depth != 0
 +    }
 +
-+    pub(crate) fn paint_scroll_scope(&mut self, scroll: bool, paint: impl FnOnce(&mut Self)) {
++    /// Only yield horizontal touch gestures if an ancestor has actual horizontal travel.
++    pub fn in_horizontal_scroll_container(&self) -> bool {
++        self.horizontal_scroll
++    }
++
++    pub(crate) fn paint_scroll_scope(
++        &mut self,
++        scroll: bool,
++        horizontal: bool,
++        paint: impl FnOnce(&mut Self),
++    ) {
++        let previous = self.horizontal_scroll;
++        self.horizontal_scroll |= horizontal;
 +        self.scroll_depth += usize::from(scroll);
 +        paint(self);
 +        self.scroll_depth -= usize::from(scroll);
++        self.horizontal_scroll = previous;
 +    }
 +
 +    /// Changes on every physical contact, even a secondary finger that lifted already.
@@ -1110,7 +1125,7 @@
          if event.phase == crate::TouchPhase::Started
              && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
          {
-@@ -6860,6 +7523,7 @@
+@@ -6860,6 +7538,7 @@
          if self.touch_gestures.has_momentum() {
              self.schedule_touch_momentum_tick();
          }
@@ -1118,7 +1133,7 @@
      }
  
      fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
-@@ -6870,9 +7534,10 @@
+@@ -6870,9 +7549,10 @@
                  self.dispatch_mouse_event(&scroll_wheel, cx);
              }
              RecognizedTouchGesture::Tap { down, up } => {
@@ -1130,7 +1145,7 @@
                  cx.propagate_event = true;
                  self.dispatch_mouse_event(&up, cx);
              }
-@@ -6924,6 +7589,11 @@
+@@ -6924,6 +7604,11 @@
              cx.background_executor.timer(duration).await;
              cx.update(move |window, cx| {
                  window.long_press_timer.take();
@@ -1142,7 +1157,7 @@
                  if let Some(gesture) = window.touch_gestures.offer_long_press(touch_id) {
                      window.dispatch_recognized_touch_gesture(gesture, cx);
                  }
-@@ -6939,7 +7609,14 @@
+@@ -6939,7 +7624,14 @@
      }
  
      fn schedule_touch_momentum_tick(&mut self) {
@@ -1157,7 +1172,7 @@
              if let Some(gesture) = window.touch_gestures.tick_momentum() {
                  window.dispatch_recognized_touch_gesture(gesture, cx);
              }
-@@ -6950,7 +7627,14 @@
+@@ -6950,7 +7642,14 @@
      }
  
      fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
@@ -1173,7 +1188,7 @@
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          if self.is_inspector_picking(cx) {
-@@ -8901,6 +9585,78 @@
+@@ -8901,6 +9600,78 @@
          Ok(())
      } else {
          ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
@@ -1252,7 +1267,7 @@
      }
  }
  
-@@ -10782,6 +11538,20 @@
+@@ -10782,6 +11553,20 @@
      }
  
      #[gpui::test]
@@ -1373,20 +1388,22 @@
              // Clamp scroll offset in case scroll max is smaller now (e.g., if children
              // were removed or the bounds became larger).
              let mut scroll_offset = scroll_offset.borrow_mut();
-@@ -2726,7 +2743,11 @@
+@@ -2726,7 +2743,13 @@
                                              }
                                          }
  
 -                                        f(&style, window, cx);
 +                                        let scroll = style.overflow.x == Overflow::Scroll
 +                                            || style.overflow.y == Overflow::Scroll;
-+                                        window.paint_scroll_scope(scroll, |window| {
++                                        let pan_x = style.overflow.x == Overflow::Scroll
++                                            && self.scroll_max.x > Pixels::ZERO;
++                                        window.paint_scroll_scope(scroll, pan_x, |window| {
 +                                            f(&style, window, cx);
 +                                        });
  
                                          if let Some(_hitbox) = hitbox {
                                              #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -3084,6 +3105,12 @@
+@@ -3084,6 +3107,12 @@
                              && hitbox.is_hovered(window)
                          {
                              *pending_mouse_down.borrow_mut() = Some(event.clone());
@@ -1399,7 +1416,7 @@
                              window.refresh();
                          }
                      }
-@@ -3209,7 +3236,14 @@
+@@ -3209,7 +3238,14 @@
                          // so that it happens even if another event handler stops
                          // propagation.
                          DispatchPhase::Capture => {
@@ -1414,7 +1431,7 @@
                              if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                  captured_mouse_down = pending_mouse_down.take();
                                  window.refresh();
-@@ -3377,7 +3411,7 @@
+@@ -3377,7 +3413,7 @@
                      .as_ref()
                      .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
                  let hitbox = hitbox.clone();
@@ -1423,7 +1440,7 @@
                      if phase == DispatchPhase::Bubble && !window.default_prevented() {
                          let group_hovered = active_group_hitbox
                              .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
-@@ -3387,6 +3421,10 @@
+@@ -3387,6 +3423,10 @@
                                  group: group_hovered,
                                  element: element_hovered,
                              };
@@ -1434,7 +1451,7 @@
                              window.refresh();
                          }
                      }
-@@ -3453,6 +3491,7 @@
+@@ -3453,6 +3493,7 @@
          _cx: &mut App,
      ) {
          if let Some(scroll_offset) = self.scroll_offset.clone() {
@@ -1442,7 +1459,7 @@
              let ongoing_scroll = self.ongoing_scroll.clone();
              let overflow = style.overflow;
              let allow_concurrent_scroll = style.allow_concurrent_scroll;
-@@ -3502,6 +3541,12 @@
+@@ -3502,6 +3543,12 @@
                      }
                      scroll_offset.y += delta_y;
                      scroll_offset.x += delta_x;
@@ -1521,7 +1538,7 @@
 -            for item in &mut prepaint.layout.item_layouts {
 -                item.element.paint(window, cx);
 -            }
-+            window.paint_scroll_scope(true, |window| {
++            window.paint_scroll_scope(true, false, |window| {
 +                for item in &mut prepaint.layout.item_layouts {
 +                    item.element.paint(window, cx);
 +                }

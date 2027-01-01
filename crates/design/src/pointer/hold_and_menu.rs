@@ -1,7 +1,7 @@
 // Copyright 2026 mochi-compose contributors
 // SPDX-License-Identifier: Apache-2.0
 //! Mochi PressSlideGesture.kt. The original hit owns the whole stream even
-//! while a menu opens above it. Wait only for explicit hold triggers.
+//! while a menu opens above it. A horizontal scroller can intercept before opening.
 use crate::design_system::gesture_tuning;
 use gpui_kit::{
     App, Hitbox, MouseButton, Pixels, Point, PointerEvent, PointerKind, TouchId, TouchPass,
@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
-    /// Open when pressed. An initial swipe away from the menu scrolls the parent.
+    /// Open on press, allowing a scrollable toolbar to resolve the initial axis first.
     Press { up: bool },
     /// A primary click belongs to the underlying action until long press wins.
     Hold,
@@ -49,6 +49,12 @@ pub struct MenuEvent {
 
 type Handler = Rc<dyn Fn(MenuEvent, &mut Window, &mut App) -> bool>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    Hold,
+    Axis,
+}
+
 #[derive(Clone, Copy)]
 struct Stroke {
     began: Instant,
@@ -56,7 +62,8 @@ struct Stroke {
     start: Point<Pixels>,
     slop: Pixels,
     yield_up: Option<bool>,
-    waiting: bool,
+    yield_horizontal: bool,
+    pending: Option<Pending>,
     claimed: bool,
     sliding: bool,
 }
@@ -76,9 +83,12 @@ impl Stroke {
             if delta.magnitude() <= f64::from(self.slop) {
                 return ended.then_some(PressSlide::Tap);
             }
-            if self.waiting
-                || (delta.y.abs() >= delta.x.abs() && self.yield_up == Some(delta.y > Pixels::ZERO))
-            {
+            let yield_pan = if delta.x.abs() > delta.y.abs() {
+                self.yield_horizontal
+            } else {
+                self.yield_up == Some(delta.y > Pixels::ZERO)
+            };
+            if self.pending == Some(Pending::Hold) || yield_pan {
                 return Some(PressSlide::Cancel);
             }
             self.sliding = true;
@@ -100,33 +110,38 @@ fn arm(
 ) {
     let Some(initial) = active.get() else { return };
     let weak = Rc::downgrade(active);
-    let delay = gesture_tuning(window).long_press_duration;
+    let tuning = gesture_tuning(window);
+    let delay = match initial.pending {
+        Some(Pending::Hold) => tuning.long_press_duration,
+        Some(Pending::Axis) => tuning.tap_timeout,
+        None => return,
+    };
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(delay).await;
             let Some(active) = weak.upgrade() else { return };
             let _ = cx.update(|window, cx| {
-                let Some(mut stroke) = active
-                    .get()
-                    .filter(|s| s.waiting && s.id == initial.id && s.began == initial.began)
-                else {
+                let Some(mut stroke) = active.get().filter(|s| {
+                    s.pending.is_some() && s.id == initial.id && s.began == initial.began
+                }) else {
                     return;
                 };
+                let hold = stroke.pending == Some(Pending::Hold);
                 if !window.is_window_active()
                     || !window.is_visible()
-                    || !window.claim_pointer_move(stroke.id)
+                    || (hold && !window.claim_pointer_move(stroke.id))
                 {
                     active.set(None);
                     return;
                 }
-                stroke.waiting = false;
-                stroke.claimed = true;
+                stroke.pending = None;
+                stroke.claimed = hold;
                 active.set(Some(stroke));
                 if !handler(stroke.event(PressSlide::Open, stroke.start), window, cx) {
                     active.set(None);
                     return;
                 }
-                if kind == PointerKind::Touch {
+                if hold && kind == PointerKind::Touch {
                     #[cfg(target_os = "android")]
                     crate::android::long_press_feedback(cx);
                 }
@@ -144,6 +159,7 @@ pub fn hold_and_menu(
     handle: impl Fn(MenuEvent, &mut Window, &mut App) -> bool + 'static,
 ) {
     let scroll = window.in_scroll_container();
+    let horizontal = window.in_horizontal_scroll_container();
     let active = Rc::new(Cell::new(None::<Stroke>));
     let handle: Handler = Rc::new(handle);
     window.on_pointer(hit, move |e: &PointerEvent, pass: TouchPass, window, cx| {
@@ -172,17 +188,31 @@ pub fn hold_and_menu(
             } else {
                 gpui_kit::px(18. * f32::from(window.rem_size()) / 16.)
             };
+            // An open popover takes focus and covers the toolbar's scroll hitbox.
+            // Give a horizontal pan its first delta before creating that surface.
+            let yield_horizontal = horizontal && yield_up.is_some();
+            let pending = if waiting {
+                Some(Pending::Hold)
+            } else if yield_horizontal {
+                Some(Pending::Axis)
+            } else {
+                None
+            };
             let stroke = Stroke {
                 began: Instant::now(),
                 id: event.id,
                 start: event.position,
                 slop,
                 yield_up,
-                waiting,
+                yield_horizontal,
+                pending,
                 claimed: false,
                 sliding: false,
             };
-            if waiting {
+            if pending.is_some() {
+                if !waiting {
+                    e.consume_down();
+                }
                 active.set(Some(stroke));
                 arm(&active, handle.clone(), window, cx, e.kind);
             } else if handle(stroke.event(PressSlide::Open, stroke.start), window, cx) {
@@ -200,10 +230,11 @@ pub fn hold_and_menu(
         if event.phase == TouchPhase::Cancelled
             || !window.is_window_active()
             || (!stroke.claimed && e.move_consumed())
-            || (stroke.waiting && (e.down_consumed() || (!touch && !e.inside_bounds())))
+            || (stroke.pending == Some(Pending::Hold)
+                && (e.down_consumed() || (!touch && !e.inside_bounds())))
         {
             active.set(None);
-            if !stroke.waiting {
+            if stroke.pending.is_none() {
                 handle(stroke.event(PressSlide::Cancel, event.position), window, cx);
             }
             return;
@@ -219,10 +250,16 @@ pub fn hold_and_menu(
             }
             return;
         };
-        if stroke.waiting {
+        if let Some(pending) = stroke.pending.take() {
             active.set(None);
-            // A context menu leaves a short tap to the original action.
-            return;
+            // Leave context taps to their original action. A tap or a vertical
+            // slide can open a toolbar picker before the tap timeout expires.
+            if pending == Pending::Hold
+                || action == PressSlide::Cancel
+                || !handle(stroke.event(PressSlide::Open, stroke.start), window, cx)
+            {
+                return;
+            }
         }
         if stroke.sliding {
             stroke.claimed = true;
@@ -301,7 +338,8 @@ mod tests {
             start: Point::default(),
             slop: px(12.),
             yield_up: Some(up),
-            waiting: false,
+            yield_horizontal: false,
+            pending: None,
             claimed: false,
             sliding: false,
         }
@@ -352,6 +390,28 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_toolbar_pan_wins_only_before_menu_tracking() {
+        for dx in [-15., 15.] {
+            let pan = point(px(dx), px(4.));
+            let mut toolbar = stroke(false);
+            toolbar.yield_horizontal = true;
+            toolbar.pending = Some(Pending::Axis);
+            assert_eq!(toolbar.advance(pan, false), Some(PressSlide::Cancel));
+            assert!(!toolbar.sliding);
+
+            let mut menu = stroke(false);
+            menu.yield_horizontal = true;
+            menu.pending = Some(Pending::Axis);
+            assert_eq!(
+                menu.advance(point(px(3.), px(14.)), false),
+                Some(PressSlide::Track)
+            );
+            assert_eq!(menu.advance(pan, true), Some(PressSlide::Release));
+            assert_eq!(stroke(false).advance(pan, false), Some(PressSlide::Track));
+        }
+    }
+
+    #[test]
     fn short_tap_and_release_only_slide_are_distinct() {
         let mut s = stroke(false);
         let jitter = point(px(0.), px(12.));
@@ -366,7 +426,7 @@ mod tests {
     #[test]
     fn a_pending_long_press_loses_on_a_diagonal_before_the_deadline() {
         let mut s = stroke(false);
-        s.waiting = true;
+        s.pending = Some(Pending::Hold);
         let at = point(px(9.), px(9.));
         assert_eq!(s.advance(at, false), Some(PressSlide::Cancel));
         assert!(!s.sliding);
