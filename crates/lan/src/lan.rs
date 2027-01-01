@@ -20,10 +20,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod create;
 mod pairing;
 mod receive;
 mod wire;
-pub use pairing::{addresses, invitation_from_image, qr_png};
+pub use create::{NewReview, inspect_new};
+pub use pairing::{addresses, invitation_from_image, invitation_from_luma, qr_png};
 pub use receive::{Outcome, Review, inspect};
 pub use wire::{Share, share};
 

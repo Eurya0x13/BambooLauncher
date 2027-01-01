@@ -12,6 +12,7 @@ type ProcessorExecutable = fn() -> Result<PathBuf>;
 type PublishPackExport = fn(&Path) -> Result<String>;
 type ShareProfile = fn(&str, &str) -> Result<()>;
 type OpenLayoutEditor = fn(&Path, &str) -> Result<()>;
+pub type LanScanReply = Box<dyn FnOnce(Result<Option<String>>) + Send>;
 
 pub struct HostHooks {
     pub start_game: StartGame,
@@ -19,6 +20,7 @@ pub struct HostHooks {
     pub publish_pack_export: PublishPackExport,
     pub room_command: RoomCommand,
     pub open_layout_editor: OpenLayoutEditor,
+    pub scan_lan: fn(LanScanReply) -> Result<()>,
     pub share_profile: ShareProfile,
 }
 
@@ -74,6 +76,10 @@ pub fn share_profile(json: &str, name: &str) -> Result<()> {
 
 pub fn open_layout_editor(path: &Path, language: &str) -> Result<()> {
     (host()?.hooks.open_layout_editor)(path, language)
+}
+
+pub fn scan_lan(reply: LanScanReply) -> Result<()> {
+    (host()?.hooks.scan_lan)(reply)
 }
 
 pub fn start_game(

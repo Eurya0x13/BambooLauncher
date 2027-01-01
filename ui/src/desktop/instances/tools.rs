@@ -110,6 +110,24 @@ impl ToolPanel {
 }
 
 impl AppShell {
+    pub(super) fn open_lan_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route != Route::Instances || self.has_tool_dialog() {
+            return;
+        }
+
+        self.begin_tool(Tool::Transfer, cx);
+        self.open_lan(false, window, cx);
+        self.detail.tool_focus.focus(window, cx);
+    }
+
+    fn begin_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.detail.tool = Some(tool);
+        self.detail.tool_closing = false;
+        // A fresh identity also isolates a newly opened copy of the same tool.
+        self.detail.tool_focus = cx.focus_handle().tab_stop(false);
+        reset_scroll(&self.detail.scroll);
+    }
+
     pub(super) fn open_tool(
         &mut self,
         id: ItemId,
@@ -126,11 +144,7 @@ impl AppShell {
             _ => {}
         }
 
-        self.detail.tool = Some(tool);
-        self.detail.tool_closing = false;
-        // A fresh identity also isolates a newly opened copy of the same tool.
-        self.detail.tool_focus = cx.focus_handle().tab_stop(false);
-        reset_scroll(&self.detail.scroll);
+        self.begin_tool(tool, cx);
 
         match tool {
             Tool::SafeLaunch => {
@@ -224,7 +238,11 @@ impl AppShell {
     }
 
     pub(in crate::desktop) fn has_tool_dialog(&self) -> bool {
-        matches!(self.route, Route::Detail(_)) && self.detail.tool.is_some()
+        match self.route {
+            Route::Detail(_) => self.detail.tool.is_some(),
+            Route::Instances => self.detail.tool == Some(Tool::Transfer),
+            _ => false,
+        }
     }
 
     pub(in crate::desktop) fn close_tool_dialog(
@@ -261,7 +279,9 @@ impl AppShell {
         if let Some(tool) = self.detail.tool {
             self.dismiss_tool();
 
-            if let Some(index) = Tool::all().position(|entry| entry == tool) {
+            if self.route == Route::Instances {
+                self.instance_list.create_focus.focus(window, cx);
+            } else if let Some(index) = Tool::all().position(|entry| entry == tool) {
                 self.detail.tool_triggers[index].focus(window, cx);
             }
 
@@ -275,32 +295,44 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         let tool = self.detail.tool?;
-        let Route::Detail(id) = self.route else {
-            return None;
-        };
-
-        if self.detail.tab != DetailTab::Tools || self.overlay.is_some() {
+        if self.overlay.is_some() {
             return None;
         }
 
-        let instance = self.library.instance(id)?;
         let compact = self.appearance.compact;
         let (title, glyph) = tool.entry();
+        let mut trailing = row().gap(ui_length(SPACE_S1));
         let ToolPanel {
             body: panel,
             footer,
             loading,
-        } = match tool {
-            Tool::Health => self.health_panel(id, cx),
-            Tool::SafeLaunch => self.safe_launch_panel(id, cx),
-            Tool::Recovery => self.recovery_panel(id, cx),
-            Tool::Storage => self.storage_panel(id, cx),
-            Tool::Transfer => self.lan_panel(instance, compact, cx),
-            Tool::Organize => self.organization_panel(id, cx),
-            #[cfg(any(target_os = "linux", windows))]
-            Tool::Shortcut => self.shortcut_panel(id, cx),
-            #[cfg(target_os = "android")]
-            Tool::Pin | Tool::MoveGame => return None,
+        } = match self.route {
+            Route::Instances if tool == Tool::Transfer => self.lan_panel(None, compact, cx),
+            Route::Detail(id) if self.detail.tab == DetailTab::Tools => {
+                let instance = self.library.instance(id)?;
+                match tool {
+                    Tool::Health => {
+                        trailing = trailing.child(self.health_refresh(id, cx));
+                        self.health_panel(id, cx)
+                    }
+                    Tool::SafeLaunch => self.safe_launch_panel(id, cx),
+                    Tool::Recovery => {
+                        trailing = trailing.child(self.recovery_refresh(id, cx));
+                        self.recovery_panel(id, cx)
+                    }
+                    Tool::Storage => {
+                        trailing = trailing.child(self.storage_refresh(id, cx));
+                        self.storage_panel(id, cx)
+                    }
+                    Tool::Transfer => self.lan_panel(Some(instance), compact, cx),
+                    Tool::Organize => self.organization_panel(id, cx),
+                    #[cfg(any(target_os = "linux", windows))]
+                    Tool::Shortcut => self.shortcut_panel(id, cx),
+                    #[cfg(target_os = "android")]
+                    Tool::Pin | Tool::MoveGame => return None,
+                }
+            }
+            _ => return None,
         };
 
         let scroll = if tool == Tool::Transfer {
@@ -395,18 +427,13 @@ impl AppShell {
             dialog
                 .leading(Some(SettingRow::icon_tile(glyph, palette(cx))))
                 .trailing(
-                    row()
-                        .gap(ui_length(SPACE_S1))
-                        .children((tool == Tool::Health).then(|| self.health_refresh(id, cx)))
-                        .children((tool == Tool::Storage).then(|| self.storage_refresh(id, cx)))
-                        .children((tool == Tool::Recovery).then(|| self.recovery_refresh(id, cx)))
-                        .child(
-                            Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(
-                                    cx.listener(|view, _, window, cx| view.close_tool(window, cx)),
-                                ),
-                        ),
+                    trailing.child(
+                        Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.close_tool(window, cx)),
+                            ),
+                    ),
                 )
                 .render(
                     body,

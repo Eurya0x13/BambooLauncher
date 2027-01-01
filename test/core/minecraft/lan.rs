@@ -386,3 +386,197 @@ fn a_local_edit_during_transfer_blocks_world_replacement() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn new_instance_rejects_invalid_profiles_before_creating_a_directory() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    fs::write(src.path().join("game/mods/a.jar"), b"mod")?;
+    let instances = dst.path().join("instances");
+
+    for (version, loader, build) in [
+        ("../escape", Loader::Vanilla, None),
+        ("1.21.4", Loader::Vanilla, Some("0.16.9")),
+        ("1.21.4", Loader::Fabric, None),
+        ("1.21.4", Loader::Quilt, Some(" ")),
+        ("1.21.4", Loader::Forge, Some("../escape")),
+        ("1.21.4", Loader::NeoForge, Some("CON")),
+    ] {
+        let invalid = Profile {
+            version: version.into(),
+            loader,
+            build: build.map(String::from),
+        };
+        let host = share(
+            src.path().to_owned(),
+            invalid,
+            Scope::Content,
+            Ipv4Addr::LOCALHOST,
+            Progress::default(),
+        )?;
+
+        assert!(inspect_new(&instances, &host.invitation, &Progress::default()).is_err());
+        assert!(!instances.exists());
+        assert!(!host.completed());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn new_instance_publishes_isolated_content_and_keeps_the_world_baseline() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    let instances = dst.path().join("instances");
+    let sibling = instances.join("instance-existing/game/mods");
+    fs::create_dir_all(&sibling)?;
+    fs::write(sibling.join("a.jar"), b"existing")?;
+    fs::write(src.path().join("game/mods/a.jar"), b"new")?;
+    fs::write(src.path().join("game/options.txt"), b"private")?;
+    fs::write(src.path().join("instance.json"), b"remote")?;
+    world(src.path(), b"first")?;
+    let host = start(src.path(), Scope::Both)?;
+    let progress = Progress::default();
+    let incoming = inspect_new(&instances, &host.invitation, &progress)?;
+    assert_eq!(incoming.profile(), &profile());
+    assert_eq!(incoming.review().files.len(), 3);
+    assert_eq!(host.progress.bytes(), 0);
+
+    let destination = instances.join("instance-new");
+    let (root, outcome) = incoming.receive_with(&progress, |staged| {
+        assert!(!host.completed());
+        assert_eq!(staged.path().ancestors().nth(2), Some(instances.as_path()));
+        assert!(!staged.path().join("instance.json").exists());
+        assert!(!staged.path().join("game/options.txt").exists());
+        assert!(
+            fs::read_dir(staged.path().join("lan-partials"))?
+                .next()
+                .is_none()
+        );
+        fs::write(staged.path().join("instance.json"), b"local")?;
+        fs::rename(staged.path(), &destination)?;
+        Ok(destination.clone())
+    })?;
+
+    assert!(outcome.confirmed);
+    assert_eq!(fs::read_dir(&instances)?.count(), 2);
+    assert_eq!(outcome.files, 3);
+    assert_eq!(fs::read(sibling.join("a.jar"))?, b"existing");
+    assert_eq!(fs::read(root.join("game/mods/a.jar"))?, b"new");
+    assert_eq!(fs::read(root.join("instance.json"))?, b"local");
+    assert!(!root.join("game/saves/River/session.lock").exists());
+    fs::write(src.path().join("game/saves/River/region/a.mca"), b"second")?;
+    let next = start(src.path(), Scope::Worlds)?;
+    assert_eq!(check(&root, &next)?.updates, ["River"]);
+
+    Ok(())
+}
+
+#[test]
+fn new_instance_drop_cancel_and_publish_failure_leave_the_sender_available() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    world(src.path(), b"first")?;
+    let instances = dst.path().join("instances");
+    let host = start(src.path(), Scope::Worlds)?;
+    let progress = Progress::default();
+    let occupied = instances.join("instance-existing");
+    fs::create_dir_all(&occupied)?;
+    fs::write(occupied.join("instance.json"), b"existing")?;
+    let review = || inspect_new(&instances, &host.invitation, &progress);
+    let clean = || -> Result<()> {
+        assert_eq!(fs::read_dir(&instances)?.count(), 1);
+        assert_eq!(fs::read(occupied.join("instance.json"))?, b"existing");
+        assert!(!host.completed());
+        assert!(!src.path().join("lan-history").exists());
+        Ok(())
+    };
+
+    drop(review()?);
+    clean()?;
+    let cancelled = Progress::default();
+    let pending = review()?;
+    cancelled.cancel();
+    assert!(
+        pending
+            .receive_with(&cancelled, |_| -> Result<()> {
+                panic!("cancelled transfer reached publication")
+            })
+            .is_err()
+    );
+    clean()?;
+
+    let failed = review()?.receive_with(&progress, |staged| -> Result<()> {
+        fs::write(staged.path().join("instance.json"), b"incomplete")?;
+        fs::rename(staged.path(), &occupied).context("destination unavailable")
+    });
+    assert_eq!(failed.err().unwrap().to_string(), "destination unavailable");
+    clean()?;
+
+    // The same invitation must still work after a failed local publication.
+    let incoming = review()?;
+    assert!(!src.path().join("lan-history").exists());
+    let (_, outcome) = incoming.receive_with(&Progress::default(), |staged| {
+        fs::rename(staged.path(), instances.join("instance-retried"))?;
+        Ok(())
+    })?;
+    assert!(outcome.confirmed);
+
+    Ok(())
+}
+
+#[test]
+fn new_vanilla_instance_cleans_up_if_a_source_changes_after_review() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    let instances = dst.path().join("instances");
+    let key = src.path().join("game/mods/example.jar");
+    fs::write(&key, b"original")?;
+    let vanilla = Profile {
+        version: "1.21.4".into(),
+        loader: Loader::Vanilla,
+        build: None,
+    };
+    let host = share(
+        src.path().to_owned(),
+        vanilla.clone(),
+        Scope::Content,
+        Ipv4Addr::LOCALHOST,
+        Progress::default(),
+    )?;
+    let progress = Progress::default();
+    let incoming = inspect_new(&instances, &host.invitation, &progress)?;
+    assert_eq!(incoming.profile(), &vanilla);
+    fs::write(&key, b"modified")?;
+    assert!(
+        incoming
+            .receive_with(&progress, |_| -> Result<()> {
+                panic!("failed verification reached publication")
+            })
+            .is_err()
+    );
+    assert!(fs::read_dir(instances)?.next().is_none());
+    assert!(!host.completed());
+
+    Ok(())
+}
+
+#[test]
+fn new_instance_interruption_does_not_advertise_discarded_partials() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    let instances = dst.path().join("instances");
+    let key = src.path().join("game/mods/example.jar");
+    fs::write(&key, b"original")?;
+    let host = start(src.path(), Scope::Content)?;
+    let progress = Progress::default();
+    let incoming = inspect_new(&instances, &host.invitation, &progress)?;
+    fs::remove_file(&key)?;
+    let error = incoming
+        .receive_with(&progress, |_| Ok(()))
+        .err()
+        .expect("interrupted");
+    assert_eq!(
+        error.to_string(),
+        tr!("局域网传输已中断。请重新配对并接收。")
+    );
+    assert!(fs::read_dir(instances)?.next().is_none());
+    assert!(!host.completed());
+
+    Ok(())
+}

@@ -393,6 +393,7 @@ java_inputs=(
     "$java_sources/$room_package/DownloadService.java"
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java"
     "$java_sources/$room_package/IslandMotion.java"
+    "$java_sources/$room_package/LanCamera.java"
     "$java_sources/$room_package/BambooGpuiActivity.java"
     "$game_java_dir/LayoutEditorActivity.java"
     "$game_java_dir/GameWindow.java"

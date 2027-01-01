@@ -7,6 +7,7 @@ use std::{
 
 mod editor;
 mod game;
+mod lan_camera;
 
 use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
@@ -62,6 +63,7 @@ fn android_main(app: AndroidApp) {
             publish_pack_export,
             room_command,
             open_layout_editor,
+            scan_lan: lan_camera::start,
             share_profile: |json, name| {
                 gpui_mobile::packages::share::share_text(json, Some(name))
                     .map_err(anyhow::Error::msg)

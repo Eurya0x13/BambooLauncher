@@ -224,13 +224,22 @@ fn send_packet(sock: &mut TcpStream, buf: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+pub(super) struct Interrupted;
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(tr!(
+            "局域网传输已中断。请重新配对，未完成的文件可断点续传。"
+        ))
+    }
+}
+
 // Restrict retry advice to an established transfer. File reads, handshake
 // failures and invalid frames must keep their own diagnostics.
 fn transfer_error(error: anyhow::Error) -> anyhow::Error {
     if error.is::<io::Error>() {
-        anyhow::anyhow!(tr!(
-            "局域网传输已中断。请重新配对，未完成的文件可断点续传。"
-        ))
+        anyhow::Error::msg(Interrupted)
     } else {
         error
     }

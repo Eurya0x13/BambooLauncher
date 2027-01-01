@@ -116,12 +116,24 @@ pub fn inspect(
     code: &str,
     progress: &Progress,
 ) -> Result<Review> {
+    progress.check()?;
     let invite = Invite::parse(code)?;
     let (list, id) = Connection::open(&invite)?.list()?;
     ensure!(
         &list.profile == profile,
         tr!("两端 Minecraft 版本、加载器或加载器版本不一致。")
     );
+    inspect_list(root, invite, list, id, progress)
+}
+
+pub(super) fn inspect_list(
+    root: PathBuf,
+    invite: Invite,
+    list: List,
+    id: String,
+    progress: &Progress,
+) -> Result<Review> {
+    progress.check()?;
     let mut guard = Guard::acquire(&root)?;
     let local = inventory(&root, list.scope, &mut guard, progress)?;
 
@@ -257,11 +269,24 @@ impl Review {
         Ok(())
     }
 
+    pub fn profile(&self) -> &Profile {
+        &self.list.profile
+    }
+
     pub fn matches(&self, root: &Path, profile: &Profile) -> bool {
         self.root == root && &self.list.profile == profile
     }
 
     pub fn receive(self, progress: &Progress) -> Result<Outcome> {
+        self.receive_with(progress, || Ok(()))
+            .map(|(_, outcome)| outcome)
+    }
+
+    pub(super) fn receive_with<T>(
+        self,
+        progress: &Progress,
+        finish: impl FnOnce() -> Result<T>,
+    ) -> Result<(T, Outcome)> {
         progress.check()?;
         let mut guard = Guard::acquire(&self.root)?;
         ensure!(
@@ -324,18 +349,22 @@ impl Review {
         self.publish(&mut guard, &sources, progress)?;
         drop(guard);
 
-        // Publication is local and already complete even if the peer disconnected.
-        let confirmed = conn.send(&self.receipt).is_ok() && matches!(conn.read(), Ok(b"ok"));
+        // A new instance moves the entire directory. Release locks and remove partials first.
         for path in partials {
             let _ = fs::remove_file(path);
         }
+        let published = finish()?;
 
-        Ok(Outcome {
+        // Publication is local and already complete even if the peer disconnected.
+        let confirmed = conn.send(&self.receipt).is_ok() && matches!(conn.read(), Ok(b"ok"));
+        let outcome = Outcome {
             files: self.files.len(),
             received: progress.bytes(),
             confirmed,
             copies: self.copies,
-        })
+        };
+
+        Ok((published, outcome))
     }
 
     fn publish(

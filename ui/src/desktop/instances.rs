@@ -370,13 +370,20 @@ impl AppShell {
     + 'static
     + use<> {
         use crate::desktop::widgets::menu;
+        #[derive(Clone, Copy)]
+        enum Source {
+            Local(bool),
+            Lan,
+            Browse,
+        }
         let owner = cx.weak_entity();
 
         move |popup, cx| {
             [
-                (tr!("导入实例"), IconName::Download, Some(true)),
-                (tr!("导入整合包"), IconName::Package, Some(false)),
-                (tr!("下载整合包"), IconName::Search, None),
+                (tr!("导入实例"), IconName::Download, Source::Local(true)),
+                (tr!("导入整合包"), IconName::Package, Source::Local(false)),
+                (tr!("从局域网接收"), IconName::Network, Source::Lan),
+                (tr!("下载整合包"), IconName::Search, Source::Browse),
             ]
             .into_iter()
             .enumerate()
@@ -390,11 +397,13 @@ impl AppShell {
                     popup.clone(),
                     cx,
                     move |window, cx| {
-                        let _ = owner.update(cx, |view, cx| {
-                            if let Some(instance) = import {
-                                view.pick_instance_source(instance, window, cx);
-                            } else {
-                                view.browse_resources(ResourceKind::Pack, None, window, cx);
+                        let _ = owner.update(cx, |view, cx| match import {
+                            Source::Local(directory) => {
+                                view.pick_instance_source(directory, window, cx)
+                            }
+                            Source::Lan => view.open_lan_import(window, cx),
+                            Source::Browse => {
+                                view.browse_resources(ResourceKind::Pack, None, window, cx)
                             }
                         });
                     },
@@ -466,6 +475,14 @@ impl AppShell {
                             .track_focus(&self.instance_list.create_focus),
                     )
                     .child(import)
+                    .child(
+                        Button::labeled_icon("empty-lan", tr!("从局域网接收"), IconName::Network)
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.open_lan_import(window, cx)),
+                            ),
+                    )
                     .child(browse),
             )
     }

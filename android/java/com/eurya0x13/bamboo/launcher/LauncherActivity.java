@@ -48,6 +48,7 @@ public final class LauncherActivity extends BambooGpuiActivity {
     private boolean waitingForLauncherFrame = true;
     private boolean hasShownLauncherFrame;
     private final IslandMotion islandMotion = new IslandMotion();
+    private final LanCamera lanCamera = new LanCamera(this);
     private boolean islandVisible;
     private boolean screenOff;
     private boolean trimmedWhileHidden;
@@ -250,6 +251,7 @@ public final class LauncherActivity extends BambooGpuiActivity {
 
     @Override
     protected void onDestroy() {
+        lanCamera.cancel();
         invalidateBack.run();
         resumed = false;
         islandMotion.stop();
@@ -335,6 +337,7 @@ public final class LauncherActivity extends BambooGpuiActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        lanCamera.resume();
         updateIslandMotion();
         recoverGameResult();
         DownloadService.onVisible(this);
@@ -692,6 +695,17 @@ public final class LauncherActivity extends BambooGpuiActivity {
         if (result == RESULT_OK) nativeLayoutSaved();
     }
 
+    public void bambooScanLan(long id, String title, String cancel) {
+        runOnUiThread(() -> lanCamera.start(id, title, cancel));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (!lanCamera.permissionResult(request)) {
+            super.onRequestPermissionsResult(request, permissions, results);
+        }
+    }
+
     public void bambooOpenLayoutEditor(String controlsFile, String language) {
         runOnUiThread(() -> {
             if (editingLayout || isFinishing() || isDestroyed()) return;
@@ -758,6 +772,7 @@ public final class LauncherActivity extends BambooGpuiActivity {
 
     @Override
     protected void onPause() {
+        lanCamera.pause();
         invalidateBack.run();
         resumed = false;
         islandMotion.stop();

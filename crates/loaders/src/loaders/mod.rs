@@ -117,7 +117,7 @@ impl LoaderBuild {
     }
 }
 
-fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<LoaderBuild>> {
+pub fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<LoaderBuild>> {
     safe_name(game)?;
 
     #[cfg(not(target_os = "android"))]

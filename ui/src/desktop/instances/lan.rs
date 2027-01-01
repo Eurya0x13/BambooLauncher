@@ -14,11 +14,14 @@ use gpui_kit::{ClipboardItem, Image, ImageFormat, PathPromptOptions, img};
 use std::{net::Ipv4Addr, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 
+mod create;
+
 const PAGE: usize = 6;
 
 pub(super) struct Panel {
     id: Uuid,
     input: Entity<InputState>,
+    new_instance: bool,
     phase: Phase,
     activity: Progress,
 }
@@ -49,6 +52,8 @@ enum Phase {
     Busy(&'static str, u64),
     Sharing(lan::Share, Arc<Image>),
     Review(Box<lan::Review>, usize),
+    New(Box<lan::NewReview>, usize),
+    Installing(Box<create::Install>),
     Error(String),
     Done(String),
 }
@@ -93,10 +98,11 @@ impl Job {
 }
 
 impl AppShell {
-    fn open_lan(&mut self, send: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_lan(&mut self, send: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = Uuid::new_v4();
         self.detail.lan = Some(Panel {
             id,
+            new_instance: self.route == Route::Instances,
             input: input("粘贴发送端配对码", window, cx, |_, _| {}),
             phase: if send {
                 Phase::Busy(tr!("正在读取局域网地址"), 0)
@@ -206,6 +212,11 @@ impl AppShell {
         })
         .detach();
 
+        self.watch_lan(token, cx);
+    }
+
+    fn watch_lan(&self, token: Uuid, cx: &mut Context<Self>) {
+        let origin = self.route;
         // The transfer thread publishes byte counters, never direct GPUI calls.
         cx.spawn(async move |view, cx| {
             let mut bytes = 0;
@@ -218,7 +229,7 @@ impl AppShell {
                         return false;
                     };
 
-                    if view.route != Route::Detail(id) {
+                    if view.route != origin {
                         view.detail.lan = None;
                         return false;
                     }
@@ -252,6 +263,57 @@ impl AppShell {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    #[cfg(target_os = "android")]
+    fn lan_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.detail.lan else {
+            return;
+        };
+        let id = panel.id;
+        let (send, receive) = async_channel::bounded(1);
+        if let Err(error) = bamboo_core::android::scan_lan(Box::new(move |result| {
+            let _ = send.try_send(result);
+        })) {
+            self.notify_error(error.to_string(), cx);
+            return;
+        }
+
+        cx.spawn_in(window, async move |view, cx| {
+            let result = match receive.recv().await {
+                Ok(Ok(Some(code))) => Ok(code),
+                Ok(Err(error)) => Err(error),
+                _ => return,
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.lan_code(id, result, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn lan_code(
+        &mut self,
+        id: Uuid,
+        result: anyhow::Result<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self
+            .detail
+            .lan
+            .as_ref()
+            .filter(|p| p.id == id && matches!(p.phase, Phase::Code))
+        else {
+            return;
+        };
+        match result {
+            Ok(code) => panel
+                .input
+                .update(cx, |s, cx| s.set_value(code, window, cx)),
+            Err(e) => self.notify_error(e.to_string(), cx),
+        }
         cx.notify();
     }
 
@@ -294,21 +356,7 @@ impl AppShell {
             };
 
             let _ = view.update_in(cx, |view, window, cx| {
-                if let Some(panel) = view
-                    .detail
-                    .lan
-                    .as_ref()
-                    .filter(|p| p.id == id && matches!(p.phase, Phase::Code))
-                {
-                    match result {
-                        Ok(code) => panel
-                            .input
-                            .update(cx, |state, cx| state.set_value(code, window, cx)),
-                        Err(e) => view.notify_error(e.to_string(), cx),
-                    }
-
-                    cx.notify();
-                }
+                view.lan_code(id, result, window, cx);
             });
         })
         .detach();
@@ -316,12 +364,12 @@ impl AppShell {
 
     pub(super) fn lan_panel(
         &self,
-        instance: &Instance,
+        instance: Option<&Instance>,
         compact: bool,
         cx: &Context<Self>,
     ) -> ToolPanel {
-        let id = instance.id;
-        let busy = self.instance_busy(id);
+        let id = instance.map(|item| item.id);
+        let busy = id.is_some_and(|id| self.instance_busy(id));
         let mut body = column().gap(ui_length(SPACE_S2));
 
         let Some(panel) = self.detail.lan.as_ref() else {
@@ -344,6 +392,19 @@ impl AppShell {
                 )
                 .state(ButtonState::disabled_if(busy))
                 .on_click(cx.listener(|v, _, w, cx| v.open_lan(false, w, cx))),
+                dialog_item(
+                    "lan-new",
+                    IconName::Plus,
+                    tr!("接收到新实例"),
+                    tr!("按发送端的游戏和加载器版本创建独立实例"),
+                    cx,
+                )
+                .on_click(cx.listener(|v, _, w, cx| {
+                    v.open_lan(false, w, cx);
+                    if let Some(panel) = &mut v.detail.lan {
+                        panel.new_instance = true;
+                    }
+                })),
             ];
             return ToolPanel::new(
                 body.child(ListRow::group(rows, cx).with_symbols().build())
@@ -354,12 +415,20 @@ impl AppShell {
             );
         };
 
-        let active = matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..));
+        let busy = busy && !panel.new_instance;
+        let active = matches!(
+            panel.phase,
+            Phase::Busy(..) | Phase::Sharing(..) | Phase::Installing(_)
+        );
         let label = if active { tr!("取消") } else { tr!("返回") };
         let back = Button::new("lan-close", label)
             .tile()
             .variant(ButtonVariant::Outline)
-            .on_click(cx.listener(|v, _, _, cx| {
+            .on_click(cx.listener(|v, _, window, cx| {
+                if v.route == Route::Instances {
+                    v.close_tool_dialog(window, cx);
+                    return;
+                }
                 v.detail.lan = None;
                 reset_scroll(&v.detail.lan_scroll);
                 cx.notify();
@@ -371,7 +440,12 @@ impl AppShell {
             .gap(ui_length(SPACE_S2))
             .child(back);
 
-        if instance.shared_directory.is_some() {
+        if panel.new_instance && matches!(panel.phase, Phase::Code) {
+            body = body.child(
+                TEXT_SETTINGS_SUPPORTING
+                    .apply(muted(tr!("按发送端的游戏和加载器版本创建独立实例"), cx)),
+            );
+        } else if !panel.new_instance && instance.is_some_and(|i| i.shared_directory.is_some()) {
             body = body.child(status(
                 tr!("该实例使用共享目录，文件变动会影响其他共享实例。"),
                 StatusTone::Warning,
@@ -480,7 +554,9 @@ impl AppShell {
                         .variant(ButtonVariant::Primary)
                         .state(ButtonState::disabled_if(busy || !(*saves || *content)))
                         .on_click(cx.listener(move |v, _, window, cx| {
-                            v.lan_job(id, Job::Host(scope, ip), window, cx)
+                            if let Some(id) = id {
+                                v.lan_job(id, Job::Host(scope, ip), window, cx);
+                            }
                         })),
                 );
                 body
@@ -533,27 +609,38 @@ impl AppShell {
                     },
                     cx,
                 ));
-                actions = actions
-                    .child(
-                        Button::new("lan-image", tr!("识别二维码图片"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|v, _, w, cx| v.lan_read_image(w, cx))),
-                    )
-                    .child(
-                        Button::new("lan-review", tr!("核对文件"))
-                            .tile()
-                            .variant(ButtonVariant::Primary)
-                            .state(ButtonState::disabled_if(
-                                busy || panel.input.read(cx).value().trim().is_empty(),
-                            ))
-                            .on_click(cx.listener(move |v, _, window, cx| {
-                                if let Some(p) = &v.detail.lan {
-                                    let code = p.input.read(cx).value().trim().to_owned();
+                let sources = row().flex_wrap().gap(ui_length(SPACE_S2)).child(
+                    Button::new("lan-image", tr!("识别二维码图片"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|v, _, w, cx| v.lan_read_image(w, cx))),
+                );
+                #[cfg(target_os = "android")]
+                let sources = sources.child(
+                    Button::new("lan-scan", tr!("相机扫码"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|v, _, w, cx| v.lan_scan(w, cx))),
+                );
+                let body = body.child(sources);
+                actions = actions.child(
+                    Button::new("lan-review", tr!("核对文件"))
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(
+                            busy || panel.input.read(cx).value().trim().is_empty(),
+                        ))
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            if let Some(p) = &v.detail.lan {
+                                let code = p.input.read(cx).value().trim().to_owned();
+                                if p.new_instance {
+                                    v.inspect_lan_import(code, cx);
+                                } else if let Some(id) = id {
                                     v.lan_job(id, Job::Review(code), window, cx);
                                 }
-                            })),
-                    );
+                            }
+                        })),
+                );
                 body
             }
             Phase::Busy(text, total) => {
@@ -580,6 +667,13 @@ impl AppShell {
             }
             Phase::Error(e) => body.child(status(e.clone(), StatusTone::Danger, cx)),
             Phase::Done(message) => body.child(status(message.clone(), StatusTone::Success, cx)),
+            Phase::Installing(install) => install.render(body, cx),
+            Phase::New(new, page) => {
+                let body = create::summary(body, new.profile(), cx);
+                let (review, confirm) = self.lan_review(body, None, busy, new.review(), *page, cx);
+                actions = actions.child(confirm);
+                review
+            }
             Phase::Review(r, page) => {
                 let (review, confirm) = self.lan_review(body, id, busy, r, *page, cx);
                 actions = actions.child(confirm);
@@ -594,7 +688,7 @@ impl AppShell {
     fn lan_review(
         &self,
         mut body: Div,
-        id: ItemId,
+        id: Option<ItemId>,
         busy: bool,
         r: &lan::Review,
         page: usize,
@@ -654,7 +748,7 @@ impl AppShell {
             body = body.child(
                 pager.simple("lan-review-pages", false, cx, |view, next, _, cx| {
                     if let Some(Panel {
-                        phase: Phase::Review(_, page),
+                        phase: Phase::Review(_, page) | Phase::New(_, page),
                         ..
                     }) = &mut view.detail.lan
                     {
@@ -668,7 +762,9 @@ impl AppShell {
 
         let confirm = Button::new(
             "lan-confirm",
-            if r.files.is_empty() {
+            if id.is_none() {
+                tr!("新建并接收")
+            } else if r.files.is_empty() {
                 tr!("完成核对")
             } else {
                 tr!("确认接收")
@@ -678,6 +774,10 @@ impl AppShell {
         .variant(ButtonVariant::Primary)
         .state(ButtonState::disabled_if(busy))
         .on_click(cx.listener(move |v, _, window, cx| {
+            let Some(id) = id else {
+                v.install_lan_import(window, cx);
+                return;
+            };
             if v.instance_busy(id) {
                 return;
             }

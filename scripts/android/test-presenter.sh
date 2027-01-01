@@ -152,6 +152,10 @@ if [[ -f "$platform" ]]; then
         -d "$scratch" "$root/android/java/dev/bamboo/game/GameInputKeys.java" \
         "$tests/java/GameInputKeysTest.java"
     java -ea -cp "$scratch" dev.bamboo.game.GameInputKeysTest
+    javac --release 8 -cp "$platform" -d "$scratch" \
+        "$root/android/java/com/eurya0x13/bamboo/launcher/LanCamera.java" \
+        "$tests/java/LanCameraTest.java"
+    java -ea -cp "$scratch:$platform" com.eurya0x13.bamboo.launcher.LanCameraTest
 fi
 javac --release 8 -d "$scratch" \
     "$root/android/java/com/eurya0x13/bamboo/launcher/DownloadLifecycle.java" \

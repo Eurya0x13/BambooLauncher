@@ -19,6 +19,7 @@ pub use bamboo_mod_icon as mod_icon;
 pub use bamboo_modrinth::modrinth;
 pub use bamboo_multiplayer::multiplayer;
 
+mod lan_install;
 pub mod pack_games;
 pub use bamboo_instance::settings;
 pub use bamboo_storage::snapshots;

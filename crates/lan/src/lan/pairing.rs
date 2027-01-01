@@ -139,3 +139,45 @@ fn scan(scanner: &mut quircs::Quirc, image: &image::GrayImage) -> Option<String>
 
     None
 }
+
+/// A tightly packed Camera2 Y plane. Only accept a complete, local Bamboo invitation.
+pub fn invitation_from_luma(width: u32, height: u32, pixels: Vec<u8>) -> Option<String> {
+    if !(1..=1280).contains(&width)
+        || !(1..=1280).contains(&height)
+        || width * height > 1280 * 720
+        || pixels.len() != (width * height) as usize
+    {
+        return None;
+    }
+
+    let frame = image::GrayImage::from_raw(width, height, pixels)?;
+    scan(&mut quircs::Quirc::default(), &frame)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_accepts_rotated_pairing_only_and_rejects_bad_planes() -> Result<()> {
+        let code = Invite::new(Ipv4Addr::new(192, 168, 1, 2), 7654)?.text();
+        for text in [
+            &*code,
+            "https://example.org",
+            &code.replace("192.168.1.2", "8.8.8.8"),
+        ] {
+            let mut frame = image::load_from_memory(&qr_png(text)?)?.into_luma8();
+            for _ in 0..4 {
+                let result = invitation_from_luma(frame.width(), frame.height(), frame.to_vec());
+                assert_eq!(result.as_deref(), (text == code).then_some(text));
+                frame = image::imageops::rotate90(&frame);
+            }
+        }
+
+        assert!(invitation_from_luma(0, 0, vec![]).is_none());
+        assert!(invitation_from_luma(1, 1, vec![0, 1]).is_none());
+        assert!(invitation_from_luma(1280, 720, vec![0]).is_none());
+        assert!(invitation_from_luma(u32::MAX, 1, vec![]).is_none());
+        Ok(())
+    }
+}
