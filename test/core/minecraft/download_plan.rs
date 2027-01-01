@@ -11,6 +11,58 @@ use url::Url;
 use super::*;
 
 #[test]
+fn owned_batches_preserve_limits_order_and_storage() {
+    let root = Path::new("cache");
+    let limit = 8 * 1024 * 1024;
+    let sizes = [
+        Some(0),
+        None,
+        Some(0),
+        Some(1),
+        Some(u64::MAX),
+        Some(0),
+        Some(limit - 1),
+        Some(1),
+        Some(0),
+        Some(1),
+    ];
+    let files: Vec<_> = sizes
+        .into_iter()
+        .enumerate()
+        .map(|(i, size)| {
+            FileSpec::new(
+                i.to_string().into(),
+                format!("asset {i}"),
+                String::new(),
+                String::new(),
+                size,
+            )
+        })
+        .collect();
+    let labels: Vec<_> = files.iter().map(|file| file.label.as_ptr()).collect();
+    let batches: Vec<_> = owned_batches(root, Some(Stage::Assets), files).collect();
+    let lengths: Vec<_> = batches.iter().map(|batch| batch.specs.len()).collect();
+    assert_eq!(lengths, [3, 1, 2, 3, 1]);
+    for (i, file) in batches.iter().flat_map(|batch| &batch.specs).enumerate() {
+        assert_eq!(file.label.as_ptr(), labels[i]);
+        assert_eq!(file.size, sizes[i]);
+    }
+
+    let empty = FileSpec::new(
+        "empty".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        Some(0),
+    );
+    let mut split = owned_batches(root, None, vec![empty; 65]);
+    assert_eq!(split.next().unwrap().specs.len(), 64);
+    assert_eq!(split.next().unwrap().specs.len(), 1);
+    assert!(split.next().is_none());
+    assert!(owned_batches(root, None, Vec::new()).next().is_none());
+}
+
+#[test]
 fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let address = listener.local_addr()?;
@@ -538,6 +590,39 @@ fn cached_input(root: &Path, name: &str, bytes: &[u8]) -> Result<FileSpec> {
         hex::encode(Sha1::digest(bytes)),
         bytes.len() as u64,
     ))
+}
+
+#[test]
+fn installing_an_index_counts_verified_asset_aliases_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let data = b"shared asset";
+    let hash = hex::encode(Sha1::digest(data));
+    let folder = root.join("assets/objects").join(&hash[..2]);
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join(&hash), data)?;
+    let index = serde_json::to_vec(&serde_json::json!({
+        "objects": {
+            "a": {"hash": hash, "size": data.len()},
+            "b": {"hash": hash.to_uppercase(), "size": data.len()}
+        }
+    }))?;
+    let spec = cached_input(root, "index.json", &index)?;
+    let control = Control::default();
+
+    install(root, &spec, &[], false, false, &control, |_| {
+        #[cfg(not(target_os = "android"))]
+        runtime_ready(&control);
+        Ok(())
+    })?;
+
+    let progress = control.snapshot();
+    assert_eq!((progress.files, progress.total_files), (1, 1));
+    assert_eq!(progress.bytes, data.len() as u64);
+    assert_eq!(progress.total_bytes, progress.bytes);
+    assert_eq!(progress.fraction(), Some(1.0));
+
+    Ok(())
 }
 
 #[test]

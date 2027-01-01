@@ -343,7 +343,7 @@ impl ArtifactChecker<'_> {
                 )
             })
             .collect();
-        self.check_batch(Stage::Loader, &specs)?;
+        self.check_batch(Stage::Loader, specs)?;
 
         for (path, download) in downloads {
             self.verified_outputs
@@ -353,14 +353,14 @@ impl ArtifactChecker<'_> {
         Ok(())
     }
 
-    pub(super) fn check_batch(&mut self, stage: Stage, specs: &[files::FileSpec]) -> Result<()> {
+    pub(super) fn check_batch(&mut self, stage: Stage, specs: Vec<files::FileSpec>) -> Result<()> {
         if specs.is_empty() {
             return Ok(());
         }
 
         if self.inspect_only {
             let mut buffer = [0; files::BUFFER_SIZE];
-            for spec in specs {
+            for spec in &specs {
                 self.control.checkpoint()?;
                 ensure!(
                     spec.cached_with_buffer(
@@ -377,6 +377,7 @@ impl ArtifactChecker<'_> {
             return Ok(());
         }
 
+        let count = specs.len();
         download::repair_batch(
             self.cache,
             self.control,
@@ -391,7 +392,7 @@ impl ArtifactChecker<'_> {
                 });
             },
         )?;
-        self.checked += specs.len();
+        self.checked += count;
 
         Ok(())
     }
@@ -797,7 +798,7 @@ pub(super) fn classpath(
         (jar == base.id).then_some(&profile.downloads.client),
         &mut pending,
     )?;
-    checker.check_batch(Stage::Libraries, &pending.into_values().collect::<Vec<_>>())?;
+    checker.check_batch(Stage::Libraries, pending.into_values().collect())?;
 
     #[cfg(not(target_os = "android"))]
     for (path, excludes) in native_jars {
@@ -899,7 +900,7 @@ pub(super) fn game_assets(
                 * index.objects.len(),
     );
     checker
-        .check_batch(Stage::Assets, &objects)
+        .check_batch(Stage::Assets, objects)
         .context("检查游戏资源")?;
     checker.last_update = None;
 

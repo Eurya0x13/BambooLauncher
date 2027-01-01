@@ -2,6 +2,7 @@ mod graph;
 pub use graph::require;
 
 use std::{
+    borrow::Cow,
     fs::{self, File},
     io::BufReader,
     path::Path,
@@ -9,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use futures_util::{Stream, StreamExt as _, stream};
+use futures_util::{Stream, StreamExt as _, TryStreamExt as _, stream};
 
 use super::{Control, FileSpec, Progress, Stage, asset_files, files, transfer};
 
@@ -28,7 +29,24 @@ struct Batch<'a> {
 fn batches<'a>(
     root: &'a Path,
     stage: Option<Stage>,
-    mut specs: &[FileSpec],
+    specs: &[FileSpec],
+) -> impl Iterator<Item = Batch<'a>> {
+    split_batches(root, stage, specs.iter(), FileSpec::clone)
+}
+
+fn owned_batches(
+    root: &Path,
+    stage: Option<Stage>,
+    specs: Vec<FileSpec>,
+) -> impl Iterator<Item = Batch<'_>> {
+    split_batches(root, stage, specs.into_iter(), std::convert::identity)
+}
+
+fn split_batches<'a, I: Iterator + AsRef<[FileSpec]>>(
+    root: &'a Path,
+    stage: Option<Stage>,
+    mut specs: I,
+    mut into_spec: impl FnMut(I::Item) -> FileSpec,
 ) -> impl Iterator<Item = Batch<'a>> {
     const MAX_FILES: usize = 64;
     const MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -37,7 +55,7 @@ fn batches<'a>(
         let mut bytes = 0;
         let mut count = 0;
 
-        for spec in specs.iter().take(MAX_FILES) {
+        for spec in specs.as_ref().iter().take(MAX_FILES) {
             let cost = spec.size.unwrap_or(MAX_BYTES).min(MAX_BYTES);
             if count > 0 && bytes + cost > MAX_BYTES {
                 break;
@@ -51,13 +69,10 @@ fn batches<'a>(
             return None;
         }
 
-        let (batch, remaining) = specs.split_at(count);
-        specs = remaining;
-
         Some(Batch {
             root,
             stage,
-            specs: batch.to_vec(),
+            specs: specs.by_ref().take(count).map(&mut into_spec).collect(),
         })
     })
 }
@@ -70,11 +85,11 @@ pub fn batch(root: &Path, control: &Control, specs: &[FileSpec]) -> Result<()> {
     ))
 }
 
-pub fn repair_batch(
+pub fn repair_batch<'a>(
     root: &Path,
     parent: &Control,
     stage: Stage,
-    specs: &[FileSpec],
+    specs: impl Into<Cow<'a, [FileSpec]>>,
     integrity: bool,
     mut report: impl FnMut(Progress),
 ) -> Result<()> {
@@ -89,11 +104,11 @@ pub fn repair_batch(
     transfer::run(async {
         let mut changes = parent.changed.subscribe();
         parent.ready().await?;
-        let work = fetch(
-            &control,
-            stream::iter(batches(root, None, specs).map(Ok)),
-            integrity,
-        );
+        let input = match specs.into() {
+            Cow::Borrowed(files) => stream::iter(batches(root, None, files)).left_stream(),
+            Cow::Owned(files) => stream::iter(owned_batches(root, None, files)).right_stream(),
+        };
+        let work = fetch(&control, input.map(Ok), integrity);
         tokio::pin!(work);
         let mut updates = tokio::time::interval(Duration::from_millis(100));
         updates.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -324,43 +339,34 @@ pub fn install<T: Send>(
             );
             let later = stream::poll_fn(|cx| receiver.poll_recv(cx)).map(Ok);
             let assets = stream::once(async {
-                let result = async {
-                    index.fetch_metadata(root, control).await?;
-                    let index = root.join(&index.path);
-                    let assets = transfer::disk(move || {
-                        let parsed = serde_json::from_reader(BufReader::new(File::open(index)?))
-                            .context("解析 Minecraft 资源索引")?;
-                        asset_files(&parsed)
-                    })
-                    .await?;
-                    {
-                        let mut state = control.progress.lock().unwrap();
-                        let inventory = state.inventory.as_mut().expect("active install inventory");
-                        inventory.add(assets.iter())?;
-                        inventory.pending -= 1;
+                index.fetch_metadata(root, control).await?;
+                let index = root.join(&index.path);
+                let assets = transfer::disk(move || {
+                    let parsed = serde_json::from_reader(BufReader::new(File::open(index)?))
+                        .context("解析 Minecraft 资源索引")?;
+                    asset_files(&parsed)
+                })
+                .await?;
+                {
+                    let mut state = control.progress.lock().unwrap();
+                    let inventory = state.inventory.as_mut().expect("active install inventory");
+                    inventory.add(assets.iter())?;
+                    inventory.pending -= 1;
 
-                        if !assets.is_empty() {
-                            state.pending.insert(Stage::Assets, assets.len());
-                        }
-
-                        state.completed.file = None;
-                        state.complete_phase(Some(Stage::Metadata), 1);
-                        update_totals(&mut state);
+                    if !assets.is_empty() {
+                        state.pending.insert(Stage::Assets, assets.len());
                     }
-                    control.wake();
 
-                    Ok::<_, anyhow::Error>(assets)
+                    state.completed.file = None;
+                    state.complete_phase(Some(Stage::Metadata), 1);
+                    update_totals(&mut state);
                 }
-                .await;
+                control.wake();
 
-                match result {
-                    Ok(assets) => batches(root, Some(Stage::Assets), &assets)
-                        .map(Ok)
-                        .collect(),
-                    Err(error) => vec![Err(error)],
-                }
+                let batches = owned_batches(root, Some(Stage::Assets), assets);
+                Ok::<_, anyhow::Error>(stream::iter(batches.map(Ok)))
             })
-            .flat_map(stream::iter);
+            .try_flatten();
 
             fetch(
                 control,
