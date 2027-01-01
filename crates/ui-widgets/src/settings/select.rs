@@ -32,9 +32,8 @@ pub struct Select {
     placement: Placement,
     value: SharedString,
     index: usize,
-    options: Vec<SharedString>,
     style: picker::Style,
-    menu: Box<dyn FnOnce(Pixels, picker::Frame, picker::Style, &App) -> Div>,
+    menu: Box<dyn FnOnce(FieldWidth, picker::Frame, picker::Style, &App) -> Div>,
 }
 
 // A missing selection must not put a checkmark next to the first option.
@@ -183,14 +182,13 @@ impl Select {
                 .iter()
                 .position(|choice| Some(&choice.value) == current.as_ref())
                 .map_or(0, |i| i + 1),
-            options: items.as_ref().iter().map(Choice::text).collect(),
             menu: Box::new(move |width, labels, mut style, cx| {
-                let selection =
-                    menu_selection(items.as_ref(), current, width).filter(|_| !style.disabled);
+                let selection = menu_selection(items.as_ref(), current, width.trigger)
+                    .filter(|_| !style.disabled);
                 style.disabled = selection.is_none();
                 let face = picker::face(id, title.clone(), labels, style, cx);
                 let container = div().min_w_0();
-                let Some((current, presentation)) = selection else {
+                let Some(selection) = selection else {
                     return container.child(face(false, 1.).state(ButtonState::Disabled));
                 };
                 container.child(menu::attach_picker(
@@ -198,8 +196,8 @@ impl Select {
                     face,
                     title,
                     items,
-                    current,
-                    presentation,
+                    selection,
+                    move |items, window| width.measure(items, window),
                     choose,
                 ))
             }),
@@ -239,6 +237,29 @@ fn trigger_width(text: f32, scale: f32, density: f32) -> f32 {
     (width * density).ceil() / density / scale
 }
 
+// The selected value can be a custom summary, wider than every option.
+// Only measure menu labels while the popover is visible, including its exit.
+struct FieldWidth {
+    trigger: Pixels,
+    limit: Pixels,
+    value: SharedString,
+}
+
+impl FieldWidth {
+    fn measure<T: Clone + PartialEq>(&self, items: &[Choice<T>], window: &Window) -> Pixels {
+        let scale = f32::from(window.rem_size()) / 16.;
+        let mut style = window.text_style();
+        style.font_weight = FontWeight::NORMAL;
+        let size = TEXT_MENU_ITEM.size * scale;
+        let measure = |label: &str| line_width(label, size, &style, window);
+        let longest = items
+            .iter()
+            .map(|item| measure(&item.text()))
+            .fold(measure(&self.value), f32::max);
+        (px(longest.ceil()) + menu::choice_padding() * scale).min(self.limit)
+    }
+}
+
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scale = f32::from(window.rem_size()) / 16.;
@@ -248,12 +269,6 @@ impl RenderOnce for Select {
         let measure =
             |label: &str| line_width(label, TEXT_SETTINGS_BODY.size * scale, &style, window);
         let required = |width: f32| trigger_width(width, scale, window.scale_factor());
-        let longest = self
-            .options
-            .iter()
-            .chain(std::iter::once(&self.value))
-            .map(|text| line_width(text, TEXT_MENU_ITEM.size * scale, &style, window))
-            .fold(0., f32::max);
         let (room, available) = match self.placement {
             Placement::Row { room, .. } => (room, room),
             Placement::Trailing(Some(room)) => (room, room * MAX_TRAILING_FRACTION),
@@ -263,16 +278,16 @@ impl RenderOnce for Select {
         let visible = labels.width(|label| required(measure(label)).min(available));
         let width = units(visible);
         let trigger = width.to_pixels(window.rem_size());
-        // Reserve menu insets, gap and check mark. Do not extend beyond the card.
-        let limit = px(room * scale);
-        let popup = (px(longest.ceil()) + menu::choice_padding() * scale)
-            .min(limit)
-            .max(trigger);
         let limit = available.is_finite().then(|| {
             (units(available).to_pixels(window.rem_size()) - picker::padding() * scale)
                 .max(Pixels::ZERO)
         });
         let frame = picker::Frame::new(labels, window.rem_size(), limit);
+        let popup = FieldWidth {
+            trigger,
+            limit: px(room * scale),
+            value: self.value.clone(),
+        };
         let menu = (self.menu)(popup, frame, self.style, cx);
         let tooltip = required(measure(&self.value)) > available
             || (!available.is_finite() && self.value.chars().count() > 20);

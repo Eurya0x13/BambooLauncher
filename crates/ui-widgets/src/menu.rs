@@ -307,8 +307,8 @@ pub fn attach_choices_with<T: Clone + PartialEq + 'static>(
         move |open, _| trigger(open),
         title.into(),
         options,
-        current,
-        presentation,
+        (current, presentation),
+        |_, _| px(0.),
         choose,
     )
 }

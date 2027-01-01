@@ -135,6 +135,7 @@ impl Panel {
             state,
             popup,
             width: Some(width),
+            minimum: px(0.),
             owns_anchor: false,
             fit_labels: false,
             search: None,
@@ -154,8 +155,8 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
     trigger: impl FnOnce(bool, f32) -> Button + 'static,
     title: SharedString,
     options: impl AsRef<[Choice<T>]> + 'static,
-    current: T,
-    presentation: Presentation<T>,
+    (current, presentation): (T, Presentation<T>),
+    measure: impl FnOnce(&[Choice<T>], &Window) -> Pixels + 'static,
     choose: impl Fn(&T, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let fit_labels = matches!(presentation, Presentation::FitLabels);
@@ -188,6 +189,13 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
         build: Build::Rows(Box::new(move |state, popup, window, cx| {
             let choose = Rc::new(choose);
             let items = options.as_ref();
+            // The opening and retiring surfaces both build rows. A resting
+            // trigger never visits the label list to compute the menu width.
+            let measured = if matches!(presentation, Presentation::Field(_)) {
+                measure(items, window)
+            } else {
+                px(0.)
+            };
             let mut search = None;
             let mut matching = None;
             let mut mark = None;
@@ -229,6 +237,7 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
                 state,
                 popup,
                 width: None,
+                minimum: measured,
                 owns_anchor,
                 fit_labels,
                 search,
@@ -693,6 +702,7 @@ struct PanelData {
     fit_labels: bool,
     icons: bool,
     width: Option<Pixels>,
+    minimum: Pixels,
     sections: Sections,
     row: Rc<dyn Fn(usize) -> MenuItem>,
     search: Option<Entity<InputState>>,
@@ -995,7 +1005,7 @@ impl PanelData {
             .width
             .map(f32::from)
             .unwrap_or_else(|| {
-                f32::from(requested.max(anchor.size.width))
+                f32::from(requested.max(self.minimum).max(anchor.size.width))
                     .max(f32::from(METRIC_PICKER_MENU_WIDTH) * scale)
                     .max(fitted)
             })
