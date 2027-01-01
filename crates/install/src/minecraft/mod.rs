@@ -433,8 +433,9 @@ fn safe_mod_filename(name: &str) -> bool {
 }
 
 pub fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
+    use std::cmp::Reverse;
+
     let mut known = std::collections::HashMap::with_capacity(index.objects.len());
-    let mut files = Vec::with_capacity(index.objects.len());
 
     for (label, asset) in &index.objects {
         let hash = asset.hash.to_ascii_lowercase();
@@ -443,35 +444,40 @@ pub fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
             "游戏资源 {label} 的哈希无效"
         );
 
-        if let Some(size) = known.insert(hash.clone(), asset.size) {
-            ensure!(size == asset.size, "游戏资源 {label} 的大小不一致");
-            continue;
-        }
-
-        let prefix = &hash[..2];
-        files.push(FileSpec::new(
-            Path::new("assets").join("objects").join(prefix).join(&hash),
-            label.clone(),
-            format!("https://resources.download.minecraft.net/{prefix}/{hash}"),
-            hash,
-            Some(asset.size),
-        ));
+        let (size, _) = known.entry(hash).or_insert((asset.size, label.as_str()));
+        ensure!(*size == asset.size, "游戏资源 {label} 的大小不一致");
     }
 
     // Co-schedule large and small assets so bandwidth-bound music files saturate
     // the link in parallel with RPS-bound tiny sounds, leaving a short small-only
     // tail so large files never stall completion at 99%.
     const LARGE_ASSET_BYTES: u64 = 256 * 1024;
-    let (mut large, mut small): (Vec<_>, Vec<_>) = files
+    // Object paths share the same root and use the first two hash digits as
+    // their directory, so ordering by normalized hash preserves path order.
+    let (mut large, mut small): (Vec<_>, Vec<_>) = known
         .into_iter()
-        .partition(|spec| spec.size.is_some_and(|size| size >= LARGE_ASSET_BYTES));
-    large.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
-    small.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+        .map(|(hash, (size, label))| (Reverse(size), hash, label))
+        .partition(|(Reverse(size), ..)| *size >= LARGE_ASSET_BYTES);
+    large.sort_unstable();
+    small.sort_unstable();
+
+    let make_file = |(Reverse(size), hash, label): (Reverse<u64>, String, &str)| {
+        let prefix = &hash[..2];
+        let mut path = PathBuf::with_capacity("assets/objects/00/".len() + hash.len());
+        path.extend(["assets", "objects", prefix, hash.as_str()]);
+        FileSpec::new(
+            path,
+            label.to_owned(),
+            format!("https://resources.download.minecraft.net/{prefix}/{hash}"),
+            hash,
+            Some(size),
+        )
+    };
 
     let total = large.len() + small.len();
     let mut ordered = Vec::with_capacity(total);
-    let mut large_iter = large.into_iter();
-    let mut small_iter = small.into_iter();
+    let mut large_iter = large.into_iter().map(make_file);
+    let mut small_iter = small.into_iter().map(make_file);
 
     // Launch a small burst of the largest files immediately so bandwidth saturates at T=0.
     for _ in 0..4 {

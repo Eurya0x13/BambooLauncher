@@ -483,6 +483,28 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
 }
 
 #[test]
+fn equal_size_assets_follow_hash_order_and_keep_the_first_alias() -> Result<()> {
+    let low = format!("aa{:038x}", 1);
+    let high = format!("aa{:038x}", 2);
+    let index = serde_json::from_value(serde_json::json!({
+        "objects": {
+            "a": {"hash": high.to_uppercase(), "size": 7},
+            "b": {"hash": low, "size": 7},
+            "c": {"hash": high, "size": 7}
+        }
+    }))?;
+
+    let ordered = crate::minecraft::asset_files(&index)?;
+    let entries: Vec<_> = ordered
+        .iter()
+        .map(|f| (&f.sha1, f.label.as_str()))
+        .collect();
+    assert_eq!(entries, [(&low, "b"), (&high, "a")]);
+    assert_eq!(ordered[1].path, Path::new("assets/objects/aa").join(high));
+    Ok(())
+}
+
+#[test]
 fn asset_files_interleaves_large_and_small_with_a_small_only_tail() -> Result<()> {
     let mut objects = serde_json::Map::new();
     for i in 0..12 {
