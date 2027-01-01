@@ -507,6 +507,37 @@ pub enum PickerAction {
     Loader(Loader),
 }
 
+enum VersionMatch {
+    Miss,
+    Partial,
+    Exact,
+}
+
+// The caller already lowercased the query. Avoid allocating a String per catalog row.
+fn version_match(id: &str, query: &str) -> VersionMatch {
+    let (found, exact) = if id.is_ascii() {
+        let needle = query.as_bytes();
+        let found = needle.is_empty()
+            || id.as_bytes().windows(needle.len()).any(|part| {
+                part.iter()
+                    .zip(needle)
+                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
+            });
+        (found, id.len() == query.len())
+    } else {
+        let lower = id.to_lowercase();
+        (lower.contains(query), lower == query)
+    };
+
+    if !found {
+        VersionMatch::Miss
+    } else if exact {
+        VersionMatch::Exact
+    } else {
+        VersionMatch::Partial
+    }
+}
+
 pub fn filtered_versions(
     directory: &[Version],
     kind: Option<VersionKind>,
@@ -518,7 +549,7 @@ pub fn filtered_versions(
         .filter(|(_, release)| {
             kind.is_none_or(|kind| version_kind(release) == kind)
                 && (query.is_empty()
-                    || release.id.to_lowercase().contains(query)
+                    || !matches!(version_match(&release.id, query), VersionMatch::Miss)
                     || (release.id == "20w14infinite" && "20w14∞".contains(query)))
         })
         .map(|(index, _)| index)

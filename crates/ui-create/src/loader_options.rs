@@ -1,4 +1,4 @@
-use super::LoaderBuild;
+use super::{LoaderBuild, VersionMatch, version_match};
 use std::sync::Arc;
 
 /// Keep the immutable catalog and only rebuild its index when the filter changes.
@@ -58,12 +58,10 @@ impl LoaderOptions {
                     cursor = rows.len();
                 }
             } else {
-                let version = item.version.to_lowercase();
-                if !version.contains(&query) {
-                    continue;
-                }
-                if version == query && exact.is_none() {
-                    exact = Some(rows.len());
+                match version_match(&item.version, &query) {
+                    VersionMatch::Miss => continue,
+                    VersionMatch::Exact if exact.is_none() => exact = Some(rows.len()),
+                    _ => {}
                 }
             }
             rows.push(index);
@@ -134,6 +132,25 @@ mod tests {
         });
 
         LoaderOptions::new(builds.into(), Some("0.9"))
+    }
+
+    #[test]
+    fn search_preserves_case_folding_and_only_promotes_the_first_exact_build() {
+        let builds = ["Mod-BETA", "Beta", "BETA", "İ", "i", "Ος"].map(|version| LoaderBuild {
+            version: version.into(),
+            stable: true,
+            recommended: false,
+        });
+        let mut options = LoaderOptions::new(builds.into(), None);
+
+        options.filter(" BeTa ", false, None);
+        assert_eq!(&*options.rows, &[1, 0, 2]);
+        options.filter("i", false, None);
+        assert_eq!(&*options.rows, &[4, 3]);
+        options.filter("i\u{307}", false, None);
+        assert_eq!(&*options.rows, &[3]);
+        options.filter("ΟΣ", false, None);
+        assert_eq!(&*options.rows, &[5]);
     }
 
     #[test]
