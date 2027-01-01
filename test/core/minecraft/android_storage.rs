@@ -84,3 +84,66 @@ fn denied_read_after_staging_cleans_up_and_allows_retry() -> Result<()> {
 
     Ok(())
 }
+
+const SAVE: &str = "game/saves/World/level.dat";
+
+fn check_interrupted_copy(
+    kind: io::ErrorKind,
+    message: &str,
+    attempt: impl FnOnce(&Path, &Path) -> Result<PathBuf>,
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("a/instances/instance-one");
+    let target = temp.path().join("b");
+    // The sorted inventory copies options.txt before the interrupted save.
+    let files = [
+        ("game/options.txt", b"music:0".as_slice()),
+        (SAVE, &[0x5a; 8192]),
+        ("instance.json", b"{}"),
+    ];
+
+    fs::create_dir_all(source.join("game/saves/World"))?;
+    for (name, data) in files {
+        fs::write(source.join(name), data)?;
+    }
+
+    let original = inventory(&source)?;
+    let check_tree = |path: &Path| -> Result<()> {
+        assert_eq!(inventory(path)?, original);
+        for (name, data) in files {
+            assert_eq!(fs::read(path.join(name))?, data);
+        }
+        Ok(())
+    };
+
+    let error = attempt(&source, &target).unwrap_err();
+    assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), kind);
+    assert_eq!(error.to_string(), message);
+    check_tree(&source)?;
+    for entry in fs::read_dir(target.join("instances"))? {
+        assert_eq!(entry?.file_name(), ".game-use-locks");
+    }
+
+    let dest = relocate(&source, &target)?;
+    assert_eq!(dest, target.join("instances/instance-one"));
+    assert!(!source.try_exists()?);
+    check_tree(&dest)
+}
+
+#[test]
+fn full_storage_mid_write_discards_partial_save_and_allows_retry() -> Result<()> {
+    check_interrupted_copy(
+        io::ErrorKind::StorageFull,
+        tr!("目标存储空间不足。"),
+        |source, target| faults::fail_write(Path::new(SAVE), 4096, || relocate(source, target)),
+    )
+}
+
+#[test]
+fn revoked_permission_mid_read_discards_partial_save_and_allows_retry() -> Result<()> {
+    check_interrupted_copy(
+        io::ErrorKind::PermissionDenied,
+        tr!("无法访问实例或目标存储，请检查存储权限后重试。"),
+        |source, target| faults::fail_read(Path::new(SAVE), 4096, || relocate(source, target)),
+    )
+}

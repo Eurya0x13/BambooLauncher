@@ -7,7 +7,6 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
-use tempfile::TempPath;
 
 use crate::minecraft::{
     self,
@@ -18,7 +17,7 @@ use crate::minecraft::{
     settings::GameLocation,
 };
 
-use super::{CONFIG_FILE, Record, mods, real_directory, write};
+use super::{CONFIG_FILE, Record, mods, move_noclobber, real_directory, write};
 
 const PENDING: &str = ".pack-update-pending";
 const TRANSACTION: &str = "transaction.json";
@@ -99,32 +98,41 @@ fn save_conflict_backups(directory: &Path, pending: &Path, journal: &Journal) ->
         fs::create_dir(&root)?;
     }
 
-    let root = root.join(&journal.new_version);
-    if !real_directory(&root)? {
-        fs::create_dir(&root)?;
-    }
-
-    for (index, change) in journal
+    let version = &journal.new_version;
+    'files: for (index, change) in journal
         .files
         .iter()
         .enumerate()
         .filter(|(_, change)| change.keep_backup)
     {
         let from = pending.join("original").join(index.to_string());
-        let to = game_path(&root, &change.path, true)?;
+        let mut destination = root.join(version);
+        let mut attempt = 1;
 
-        if current_hash(&to)? == change.before {
-            continue;
-        }
+        // After a rollback the same release may displace different local edits.
+        // Reuse identical backups when replaying an interrupted cleanup.
+        let to = loop {
+            if !real_directory(&destination)? {
+                fs::create_dir(&destination)?;
+            }
+
+            let path = game_path(&destination, &change.path, true)?;
+            match current_hash(&path)? {
+                None => break path,
+                hash if hash == change.before => continue 'files,
+                _ => {
+                    attempt += 1;
+                    destination = root.join(format!("{version}-{attempt}"));
+                }
+            }
+        };
 
         let hash = current_hash(&from)?;
         ensure!(
             hash.is_some() && hash == change.before,
             tr!("整合包备份校验失败")
         );
-        let mut backup = TempPath::try_from_path(from)?;
-        backup.disable_cleanup(true);
-        backup.persist_noclobber(to)?;
+        move_noclobber(&from, &to)?;
     }
 
     Ok(())
@@ -136,9 +144,11 @@ fn recover_pending(directory: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let journal: Journal = serde_json::from_reader(BufReader::new(
-        File::open(pending.join(TRANSACTION)).context(tr!("读取整合包恢复记录"))?,
-    ))?;
+    let transaction = pending.join(TRANSACTION);
+    let file = File::open(&transaction).context(tr!("读取整合包恢复记录"))?;
+    #[cfg(test)]
+    let file = super::faults::reader(&transaction, file);
+    let journal: Journal = serde_json::from_reader(BufReader::new(file))?;
     let saved: Record =
         serde_json::from_reader(BufReader::new(File::open(directory.join(CONFIG_FILE))?))?;
     let pack = saved
@@ -162,8 +172,15 @@ fn recover_pending(directory: &Path) -> Result<()> {
         for (index, change) in journal.files.iter().enumerate().rev() {
             let original = pending.join("original").join(index.to_string());
             let live = game_path(&game, &change.path, false)?;
-            let hash = current_hash(&live)?;
+            // A failed no-clobber move leaves the download staged. The destination
+            // then belongs to another writer even when its contents are identical.
+            let incoming = pending.join("incoming").join(index.to_string());
+            let staged = change.after.is_some() && metadata(&incoming)?.is_some();
+            if staged && change.before.is_none() {
+                continue;
+            }
 
+            let hash = current_hash(&live)?;
             if let Some(backup) = current_hash(&original)? {
                 ensure!(
                     Some(&backup) == change.before.as_ref(),
@@ -171,13 +188,14 @@ fn recover_pending(directory: &Path) -> Result<()> {
                 );
 
                 if hash.is_some() {
-                    ensure!(hash == change.after, tr!("恢复时发现实例文件已被修改"));
+                    ensure!(
+                        !staged && hash == change.after,
+                        tr!("恢复时发现实例文件已被修改")
+                    );
                     fs::remove_file(&live)?;
                 }
 
-                let mut backup = TempPath::try_from_path(original)?;
-                backup.disable_cleanup(true);
-                backup.persist_noclobber(&live)?;
+                move_noclobber(&original, &live)?;
             } else if hash != change.before {
                 // An addition can have been published without an original to back up.
                 ensure!(
@@ -193,19 +211,18 @@ fn recover_pending(directory: &Path) -> Result<()> {
         }
     }
 
-    // Move the transaction out of the recovery path before deleting its journal.
-    let cleanup = tempfile::tempdir_in(directory)?;
-    fs::rename(pending, cleanup.path().join("committed")).context(tr!("清理整合包更新记录"))?;
+    super::finish_transaction(directory, &pending).context(tr!("清理整合包更新记录"))?;
 
     Ok(())
 }
 
 pub fn pack_update_pending(directory: &Path) -> bool {
-    fs::symlink_metadata(directory.join(PENDING)).is_ok()
+    // Only a confirmed absence permits another operation to change the instance.
+    real_directory(&directory.join(PENDING)).unwrap_or(true)
 }
 
 pub(super) fn recover_pack_update(directory: &Path) -> Result<()> {
-    if !pack_update_pending(directory) {
+    if !real_directory(&directory.join(PENDING))? {
         return Ok(());
     }
 
@@ -373,8 +390,7 @@ pub fn commit_pack_update(
             }
 
             if change.after.is_some() {
-                TempPath::try_from_path(incoming.join(index.to_string()))?
-                    .persist_noclobber(&live)?;
+                move_noclobber(&incoming.join(index.to_string()), &live)?;
             }
         }
 

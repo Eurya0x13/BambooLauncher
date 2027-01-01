@@ -1,4 +1,7 @@
 mod content;
+#[cfg(test)]
+#[path = "../../../test/support/storage_fault.rs"]
+mod faults;
 #[cfg(not(target_os = "android"))]
 pub mod incoming;
 mod mods;
@@ -285,6 +288,7 @@ fn load_library_from(private: &Path, data: Option<&Path>) -> Result<(Library, us
                     entry.path().display()
                 );
                 failed += 1;
+                continue;
             }
 
             let file = match File::open(entry.path().join(CONFIG_FILE)) {
@@ -334,7 +338,14 @@ fn load_library_from(private: &Path, data: Option<&Path>) -> Result<(Library, us
             instance.assets = shared.assets.clone();
             instance.worlds = shared.worlds.clone();
         } else {
-            failed += load_instance_contents(&mut instance, &mut library);
+            let errors = load_instance_contents(&mut instance, &mut library);
+            failed += errors;
+            if errors != 0
+                && let Some(dir) = instance.content_directory()
+                && mods::update_pending(dir).unwrap_or(true)
+            {
+                continue;
+            }
         }
 
         library.instances.push(instance);
@@ -718,7 +729,10 @@ impl RemovalTarget {
 pub fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     let mut staged = NamedTempFile::new_in(path.parent().context(tr!("保存目录无效"))?)?;
     {
-        let mut buffer = BufWriter::new(&mut staged);
+        let output = &mut staged;
+        #[cfg(test)]
+        let output = faults::writer(path, output);
+        let mut buffer = BufWriter::new(output);
         serde_json::to_writer(&mut buffer, record)?;
         buffer.flush()?;
     }
@@ -760,6 +774,29 @@ fn real_directory(path: &Path) -> Result<bool> {
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error).with_context(|| tr_format!("检查 {}", path.display())),
+    }
+}
+
+fn move_noclobber(source: &Path, target: &Path) -> io::Result<()> {
+    let mut file = tempfile::TempPath::try_from_path(source)?;
+    file.disable_cleanup(true);
+    file.persist_noclobber(target)?;
+    Ok(())
+}
+
+// Detach the journal before deleting files so a partial cleanup cannot trigger another undo.
+fn finish_transaction(directory: &Path, pending: &Path) -> io::Result<()> {
+    match tempfile::tempdir_in(directory) {
+        Ok(cleanup) => fs::rename(pending, cleanup.path().join("done")),
+        Err(error) if error.kind() == io::ErrorKind::StorageFull => {
+            // A full volume may still allow a same-directory rename without a new inode.
+            // Leave the journal in place if the filesystem cannot move it exclusively.
+            let cleanup = tempfile::Builder::new()
+                .disable_cleanup(true)
+                .make_in(directory, |path| move_noclobber(pending, path))?;
+            fs::remove_dir_all(cleanup.path())
+        }
+        Err(error) => Err(error),
     }
 }
 

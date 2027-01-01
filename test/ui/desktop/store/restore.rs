@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::{faults, load_library_from};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
@@ -160,6 +161,154 @@ fn interrupted_rollback_recovers_or_preserves_conflicts() -> Result<()> {
             assert_eq!(fs::read(&file)?, b"updated");
             assert!(!pending.exists());
         }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn interrupted_pack_rollback_restores_accessible_files_before_retry() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = &root.join("instances/instance-1");
+    let pending = dir.join(PENDING);
+    let game = dir.join("game");
+    fs::create_dir_all(game.join("mods"))?;
+    fs::create_dir_all(game.join("config"))?;
+    let record = json!({"name":"Test","icon":"auto","version":"1.21.4"});
+    write(&dir.join(CONFIG_FILE), &record)?;
+    let jar = game.join("mods/example.jar");
+    let cfg = game.join("config/pack.json");
+    fs::write(&jar, b"old jar")?;
+    fs::write(&cfg, b"old config")?;
+    let files = [
+        ("mods/example.jar".into(), sha(b"old jar"), sha(b"new jar")),
+        (
+            "config/pack.json".into(),
+            sha(b"old config"),
+            sha(b"new config"),
+        ),
+    ];
+    capture(dir, Operation::Pack, files, None, None)?.complete();
+    let id = list(dir, dir)?.pop().unwrap().id;
+
+    // Both live files have been replaced but the point has not been consumed.
+    fs::create_dir(&pending)?;
+    let mut plan = Vec::new();
+    for (i, (path, data)) in [(&jar, "new jar"), (&cfg, "new config")]
+        .into_iter()
+        .enumerate()
+    {
+        let backup = pending.join(format!("old-{i}"));
+        fs::write(&backup, data)?;
+        plan.push(Replacement {
+            target: Target::Game(path.strip_prefix(&game)?.to_owned()),
+            current: inspect(&backup)?,
+            restored: inspect(path)?,
+        });
+    }
+    let journal = pending.join("plan.json");
+    write(&journal, &plan)?;
+    let restart = || load_library_from(root, Some(root));
+    let (library, failed) = faults::fail_read(&journal, 5, restart)?;
+    assert_eq!(failed, 1);
+    assert!(library.instances.is_empty());
+    assert_eq!(fs::read(pending.join("old-0"))?, b"new jar");
+    assert_eq!(fs::read(pending.join("old-1"))?, b"new config");
+
+    // Losing access to the last entry must not strand an earlier mod in the journal.
+    let hidden = game.join("offline");
+    fs::rename(game.join("config"), &hidden)?;
+    fs::write(game.join("config"), b"external file")?;
+    let (library, failed) = restart()?;
+    assert_eq!(failed, 1);
+    assert!(library.instances.is_empty());
+    assert_eq!(fs::read(&jar)?, b"new jar");
+    assert_eq!(fs::read(game.join("config"))?, b"external file");
+    assert_eq!(fs::read(pending.join("old-1"))?, b"new config");
+    assert_eq!(list(dir, dir)?.pop().unwrap().id, id);
+
+    fs::remove_file(game.join("config"))?;
+    fs::rename(hidden, game.join("config"))?;
+    let (library, failed) = restart()?;
+    assert_eq!(failed, 0);
+    assert_eq!(library.instances.len(), 1);
+    assert!(!pending.exists());
+    assert_eq!(fs::read(&cfg)?, b"new config");
+    assert_eq!(fs::read(&jar)?, b"new jar");
+    apply(dir, dir, &id, false)?;
+    assert_eq!(fs::read(&cfg)?, b"old config");
+    assert_eq!(fs::read(&jar)?, b"old jar");
+    assert!(list(dir, dir)?.is_empty());
+
+    Ok(())
+}
+
+#[test]
+fn partial_rollback_writes_keep_the_point_and_allow_retry() -> Result<()> {
+    for operation in [Operation::Mods, Operation::Pack] {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let game = dir.join("game");
+        fs::create_dir_all(game.join("mods"))?;
+        let jar = game.join("mods/example.jar");
+        let old = ModRecord::local("example.jar");
+        let mut new = old.clone();
+        new.version = "2".into();
+        let before = json!({"name":"Test","icon":"auto","version":"1.20.4"});
+        let mut after = before.clone();
+        after["version"] = json!("1.21.4");
+        let pack = operation == Operation::Pack;
+
+        fs::write(&jar, b"old jar")?;
+        capture(
+            dir,
+            operation,
+            [("mods/example.jar".into(), sha(b"old jar"), sha(b"new jar"))],
+            Some((std::slice::from_ref(&old), std::slice::from_ref(&new))),
+            pack.then_some((&before, &after)),
+        )?
+        .complete();
+        fs::write(&jar, b"new jar")?;
+        mods::write_manifest(dir, std::slice::from_ref(&new))?;
+        let config = dir.join(CONFIG_FILE);
+        write(&config, &after)?;
+        let id = list(dir, dir)?.pop().unwrap().id;
+        let backup = dir
+            .join(ROOT)
+            .join("objects")
+            .join(snapshots::hash(b"old jar"));
+
+        let targets = ["new-0", "new-1", "plan.json"]
+            .into_iter()
+            .chain(pack.then_some("new-2"));
+        for target in targets {
+            let result = faults::fail_write(Path::new(target), 3, || apply(dir, dir, &id, false));
+            let error = result.err().unwrap();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::StorageFull
+            );
+            assert_eq!(fs::read(&jar)?, b"new jar");
+            assert_eq!(fs::read(&backup)?, b"old jar");
+            assert_eq!(mods::read_manifest(dir)?, std::slice::from_ref(&new));
+            assert_eq!(
+                serde_json::from_reader::<_, Value>(File::open(&config)?)?,
+                after
+            );
+            assert_eq!(list(dir, dir)?.pop().unwrap().id, id);
+            assert!(!dir.join(PENDING).exists());
+            for entry in fs::read_dir(dir)? {
+                assert!(!entry?.file_name().to_string_lossy().starts_with(".revert-"));
+            }
+        }
+
+        apply(dir, dir, &id, false)?;
+        assert_eq!(fs::read(&jar)?, b"old jar");
+        assert_eq!(mods::read_manifest(dir)?, vec![old]);
+        let actual: Value = serde_json::from_reader(File::open(config)?)?;
+        assert_eq!(actual, if pack { before } else { after });
+        assert!(list(dir, dir)?.is_empty());
     }
 
     Ok(())

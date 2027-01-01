@@ -46,6 +46,10 @@ pub(super) fn lock(directory: &Path) -> Result<super::MetadataLock> {
     super::lock(&directory.join("mods.lock"))
 }
 
+pub(super) fn update_pending(directory: &Path) -> Result<bool> {
+    super::real_directory(&pending_update(directory))
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn deduplicate(mut directories: Vec<PathBuf>) -> Result<crate::minecraft::dedup::Report> {
     use crate::minecraft::game_directory;
@@ -60,10 +64,7 @@ pub fn deduplicate(mut directories: Vec<PathBuf>) -> Result<crate::minecraft::de
         #[cfg(not(target_os = "android"))]
         game_directory::check_game_processes(directory)?;
         let mods_lock = lock(directory)?;
-        ensure!(
-            !super::real_directory(&pending_update(directory))?,
-            tr!("请先完成实例的模组更新")
-        );
+        ensure!(!update_pending(directory)?, tr!("请先完成实例的模组更新"));
         locks.push((game_lock, legacy_lock, mods_lock));
     }
 
@@ -81,7 +82,7 @@ fn mod_paths(directory: &Path, record: &ModRecord) -> Result<(PathBuf, PathBuf)>
 }
 
 pub fn installed(directory: &Path) -> Result<Vec<InstalledMod>> {
-    if super::real_directory(&pending_update(directory))? {
+    if update_pending(directory)? {
         let _lock = lock(directory)?;
         return installed_with_lock_held(directory);
     }

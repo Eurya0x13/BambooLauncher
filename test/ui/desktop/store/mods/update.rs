@@ -69,6 +69,117 @@ fn interrupted_batch_restores_original_names_and_disabled_suffix() -> Result<()>
 }
 
 #[test]
+fn startup_preserves_unrecoverable_mod_transactions_until_the_original_returns() -> Result<()> {
+    use crate::store::{CONFIG_FILE, load_library_from, write};
+
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("instances/instance-1");
+    let pending = pending_update(&dir);
+    let journal = pending.join(JOURNAL);
+    let backup = pending.join(ORIGINALS).join("Alpha.jar");
+    let original = dir.join("game/mods/Alpha.jar.disabled");
+    let replacement = dir.join("game/mods/Alpha-new.jar.disabled");
+    let update = change("Alpha", false, false);
+    fs::create_dir_all(pending.join(ORIGINALS))?;
+    fs::create_dir_all(dir.join("game/mods"))?;
+    let config = serde_json::json!({"name":"Test","icon":"auto","version":"1.21.4"});
+    write(&dir.join(CONFIG_FILE), &config)?;
+    write_manifest(&dir, std::slice::from_ref(&update.before))?;
+    write(&journal, &[update])?;
+    fs::write(&replacement, b"new version")?;
+
+    for contents in [None, Some(b"truncated")] {
+        if let Some(bytes) = contents {
+            fs::write(&backup, bytes)?;
+        }
+        let (library, failed) = load_library_from(root.path(), None)?;
+        assert_eq!(failed, 1);
+        assert!(library.instances.is_empty());
+        assert!(journal.is_file());
+        assert_eq!(fs::read(&replacement)?, b"new version");
+        assert!(!original.exists());
+    }
+
+    fs::write(&backup, b"old version")?;
+    let (library, failed) = load_library_from(root.path(), None)?;
+    assert_eq!(failed, 0);
+    assert_eq!(library.instances.len(), 1);
+    assert!(!library.instances[0].mods[0].enabled);
+    assert_eq!(fs::read(original)?, b"old version");
+    assert!(!replacement.exists());
+    assert!(!pending.exists());
+    Ok(())
+}
+
+#[test]
+fn unpublished_replacement_does_not_own_an_identical_local_file() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let pending = pending_update(dir);
+    let update = change("Alpha", true, false);
+    let mods = dir.join("game/mods");
+    fs::create_dir_all(&mods)?;
+    fs::create_dir_all(pending.join(ORIGINALS))?;
+    write_manifest(dir, std::slice::from_ref(&update.before))?;
+    crate::store::write(&pending.join(JOURNAL), &[update])?;
+    fs::write(pending.join(ORIGINALS).join("Alpha.jar"), b"old version")?;
+    fs::write(pending.join("Alpha-new.jar"), b"new version")?;
+    fs::write(mods.join("Alpha-new.jar"), b"new version")?;
+
+    recover_update(dir)?;
+    assert_eq!(fs::read(mods.join("Alpha.jar"))?, b"old version");
+    assert_eq!(fs::read(mods.join("Alpha-new.jar"))?, b"new version");
+    assert!(!pending.exists());
+    Ok(())
+}
+
+#[test]
+fn disk_full_publishing_mod_manifest_allows_retry_and_rollback() -> Result<()> {
+    use crate::store::{faults::fail_write, restore};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mods = root.join("game/mods");
+    let original = mods.join("Alpha.jar.disabled");
+    let replacement = mods.join("Alpha-new.jar.disabled");
+    let change = change("Alpha", false, false);
+    let before = vec![change.before.clone()];
+    let after = vec![change.after.clone()];
+    let journal = Journal::Updates(vec![change]);
+    fs::create_dir_all(&mods)?;
+    fs::write(&original, b"old version")?;
+    write_manifest(root, &before)?;
+    let commit = || -> Result<()> {
+        let stage = tempfile::tempdir_in(root)?;
+        fs::write(stage.path().join("Alpha-new.jar"), b"new version")?;
+        publish(root, &stage, &journal, before.clone(), &after)
+    };
+
+    let error = fail_write(&root.join(super::super::MANIFEST), 8, commit).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::StorageFull
+    );
+    assert_eq!(read_manifest(root)?, before);
+    assert_eq!(fs::read(&original)?, b"old version");
+    assert!(!replacement.exists());
+    assert!(!pending_update(root).exists());
+    assert!(restore::list(root, root)?.is_empty());
+
+    commit()?;
+    assert_eq!(read_manifest(root)?, after);
+    assert_eq!(fs::read(&replacement)?, b"new version");
+    let points = restore::list(root, root)?;
+    assert_eq!(points.len(), 1);
+    restore::apply(root, root, &points[0].id, false)?;
+    assert!(restore::list(root, root)?.is_empty());
+    assert_eq!(read_manifest(root)?, before);
+    assert_eq!(fs::read(original)?, b"old version");
+    assert!(!replacement.exists());
+    Ok(())
+}
+
+#[test]
 fn recovery_cleans_the_backups_when_the_new_manifest_was_committed() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let directory = scratch.path();

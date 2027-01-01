@@ -1,7 +1,7 @@
 //! Reversible change sets. Capture only touched paths, mod records and runtime keys.
 //! File paths are always game-relative and validated by the pack update policy.
 use super::{
-    CONFIG_FILE, Record, mods,
+    CONFIG_FILE, Record, mods, move_noclobber,
     pack_update::{current_hash, game_path},
     write,
 };
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tempfile::{NamedTempFile, TempPath};
+use tempfile::NamedTempFile;
 
 const ROOT: &str = "restore-points";
 const PENDING: &str = ".rollback-pending";
@@ -365,10 +365,28 @@ fn inspect(path: &Path) -> Result<Option<Blob>> {
         .transpose()
 }
 
-fn relocate(source: &Path, target: &Path) -> Result<()> {
-    let mut file = TempPath::try_from_path(source)?;
-    file.disable_cleanup(true);
-    file.persist_noclobber(target)?;
+fn undo_change(dir: &Path, pending: &Path, i: usize, change: &Replacement) -> Result<()> {
+    let old = pending.join(format!("old-{i}"));
+    let prior = inspect(&old)?;
+    if prior.is_none() && change.current.is_some() {
+        return Ok(());
+    }
+
+    ensure!(prior == change.current, tr!("恢复点校验失败"));
+    let live = change.target.resolve(dir)?;
+    if let Some(blob) = inspect(&live)? {
+        let incoming = pending.join(format!("new-{i}"));
+        ensure!(
+            Some(blob) == change.restored && snapshots::metadata(&incoming)?.is_none(),
+            tr_format!("文件已被修改，未覆盖 {}", live.display())
+        );
+        move_noclobber(&live, &incoming)?;
+    }
+
+    if prior.is_some() {
+        move_noclobber(&old, &live)?;
+    }
+
     Ok(())
 }
 
@@ -380,38 +398,27 @@ fn unwind(dir: &Path, pending: &Path) -> Result<()> {
     }
 
     if snapshots::metadata(&pending.join("committed"))?.is_none() {
-        let changes: Vec<Replacement> =
-            serde_json::from_reader(snapshots::file(&pending.join("plan.json"))?)?;
+        let path = pending.join("plan.json");
+        let input = snapshots::file(&path)?;
+        #[cfg(test)]
+        let input = super::faults::reader(&path, input);
+        let changes: Vec<Replacement> = serde_json::from_reader(input)?;
 
+        // A denied path must not strand other originals. Keep the plan until all
+        // entries have been restored so a later attempt can finish the rest.
+        let mut failure = None;
         for (i, change) in changes.iter().enumerate().rev() {
-            let live = change.target.resolve(dir)?;
-            let old = pending.join(format!("old-{i}"));
-            let incoming = pending.join(format!("new-{i}"));
-            let prior = inspect(&old)?;
-
-            if prior.is_none() && change.current.is_some() {
-                continue;
+            if let Err(error) = undo_change(dir, pending, i, change) {
+                failure.get_or_insert(error);
             }
+        }
 
-            ensure!(prior == change.current, tr!("恢复点校验失败"));
-
-            if let Some(blob) = inspect(&live)? {
-                ensure!(
-                    Some(blob) == change.restored && snapshots::metadata(&incoming)?.is_none(),
-                    tr_format!("文件已被修改，未覆盖 {}", live.display())
-                );
-                relocate(&live, &incoming)?;
-            }
-
-            if prior.is_some() {
-                relocate(&old, &live)?;
-            }
+        if let Some(error) = failure {
+            return Err(error);
         }
     }
 
-    // Detach before recursive cleanup so that interrupted cleanup cannot trigger undo.
-    let scratch = tempfile::tempdir_in(dir)?;
-    fs::rename(pending, scratch.path().join("done"))?;
+    super::finish_transaction(dir, pending)?;
 
     Ok(())
 }
@@ -493,8 +500,12 @@ pub fn apply(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Optio
         );
 
         if let Some(blob) = &change.original {
-            let mut output = File::create_new(stage.path().join(format!("new-{i}")))?;
-            objects.copy(blob, &mut output)?;
+            let path = stage.path().join(format!("new-{i}"));
+            let mut output = File::create_new(&path)?;
+            let sink = &mut output;
+            #[cfg(test)]
+            let sink = super::faults::writer(&path, sink);
+            objects.copy(blob, sink)?;
             output.sync_all()?;
         }
 
@@ -539,7 +550,7 @@ pub fn apply(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Optio
             }
 
             if change.restored.is_some() {
-                relocate(&pending.join(format!("new-{i}")), &live)?;
+                move_noclobber(&pending.join(format!("new-{i}")), &live)?;
             }
         }
 

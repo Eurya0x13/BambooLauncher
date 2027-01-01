@@ -126,10 +126,15 @@ fn relocate_inner(
         let mut out = File::create_new(&target)?;
         let mut file = File::open(&input)?;
 
-        ensure!(
-            io::copy(&mut file, &mut out)? == *bytes,
-            tr!("迁移期间文件发生变化。")
-        );
+        #[cfg(not(test))]
+        let copied = io::copy(&mut file, &mut out)?;
+        #[cfg(test)]
+        let copied = io::copy(
+            &mut faults::reader(&input, &mut file),
+            &mut faults::writer(&target, &mut out),
+        )?;
+
+        ensure!(copied == *bytes, tr!("迁移期间文件发生变化。"));
         out.sync_all()?;
     }
 
@@ -160,6 +165,10 @@ fn relocate_inner(
 
     Ok(dest)
 }
+
+#[cfg(test)]
+#[path = "../../../../test/support/storage_fault.rs"]
+mod faults;
 
 #[cfg(test)]
 #[path = "../../../../test/core/minecraft/android_storage.rs"]

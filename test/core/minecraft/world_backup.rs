@@ -187,6 +187,72 @@ fn exchange_keeps_world_visible_without_staging_cleanup() -> Result<()> {
 }
 
 #[test]
+fn interrupted_restore_preserves_world_and_backup_for_retry() -> Result<()> {
+    for location in ["instances/instance-1", "shared-game"] {
+        for replace in [false, true] {
+            let temp = tempfile::tempdir()?;
+            let root = temp.path().join(location);
+            let source = world(&root, "Lake")?;
+            let region = Path::new("region/r.0.mca");
+            let (list, _) = perform(&root, Action::Save("Lake".into()))?;
+            let id = &list.backups[0].id;
+            let record = root
+                .join("world-backups/records")
+                .join(format!("{id}.json"));
+            let saved = fs::read(&record)?;
+            fs::write(source.join(region), b"local edits")?;
+            let restore = || {
+                perform(
+                    &root,
+                    Action::Restore {
+                        id: id.clone(),
+                        replace,
+                    },
+                )
+            };
+
+            for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::StorageFull] {
+                let result = match kind {
+                    io::ErrorKind::PermissionDenied => faults::fail_read(&record, 8, restore),
+                    _ => faults::fail_write(region, 4, restore),
+                };
+                let error = result.err().expect("restore must surface the I/O error");
+                assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), kind);
+                assert_eq!(fs::read(source.join(region))?, b"local edits");
+                assert_eq!(fs::read(&record)?, saved);
+                assert_eq!(perform(&root, Action::List)?.0.backups.len(), 1);
+                assert_eq!(fs::read_dir(root.join("game/saves"))?.count(), 1);
+                assert_eq!(fs::read_dir(root.join("game"))?.count(), 1);
+            }
+
+            let (list, name) = restore()?;
+            let target = root.join("game/saves").join(name.unwrap());
+            assert_eq!(fs::read(target.join(region))?, b"original");
+            if replace {
+                assert_eq!(target, source);
+                let undo = list
+                    .backups
+                    .iter()
+                    .find(|b| b.kind == Kind::BeforeOverwrite)
+                    .unwrap();
+                perform(
+                    &root,
+                    Action::Restore {
+                        id: undo.id.clone(),
+                        replace: true,
+                    },
+                )?;
+            } else {
+                assert_ne!(target, source);
+            }
+            assert_eq!(fs::read(source.join(region))?, b"local edits");
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
 fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     for relative in ["instances/instance-1", "shared-game"] {

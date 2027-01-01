@@ -193,6 +193,8 @@ impl Store {
                 .and_then(|s| s.to_str())
                 .unwrap_or_default();
             let mut input = snapshots::file(&path)?;
+            #[cfg(test)]
+            let mut input = faults::reader(&path, &mut input);
             let mut bytes = Vec::new();
 
             use std::io::Read as _;
@@ -370,7 +372,10 @@ impl Store {
             let path = new.join(files::archive_path(key)?);
             fs::create_dir_all(path.parent().unwrap())?;
             let mut output = File::create_new(&path)?;
-            self.objects.copy(blob, &mut output)?;
+            let sink = &mut output;
+            #[cfg(test)]
+            let sink = faults::writer(&path, sink);
+            self.objects.copy(blob, sink)?;
             output.sync_all()?;
         }
 
@@ -523,6 +528,10 @@ pub fn export(content: &Path, id: &str, destination: &Path) -> Result<PathBuf> {
 
     Ok(path)
 }
+
+#[cfg(test)]
+#[path = "../../../../test/support/storage_fault.rs"]
+mod faults;
 
 #[cfg(test)]
 #[path = "../../../../test/core/minecraft/world_backup.rs"]
