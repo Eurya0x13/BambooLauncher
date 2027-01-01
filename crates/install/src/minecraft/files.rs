@@ -5,7 +5,10 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek as _, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -27,6 +30,50 @@ use verify::{copy_and_hash, publish_download};
 pub const BUFFER_SIZE: usize = 64 * 1024;
 pub const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 pub const ARTIFACT_LIMIT: u64 = 512 * 1024 * 1024;
+
+// A queued miss can outlive the Flight that published the same runtime file.
+// Overlapping tickets share one bit per 16-bit digest prefix. Collisions only
+// cause another verification. The last ticket drops all hints and retains no files.
+type Publications = OnceLock<Box<[AtomicU64; 1024]>>;
+
+pub(super) struct RuntimeCache {
+    root: PathBuf,
+    publications: Arc<Publications>,
+}
+
+impl RuntimeCache {
+    pub(super) fn new(root: PathBuf) -> Self {
+        static ACTIVE: Mutex<Weak<Publications>> = Mutex::new(Weak::new());
+        let mut active = ACTIVE.lock().unwrap();
+        let publications = if let Some(shared) = active.upgrade() {
+            shared.get_or_init(|| Box::new([const { AtomicU64::new(0) }; 1024]));
+            shared
+        } else {
+            let shared = Arc::new(OnceLock::new());
+            *active = Arc::downgrade(&shared);
+            shared
+        };
+
+        Self { root, publications }
+    }
+
+    fn slot(&self, sha1: &str) -> Option<(&AtomicU64, u64)> {
+        let bits = self.publications.get()?;
+        let prefix = usize::from_str_radix(&sha1[..4], 16).expect("validated SHA-1");
+        Some((&bits[prefix / 64], 1 << (prefix % 64)))
+    }
+
+    fn published(&self, sha1: &str) {
+        if let Some((word, bit)) = self.slot(sha1) {
+            word.fetch_or(bit, Ordering::Relaxed);
+        }
+    }
+
+    fn may_have_changed(&self, sha1: &str) -> bool {
+        self.slot(sha1)
+            .is_some_and(|(word, bit)| word.load(Ordering::Relaxed) & bit != 0)
+    }
+}
 
 pub enum TransferEvent {
     Bytes(u64),
@@ -408,8 +455,8 @@ impl FileSpec {
         let flight = transfer::Flight::new(key.clone());
         let lock_wait = transfer::trace::now();
 
-        let mut published = if let Ok(verified) = flight.published.try_lock() {
-            verified
+        let (mut published, waited) = if let Ok(verified) = flight.published.try_lock() {
+            (verified, false)
         } else {
             if let Some(candidate) = candidate {
                 candidate.park();
@@ -420,7 +467,7 @@ impl FileSpec {
                 candidate.enter(control).await?;
             }
 
-            verified
+            (verified, true)
         };
 
         transfer::trace::phase("file.object_lock", file_trace, lock_wait, None);
@@ -428,11 +475,11 @@ impl FileSpec {
         let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
 
         // Shared runtime files are already verified in their final location.
-        let consume = control.download_cache.is_none()
-            || control
-                .runtime_cache
-                .as_ref()
-                .is_some_and(|root| path.starts_with(root));
+        let runtime = control
+            .runtime_cache
+            .as_ref()
+            .filter(|cache| path.starts_with(&cache.root));
+        let consume = control.download_cache.is_none() || runtime.is_some();
         let in_memory = consume
             && self
                 .size
@@ -451,8 +498,27 @@ impl FileSpec {
             .and_then(|cache| cache.path(digest));
         let prior = published.as_ref().map(File::try_clone).transpose()?;
         let sources = self.local_mod_files.as_ref();
+        let recheck = waited
+            || prior.is_some()
+            || runtime.is_some_and(|cache| cache.may_have_changed(&self.sha1));
 
-        if prior.is_some()
+        // Publish the hint before releasing the content lock. A waiter can join
+        // during the rename, after the writer decided whether to keep a handle.
+        let mut publish = async |handle: Option<File>| {
+            if let Some(cache) = runtime {
+                cache.published(&self.sha1);
+            }
+
+            if let Some(file) = handle {
+                *published = Some(file);
+            } else if Arc::strong_count(&flight.published) > 1
+                && let Ok(file) = tokio::fs::File::open(path).await
+            {
+                *published = Some(file.into_std().await);
+            }
+        };
+
+        if recheck
             || object_path.is_some()
             || sources.is_some_and(|s| !s.candidates(self.size).is_empty())
         {
@@ -468,6 +534,16 @@ impl FileSpec {
             };
             let cached = object_path.clone();
             let reused = transfer::disk(move || {
+                // A shared handle may refer to a different destination or to a
+                // replaced inode. Only trust the bytes currently at this target.
+                if recheck
+                    && fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file())
+                    && let Ok(Some(n)) = spec.cached(&target, &local)
+                {
+                    local.check_cancelled()?;
+                    return Ok(Some(n));
+                }
+
                 if let Some(mut file) = prior {
                     file.rewind()?;
 
@@ -502,10 +578,7 @@ impl FileSpec {
             .await?;
 
             if let Some(n) = reused {
-                if Arc::strong_count(&flight.published) > 1 {
-                    *published = Some(tokio::fs::File::open(path).await?.into_std().await);
-                }
-
+                publish(None).await;
                 return Ok(n);
             }
         }
@@ -592,9 +665,7 @@ impl FileSpec {
 
             transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
 
-            if let Some(file) = handle {
-                *published = Some(file);
-            }
+            publish(handle).await;
 
             return Ok(size);
         }
@@ -726,9 +797,7 @@ impl FileSpec {
 
         transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
 
-        if let Some(file) = file {
-            *published = Some(file);
-        }
+        publish(file).await;
 
         Ok(size)
     }

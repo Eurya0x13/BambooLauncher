@@ -286,7 +286,7 @@ pub struct Control {
     transport: transfer::Control,
     mirror: Option<Arc<mirror::Mirror>>,
     download_cache: Option<PathBuf>,
-    runtime_cache: Option<PathBuf>,
+    runtime_cache: Option<files::RuntimeCache>,
     objects: Option<transfer::ObjectCache>,
     progress: Mutex<ProgressState>,
 }
@@ -395,7 +395,7 @@ impl Control {
         if cache.is_some()
             && let Ok(root) = bamboo_platform::data_dir()
         {
-            control.runtime_cache = Some(root.join("minecraft"));
+            control.runtime_cache = Some(files::RuntimeCache::new(root.join("minecraft")));
             control.objects = Some(transfer::ObjectCache::new(root.join("download-objects/v1")));
         }
 

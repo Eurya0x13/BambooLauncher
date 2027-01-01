@@ -4,7 +4,7 @@ use std::process::Command;
 fn ticket(root: &Path, name: &str) -> Control {
     Control {
         download_cache: Some(root.join("tickets").join(name)),
-        runtime_cache: Some(root.join("minecraft")),
+        runtime_cache: Some(RuntimeCache::new(root.join("minecraft"))),
         objects: Some(transfer::ObjectCache::new(root.join("objects"))),
         ..Control::default()
     }
@@ -163,6 +163,71 @@ fn concurrent_tickets_share_one_verified_download() -> Result<()> {
     fs::write(a.join("mod.jar"), b"bad")?;
     assert_eq!(fs::read(b.join("mod.jar"))?, b"two");
     assert_eq!(fs::read(root.join("objects").join(&file.sha1))?, b"two");
+
+    Ok(())
+}
+
+#[test]
+fn a_queued_runtime_miss_rechecks_the_target_after_the_first_ticket_exits() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let runtime = root.join("minecraft");
+    let target = runtime.join("mod.jar");
+    let first = ticket(root, "first");
+    let queued = ticket(root, "queued");
+    let (url, server) = transfer::serve(vec![transfer::OK.replace("abc", "que")]);
+    let mut file = spec(&url, b"que")?;
+    assert_eq!(file.cached(&target, &queued)?, None);
+
+    crate::download::batch(&runtime, &first, std::slice::from_ref(&file))?;
+    drop(first);
+    assert_eq!(server.join().unwrap().len(), 1);
+
+    // The queued job has no network fallback and no live Flight or object cache hit.
+    file.source = DownloadSource::Official(String::new());
+    transfer::run(file.fetch_ready(&runtime, &queued, 0, None, None))?;
+    assert_eq!(fs::read(&target)?, b"que");
+    assert_eq!((queued.snapshot().files, queued.snapshot().bytes), (1, 3));
+    assert!(!root.join("objects").exists());
+
+    file.source = DownloadSource::Pack {
+        urls: Vec::new(),
+        sha512: hex::encode(Sha512::digest(b"bad")),
+    };
+    assert!(transfer::run(file.fetch_ready(&runtime, &queued, 1, None, None)).is_err());
+    assert_eq!(fs::read(target)?, b"que");
+    assert_eq!(queued.snapshot().files, 1);
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_waiter_keeps_a_valid_target_but_replaces_a_symlink_with_a_private_copy() -> Result<()> {
+    use std::os::unix::{fs::MetadataExt as _, fs::symlink};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let target = root.join("mod.jar");
+    let file = spec("http://127.0.0.1:1/offline", b"verified runtime")?;
+    let flight = transfer::Flight::new(format!("{}--{}", file.sha1, file.size.unwrap()));
+    let control = Control::default();
+    fs::write(&target, b"verified runtime")?;
+    let original = File::open(&target)?;
+    *flight.published.try_lock().unwrap() = Some(original.try_clone()?);
+
+    transfer::run(file.fetch_ready(root, &control, 0, None, None))?;
+    assert_eq!(fs::metadata(&target)?.ino(), original.metadata()?.ino());
+
+    let external = root.join("external.jar");
+    fs::rename(&target, &external)?;
+    symlink(&external, &target)?;
+    transfer::run(file.fetch_ready(root, &control, 1, None, None))?;
+    assert!(target.symlink_metadata()?.is_file());
+    assert_ne!(fs::metadata(&target)?.ino(), original.metadata()?.ino());
+    assert_eq!(fs::read(&target)?, b"verified runtime");
+    fs::write(&target, b"edited")?;
+    assert_eq!(fs::read(external)?, b"verified runtime");
 
     Ok(())
 }
