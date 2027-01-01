@@ -169,9 +169,45 @@ fn matches_for(term: &str, touch: bool) -> Vec<Hit> {
             "vertical sensitivity y",
         ),
         (
+            ControlTarget::LookGesture,
+            "反转 Y 轴",
+            "invert y axis 反转",
+        ),
+        (
+            ControlTarget::LookGesture,
+            "转向加速模式",
+            "look acceleration",
+        ),
+        (ControlTarget::Slop, "视角起滑死区", "look drag slop 起滑"),
+        (
+            ControlTarget::LookGesture,
+            "左半屏禁止抢占视角",
+            "block look on left half",
+        ),
+        (
+            ControlTarget::LookGesture,
+            "多指视角无缝接力",
+            "multi finger look handoff",
+        ),
+        (
             ControlTarget::Interaction,
             "按键与交互",
             "buttons interaction gestures 手势",
+        ),
+        (
+            ControlTarget::Interaction,
+            "动作键拖动转视角",
+            "drag to look on action keys",
+        ),
+        (
+            ControlTarget::Interaction,
+            "菜单/背包辅助按键",
+            "menu inventory assist",
+        ),
+        (
+            ControlTarget::EdgeGuard,
+            "边缘防误触保护",
+            "edge palm guard",
         ),
     ]
     .into_iter()
@@ -489,6 +525,32 @@ mod tests {
                 "垂直灵敏度（Y 轴）",
             ),
             ("按键", Target::Interaction, Tab::Interaction, "按键与交互"),
+            ("反转", Target::LookGesture, Tab::Sensitivity, "反转 Y 轴"),
+            (
+                "invert y",
+                Target::LookGesture,
+                Tab::Sensitivity,
+                "反转 Y 轴",
+            ),
+            ("slop", Target::Slop, Tab::Sensitivity, "视角起滑死区"),
+            (
+                "误触",
+                Target::EdgeGuard,
+                Tab::Interaction,
+                "边缘防误触保护",
+            ),
+            (
+                "edge",
+                Target::EdgeGuard,
+                Tab::Interaction,
+                "边缘防误触保护",
+            ),
+            (
+                "inventory assist",
+                Target::Interaction,
+                Tab::Interaction,
+                "菜单/背包辅助按键",
+            ),
             (
                 "interaction",
                 Target::Interaction,

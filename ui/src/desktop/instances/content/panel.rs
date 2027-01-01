@@ -127,7 +127,8 @@ impl AppShell {
         page: PageScaffold,
         instance: &Instance,
         height: f32,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> PageScaffold {
         let compact = self.appearance.compact;
         let state = &self.detail.content;
@@ -244,6 +245,15 @@ impl AppShell {
                 minimum_width += BUTTON_MEDIUM + SPACE_S1;
             }
 
+            // The action group follows the filters and count. A return from
+            // Discover may restore focus after the window became narrower.
+            let focused = state.browse_focus.is_focused(window).then_some(2);
+            let scroll = crate::desktop::widgets::toolbar_scroll(
+                "installed-content-pan",
+                focused,
+                window,
+                cx,
+            );
             let toolbar = row()
                 .id("installed-content-toolbar")
                 // Keep horizontal drags here out of the detail tab pager underneath.
@@ -251,6 +261,7 @@ impl AppShell {
                 .w_full()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
+                .track_scroll(&scroll)
                 .pt(ui_length(padding))
                 .gap(ui_length(SPACE_S2))
                 .children(fields.map(|bar| bar.flex_1().min_w(ui_length(minimum_width))))

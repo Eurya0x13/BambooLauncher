@@ -29,15 +29,22 @@ pub(super) enum ControlTarget {
     Sensitivity,
     Horizontal,
     Vertical,
+    LookGesture,
+    Slop,
     Interaction,
+    EdgeGuard,
 }
 
 impl ControlTarget {
     pub(super) fn tab(self) -> ControlSubTab {
         match self {
             Self::Mode | Self::Profiles => ControlSubTab::Mode,
-            Self::Sensitivity | Self::Horizontal | Self::Vertical => ControlSubTab::Sensitivity,
-            Self::Interaction => ControlSubTab::Interaction,
+            Self::Sensitivity
+            | Self::Horizontal
+            | Self::Vertical
+            | Self::LookGesture
+            | Self::Slop => ControlSubTab::Sensitivity,
+            Self::Interaction | Self::EdgeGuard => ControlSubTab::Interaction,
         }
     }
 }
@@ -260,7 +267,9 @@ impl AppShell {
                     self.controls.sens_x.focus.focus(window, cx);
                 }
                 ControlTarget::Vertical => self.controls.sens_y.focus.focus(window, cx),
-                ControlTarget::Mode | ControlTarget::Interaction => {}
+                ControlTarget::Slop => self.controls.slop.focus.focus(window, cx),
+                ControlTarget::EdgeGuard => self.controls.edge_guard.focus.focus(window, cx),
+                ControlTarget::Mode | ControlTarget::LookGesture | ControlTarget::Interaction => {}
             }
         }
     }

@@ -11,6 +11,20 @@ const KINDS: [ResourceKind; 6] = [
     ResourceKind::World,
 ];
 
+// Only repeat the navigation rail's title if there is still room for the input.
+fn search_slots(width: f32, title: Option<f32>, buttons: f32) -> (bool, f32) {
+    let available = width - buttons;
+    let minimum = logical::METRIC_TOOLBAR_SEARCH_MIN;
+    if let Some(title) = title {
+        let remaining = available - title - logical::SPACE_S2;
+        if remaining >= minimum {
+            return (true, remaining);
+        }
+    }
+
+    (false, available)
+}
+
 impl ResourcesView {
     pub(super) fn resource_categories(
         &self,
@@ -54,11 +68,12 @@ impl ResourcesView {
     pub(super) fn resource_search(
         &self,
         width: f32,
+        title: Option<f32>,
         menu_only: bool,
         docked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (bool, gpui_kit::Stateful<Div>) {
         let state = &self.resources;
         let kind = state.kind;
         let back = self.resource_back(cx);
@@ -93,15 +108,16 @@ impl ResourcesView {
                 .child(self.world_import_menu(cx))
         });
         let slot = f32::from(BUTTON_MEDIUM + SPACE_S2);
-        let buttons = [menu_only, show_filter, back.is_some()];
-        let occupied = buttons.into_iter().filter(|shown| *shown).count() as f32 * slot;
-        let query = width
-            - occupied
-            - if import.is_some() {
-                logical::METRIC_RESOURCE_TARGET + logical::SPACE_S2
-            } else {
-                0.
-            };
+        let leading = usize::from(back.is_some()) + usize::from(menu_only);
+        let mut occupied = (leading + usize::from(show_filter)) as f32 * slot;
+        if back.is_some() {
+            occupied += logical::SPACE_COMPACT;
+        }
+        if import.is_some() {
+            occupied += logical::METRIC_RESOURCE_TARGET + logical::SPACE_S2;
+        }
+
+        let (show_title, query) = search_slots(width, title, occupied);
         let label = if query < BREAKPOINT_RESOURCE_SEARCH_FULL {
             tr!("搜索")
         } else {
@@ -110,16 +126,36 @@ impl ResourcesView {
         let search = ToolbarSearch::new("resource-query", tr!("搜索"), &state.query)
             .placeholder(label, window, cx)
             .render(docked)
-            .min_w_0()
+            .min_w(ui_length(METRIC_TOOLBAR_SEARCH_MIN))
             .flex_1();
 
-        row()
+        let toolbar = row()
+            .id("resource-search-toolbar")
             .gap(ui_length(SPACE_S2))
+            .when(query < logical::METRIC_TOOLBAR_SEARCH_MIN, |bar| {
+                let focused = state
+                    .query
+                    .focus_handle(cx)
+                    .is_focused(window)
+                    .then_some(leading);
+                let scroll = crate::desktop::widgets::toolbar_scroll(
+                    "resource-search-pan",
+                    focused,
+                    window,
+                    cx,
+                );
+                bar.occlude()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&scroll)
+            })
             .children(back)
             .children(categories)
             .child(search)
             .children(import)
-            .children(filter)
+            .children(filter);
+
+        (show_title, toolbar)
     }
 
     pub(super) fn resource_filter_bar(
@@ -184,4 +220,26 @@ fn filter_row<const N: usize>(width: f32, fields: [(Div, f32); N]) -> Div {
         .map(|((field, _), width)| div().min_w_0().w(units(width)).child(field));
 
     row().w_full().gap(ui_length(SPACE_S2)).children(slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_search_yields_the_title_before_it_needs_to_pan() {
+        let buttons = 3. * f32::from(BUTTON_MEDIUM + SPACE_S2) + logical::SPACE_COMPACT;
+        let title = 76.;
+        let minimum = logical::METRIC_TOOLBAR_SEARCH_MIN;
+        let full = buttons + minimum + title + logical::SPACE_S2;
+        assert_eq!(search_slots(full, Some(title), buttons), (true, minimum));
+        assert_eq!(
+            search_slots(buttons + minimum, Some(title), buttons),
+            (false, minimum)
+        );
+        assert_eq!(search_slots(full, None, buttons), (false, full - buttons));
+        let (visible, query) = search_slots(184., Some(title), buttons);
+        assert!(!visible);
+        assert!(query < minimum);
+    }
 }

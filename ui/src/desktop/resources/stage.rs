@@ -427,8 +427,14 @@ impl ResourcesView {
             self.stage_title
                 .slot(Route::Resources.title(), self.active, window, cx);
         let title_span = title_width + logical::SPACE_S2;
-        let search_width = if staged { width } else { width - title_span };
-        let search = self.resource_search(search_width, tabs.is_none(), docked, window, cx);
+        let (show_title, search) = self.resource_search(
+            width,
+            (!staged).then_some(title_width),
+            tabs.is_none(),
+            docked,
+            window,
+            cx,
+        );
         let sheet = FilterSheet::frame(
             "resource-filter-motion",
             self.resources.filters_expanded,
@@ -445,7 +451,7 @@ impl ResourcesView {
         let (inline, scene_title) = if staged {
             (None, Some(title))
         } else {
-            (Some(title), None)
+            (show_title.then_some(title), None)
         };
         let search = row()
             .gap(ui_length(SPACE_S2))

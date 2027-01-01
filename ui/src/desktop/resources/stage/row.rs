@@ -13,6 +13,7 @@ pub(in crate::desktop::resources) fn latest_game<'a>(
 #[derive(Clone, Copy)]
 struct RowSlots {
     compact: bool,
+    show_icon: bool,
     height: f32,
     gap: f32,
     edge: f32,
@@ -30,8 +31,11 @@ impl RowSlots {
         };
         let edge = if compact { 40. } else { 46. };
         let install_width = if locale == Locale::English { 84. } else { 60. };
+        // Keep at least one action's width for the name before adding artwork.
+        let show_icon = layout.inner >= edge + 2. * (gap + install_width);
         Self {
             compact,
+            show_icon,
             height,
             gap,
             edge,
@@ -71,7 +75,10 @@ impl RowSlots {
             .child(skeleton::line(0.94, TEXT_LABEL.line_height, cx));
         let content = self
             .content()
-            .child(skeleton::block(cx).size(units(self.edge)))
+            .children(
+                self.show_icon
+                    .then(|| skeleton::block(cx).size(units(self.edge))),
+            )
             .child(text)
             .children((!self.compact).then(|| {
                 skeleton::block(cx)
@@ -140,23 +147,25 @@ pub(in crate::desktop::resources) fn result_row(
             .label(div().truncate(), summary)
             .text_color(c.text_muted),
     );
-    let mark = if item.remote_icon.is_none() && item.icon.is_none() {
-        row()
-            .size(units(edge))
-            .justify_center()
-            .bg(c.control_surface())
-            .g2(Curve::Control)
-            .text_color(c.text_muted)
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(item.title.trim().chars().take(1).collect::<String>())
-    } else {
-        resource_mark(
-            item.remote_icon,
-            item.icon,
-            slots.icon_size(state.scale),
-            cx,
-        )
-    };
+    let mark = slots.show_icon.then(|| {
+        if item.remote_icon.is_none() && item.icon.is_none() {
+            row()
+                .size(units(edge))
+                .justify_center()
+                .bg(c.control_surface())
+                .g2(Curve::Control)
+                .text_color(c.text_muted)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(item.title.trim().chars().take(1).collect::<String>())
+        } else {
+            resource_mark(
+                item.remote_icon,
+                item.icon,
+                slots.icon_size(state.scale),
+                cx,
+            )
+        }
+    });
     let downloads = state.downloads.filter(|_| !compact).map(|count| {
         TEXT_LABEL
             .label(div().flex_shrink_0(), count_label(count))
@@ -164,7 +173,7 @@ pub(in crate::desktop::resources) fn result_row(
     });
     let content = slots
         .content()
-        .child(mark.flex_none())
+        .children(mark.map(|icon| icon.flex_none()))
         .child(text)
         .children(downloads);
     let button = {
@@ -195,6 +204,21 @@ pub(in crate::desktop::resources) fn result_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letterboxed_results_reserve_the_name_and_action_before_the_icon() {
+        for locale in [Locale::Chinese, Locale::English] {
+            let layout = ListLayout {
+                inner: 184. - 2. * ROW_INSET,
+                short: true,
+                viewport: 84.,
+            };
+            let slots = RowSlots::new(layout, locale);
+            assert!(!slots.show_icon);
+            let inner = slots.edge + 2. * (slots.gap + slots.install_width);
+            assert!(RowSlots::new(ListLayout { inner, ..layout }, locale).show_icon);
+        }
+    }
 
     #[test]
     fn resource_skeleton_matches_live_row_slots() {
