@@ -30,6 +30,7 @@ typedef struct {
     const char *log;
     bool legacy;
     GraphicsInfo *graphics;
+    bool needs_pbuffer;
 } BambooRendererContext;
 
 // Optional extension names are resolved on the selected provider's own handle.

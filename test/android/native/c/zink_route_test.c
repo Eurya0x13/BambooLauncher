@@ -26,7 +26,7 @@ bool bamboo_probe_zink(const BambooRendererContext *ctx, BambooDriverPlan plan,
 
 int main(void) {
     GraphicsInfo info = {0};
-    BambooRendererContext ctx = {"files", "log", true, &info};
+    BambooRendererContext ctx = {"files", "log", true, &info, false};
     BambooRendererSelection result;
 
     assert(bamboo_selected_gl() == &bamboo_default_gl);

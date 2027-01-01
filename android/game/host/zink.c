@@ -4,6 +4,7 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <android/log.h>
+#include <android/api-level.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,12 +17,16 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
     if (setenv("BAMBOO_ZINK_VULKAN", loader, 1)) return false;
 #define RESOLVE(name) __typeof__(&egl##name) name = dlsym(lib, "egl" #name); if (!name) return false
     RESOLVE(GetError);
+#if BAMBOO_PREBUILT_KOPPER
+    RESOLVE(QueryString);
+#else
+    RESOLVE(CreatePbufferSurface);
+#endif
     RESOLVE(GetDisplay);
     RESOLVE(Initialize);
     RESOLVE(BindAPI);
     RESOLVE(ChooseConfig);
     RESOLVE(CreateContext);
-    RESOLVE(CreatePbufferSurface);
     RESOLVE(MakeCurrent);
     RESOLVE(GetProcAddress);
     RESOLVE(DestroySurface);
@@ -45,7 +50,6 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
         EGL_CONTEXT_MAJOR_VERSION, legacy ? 4 : 3, EGL_CONTEXT_MINOR_VERSION, 3,
         EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE,
     };
-    const EGLint size[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
     EGLConfig config;
     EGLint count;
     bool ok = false;
@@ -56,9 +60,17 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
         snprintf(reason, 128, "No matching EGLConfig (EGL 0x%04x)", GetError());
     } else {
         EGLContext context = CreateContext(display, config, EGL_NO_CONTEXT, attrs);
+#if BAMBOO_PREBUILT_KOPPER
+        // Mesa 25's Android Kopper assumes a non-null window even for pbuffers.
+        EGLSurface surface = EGL_NO_SURFACE;
+        const char *extensions = context ? QueryString(display, EGL_EXTENSIONS) : NULL;
+        bool offscreen = context && extensions && strstr(extensions, "EGL_KHR_surfaceless_context");
+#else
+        const EGLint size[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
         EGLSurface surface = context ? CreatePbufferSurface(display, config, size) : EGL_NO_SURFACE;
-
-        if (surface && MakeCurrent(display, surface, surface, context)) {
+        bool offscreen = surface != EGL_NO_SURFACE;
+#endif
+        if (offscreen && MakeCurrent(display, surface, surface, context)) {
             const char *(*get)(GLenum) = (void *)GetProcAddress("glGetString");
             const char *renderer = get ? get(GL_RENDERER) : NULL;
             const char *vendor = get ? get(GL_VENDOR) : NULL;
@@ -76,7 +88,7 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
 
             MakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         } else {
-            const char *stage = !context ? "eglCreateContext" : !surface ? "eglCreatePbufferSurface"
+            const char *stage = !context ? "eglCreateContext" : !offscreen ? "EGL offscreen"
                 : "eglMakeCurrent";
             snprintf(reason, 128, "%s OpenGL %d.3 (EGL 0x%04x)", stage, legacy ? 4 : 3, GetError());
         }
@@ -92,6 +104,17 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
 
 bool bamboo_probe_zink(const BambooRendererContext *ctx, BambooDriverPlan plan,
                        BambooProbeResult *out) {
+#if BAMBOO_PREBUILT_KOPPER
+    // The pinned pair imports LIBC_R and only supports rendering to real windows.
+    if (ctx->needs_pbuffer) {
+        strcpy(out->failure, "Prebuilt Kopper does not support SDL hidden-window pbuffers");
+        return false;
+    }
+    if (android_get_device_api_level() < 30) {
+        strcpy(out->failure, "Prebuilt Kopper requires Android 11");
+        return false;
+    }
+#endif
     const BambooVkDriver *drivers[] = {plan.first, plan.fallback};
     GraphicsInfo *info = ctx->graphics;
     void *lib = dlopen(BAMBOO_ZINK_LIBRARY, RTLD_NOW | RTLD_LOCAL);

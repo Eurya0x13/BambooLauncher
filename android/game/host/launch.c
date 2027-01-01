@@ -410,7 +410,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const BambooRendererContext context = {
         .files = activity->externalDataPath && activity->externalDataPath[0]
             ? activity->externalDataPath : activity->internalDataPath,
-        .log = fields[LOG], .legacy = legacy, .graphics = &graphics,
+        .log = fields[LOG], .legacy = legacy, .graphics = &graphics, .needs_pbuffer = lwjgl->sdl,
     };
     BambooRendererSelection selection;
 

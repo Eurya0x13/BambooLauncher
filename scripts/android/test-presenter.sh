@@ -176,6 +176,9 @@ if [[ -f "$vk_headers/vulkan/vulkan_core.h" ]]; then
     cc_flags+=(-I "$scratch/vk")
 fi
 if "${CC:-cc}" "${cc_flags[@]}" -E -include vulkan/vulkan_core.h -x c /dev/null &>/dev/null; then
+    "${CC:-cc}" "${cc_flags[@]}" -pthread "$c_tests/kopper_loader_test.c" -ldl \
+        -o "$scratch/kopper_loader_test"
+    "$scratch/kopper_loader_test"
     "${CC:-cc}" "${cc_flags[@]}" -DBAMBOO_ANDROID_DEADLINE_PACING=1 \
         "$game/present/vulkan_rates.c" "$game/present/frame_schedule.c" \
         "$game/present/present_timing.c" \

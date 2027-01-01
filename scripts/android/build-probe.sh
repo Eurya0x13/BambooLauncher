@@ -117,6 +117,13 @@ case "$variant" in
     launcher)
         vanilla=1; launch_source="$host_dir/launch.c"
         probe_sources+=("$host_dir/zink.c")
+        if [[ -n ${BAMBOO_KOPPER_ARCHIVE:-} ]]; then
+            if [[ -n "$vulkan_driver_dir" || ! -f "$BAMBOO_KOPPER_ARCHIVE" ]]; then
+                echo 'Kopper requires a local archive and the standard Vulkan loaders' >&2
+                exit 2
+            fi
+            probe_flags+=(-DBAMBOO_PREBUILT_KOPPER=1)
+        fi
         render_libraries=(-lEGL -lGLESv2)
         launcher_filament="${BAMBOO_ANDROID_FILAMENT_PACING:-0}"
         if [[ -z "$vulkan_driver_dir" ]]; then
@@ -253,12 +260,19 @@ native="$staging/lib/arm64-v8a"
 driver_pid=
 if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
     (
+        driver_stage=drivers
+        zink_script="$script_dir/sdl3/build-zink.sh"
+        if [[ -n ${BAMBOO_KOPPER_ARCHIVE:-} ]]; then
+            driver_stage=drivers-kopper
+            zink_script="$script_dir/sdl3/prepare-kopper.sh"
+            native_inputs+=("$BAMBOO_KOPPER_ARCHIVE")
+        fi
         build_drivers() {
             timed probe.vulkan bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" \
                 "$turnip_cache" turnip
             timed probe.vulkan bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" \
                 "$turnip_cache" panvk
-            timed probe.zink bash "$script_dir/sdl3/build-zink.sh" \
+            timed probe.zink bash "$zink_script" \
                 "$turnip_cache" "$ndk" "$products"
             for driver_dir in "${vulkan_driver_dirs[@]}"; do
                 stage_vulkan_driver "$driver_dir" "$products"
@@ -270,7 +284,8 @@ if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
             bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip \
                 --prepare-sources
         fi
-        cached_stage drivers build_drivers "${native_inputs[@]}" "$script_dir/sdl3" \
+        cached_stage "$driver_stage" build_drivers "${native_inputs[@]}" \
+            "$script_dir/sdl3" \
             "$third_party/turnip" "$third_party/zink" "$game_dir/sdl3/vulkan_loader.c" \
             "$project_dir/test/android/native/c/zink_wsi_test.c" \
             "$turnip_cache/libadrenotools"
@@ -579,9 +594,13 @@ if [[ "$variant" == launcher ]]; then
 OSHI_OVERLAYS
     stage_end probe.lwjgl2 "$legacy_start"
     mkdir -p "${3:?pass the launcher native output directory}"
+    # A standalone caller may reuse its output when switching back to source Mesa.
+    if [[ -s "$3/vulkan-notices/ZINK-NOTICE" && ! -f "$native/libEGL_mesa.so" ]]; then
+        rm -f -- "$3"/{libEGL_mesa,libcutils,libhardware}.so
+    fi
     for lib in "$native"/*.so; do
         if [[ -n ${BAMBOO_FAST_CACHE:-} && -L "$lib" ]]; then
-            ln -s "$(readlink -f "$lib")" "$3/${lib##*/}"
+            ln -sfT "$(readlink -f "$lib")" "$3/${lib##*/}"
         else
             install -m 644 "$lib" "$3/"
         fi

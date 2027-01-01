@@ -120,7 +120,7 @@ def main(action, *args):
         print(*job_budget())
     elif action == "tools":
         tools = ["ninja", "cmake", "javac", "zig"]
-        if not os.getenv("BAMBOO_VULKAN_PROBE_DRIVER_DIR"):
+        if not (os.getenv("BAMBOO_VULKAN_PROBE_DRIVER_DIR") or os.getenv("BAMBOO_KOPPER_ARCHIVE")):
             tools.append("meson")
 
         print(key([*args, *(shutil.which(t) or t for t in tools)]))

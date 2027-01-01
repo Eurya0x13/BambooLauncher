@@ -85,7 +85,7 @@ if [[ -n "$release_tag" || -n "$dev_mode" ]]; then
         usage_error "--$mode cannot be used with a probe variant or local checkout"
     fi
     for option in BAMBOO_VULKAN_PROBE_DRIVER_DIR BAMBOO_MGL_ARCHIVE BAMBOO_MGL_SHA256 \
-        BAMBOO_GLIBC_WORKER_SOURCE BAMBOO_ANDROID_JNI_SDK BAMBOO_JDK_MULTI
+        BAMBOO_GLIBC_WORKER_SOURCE BAMBOO_ANDROID_JNI_SDK BAMBOO_JDK_MULTI BAMBOO_KOPPER_ARCHIVE
     do
         [[ -z "${!option:-}" ]] || usage_error "--$mode cannot be used with $option"
     done
@@ -98,6 +98,13 @@ if [[ -n "$dev_mode" ]]; then
         [[ -z "${!option:-}" ]] || usage_error "--$dev_mode cannot be used with $option"
     done
     cargo_profile+=(--features dev-shell)
+fi
+if [[ -n ${BAMBOO_KOPPER_ARCHIVE:-} ]]; then
+    [[ -z ${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-} ]] ||
+        usage_error 'Kopper requires the standard Android driver selection'
+    [[ -f $BAMBOO_KOPPER_ARCHIVE ]] || usage_error 'Missing local Kopper archive'
+    BAMBOO_KOPPER_ARCHIVE=$(realpath -- "$BAMBOO_KOPPER_ARCHIVE")
+    export BAMBOO_KOPPER_ARCHIVE
 fi
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 project_dir="$(cd -- "$script_dir/../.." && pwd)"
@@ -457,6 +464,9 @@ strip_bin, native_dir = sys.argv[1], Path(sys.argv[2])
 
 
 def needs_strip(path):
+    if os.getenv("BAMBOO_KOPPER_ARCHIVE") and path.name in ("libEGL_mesa.so", "libgallium_dri.so"):
+        return False
+
     # GuestLibraries verifies these exact SDK bytes against glibc-libs.tsv on the phone.
     if path.name.startswith("libguest_"):
         return False
@@ -538,6 +548,9 @@ if [[ -n "${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}" ]]; then
     source "$script_dir/sdl3/vulkan-driver.sh"
     vulkan_driver_package "$BAMBOO_VULKAN_PROBE_DRIVER_DIR"
     output="${output%.apk}-$driver_kind.apk"
+fi
+if [[ -n ${BAMBOO_KOPPER_ARCHIVE:-} ]]; then
+    output="${output%.apk}-kopper.apk"
 fi
 cached=
 if [[ "$profile" == fast ]]; then

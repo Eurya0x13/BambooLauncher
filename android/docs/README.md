@@ -204,6 +204,24 @@ BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-turnip/package-turnip" \
     cargo build-platform android PATH_TO_VALIDATION
 ```
 
+**本地验证预编译 Zink** 可使用
+[LXK-98 的 ARM64 Kopper 归档](https://github.com/LXK-98/zalith-voxy/releases/tag/prebuilt-libs)。
+将 `kopper-zink-arm64-v8a.tar.gz` 放在 `target/` 下，执行
+
+```sh
+BAMBOO_KOPPER_ARCHIVE="$PWD/target/kopper-zink-arm64-v8a.tar.gz" \
+    cargo build-platform android target/android-validation
+```
+
+[准备脚本](../../scripts/android/sdl3/prepare-kopper.sh)校验固定摘要，保留配套 EGL 和 Gallium，
+只编译应用侧适配库。验证包以 `-kopper.apk` 结尾。取消该环境变量即可恢复源码构建。
+此归档的依赖许可清单尚不完整，正式签名和开发壳均拒绝该选项。
+
+该路径要求 Android 11 以上、GLFW 和满足游戏上下文要求的 Vulkan 驱动。
+[适配器](../third_party/zink/kopper/)通过 `VULKAN_PTR` 接入所选加载器，仍由 Vulkan WSI
+直接提交窗口。此版本的 Kopper 无法安全绑定 pbuffer，SDL3 隐藏窗口按原有策略回退到 MobileGL。
+首次 Vulkan 实例创建失败可能导致该第三方库卡住，验证时应保留独立的游戏进程。
+
 **Mali / PanVK** 使用固定版本的 JMVK 预编译包。
 
 ```sh

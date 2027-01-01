@@ -148,6 +148,7 @@ mod tests {
                 ("BAMBOO_ANDROID_SWAPPY", "1"),
                 ("BAMBOO_VULKAN_PROBE_DRIVER_DIR", "driver"),
                 ("BAMBOO_MGL_ARCHIVE", "archive"),
+                ("BAMBOO_KOPPER_ARCHIVE", "archive"),
                 ("BAMBOO_GLIBC_WORKER_SOURCE", "checkout"),
             ] {
                 check(&[mode, DIR], &[variant], 2);
@@ -158,6 +159,8 @@ mod tests {
     #[test]
     fn signed_releases_reject_local_runtime_inputs() {
         let release = ["--release", "v1", DIR];
+        check(&release, &[("BAMBOO_KOPPER_ARCHIVE", "local")], 2);
+        check(&[DIR], &[("BAMBOO_KOPPER_ARCHIVE", "Cargo.toml")], 1);
         check(&["--release", "v1", DIR, "checkout"], &[], 2);
         for key in [
             "BAMBOO_GLIBC_WORKER_SOURCE",
