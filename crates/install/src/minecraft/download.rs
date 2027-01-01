@@ -442,6 +442,7 @@ async fn fetch<'a>(
                 let mut misses = Vec::new();
                 let mut hits = 0;
                 let mut bytes = 0;
+                let reuse_on_hit = integrity && persistent && specs.len() > 1;
                 let mut buffer =
                     (integrity && !persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
 
@@ -460,6 +461,13 @@ async fn fetch<'a>(
 
                     match cached {
                         Some(size) => {
+                            // Cold installs often miss the entire batch. After a small hit,
+                            // avoid clearing another full buffer for each remaining asset.
+                            if reuse_on_hit && buffer.is_none() && size <= files::BUFFER_SIZE as u64
+                            {
+                                buffer = Some(Box::new([0; files::BUFFER_SIZE]));
+                            }
+
                             if track_inputs && graph::supplies_processor(stage) {
                                 published.push(spec.path);
                             }

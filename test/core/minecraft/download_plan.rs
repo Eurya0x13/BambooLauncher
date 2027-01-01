@@ -541,6 +541,45 @@ fn cached_input(root: &Path, name: &str, bytes: &[u8]) -> Result<FileSpec> {
 }
 
 #[test]
+fn persistent_batch_verifies_mixed_lengths_and_repairs_only_corrupt_content() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let large = vec![0xa5; files::BUFFER_SIZE + 31];
+    let (url, server) = bamboo_download::serve(vec![
+        "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified",
+    ]);
+    let files = [
+        cached_input(root, "first", b"hit")?,
+        cached_input(root, "large", &large)?,
+        cached_input(root, "tiny", b"x")?,
+        FileSpec::verified_url(
+            "broken".into(),
+            Url::parse(&url)?,
+            hex::encode(Sha1::digest(b"verified")),
+            8,
+        ),
+    ];
+    fs::write(root.join("broken"), b"tampered")?;
+
+    let scan = || -> Result<()> {
+        let control = Control {
+            download_cache: Some(root.join("parts")),
+            ..Control::default()
+        };
+        batch(root, &control, &files)?;
+        let snapshot = control.snapshot();
+        assert_eq!(snapshot.files, files.len());
+        assert_eq!(snapshot.bytes, large.len() as u64 + 12);
+        assert_eq!(fs::read(root.join("broken"))?, b"verified");
+        Ok(())
+    };
+
+    scan()?;
+    assert_eq!(server.join().unwrap().len(), 1);
+    scan()
+}
+
+#[test]
 fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
