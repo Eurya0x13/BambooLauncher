@@ -63,19 +63,13 @@ static void correct_phase(uint32_t id, int64_t actual) {
         cadence.phase_ns += (error - cadence.phase_ns) / 4;
 }
 
-static int64_t choose_time(unsigned cap, bool native) {
-    const BambooDisplayTiming mode = cap ? bamboo_display_timing() : (BambooDisplayTiming){0};
-    const bool enabled = cap && mode.effective_millihz > (int)cap + 500;
-
-    // Kopper shares the GL controller's subscription.
-    if (native) bamboo_request_display_timeline(enabled);
-
+static int64_t choose_time(unsigned cap, BambooDisplayTiming mode) {
     BambooFrameSchedule *plan = &cadence.plan;
     if ((plan->revision || plan->target_millihz) &&
         (plan->revision != mode.revision || plan->target_millihz != cap))
         memset(&cadence, 0, sizeof(cadence));
 
-    if (!enabled) return 0;
+    if (!cap) return 0;
 
     BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS];
     const size_t count = bamboo_display_slots(slots);
@@ -155,7 +149,18 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
         const VkPresentInfoKHR *info, PFN_vkQueuePresentKHR present,
             PFN_vkGetPastPresentationTimingGOOGLE timing) {
     if (receipt) *receipt = (BambooFpsSlot){0};
-    if (info->swapchainCount != 1 || (!hud_epoch && !(cap && timing))) {
+    // Without a HUD or a selectable lower cadence there is no consumer of
+    // present IDs. Leave the application's pNext and timing history untouched.
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    BambooDisplayTiming mode = {0};
+    if (cap && timing && info->swapchainCount == 1) mode = bamboo_display_timing();
+    const bool pace = cap && mode.effective_millihz > 500 &&
+        cap < (unsigned)mode.effective_millihz - 500;
+#else
+    (void)cap;
+    const bool pace = false;
+#endif
+    if (info->swapchainCount != 1 || (!hud_epoch && !pace)) {
 #if BAMBOO_ANDROID_DEADLINE_PACING
         if (receipt) bamboo_request_display_timeline(false);
 #endif
@@ -192,7 +197,9 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
     const bool tagged = sampling_available && !sampling.game_timing;
     int64_t desired = 0;
 #if BAMBOO_ANDROID_DEADLINE_PACING
-    desired = choose_time(tagged ? cap : 0, receipt != NULL);
+    // Kopper shares the GL controller's subscription.
+    if (receipt) bamboo_request_display_timeline(tagged && pace);
+    desired = choose_time(tagged && pace ? cap : 0, mode);
 #endif
     const VkPresentTimeGOOGLE stamp = {.presentID = tagged ? ++present_id : 0,
         .desiredPresentTime = desired};

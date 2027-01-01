@@ -1364,7 +1364,9 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
 
     bamboo_frame_scope_end(tracing_egl);
     const BambooSwapResult result = bamboo_pacing_end(accepted, outer_error);
-    if (!uses_kopper() || !bamboo_zink_present_hook_active())
+    // Kopper may enqueue asynchronously. Only its Vulkan callback can
+    // confirm this submission, including the first swap after a rebind.
+    if (!uses_kopper())
         bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
 
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);

@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-static const int64_t tick = 8490000;
+static int64_t tick = 8490000;
 static int64_t now = 84900000;
 static bool requested;
 static VkPresentTimeGOOGLE last;
@@ -68,6 +68,79 @@ static VkResult VKAPI_CALL history(VkDevice d, VkSwapchainKHR s, uint32_t *size,
     return VK_SUCCESS;
 }
 
+static const uint32_t device_mask = 1;
+static const VkDeviceGroupPresentInfoKHR group = {
+    .sType = VK_STRUCTURE_TYPE_DEVICE_GROUP_PRESENT_INFO_KHR,
+    .swapchainCount = 1,
+    .pDeviceMasks = &device_mask,
+    .mode = VK_DEVICE_GROUP_PRESENT_MODE_LOCAL_BIT_KHR,
+};
+static const VkSemaphore wait_semaphore = (VkSemaphore)2;
+static const VkPresentInfoKHR *submitted;
+static unsigned forwards, tags, targets;
+
+static VkResult VKAPI_CALL count_present(VkQueue queue, const VkPresentInfoKHR *info) {
+    (void)queue;
+    forwards++;
+    assert(info->waitSemaphoreCount == 1);
+    assert(info->pWaitSemaphores == &wait_semaphore);
+    assert(info->swapchainCount == 1 && info->pSwapchains == submitted->pSwapchains);
+    assert(info->pImageIndices == submitted->pImageIndices);
+
+    if (info == submitted) {
+        assert(info->pNext == &group);
+    } else {
+        const VkPresentTimesInfoGOOGLE *times = info->pNext;
+        assert(times && times->sType == VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE);
+        assert(times->pNext == &group && times->swapchainCount == 1);
+        last = times->pTimes[0];
+        tags++;
+        if (last.desiredPresentTime) targets++;
+    }
+
+    return VK_SUCCESS;
+}
+
+static void check_sampling(unsigned cap, uint64_t hud, bool native) {
+    VkSwapchainKHR chain = (VkSwapchainKHR)1;
+    uint32_t index = 0;
+    const VkPresentInfoKHR info = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .pNext = &group,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &wait_semaphore,
+        .swapchainCount = 1,
+        .pSwapchains = &chain,
+        .pImageIndices = &index,
+    };
+    const bool pace = cap < 120000;
+    const bool sample = hud || pace;
+    submitted = &info;
+    forwards = tags = targets = polls = 0;
+    empty = false;
+    tick = 1000000000 / 120;
+    now = 1000000000;
+    bamboo_vulkan_forget_swapchain();
+
+    for (unsigned i = 0; i < 120; i++) {
+        BambooFpsSlot receipt = {0};
+        VkResult rc = bamboo_vulkan_queue_present(hud, cap, native ? &receipt : NULL,
+                                                 NULL, NULL, &info, count_present, history);
+        assert(rc == VK_SUCCESS && forwards == i + 1);
+        assert(info.pNext == &group && info.pWaitSemaphores == &wait_semaphore);
+        if (native) assert(requested == pace);
+        if (!pace) assert(!receipt.period_ns);
+
+        // At 90 FPS on a 120 Hz display three frames span four refresh intervals.
+        now += tick * (1 + (cap == 60000 || (cap == 90000 && i % 3 == 2)));
+    }
+
+    assert(tags == (sample ? 120u : 0u));
+    assert(polls == (sample ? 29u : 0u));
+    assert((targets > 0) == pace);
+    submitted = NULL;
+}
+
 int main(void) {
     VkSwapchainKHR chain = (VkSwapchainKHR)1;
     VkPresentInfoKHR info = {.swapchainCount = 1, .pSwapchains = &chain};
@@ -111,5 +184,15 @@ int main(void) {
     passthrough = &info;
     bamboo_vulkan_queue_present(1, 60000, &receipt, NULL, NULL, &info, present, history);
     assert(!requested && !receipt.period_ns);
+
+    // At panel rate only the HUD needs timing samples. Neither path should select slots.
+    for (unsigned native = 0; native <= 1; native++) {
+        check_sampling(60000, 0, native);
+        check_sampling(90000, 0, native);
+        check_sampling(120000, 0, native);
+        check_sampling(144000, 0, native);
+        check_sampling(120000, 1, native);
+    }
+
     puts("Vulkan cadence passed");
 }

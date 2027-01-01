@@ -252,12 +252,9 @@ static void vulkan_swapchain_destroyed(JNIEnv *env, jclass cls) {
     bamboo_vulkan_forget_swapchain();
 }
 
-static atomic_bool zink_present_hook_seen;
-
 __attribute__((visibility("default"), used))
 VkResult bamboo_zink_queue_present(VkDevice device, VkQueue queue, const VkPresentInfoKHR *info,
         PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing) {
-    atomic_store_explicit(&zink_present_hook_seen, true, memory_order_release);
     return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), bamboo_zink_frame_cap(),
                                        NULL, device, queue, info, present, timing);
 }
@@ -265,14 +262,6 @@ VkResult bamboo_zink_queue_present(VkDevice device, VkQueue queue, const VkPrese
 __attribute__((visibility("default"), used))
 void bamboo_zink_swapchain_destroyed(void) {
     bamboo_vulkan_forget_swapchain();
-}
-
-bool bamboo_zink_present_hook_active(void) {
-    return atomic_load_explicit(&zink_present_hook_seen, memory_order_acquire);
-}
-#else
-bool bamboo_zink_present_hook_active(void) {
-    return false;
 }
 #endif
 
