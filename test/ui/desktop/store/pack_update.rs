@@ -351,6 +351,37 @@ fn update_fixture(path: &Path) -> Result<(PackUpdatePlan, StagedPack)> {
 }
 
 #[test]
+fn keeping_all_local_conflicts_still_updates_and_restores_the_pack_version() -> Result<()> {
+    use crate::store::restore;
+
+    let instance = tempfile::tempdir()?;
+    let path = instance.path();
+    let (plan, mut staged) = update_fixture(path)?;
+    let manifest = path.join(mods::MANIFEST);
+    let before = fs::read(&manifest)?;
+    let version = || -> Result<String> {
+        let record: Record = serde_json::from_reader(File::open(path.join(CONFIG_FILE))?)?;
+        Ok(record.pack.unwrap().record.version_id)
+    };
+
+    // The only file in this release conflicts with the local mod. Nothing was downloaded.
+    fs::remove_file(staged.directory.path().join("game/mods/pack.jar"))?;
+    staged.mods.clear();
+    commit_pack_update(path, &plan, &staged, &BTreeSet::new())?;
+    assert_eq!(version()?, "after");
+    assert_eq!(fs::read(&manifest)?, before);
+    assert!(!path.join(BACKUPS).exists());
+    let points = restore::list(path, path)?;
+    assert_eq!(points.len(), 1);
+    restore::apply(path, path, &points[0].id, false)?;
+    assert_eq!(version()?, "before");
+    assert_eq!(fs::read(manifest)?, before);
+    assert_eq!(fs::read(path.join("game/mods/pack.jar"))?, b"local mod");
+    assert!(restore::list(path, path)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn disk_full_during_pack_publication_can_retry_and_roll_back() -> Result<()> {
     use crate::store::{faults::fail_write, restore};
 

@@ -85,6 +85,16 @@ fn review_keeps_local_changes_by_default() -> Result<()> {
         ]
     );
     assert_eq!(review.changes(&BTreeSet::new())?.len(), 3);
+    let restored: PackFileReview = serde_json::from_slice(&serde_json::to_vec(&review)?)?;
+    let mut selected = HashSet::from([
+        PathBuf::from("config/added.toml"),
+        PathBuf::from("config/untouched.toml"),
+    ]);
+    assert_eq!(restored.incoming(&BTreeSet::new())?, selected);
+    selected.insert("config/edit.toml".into());
+    assert_eq!(restored.incoming(&BTreeSet::from([2]))?, selected);
+    assert!(restored.incoming(&BTreeSet::from([3])).is_err());
+
     let chosen = review.changes(&BTreeSet::from([2]))?;
     assert_eq!(chosen.last().unwrap().path, Path::new("config/edit.toml"));
     assert_eq!(chosen.last().unwrap().before, Some(hash(b"my config")));
@@ -116,6 +126,10 @@ fn review_preserves_disabled_and_locally_changed_mods_when_renamed() -> Result<(
     assert!(changes[0].after.is_none());
     assert_eq!(changes[1].path, Path::new("mods/example-2.jar.disabled"));
     assert_eq!(changes[1].incoming.as_deref(), Some(after));
+    assert_eq!(
+        review.incoming(&BTreeSet::new())?,
+        HashSet::from([after.to_owned()])
+    );
 
     write(game.path(), "mods/example-1.jar.disabled", "modified bytes")?;
     let review = review_files(game.path(), &old, &new)?;
@@ -123,6 +137,18 @@ fn review_preserves_disabled_and_locally_changed_mods_when_renamed() -> Result<(
     assert_eq!(review.conflicts[0].kind, PackConflictKind::LocalEdit);
     assert!(review.changes(&BTreeSet::new())?.is_empty());
     assert_eq!(review.changes(&BTreeSet::from([0]))?.len(), 2);
+    assert!(review.incoming(&BTreeSet::new())?.is_empty());
+    assert_eq!(
+        review.incoming(&BTreeSet::from([0]))?,
+        HashSet::from([after.to_owned()])
+    );
+
+    // When the new file already exists, the only change is removing the old name.
+    write(game.path(), "mods/example-1.jar.disabled", "version one")?;
+    write(game.path(), "mods/example-2.jar", "version two")?;
+    let review = review_files(game.path(), &old, &new)?;
+    assert_eq!(review.automatic.len(), 1);
+    assert!(review.incoming(&BTreeSet::new())?.is_empty());
 
     Ok(())
 }

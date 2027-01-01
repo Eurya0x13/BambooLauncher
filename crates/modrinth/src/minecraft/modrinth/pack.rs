@@ -208,7 +208,7 @@ pub fn stage_local(
         staging_dir(root)?,
         root,
         target,
-        true,
+        StageFiles::Install,
         control,
     )
 }
@@ -236,7 +236,15 @@ pub fn stage_pack(request: PackRequest, root: &Path, control: &Control) -> Resul
         java: request.java,
     };
 
-    stage_archive(archive, index, directory, root, target, true, control)
+    stage_archive(
+        archive,
+        index,
+        directory,
+        root,
+        target,
+        StageFiles::Install,
+        control,
+    )
 }
 
 fn fetch_pack_archive(
@@ -274,21 +282,40 @@ fn fetch_pack_archive(
     Ok((directory, archive))
 }
 
+enum StageFiles {
+    Install,
+    FullUpdate,
+    SelectedUpdate(HashSet<PathBuf>),
+}
+
+fn select_update_files(
+    mut pending: HashSet<PathBuf>,
+    client_files: &mut Vec<FileSpec>,
+    overrides: &mut Overrides,
+) -> Result<()> {
+    // Both the complete index and the archive paths have already been validated.
+    overrides.select_for_update(&mut pending);
+    client_files.retain(|file| pending.remove(&file.path));
+    ensure!(pending.is_empty(), tr!("整合包更新文件校验失败"));
+    Ok(())
+}
+
 fn stage_archive(
     mut archive: ZipArchive<File>,
     index: Index,
     directory: tempfile::TempDir,
     root: &Path,
     target: PackTarget,
-    reuse_local_mods: bool,
+    files: StageFiles,
     control: &Control,
 ) -> Result<StagedPack> {
     let (game, loader) = index.runtime()?;
     let game_id = game.to_owned();
     let mut client_files = index.client_files()?;
+    let mut overrides = Overrides::read(&mut archive, "overrides", Some("client-overrides"))?;
 
-    if reuse_local_mods {
-        LocalModFiles::attach(
+    match files {
+        StageFiles::Install => LocalModFiles::attach(
             root,
             None,
             client_files.iter_mut().filter(|file| {
@@ -300,10 +327,13 @@ fn stage_archive(
                         .is_some_and(super::valid_mod_filename)
             }),
             control,
-        )?;
+        )?,
+        StageFiles::FullUpdate => {}
+        StageFiles::SelectedUpdate(paths) => {
+            select_update_files(paths, &mut client_files, &mut overrides)?;
+        }
     }
 
-    let overrides = Overrides::read(&mut archive, "overrides", Some("client-overrides"))?;
     let (game, runtime, game_dir) = stage_game(
         root,
         directory.path(),

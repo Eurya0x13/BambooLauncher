@@ -55,6 +55,12 @@ pub struct Overrides {
 }
 
 impl Overrides {
+    /// Consume selected paths in precedence order. Remaining paths need a download.
+    pub fn select_for_update(&mut self, pending: &mut HashSet<PathBuf>) {
+        self.client.retain(|(_, path)| pending.remove(path));
+        self.common.retain(|(_, path)| pending.remove(path));
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = (usize, &Path)> {
         self.common
             .iter()

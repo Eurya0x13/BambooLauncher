@@ -64,6 +64,60 @@ fn installs_the_pinned_runtime_and_only_required_client_files() -> Result<()> {
 }
 
 #[test]
+fn selected_update_stages_only_the_winning_source_for_each_incoming_path() -> Result<()> {
+    let mut pack = archive(&[
+        ("overrides/config/example.txt", "shared"),
+        ("client-overrides/config/example.txt", "client"),
+        ("overrides/config/unchanged.txt", "keep local"),
+        ("overrides/config/new.txt", "added"),
+    ])?;
+    let mut overrides = Overrides::read(&mut pack, "overrides", Some("client-overrides"))?;
+    let mut files = [
+        "config/example.txt",
+        "mods/updated.jar",
+        "mods/unchanged.jar",
+    ]
+    .into_iter()
+    .map(|path| {
+        FileSpec::new(
+            path.into(),
+            path.into(),
+            String::new(),
+            "a".repeat(40),
+            Some(1),
+        )
+    })
+    .collect();
+    let paths = HashSet::from([
+        PathBuf::from("config/example.txt"),
+        PathBuf::from("config/new.txt"),
+        PathBuf::from("mods/updated.jar"),
+    ]);
+    select_update_files(paths, &mut files, &mut overrides)?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, Path::new("mods/updated.jar"));
+    assert_eq!(overrides.entries().count(), 2);
+    let root = tempfile::tempdir()?;
+    overrides.apply(
+        &mut pack,
+        root.path(),
+        &mut HashMap::new(),
+        &Control::default(),
+    )?;
+    assert_eq!(fs::read(root.path().join("config/example.txt"))?, b"client");
+    assert_eq!(fs::read(root.path().join("config/new.txt"))?, b"added");
+    assert!(!root.path().join("config/unchanged.txt").exists());
+
+    let mut overrides = Overrides::read(&mut pack, "overrides", Some("client-overrides"))?;
+    select_update_files(HashSet::new(), &mut files, &mut overrides)?;
+    assert!(files.is_empty());
+    assert_eq!(overrides.entries().count(), 0);
+    let missing = HashSet::from([PathBuf::from("mods/missing.jar")]);
+    assert!(select_update_files(missing, &mut files, &mut overrides).is_err());
+    Ok(())
+}
+
+#[test]
 fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<()> {
     let mut pack = archive(&[
         ("client-overrides/config/example.txt", "client"),

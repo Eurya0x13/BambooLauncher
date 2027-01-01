@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -13,7 +13,8 @@ use url::Url;
 use zip::ZipArchive;
 
 use super::{
-    INDEX_NAME, Index, PackTarget, StagedPack, fetch_pack_archive, stage_archive, staging_dir,
+    INDEX_NAME, Index, PackTarget, StageFiles, StagedPack, fetch_pack_archive, stage_archive,
+    staging_dir,
 };
 use crate::minecraft::{
     Control, LoaderSelection, Stage, files, game_directory,
@@ -162,9 +163,14 @@ impl PackUpdatePlan {
     pub fn stage(
         &self,
         root: &Path,
+        choices: Option<&BTreeSet<usize>>,
         #[cfg(not(target_os = "android"))] java: crate::minecraft::settings::JavaChoice,
         control: &Control,
     ) -> Result<StagedPack> {
+        let files = match choices {
+            Some(choices) => StageFiles::SelectedUpdate(self.review.incoming(choices)?),
+            None => StageFiles::FullUpdate,
+        };
         control.stage(Stage::Metadata, Some(INDEX_NAME.into()));
         let _downloaded;
         let mut archive = if let Some(archive) = &self.archive {
@@ -195,13 +201,22 @@ impl PackUpdatePlan {
             staging_dir(root)?,
             root,
             target,
-            false,
+            files,
             control,
         )
     }
 }
 
 impl PackFileReview {
+    fn incoming(&self, choices: &BTreeSet<usize>) -> Result<HashSet<PathBuf>> {
+        // Disabled mods use the original JAR path in the archive. Deletions have no source.
+        Ok(self
+            .changes(choices)?
+            .into_iter()
+            .filter_map(|file| file.incoming)
+            .collect())
+    }
+
     fn changes(&self, use_pack: &BTreeSet<usize>) -> Result<Vec<PackFileChange>> {
         let mut changes = self.automatic.clone();
         for &index in use_pack {

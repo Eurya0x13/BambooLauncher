@@ -170,6 +170,7 @@ impl DownloadKind {
                 Job::start_pack_update(
                     options,
                     plan.clone(),
+                    Some(choices.clone()),
                     minecraft::data_dir()?,
                     source,
                     #[cfg(not(target_os = "android"))]

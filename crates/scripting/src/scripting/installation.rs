@@ -190,6 +190,7 @@ pub(super) fn packs(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                 let job = Job::start_pack_update(
                     DownloadOptions::default(),
                     plan,
+                    None,
                     data.clone(),
                     request.source,
                     #[cfg(not(target_os = "android"))]

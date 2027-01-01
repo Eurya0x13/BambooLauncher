@@ -29,6 +29,7 @@ pub use bamboo_world::world;
 use crate::download as transfer;
 
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -231,6 +232,7 @@ impl Job {
     pub fn start_pack_update(
         options: DownloadOptions,
         plan: Arc<modrinth::PackUpdatePlan>,
+        choices: Option<BTreeSet<usize>>,
         root: PathBuf,
         source: GameDownloadSource,
         #[cfg(not(target_os = "android"))] java: settings::JavaChoice,
@@ -241,6 +243,7 @@ impl Job {
         Self::spawn_with_source(options, "modrinth-pack-update", source, move |control| {
             let staged = plan.stage(
                 &root,
+                choices.as_ref(),
                 #[cfg(not(target_os = "android"))]
                 java,
                 control,
