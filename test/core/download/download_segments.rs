@@ -266,6 +266,15 @@ impl Requests {
                 && !matches!(self.behavior, Behavior::Ignore)
                 && !(matches!(self.behavior, Behavior::Changed) && validator)
             {
+                if start >= data.len() as u64 {
+                    return write!(
+                        socket,
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\n\
+                         Content-Length: 0\r\nConnection: close\r\n\r\n",
+                        data.len()
+                    );
+                }
+
                 let header_start = if matches!(self.behavior, Behavior::Malformed) {
                     start + 1
                 } else {
@@ -467,6 +476,36 @@ fn unsupported_or_changed_ranges_fall_back_to_one_verified_stream() -> Result<()
         }
     }
 
+    Ok(())
+}
+
+#[test]
+fn short_resume_requests_the_tail_once_and_still_checks_the_prefix() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("archive.part");
+    let fixture = Fixture::new(Behavior::Ranges);
+
+    for gap in [1, PROBE, PROBE + 1] {
+        let start = LENGTH as u64 - gap;
+        fs::write(&path, &fixture.data[..start as usize])?;
+        assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
+        assert_eq!(fs::read(&path)?, *fixture.data);
+        let requests = std::mem::take(&mut *fixture.records.ranges.lock().unwrap());
+        assert_eq!(requests, [Some((start, LENGTH as u64 - 1))]);
+    }
+
+    let start = LENGTH as u64 - 1;
+    fs::write(&path, &fixture.data[..start as usize])?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)?
+        .write_all(&[0xff])?;
+    assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
+    assert_eq!(fs::read(&path)?, *fixture.data);
+    assert_eq!(
+        *fixture.records.ranges.lock().unwrap(),
+        [Some((start, LENGTH as u64 - 1)), None]
+    );
     Ok(())
 }
 

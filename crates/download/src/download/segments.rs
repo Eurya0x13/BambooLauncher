@@ -27,6 +27,7 @@ pub(super) const THRESHOLD: u64 = 2 * MIB;
 const PROBE: u64 = 256 * 1024;
 const INITIAL_BLOCK: u64 = 2 * MIB;
 const MIN_BLOCK: u64 = 512 * 1024;
+const MIN_PARALLEL_TAIL: u64 = MIN_BLOCK * 2;
 const MAX_BLOCK: u64 = 4 * MIB;
 const LANES: usize = 8;
 const CHECKPOINT_BYTES: u64 = 8 * MIB;
@@ -299,6 +300,13 @@ impl Object<'_> {
         verifying: &dyn Fn(),
     ) -> Result<Outcome> {
         let endpoint = sources.primary;
+        let length = self.size.unwrap_or(self.limit);
+        // A contiguous prefix leaves no holes. If the probe cannot leave enough
+        // work for two lanes, resume directly and verify the prefix and tail together.
+        if offset > 0 && length - offset < PROBE + MIN_PARALLEL_TAIL {
+            return Ok(Outcome::Tail(offset, hash));
+        }
+
         let _window = control.until_interrupted(WINDOWS.acquire()).await??;
 
         if let Some(state) =
@@ -319,7 +327,6 @@ impl Object<'_> {
 
         // Loading an invalid journal may truncate the previous sparse file. The
         // caller supplies a prefix only when there was no journal.
-        let length = self.size.unwrap_or(self.limit);
         let (probe, headers, body_time, total) = range(
             endpoint,
             offset..(offset + PROBE).min(length),
@@ -355,7 +362,7 @@ impl Object<'_> {
         let overhead = headers.as_secs_f64() + 0.18 + rounds.saturating_sub(1) as f64 * 0.05;
 
         if let Some(tag) = tag
-            && remaining >= MIN_BLOCK * 2
+            && remaining >= MIN_PARALLEL_TAIL
             && headers < MAX_PROBE_HEADERS
             && gain >= overhead
         {
