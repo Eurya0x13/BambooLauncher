@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bamboo-download = { workspace = true }
+reqwest = { workspace = true }
 anyhow = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }

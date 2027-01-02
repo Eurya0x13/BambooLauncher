@@ -26,7 +26,7 @@ mod receive;
 mod wire;
 pub use create::{NewReview, inspect_new};
 pub use pairing::{addresses, invitation_from_image, invitation_from_luma, qr_png};
-pub use receive::{Outcome, Review, inspect};
+pub use receive::{Outcome, Review, inspect, webdav};
 pub use wire::{Share, share};
 
 const LIMIT: usize = 100_000;
@@ -212,8 +212,10 @@ fn inventory(root: &Path, scope: Scope, guard: &mut Guard, progress: &Progress) 
                 continue;
             }
 
-            let lock = backup::session_lock(&item.path())?;
-            guard.sessions.insert(key.clone(), lock);
+            if !guard.sessions.contains_key(&key) {
+                let lock = backup::session_lock(&item.path())?;
+                guard.sessions.insert(key.clone(), lock);
+            }
             stack.push(format!("saves/{key}"));
         }
     }

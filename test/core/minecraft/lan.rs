@@ -580,3 +580,6 @@ fn new_instance_interruption_does_not_advertise_discarded_partials() -> Result<(
 
     Ok(())
 }
+
+#[path = "webdav.rs"]
+mod webdav_tests;

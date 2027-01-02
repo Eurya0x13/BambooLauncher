@@ -10,7 +10,7 @@ use bamboo_ui_widgets::{
     pagination::Pagination,
     settings::{Section, Select, SettingRow},
 };
-use gpui_kit::{ClipboardItem, Image, ImageFormat, PathPromptOptions, img};
+use gpui_kit::{AppContext as _, ClipboardItem, Image, ImageFormat, PathPromptOptions, img};
 use std::{net::Ipv4Addr, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -18,7 +18,13 @@ mod create;
 
 const PAGE: usize = 6;
 
+struct Credentials {
+    user: Entity<InputState>,
+    password: Entity<InputState>,
+}
+
 pub(super) struct Panel {
+    dav: Option<Credentials>,
     id: Uuid,
     input: Entity<InputState>,
     new_instance: bool,
@@ -46,6 +52,7 @@ impl Drop for Panel {
 }
 
 enum Phase {
+    WebDav,
     Setup {
         content: bool,
         saves: bool,
@@ -63,6 +70,7 @@ enum Phase {
 }
 
 enum Job {
+    WebDav(lan::webdav::Server),
     Host(Scope, Ipv4Addr),
     Review(String),
     Receive(Box<lan::Review>),
@@ -70,6 +78,15 @@ enum Job {
 impl Job {
     fn run(self, root: PathBuf, profile: Profile, activity: Progress) -> anyhow::Result<Phase> {
         Ok(match self {
+            Self::WebDav(server) => {
+                let result = server.sync(root, profile, &activity)?;
+                Phase::Done(tr_format!(
+                    "已上传 {} 个文件，下载 {} 个文件，冲突另存 {} 个世界。",
+                    result.uploaded,
+                    result.downloaded,
+                    result.copies.len()
+                ))
+            }
             Self::Host(scope, ip) => {
                 let host = lan::share(root, profile, scope, ip, activity)?;
                 let qr = Image::from_bytes(ImageFormat::Png, lan::qr_png(&host.invitation)?);
@@ -102,10 +119,25 @@ impl Job {
 }
 
 impl AppShell {
+    pub(super) fn open_webdav(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.detail.lan = Some(Panel {
+            id: Uuid::new_v4(),
+            input: input("https://…", window, cx, |_, _| {}),
+            new_instance: false,
+            dav: Some(Credentials {
+                user: cx.new(|cx| InputState::new(window, cx)),
+                password: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            }),
+            phase: Phase::WebDav,
+            activity: Progress::default(),
+        });
+    }
+
     pub(super) fn open_lan(&mut self, send: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = Uuid::new_v4();
         self.detail.lan = Some(Panel {
             id,
+            dav: None,
             new_instance: self.route == Route::Instances,
             input: input("粘贴发送端配对码", window, cx, |_, _| {}),
             phase: if send {
@@ -170,9 +202,10 @@ impl AppShell {
         };
         let token = panel.id;
         let activity = panel.activity.clone();
-        let applying = matches!(job, Job::Receive(_));
+        let applying = matches!(job, Job::Receive(_) | Job::WebDav(_));
 
         panel.phase = match &job {
+            Job::WebDav(_) => Phase::Busy(tr!("正在同步存档"), 0),
             Job::Host(..) => Phase::Busy(tr!("正在整理传输文件"), 0),
             Job::Review(_) => Phase::Busy(tr!("正在核对两端文件"), 0),
             Job::Receive(r) => Phase::Busy(tr!("正在接收并校验文件"), r.network),
@@ -430,7 +463,7 @@ impl AppShell {
             .tile()
             .variant(ButtonVariant::Outline)
             .on_click(cx.listener(|v, _, window, cx| {
-                if v.route == Route::Instances {
+                if v.route == Route::Instances || v.detail.tool == Some(tools::Tool::WebDav) {
                     v.close_tool_dialog(window, cx);
                     return;
                 }
@@ -601,6 +634,64 @@ impl AppShell {
                         .child(details),
                 )
             }
+            Phase::WebDav | Phase::Error(_) if panel.dav.is_some() => {
+                let credentials = panel.dav.as_ref().unwrap();
+                let surface = if compact {
+                    self.appearance.workspace_surface(cx)
+                } else {
+                    palette(cx).canvas
+                };
+                let mut form = body.child(TEXT_SETTINGS_SUPPORTING.apply(muted(
+                    tr!(
+                        "为此实例准备独立目录。同步全部世界，冲突另存，不同步删除。密码仅本次使用。"
+                    ),
+                    cx,
+                )));
+                for (key, label, field) in [
+                    ("dav-url", tr!("WebDAV 目录地址"), &panel.input),
+                    ("dav-user", tr!("WebDAV 用户名"), &credentials.user),
+                    ("dav-password", tr!("应用专用密码"), &credentials.password),
+                ] {
+                    form = form.child(text_field_on(key, label, field, None, surface, cx));
+                }
+                let label = if let Phase::Error(message) = &panel.phase {
+                    form = form.child(status(message.clone(), StatusTone::Danger, cx));
+                    tr!("重新同步")
+                } else {
+                    tr!("立即同步")
+                };
+                actions = actions.child(
+                    Button::new("dav-sync", label)
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(
+                            busy || panel.input.read(cx).value().trim().is_empty(),
+                        ))
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            let Some(id) = id else { return };
+                            let Some(panel) = &mut v.detail.lan else {
+                                return;
+                            };
+                            let Some(form) = &panel.dav else { return };
+                            if panel.transferring() {
+                                return;
+                            }
+                            match lan::webdav::Server::new(
+                                &panel.input.read(cx).value(),
+                                form.user.read(cx).value().to_string(),
+                                form.password.read(cx).value().to_string(),
+                            ) {
+                                Ok(server) => {
+                                    panel.activity = Progress::default();
+                                    v.lan_job(id, Job::WebDav(server), w, cx);
+                                }
+                                Err(e) => v.notify_error(e.to_string(), cx),
+                            }
+                        })),
+                );
+                form
+            }
+            Phase::WebDav => body,
             Phase::Code => {
                 let body = body.child(text_field_on(
                     "lan-code",
@@ -661,6 +752,9 @@ impl AppShell {
                 );
                 body.child(TEXT_ACTION.label(div(), *text))
                     .child(meter)
+                    .when(panel.dav.is_some() && received > 0, |body| {
+                        body.child(TEXT_CAPTION.apply(muted(size(received), cx)))
+                    })
                     .when(*total > 0, |body| {
                         let label = format!("{} / {}", size(received), size(*total));
                         body.child(TEXT_CAPTION.apply(muted(label, cx)))

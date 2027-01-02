@@ -10,6 +10,7 @@ pub(super) enum Tool {
     Recovery,
     Storage,
     Transfer,
+    WebDav,
     Organize,
     #[cfg(any(target_os = "linux", windows))]
     Shortcut,
@@ -28,6 +29,7 @@ impl Tool {
     ];
     const SHARING: &'static [Self] = &[
         Self::Transfer,
+        Self::WebDav,
         Self::Organize,
         #[cfg(any(target_os = "linux", windows))]
         Self::Shortcut,
@@ -47,6 +49,7 @@ impl Tool {
             Self::SafeLaunch => tr!("临时停用模组、光影或资源包"),
             Self::Recovery => tr!("创建或还原实例快照"),
             Self::Storage => tr!("分析空间占用并清理文件"),
+            Self::WebDav => tr!("通过 WebDAV 双向同步世界"),
             Self::Transfer => tr!("在同一网络内发送或接收文件"),
             Self::Organize => tr!("收藏、置顶和分组"),
             #[cfg(any(target_os = "linux", windows))]
@@ -64,6 +67,7 @@ impl Tool {
             Self::SafeLaunch => (tr!("安全启动"), IconName::ShieldCheck),
             Self::Recovery => (tr!("实例恢复点"), IconName::ArchiveRestore),
             Self::Storage => (tr!("存储管理"), IconName::HardDrive),
+            Self::WebDav => (tr!("WebDAV 存档同步"), IconName::ArchiveRestore),
             Self::Transfer => (tr!("局域网传输"), IconName::Network),
             Self::Organize => (tr!("实例整理"), IconName::FolderHeart),
             #[cfg(any(target_os = "linux", windows))]
@@ -152,6 +156,7 @@ impl AppShell {
             }
             Tool::Health if self.detail.health.is_none() => self.check_health(id, false, cx),
             Tool::Recovery if self.detail.recovery.is_none() => self.load_recovery(id, window, cx),
+            Tool::WebDav => self.open_webdav(window, cx),
             Tool::Storage => self.load_tool_storage(id, cx),
             #[cfg(any(target_os = "linux", windows))]
             Tool::Shortcut => self.begin_shortcut(id, window, cx),
@@ -324,7 +329,9 @@ impl AppShell {
                         trailing = trailing.child(self.storage_refresh(id, cx));
                         self.storage_panel(id, cx)
                     }
-                    Tool::Transfer => self.lan_panel(Some(instance), compact, window, cx),
+                    Tool::Transfer | Tool::WebDav => {
+                        self.lan_panel(Some(instance), compact, window, cx)
+                    }
                     Tool::Organize => self.organization_panel(id, cx),
                     #[cfg(any(target_os = "linux", windows))]
                     Tool::Shortcut => self.shortcut_panel(id, cx),
@@ -335,7 +342,7 @@ impl AppShell {
             _ => return None,
         };
 
-        let scroll = if tool == Tool::Transfer {
+        let scroll = if matches!(tool, Tool::Transfer | Tool::WebDav) {
             &self.detail.lan_scroll
         } else {
             &self.detail.scroll
@@ -423,7 +430,7 @@ impl AppShell {
         let body = loading.map_or(FormBody::Content(body), FormBody::Loading);
         let owner = cx.weak_entity();
 
-        let transferring = tool == Tool::Transfer
+        let transferring = matches!(tool, Tool::Transfer | Tool::WebDav)
             && self
                 .detail
                 .lan

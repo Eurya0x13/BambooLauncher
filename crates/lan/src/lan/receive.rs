@@ -11,9 +11,8 @@ pub struct Review {
     pub network: u64,
     pub resumed: u64,
     root: PathBuf,
-    invite: Invite,
+    sender: Option<(Invite, String)>,
     list: List,
-    id: String,
     local: Index,
     // Each game directory is a unit. Never merge region files of divergent worlds.
     worlds: BTreeMap<String, String>,
@@ -137,39 +136,47 @@ pub(super) fn inspect_list(
     let mut guard = Guard::acquire(&root)?;
     let local = inventory(&root, list.scope, &mut guard, progress)?;
 
-    let (receipt, next) = if list.scope == Scope::Content {
-        (b"done".to_vec(), BTreeMap::new())
-    } else {
-        let local_id = identity(&root, list.scope)?;
-        ensure!(local_id != list.peer, tr!("请选择其他设备的实例"));
-        (local_id.to_vec(), histories(&root, &list.peer)?)
-    };
-
-    let mut review = Review {
-        root,
-        invite,
-        list,
-        id,
-        local,
-        receipt,
-        before: next.clone(),
-        next,
-        files: vec![],
-        skipped: vec![],
-        copies: vec![],
-        updates: vec![],
-        unchanged: 0,
-        network: 0,
-        resumed: 0,
-        worlds: BTreeMap::new(),
-    };
-
-    review.plan()?;
-
-    Ok(review)
+    Review::prepare(root, Some((invite, id)), list, local)
 }
 
 impl Review {
+    fn prepare(
+        root: PathBuf,
+        sender: Option<(Invite, String)>,
+        list: List,
+        local: Index,
+    ) -> Result<Self> {
+        let (receipt, next) = if list.scope == Scope::Content {
+            (b"done".to_vec(), BTreeMap::new())
+        } else {
+            let local_id = identity(&root, list.scope)?;
+            ensure!(local_id != list.peer, tr!("请选择其他设备的实例"));
+            (local_id.to_vec(), histories(&root, &list.peer)?)
+        };
+
+        let mut review = Review {
+            root,
+            sender,
+            list,
+            local,
+            receipt,
+            before: next.clone(),
+            next,
+            files: vec![],
+            skipped: vec![],
+            copies: vec![],
+            updates: vec![],
+            unchanged: 0,
+            network: 0,
+            resumed: 0,
+            worlds: BTreeMap::new(),
+        };
+
+        review.plan()?;
+
+        Ok(review)
+    }
+
     fn plan(&mut self) -> Result<()> {
         let installed = self
             .local
@@ -210,7 +217,14 @@ impl Review {
                 continue;
             }
 
-            if exists && (base == Some(&hash) || duplicates.contains_key(&hash)) {
+            ensure!(
+                self.sender.is_some() || !exists || old.is_some(),
+                tr!("传输清单包含重名文件")
+            );
+            if exists
+                && (base == Some(&hash)
+                    || (self.sender.is_some() && duplicates.contains_key(&hash)))
+            {
                 self.skipped.push(format!("saves/{name}"));
                 continue;
             }
@@ -260,7 +274,11 @@ impl Review {
             self.files.push(path.clone());
 
             if available.insert(&blob.hash) {
-                let saved = resume(&dir, blob)?;
+                let saved = if self.sender.is_some() {
+                    resume(&dir, blob)?
+                } else {
+                    0
+                };
                 self.resumed += saved;
                 self.network += blob.size - saved;
             }
@@ -324,8 +342,9 @@ impl Review {
             partials.push(path);
         }
 
-        let mut conn = Connection::open(&self.invite)?;
-        conn.send(self.id.as_bytes())?;
+        let (invite, id) = self.sender.as_ref().context("missing LAN sender")?;
+        let mut conn = Connection::open(invite)?;
+        conn.send(id.as_bytes())?;
         ensure!(conn.read()? == b"ok", tr!("发送端清单已变更，请重新配对。"));
 
         for batch in missing.chunks(256) {
@@ -520,3 +539,6 @@ fn fetch(
 
     Ok(())
 }
+
+#[path = "webdav.rs"]
+pub mod webdav;

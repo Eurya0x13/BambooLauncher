@@ -949,6 +949,7 @@ name = "bamboo-lan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bamboo-download",
  "bamboo-i18n",
  "bamboo-install",
  "bamboo-instance",
@@ -960,6 +961,7 @@ dependencies = [
  "image",
  "qrcodegen",
  "quircs",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "snow",
