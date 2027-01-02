@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "host.h"
+#include "game_trim.h"
 #include "event_wait.h"
 #include "frame_timeline.h"
 #include "frame_rates.h"
@@ -778,14 +779,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBackgroundState(J
     (void)env;
     (void)cls;
     bamboo_set_game_background(bg == JNI_TRUE);
-}
-
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeTrimMemory(JNIEnv *env,
-                                                                          jclass cls,
-                                                                          jboolean force) {
-    (void)env;
-    (void)cls;
-    bamboo_trim_game_memory(force == JNI_TRUE);
 }
 
 void bamboo_set_focus(bool focused) {

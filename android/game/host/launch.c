@@ -5,6 +5,7 @@
 #include "controller.h"
 #include "lwjgl_native.h"
 #include "jvm_tuning.h"
+#include "game_trim.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -29,7 +30,20 @@
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 static bool prepare_game(JNIEnv *env) {
-    return bamboo_start_guest(env) && bamboo_startup_register(env);
+    if (!bamboo_start_guest(env) || !bamboo_startup_register(env)) return false;
+
+    JavaVM *vm = NULL;
+    if ((*env)->GetJavaVM(env, &vm) == JNI_OK) {
+        bool pageout = bamboo_game_switch("BAMBOO_GAME_PAGEOUT", "debug.bamboo.game_pageout",
+                                         true);
+        bamboo_game_trim_start(vm, pageout);
+    }
+    return true;
+}
+
+static void finish_game(JNIEnv *env) {
+    bamboo_game_trim_stop();
+    bamboo_finish_guest(env);
 }
 
 #if BAMBOO_ANDROID_VULKAN_GAME
@@ -584,7 +598,9 @@ int bamboo_launch(ANativeActivity *activity) {
             const size_t initial_count = options_count;
             options_count = bamboo_jvm_append_defaults(options, java_count, options_count,
                                                        ARRAY_LENGTH(options), pools, &tuning);
-            char applied[384] = {0};
+            options_count = bamboo_jvm_append_periodic_gc(options, options_count,
+                                                          ARRAY_LENGTH(options), fields[HOME]);
+            char applied[512] = {0};
             size_t used = 0;
 
             for (size_t i = initial_count; i < options_count && used < sizeof(applied) - 1; ++i) {
@@ -648,7 +664,7 @@ int bamboo_launch(ANativeActivity *activity) {
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY],
                              fields[LOG], fields[MAIN], options, options_count, game_args,
-                             game_count, before_main, bamboo_finish_guest, true, exit_status_fd);
+                             game_count, before_main, finish_game, true, exit_status_fd);
 
 finish:
     bamboo_pacing_stop();

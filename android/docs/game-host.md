@@ -6,6 +6,26 @@
 
 共用游戏文件和实例分别使用 `minecraft/` 和 `instances/`。应用私有目录保存账户、设置和解包的运行时。创建游戏目录时初始化分辨率、视距、模拟距离和画质，已有实例沿用自己的 `options.txt`。随包 JRE 使用 BambooJDK 8、17、21 和 25，仅打包 ARM64 归档并校验 SHA-256。解包路径含归档摘要，升级后会使用新目录。 [Android 目录](../../crates/platform/src/android.rs) · [BambooJDK 发布](https://github.com/Eurya0x13/BambooJDK/releases) · [运行时校验](../../scripts/android/prepare-runtimes.py)
 
+## 后台内存回收
+
+游戏窗口停止显示 350 ms 后，宿主请求一次 JVM 回收，200 ms 后尝试清理已加载的原生分配器。
+窗口重新可见会取消尚未开始的步骤。已发出的 GC 请求由 JVM 处理，连续请求至少间隔 15 秒。
+[回收任务](../game/host/game_trim.c) 在游戏退出时先停止，再结束 guest 会话。
+
+主动换页默认开启，可在启动游戏前设置 `debug.bamboo.game_pageout=0` 关闭。
+原生分配器清理结束 500 ms 后，宿主从 `/proc/self/smaps` 选择 RSS 至少为 256 KiB 的
+私有可写映射。`[heap]`、Scudo、libc_malloc 和 jemalloc 的最小映射为 256 KiB，
+无名映射的最小值为 2 MiB。
+
+无名映射若紧接在不超过 64 KiB 的 `---p` 保护区之后，且自身不超过 16 MiB，
+宿主按疑似线程栈跳过。这覆盖了 glibc-worker 的 2 MiB 借用执行栈及其下方的一页保护区。
+独立的 256 KiB 线程描述符和 TLS 存储由大小门槛过滤。相邻映射合并后，栈和 TLS
+未必能从映射边界识别。
+
+宿主按最多 4 MiB 分片发出 `MADV_PAGEOUT` 建议，每片前检查窗口是否仍在后台。
+`BAMBOO_GAME_PAGEOUT` 中的 `resident_bytes` 为候选映射的驻留量，
+`advised_bytes` 为内核接受建议的地址范围大小。实际换出量需结合进程的 SwapPss 变化观察。
+
 ## 原生库装载
 
 | 接口 | 宿主如何提供 |

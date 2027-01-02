@@ -443,7 +443,7 @@ timed probe.host "${host_builder[@]}" \
     -I "$staging" -I "$host_dir" -I "$present_dir" -I "$frame_context_dir" -I "$tuner_dir" \
     "$host_dir/activity.c" "$host_dir/adpf.c" \
     "$host_dir/renderer.c" "$host_dir/display.c" "$host_dir/jvm.c" "$host_dir/window.c" \
-    "$host_dir/thread_sched.c" "$host_dir/jvm_tuning.c" \
+    "$host_dir/thread_sched.c" "$host_dir/jvm_tuning.c" "$host_dir/game_trim.c" \
     "$host_dir/startup.c" "$host_dir/runtime_diagnostics.c" "$launch_source" "${probe_sources[@]}" \
     "${lwjgl_sources[@]}" \
     "$present_dir/controller.c" "$present_dir/fps_pacer.c" "$present_dir/presenter.c" \

@@ -189,6 +189,13 @@ static void check_jvm_defaults(void) {
     assert(!contains(free_ratio, count, "-XX:MaxHeapFreeRatio=40"));
     assert(!contains(free_ratio, count, "-XX:SoftRefLRUPolicyMSPerMB=50"));
 
+    const char *lower[16] = {"-XX:MinHeapFreeRatio=50"};
+    count = bamboo_jvm_append_defaults(lower, 1, 1, LENGTH(lower), &pools, &storage);
+    assert(!contains(lower, count, "-XX:MaxHeapFreeRatio=40"));
+    const char *upper[16] = {"-XX:MaxHeapFreeRatio=65"};
+    count = bamboo_jvm_append_defaults(upper, 1, 1, LENGTH(upper), &pools, &storage);
+    assert(!contains(upper, count, "-XX:MinHeapFreeRatio=15"));
+
     const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC",
         "-XX:+UseSerialGC", "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};
 

@@ -40,6 +40,7 @@ rates_source="$game/present/frame_rates.c"
     "$game/host/thread_sched.c" "$game/host/jvm_tuning.c" "$c_tests/thread_sched_test.c" \
     -o "$scratch/thread_sched_test"
 "$scratch/thread_sched_test"
+if [[ $(uname -s) == Linux ]]; then bash "$root/scripts/android/test-game-trim.sh"; fi
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$game/host/thread_sched.c" "$c_tests/thread_sched_lifecycle_test.c" \
     -Wl,--wrap=openat,--wrap=getpriority,--wrap=setpriority,--wrap=sched_setaffinity \

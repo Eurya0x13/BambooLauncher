@@ -106,8 +106,6 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
 
     private static native void nativeBackgroundState(boolean background);
 
-    private static native void nativeTrimMemory(boolean force);
-
     private static native void nativeBeginStartup();
 
     private static native int nativeGameScene();
@@ -497,12 +495,17 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     }
 
     @Override
+    protected void onStart() {
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) nativeBackgroundState(false);
+        super.onStart();
+    }
+
+    @Override
     protected void onResume() {
         publishDisplayModes();
         super.onResume();
         resumed = true;
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
-            nativeBackgroundState(false);
             if (!sessionServiceStarted) {
                 sessionServiceStarted = true;
                 GameSessionService.start(this);
@@ -605,21 +608,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     @Override
     protected void onStop() {
         super.onStop();
-        if (!isChangingConfigurations() && getIntent().hasExtra(LAUNCH_REQUEST)) {
+        // A trim callback can arrive while the game is visible. Only lifecycle events
+        // establish visibility, including in split screen and during configuration changes.
+        if (!isFinishing() && !isChangingConfigurations() && getIntent().hasExtra(LAUNCH_REQUEST)) {
             nativeBackgroundState(true);
-            nativeTrimMemory(false);
-        }
-    }
-
-    @Override
-    public void onTrimMemory(int level) {
-        super.onTrimMemory(level);
-        if (!getIntent().hasExtra(LAUNCH_REQUEST)) return;
-        if (level == TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_BACKGROUND) {
-            nativeBackgroundState(true);
-            nativeTrimMemory(false);
-        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            nativeTrimMemory(true);
         }
     }
 

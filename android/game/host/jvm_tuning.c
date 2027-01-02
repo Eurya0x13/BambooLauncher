@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,6 +97,10 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
              "-Dmax.bg.threads=%u", background);
     const bool use_g1_defaults = !has_gc_choice(options, user_count);
 
+    // A single user bound must keep the VM's matching default, even near the argument limit.
+    const bool custom_ratio = has_option(options, user_count, "-XX:MinHeapFreeRatio") ||
+                              has_option(options, user_count, "-XX:MaxHeapFreeRatio");
+
     // Let the VM size individually configured heaps. Otherwise even its own
     // default reservation can be smaller than the requested initial cache.
     const bool custom_heaps = has_option(options, user_count, "-XX:NonNMethodCodeHeapSize") ||
@@ -117,8 +122,6 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
         use_g1_defaults ? "-XX:ConcGCThreads=1" : NULL,
         use_g1_defaults ? "-XX:InitiatingHeapOccupancyPercent=35" : NULL,
         use_g1_defaults ? "-XX:G1ReservePercent=15" : NULL,
-        use_g1_defaults ? "-XX:MinHeapFreeRatio=15" : NULL,
-        use_g1_defaults ? "-XX:MaxHeapFreeRatio=40" : NULL,
         "-XX:SoftRefLRUPolicyMSPerMB=50",
         "-XX:CICompilerCount=2", custom_heaps ? NULL : reservation, storage->background_threads,
     };
@@ -128,5 +131,45 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
             options[count++] = defaults[i];
     }
 
+    if (use_g1_defaults && !custom_ratio && count <= capacity && capacity - count >= 2) {
+        options[count++] = "-XX:MinHeapFreeRatio=15";
+        options[count++] = "-XX:MaxHeapFreeRatio=40";
+    }
+    return count;
+}
+
+// The installer, guest probes and embedded sessions do not use game tuning.
+size_t bamboo_jvm_append_periodic_gc(const char **options, size_t count, size_t capacity,
+                                     const char *home) {
+    if (count > capacity || capacity - count < 3) return count;
+
+    bool g1 = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(options[i], "-XX:+UseG1GC") == 0) g1 = true;
+        if (strcmp(options[i], "-XX:-UseG1GC") == 0) g1 = false;
+        if (strncmp(options[i], "-XX:G1PeriodicGC", sizeof("-XX:G1PeriodicGC") - 1) == 0 ||
+            strcmp(options[i], "-XX:+G1PeriodicGCInvokesConcurrent") == 0 ||
+            strcmp(options[i], "-XX:-G1PeriodicGCInvokesConcurrent") == 0) return count;
+    }
+    if (!g1) return count;
+
+    char path[PATH_MAX];
+    int len = snprintf(path, sizeof(path), "%s/release", home);
+    if (len < 0 || (size_t)len >= sizeof(path)) return count;
+
+    FILE *release = fopen(path, "r");
+    if (!release) return count;
+    unsigned major = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), release)) {
+        if (sscanf(line, "JAVA_VERSION=\"%u", &major) == 1) break;
+    }
+    fclose(release);
+
+    if (major >= 12) {
+        options[count++] = "-XX:G1PeriodicGCInterval=30000";
+        options[count++] = "-XX:+G1PeriodicGCInvokesConcurrent";
+        options[count++] = "-XX:G1PeriodicGCSystemLoadThreshold=0.5";
+    }
     return count;
 }
