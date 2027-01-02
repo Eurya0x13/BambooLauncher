@@ -452,6 +452,10 @@ fn prune(dir: &Path) -> Result<()> {
 }
 
 pub fn apply(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Option<Record>> {
+    apply_inner(dir, content, id, delete).map_err(crate::minecraft::storage::restore_error)
+}
+
+fn apply_inner(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Option<Record>> {
     let _lock = game_directory::lock(dir)?;
     let _shared = (dir != content)
         .then(|| game_directory::lock(content))
@@ -572,7 +576,7 @@ pub fn apply(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Optio
 
 #[cfg(test)]
 #[path = "../../../../test/ui/desktop/store/restore.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub fn unused(dir: &Path, approval: Option<&snapshots::Unused>) -> Result<snapshots::Unused> {
     if !snapshots::directory(&dir.join(ROOT), false)? {

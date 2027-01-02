@@ -383,6 +383,17 @@ fn keeping_all_local_conflicts_still_updates_and_restores_the_pack_version() -> 
 
 #[test]
 fn disk_full_during_pack_publication_can_retry_and_roll_back() -> Result<()> {
+    check_pack_rollback(false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run scripts/core/test-restore-disk.sh"]
+fn real_enospc_pack_rollback() -> Result<()> {
+    check_pack_rollback(true)
+}
+
+fn check_pack_rollback(full_disk: bool) -> Result<()> {
     use crate::store::{faults::fail_write, restore};
 
     let instance = tempfile::tempdir()?;
@@ -400,20 +411,21 @@ fn disk_full_during_pack_publication_can_retry_and_roll_back() -> Result<()> {
     fs::write(&save, b"world")?;
     let commit = || commit_pack_update(path, &plan, &staged, &choices);
 
-    for file in [&manifest, &config] {
-        let error = fail_write(file, 8, commit).unwrap_err();
-        let cause = error.downcast_ref::<io::Error>().unwrap();
-        assert_eq!(cause.kind(), io::ErrorKind::StorageFull);
-        assert!(!pack_update_pending(path));
-        recover_pack_update(path)?;
-        assert_eq!(fs::read(&live)?, b"local mod");
-        assert_eq!(fs::read(&config)?, original_config);
-        assert_eq!(fs::read(&manifest)?, original_manifest);
-        assert_eq!(fs::read(&save)?, b"world");
-        assert!(!backup.exists());
-        assert!(restore::list(path, path)?.is_empty());
+    if !full_disk {
+        for file in [&manifest, &config] {
+            let error = fail_write(file, 8, commit).unwrap_err();
+            let cause = error.downcast_ref::<io::Error>().unwrap();
+            assert_eq!(cause.kind(), io::ErrorKind::StorageFull);
+            assert!(!pack_update_pending(path));
+            recover_pack_update(path)?;
+            assert_eq!(fs::read(&live)?, b"local mod");
+            assert_eq!(fs::read(&config)?, original_config);
+            assert_eq!(fs::read(&manifest)?, original_manifest);
+            assert_eq!(fs::read(&save)?, b"world");
+            assert!(!backup.exists());
+            assert!(restore::list(path, path)?.is_empty());
+        }
     }
-
     commit()?;
     recover_pack_update(path)?;
     assert_eq!(fs::read(&live)?, b"pack mod");
@@ -423,6 +435,13 @@ fn disk_full_during_pack_publication_can_retry_and_roll_back() -> Result<()> {
     assert_eq!(points.len(), 1);
     assert_eq!(points[0].operation, restore::Operation::Pack);
 
+    #[cfg(target_os = "linux")]
+    if full_disk {
+        restore::tests::check_full_disk(path, &points[0].id)?;
+        assert_eq!(fs::read(&live)?, b"pack mod");
+        assert_eq!(fs::read(&save)?, b"world");
+        assert_eq!(mods::read_manifest(path)?, staged.mods);
+    }
     restore::apply(path, path, &points[0].id, false)?;
     assert_eq!(fs::read(&live)?, b"local mod");
     // Rollback treats absent optional settings and explicit nulls as equivalent.

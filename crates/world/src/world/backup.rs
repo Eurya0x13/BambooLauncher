@@ -469,7 +469,10 @@ pub fn perform(content: &Path, action: Action) -> Result<(Catalog, Option<String
             store.remove(&id)?;
             store.collect()?;
         }
-        Action::Restore { id, replace } => restored = Some(store.restore(&id, replace)?),
+        Action::Restore { id, replace } => {
+            let result = store.restore(&id, replace);
+            restored = Some(result.map_err(bamboo_storage::storage::restore_error)?);
+        }
     }
 
     Ok((store.catalog(), restored))

@@ -135,6 +135,17 @@ fn unpublished_replacement_does_not_own_an_identical_local_file() -> Result<()> 
 
 #[test]
 fn disk_full_publishing_mod_manifest_allows_retry_and_rollback() -> Result<()> {
+    check_mod_rollback(false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run scripts/core/test-restore-disk.sh"]
+fn real_enospc_mod_rollback() -> Result<()> {
+    check_mod_rollback(true)
+}
+
+fn check_mod_rollback(full_disk: bool) -> Result<()> {
     use crate::store::{faults::fail_write, restore};
 
     let temp = tempfile::tempdir()?;
@@ -155,22 +166,30 @@ fn disk_full_publishing_mod_manifest_allows_retry_and_rollback() -> Result<()> {
         publish(root, &stage, &journal, before.clone(), &after)
     };
 
-    let error = fail_write(&root.join(super::super::MANIFEST), 8, commit).unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<io::Error>().unwrap().kind(),
-        io::ErrorKind::StorageFull
-    );
-    assert_eq!(read_manifest(root)?, before);
-    assert_eq!(fs::read(&original)?, b"old version");
-    assert!(!replacement.exists());
-    assert!(!pending_update(root).exists());
-    assert!(restore::list(root, root)?.is_empty());
-
+    if !full_disk {
+        let error = fail_write(&root.join(super::super::MANIFEST), 8, commit).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::StorageFull
+        );
+        assert_eq!(read_manifest(root)?, before);
+        assert_eq!(fs::read(&original)?, b"old version");
+        assert!(!replacement.exists());
+        assert!(!pending_update(root).exists());
+        assert!(restore::list(root, root)?.is_empty());
+    }
     commit()?;
     assert_eq!(read_manifest(root)?, after);
     assert_eq!(fs::read(&replacement)?, b"new version");
     let points = restore::list(root, root)?;
     assert_eq!(points.len(), 1);
+    #[cfg(target_os = "linux")]
+    if full_disk {
+        restore::tests::check_full_disk(root, &points[0].id)?;
+        assert_eq!(read_manifest(root)?, after);
+        assert_eq!(fs::read(&replacement)?, b"new version");
+        assert!(!original.exists());
+    }
     restore::apply(root, root, &points[0].id, false)?;
     assert!(restore::list(root, root)?.is_empty());
     assert_eq!(read_manifest(root)?, before);

@@ -72,6 +72,18 @@ pub fn capacity(_: &Path) -> io::Result<Capacity> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// A successful preflight cannot reserve space. Keep the OS error for diagnostics.
+pub fn restore_error(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|cause| cause.kind() == io::ErrorKind::StorageFull)
+    {
+        error.context(tr!("目标存储空间不足。"))
+    } else {
+        error
+    }
+}
+
 /// The staged copy must fit alongside the live data, even on overwrite.
 /// The quota can change later and some filesystems cannot report it. This
 /// preflight does not replace the caller's write and rollback checks.

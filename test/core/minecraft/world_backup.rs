@@ -300,3 +300,55 @@ fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<(
 
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[path = "../../support/restore_disk.rs"]
+mod disk;
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run scripts/core/test-restore-disk.sh"]
+fn real_enospc_world_restore() -> Result<()> {
+    for replace in [false, true] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let source = world(root, "Lake")?;
+        let region = source.join("region/r.0.mca");
+        let (list, _) = perform(root, Action::Save("Lake".into()))?;
+        let id = list.backups[0].id.clone();
+        fs::write(&region, b"later edits")?;
+        let restore = || {
+            perform(
+                root,
+                Action::Restore {
+                    id: id.clone(),
+                    replace,
+                },
+            )
+        };
+        disk::interrupt(root, restore)?;
+        assert_eq!(fs::read(&region)?, b"later edits");
+        assert_eq!(perform(root, Action::List)?.0.backups[0].id, id);
+        assert_eq!(fs::read_dir(root.join("game"))?.count(), 1);
+        let (list, name) = restore()?;
+        let dest = root.join("game/saves").join(name.unwrap());
+        assert_eq!(dest == source, replace);
+        assert_eq!(fs::read(dest.join("region/r.0.mca"))?, b"original");
+        if replace {
+            let undo = list
+                .backups
+                .iter()
+                .find(|b| b.kind == Kind::BeforeOverwrite)
+                .unwrap();
+            perform(
+                root,
+                Action::Restore {
+                    id: undo.id.clone(),
+                    replace: true,
+                },
+            )?;
+        }
+        assert_eq!(fs::read(&region)?, b"later edits");
+    }
+    Ok(())
+}

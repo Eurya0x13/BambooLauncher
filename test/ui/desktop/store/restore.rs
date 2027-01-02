@@ -421,3 +421,18 @@ fn cleanup_preserves_shared_objects_until_the_final_reference_is_removed() -> Re
 
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[path = "../../../support/restore_disk.rs"]
+mod disk;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn check_full_disk(dir: &Path, id: &str) -> Result<()> {
+    disk::interrupt(dir, || apply(dir, dir, id, false))?;
+    assert_eq!(list(dir, dir)?.pop().unwrap().id, id);
+    assert!(!dir.join(PENDING).exists());
+    for entry in fs::read_dir(dir)? {
+        assert!(!entry?.file_name().to_string_lossy().starts_with(".revert-"));
+    }
+    Ok(())
+}
