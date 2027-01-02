@@ -73,7 +73,7 @@ static void check_pools(void) {
         assert(bits(&pools.builders) == builders);
         assert(pools.split == (cases[i].background != 0));
         assert((bits(&pools.background) & bits(&pools.high)) == 0);
-        const char *args[12] = {0};
+        const char *args[16] = {0};
         BambooJvmTuning storage;
         const size_t count = bamboo_jvm_append_defaults(args, 0, 0, LENGTH(args), &pools, &storage);
         char expected[48];
@@ -165,24 +165,29 @@ static void check_jvm_defaults(void) {
         "-XX:-UsePerfData"};
     size_t count = bamboo_jvm_append_defaults(args, 5, 6, LENGTH(args), &pools, &storage);
 
-    assert(count == 12);
+    assert(count == 13);
     assert(contains(args, count, "-XX:+UseG1GC"));
     assert(contains(args, count, "-XX:ReservedCodeCacheSize=128m"));
     assert(contains(args, count, "-XX:InitiatingHeapOccupancyPercent=35"));
     assert(contains(args, count, "-XX:MinHeapFreeRatio=15"));
     assert(contains(args, count, "-XX:MaxHeapFreeRatio=40"));
+    assert(contains(args, count, "-XX:SoftRefLRUPolicyMSPerMB=50"));
     assert(!contains(args, count, "-XX:MaxGCPauseMillis=15"));
     assert(!contains(args, count, "-XX:ConcGCThreads=1"));
     assert(!contains(args, count, "-XX:G1ReservePercent=15"));
     assert(!contains(args, count, "-XX:CICompilerCount=2"));
     assert(!contains(args, count, "-Dmax.bg.threads=4"));
 
-    const char *free_ratio[16] = {"-XX:MinHeapFreeRatio=25", "-XX:MaxHeapFreeRatio=60"};
-    count = bamboo_jvm_append_defaults(free_ratio, 2, 2, LENGTH(free_ratio), &pools, &storage);
+    const char *free_ratio[16] = {
+        "-XX:MinHeapFreeRatio=25", "-XX:MaxHeapFreeRatio=60", "-XX:SoftRefLRUPolicyMSPerMB=100",
+    };
+    count = bamboo_jvm_append_defaults(free_ratio, 3, 3, LENGTH(free_ratio), &pools, &storage);
     assert(contains(free_ratio, count, "-XX:MinHeapFreeRatio=25"));
     assert(contains(free_ratio, count, "-XX:MaxHeapFreeRatio=60"));
+    assert(contains(free_ratio, count, "-XX:SoftRefLRUPolicyMSPerMB=100"));
     assert(!contains(free_ratio, count, "-XX:MinHeapFreeRatio=15"));
     assert(!contains(free_ratio, count, "-XX:MaxHeapFreeRatio=40"));
+    assert(!contains(free_ratio, count, "-XX:SoftRefLRUPolicyMSPerMB=50"));
 
     const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC",
         "-XX:+UseSerialGC", "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};
@@ -191,10 +196,11 @@ static void check_jvm_defaults(void) {
         const char *explicit_gc[8] = {collectors[i], "-XX:ReservedCodeCacheSize=160m"};
         count = bamboo_jvm_append_defaults(explicit_gc, 2, 2, LENGTH(explicit_gc), &pools,
                                            &storage);
-        assert(count == 4);
+        assert(count == 5);
         assert(strcmp(explicit_gc[0], collectors[i]) == 0);
-        assert(strcmp(explicit_gc[2], "-XX:CICompilerCount=2") == 0);
-        assert(strcmp(explicit_gc[3], "-Dmax.bg.threads=4") == 0);
+        assert(strcmp(explicit_gc[2], "-XX:SoftRefLRUPolicyMSPerMB=50") == 0);
+        assert(strcmp(explicit_gc[3], "-XX:CICompilerCount=2") == 0);
+        assert(strcmp(explicit_gc[4], "-Dmax.bg.threads=4") == 0);
     }
 
     const char *bounded[] = {"-Dmax.bg.threads.extra=7", "-XX:+UseZGC", NULL, "sentinel"};

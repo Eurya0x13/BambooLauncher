@@ -17,6 +17,9 @@
 
 #define TAG "BambooGame"
 #define TRIM_COOLDOWN_NS (INT64_C(15) * INT64_C(1000000000))
+#define TRIM_SETTLE_STEPS 7
+#define TRIM_CLEANER_STEPS 4
+#define TRIM_STEP_MS 50
 #ifndef M_PURGE
 #define M_PURGE (-101)
 #endif
@@ -27,6 +30,12 @@ static JavaVM *active_game_vm;
 static bool active_vm_alive;
 static unsigned active_vm_trimmers;
 static int64_t last_trim_ns;
+static atomic_bool game_in_background;
+
+typedef struct {
+    JavaVM *vm;
+    bool force;
+} GameTrimRequest;
 
 static int64_t monotonic_ns(void) {
     struct timespec now;
@@ -37,29 +46,111 @@ static int64_t monotonic_ns(void) {
     return (int64_t)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
-static void *game_trim_worker(void *arg) {
-    JavaVM *vm = (JavaVM *)arg;
-    JNIEnv *env = NULL;
-
-    if (vm && (*vm)->AttachCurrentThreadAsDaemon(vm, &env, NULL) == JNI_OK && env) {
-        jclass system_cls = (*env)->FindClass(env, "java/lang/System");
-        jmethodID gc_method =
-            system_cls ? (*env)->GetStaticMethodID(env, system_cls, "gc", "()V") : NULL;
-        if (gc_method) {
-            (*env)->CallStaticVoidMethod(env, system_cls, gc_method);
-        }
-
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
-        }
-
-        if (system_cls) {
-            (*env)->DeleteLocalRef(env, system_cls);
-        }
-
-        (*vm)->DetachCurrentThread(vm);
+static uint64_t process_rss_kb(void) {
+    FILE *file = fopen("/proc/self/statm", "r");
+    if (!file) {
+        return 0;
     }
 
+    unsigned long long size_pages = 0;
+    unsigned long long resident_pages = 0;
+    const int matched = fscanf(file, "%llu %llu", &size_pages, &resident_pages);
+    fclose(file);
+
+    if (matched != 2) {
+        return 0;
+    }
+
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        return 0;
+    }
+
+    return (uint64_t)(resident_pages * (unsigned long long)(page_size / 1024));
+}
+
+static bool sleep_while_trim_valid(bool force, unsigned steps) {
+    struct timespec delay = {.tv_sec = 0, .tv_nsec = TRIM_STEP_MS * INT64_C(1000000)};
+    for (unsigned i = 0; i < steps; ++i) {
+        if (!force && !atomic_load_explicit(&game_in_background, memory_order_acquire)) {
+            return false;
+        }
+
+        nanosleep(&delay, NULL);
+    }
+
+    return force || atomic_load_explicit(&game_in_background, memory_order_acquire);
+}
+
+static void read_jvm_heap_mb(JNIEnv *env, uint64_t *committed_mb, uint64_t *used_mb) {
+    *committed_mb = 0;
+    *used_mb = 0;
+
+    jclass runtime_cls = (*env)->FindClass(env, "java/lang/Runtime");
+    jmethodID get_runtime = runtime_cls
+        ? (*env)->GetStaticMethodID(env, runtime_cls, "getRuntime", "()Ljava/lang/Runtime;")
+        : NULL;
+    jmethodID total_mem =
+        runtime_cls ? (*env)->GetMethodID(env, runtime_cls, "totalMemory", "()J") : NULL;
+    jmethodID free_mem =
+        runtime_cls ? (*env)->GetMethodID(env, runtime_cls, "freeMemory", "()J") : NULL;
+
+    if (get_runtime && total_mem && free_mem) {
+        jobject runtime = (*env)->CallStaticObjectMethod(env, runtime_cls, get_runtime);
+        if (runtime) {
+            const jlong total = (*env)->CallLongMethod(env, runtime, total_mem);
+            const jlong free_bytes = (*env)->CallLongMethod(env, runtime, free_mem);
+            if (!(*env)->ExceptionCheck(env) && total >= 0 && free_bytes >= 0) {
+                *committed_mb = (uint64_t)total >> 20;
+                *used_mb = (total > free_bytes ? (uint64_t)(total - free_bytes) : 0) >> 20;
+            }
+            (*env)->DeleteLocalRef(env, runtime);
+        }
+    }
+
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+
+    if (runtime_cls) {
+        (*env)->DeleteLocalRef(env, runtime_cls);
+    }
+}
+
+static bool purge_lwjgl_jemalloc(void) {
+    typedef int (*mallctl_fn)(const char *, void *, size_t *, void *, size_t);
+    void *handle = dlopen("libbamboo_lwjgl_jemalloc.so", RTLD_NOLOAD | RTLD_NOW);
+    mallctl_fn mallctl = (mallctl_fn)dlsym(handle ? handle : RTLD_DEFAULT, "je_mallctl");
+    bool purged = false;
+    if (mallctl) {
+        // MALLCTL_ARENAS_ALL (4096) purges dirty and muzzy pages across every arena.
+        purged = mallctl("arena.4096.purge", NULL, NULL, NULL, 0) == 0;
+        (void)mallctl("arena.4096.decay", NULL, NULL, NULL, 0);
+    }
+
+    if (handle) {
+        dlclose(handle);
+    }
+
+    return purged;
+}
+
+static void purge_guest_glibc(void) {
+    typedef int (*malloc_trim_fn)(size_t);
+    void *handle = dlopen("libguest_libc.so", RTLD_NOLOAD | RTLD_NOW);
+    if (!handle) {
+        return;
+    }
+
+    malloc_trim_fn trim = (malloc_trim_fn)dlsym(handle, "malloc_trim");
+    if (trim) {
+        (void)trim(0);
+    }
+
+    dlclose(handle);
+}
+
+static void finish_trim_ref(void) {
     pthread_mutex_lock(&active_vm_lock);
     if (active_vm_trimmers > 0) {
         active_vm_trimmers--;
@@ -68,15 +159,100 @@ static void *game_trim_worker(void *arg) {
         pthread_cond_broadcast(&active_vm_cond);
     }
     pthread_mutex_unlock(&active_vm_lock);
+}
 
+static void *game_trim_worker(void *arg) {
+    GameTrimRequest *request = (GameTrimRequest *)arg;
+    JavaVM *vm = request ? request->vm : NULL;
+    const bool force = request && request->force;
+    free(request);
+
+    if (!sleep_while_trim_valid(force, TRIM_SETTLE_STEPS)) {
+        finish_trim_ref();
+        return NULL;
+    }
+
+    const uint64_t rss_before_kb = process_rss_kb();
+    uint64_t heap_before_committed = 0;
+    uint64_t heap_before_used = 0;
+    uint64_t heap_after_committed = 0;
+    uint64_t heap_after_used = 0;
+    bool completed = false;
+    JNIEnv *env = NULL;
+
+    if (vm && (*vm)->AttachCurrentThreadAsDaemon(vm, &env, NULL) == JNI_OK && env) {
+        read_jvm_heap_mb(env, &heap_before_committed, &heap_before_used);
+
+        jclass system_cls = (*env)->FindClass(env, "java/lang/System");
+        jmethodID gc_method =
+            system_cls ? (*env)->GetStaticMethodID(env, system_cls, "gc", "()V") : NULL;
+        jmethodID finalize_method = system_cls
+            ? (*env)->GetStaticMethodID(env, system_cls, "runFinalization", "()V")
+            : NULL;
+
+        if (gc_method) {
+            // Pass 1 reclaims unreachable objects and enqueues DirectByteBuffer cleaners.
+            (*env)->CallStaticVoidMethod(env, system_cls, gc_method);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+
+            if (sleep_while_trim_valid(force, TRIM_CLEANER_STEPS)) {
+                if (finalize_method) {
+                    (*env)->CallStaticVoidMethod(env, system_cls, finalize_method);
+                    if ((*env)->ExceptionCheck(env)) {
+                        (*env)->ExceptionClear(env);
+                    }
+                }
+
+                // Pass 2 compacts after cleaners finish and uncommits free G1 regions.
+                (*env)->CallStaticVoidMethod(env, system_cls, gc_method);
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                }
+                completed = true;
+            }
+        }
+
+        if (system_cls) {
+            (*env)->DeleteLocalRef(env, system_cls);
+        }
+
+        read_jvm_heap_mb(env, &heap_after_committed, &heap_after_used);
+        (*vm)->DetachCurrentThread(vm);
+    }
+
+    finish_trim_ref();
+
+    const bool jemalloc_purged = purge_lwjgl_jemalloc();
+    purge_guest_glibc();
 #if defined(__ANDROID__)
     mallopt(M_PURGE, 0);
 #endif
-    __android_log_print(ANDROID_LOG_INFO, TAG, "Background memory trim finished");
+
+    const uint64_t rss_after_kb = process_rss_kb();
+    const int64_t saved_kb = (int64_t)rss_before_kb - (int64_t)rss_after_kb;
+    __android_log_print(
+        ANDROID_LOG_INFO, TAG,
+        "BAMBOO_GAME_TRIM completed=%d jemalloc=%d rss_before_mb=%llu rss_after_mb=%llu "
+        "saved_mb=%lld heap_committed_mb=%llu->%llu heap_used_mb=%llu->%llu",
+        completed ? 1 : 0, jemalloc_purged ? 1 : 0,
+        (unsigned long long)(rss_before_kb >> 10), (unsigned long long)(rss_after_kb >> 10),
+        (long long)(saved_kb / 1024),
+        (unsigned long long)heap_before_committed, (unsigned long long)heap_after_committed,
+        (unsigned long long)heap_before_used, (unsigned long long)heap_after_used);
     return NULL;
 }
 
-void bamboo_trim_game_memory(void) {
+void bamboo_set_game_background(bool background) {
+    atomic_store_explicit(&game_in_background, background, memory_order_release);
+}
+
+void bamboo_trim_game_memory(bool force) {
+    if (!force && !atomic_load_explicit(&game_in_background, memory_order_acquire)) {
+        return;
+    }
+
     const int64_t now = monotonic_ns();
     JavaVM *vm = NULL;
 
@@ -92,22 +268,25 @@ void bamboo_trim_game_memory(void) {
     last_trim_ns = now;
     pthread_mutex_unlock(&active_vm_lock);
 
+    GameTrimRequest *request = malloc(sizeof(*request));
+    if (!request) {
+        finish_trim_ref();
+        return;
+    }
+
+    request->vm = vm;
+    request->force = force;
+
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    const int err = pthread_create(&thread, &attr, game_trim_worker, vm);
+    const int err = pthread_create(&thread, &attr, game_trim_worker, request);
     pthread_attr_destroy(&attr);
 
     if (err != 0) {
-        pthread_mutex_lock(&active_vm_lock);
-        if (active_vm_trimmers > 0) {
-            active_vm_trimmers--;
-        }
-        if (active_vm_trimmers == 0) {
-            pthread_cond_broadcast(&active_vm_cond);
-        }
-        pthread_mutex_unlock(&active_vm_lock);
+        free(request);
+        finish_trim_ref();
     }
 }
 
@@ -314,7 +493,7 @@ static int run_java(const char *home, const char *library_dir, const char *class
         return 1;
     }
 
-    JavaVMOption options[7 + BAMBOO_MAX_JAVA_ARGS] = {};
+    JavaVMOption options[10 + BAMBOO_MAX_JAVA_ARGS] = {};
     if (asprintf(&properties[0], "-Djava.home=%s", home) < 0 ||
         asprintf(&properties[1], "-Dsun.boot.library.path=%s", boot) < 0 ||
         asprintf(&properties[2], "-Djava.class.path=%s", classpath) < 0 ||
@@ -328,11 +507,37 @@ static int run_java(const char *home, const char *library_dir, const char *class
         options[i].optionString = properties[i];
     }
 
+    bool uses_g1 = false;
+    bool has_periodic_gc = false;
+    bool has_periodic_concurrent = false;
+    bool has_periodic_load = false;
     for (size_t i = 0; i < java_count; i++) {
         options[i + 6].optionString = (char *)java_args[i];
+        if (strcmp(java_args[i], "-XX:+UseG1GC") == 0) {
+            uses_g1 = true;
+        } else if (strncmp(java_args[i], "-XX:G1PeriodicGCInterval=", 25) == 0) {
+            has_periodic_gc = true;
+        } else if (strcmp(java_args[i], "-XX:+G1PeriodicGCInvokesConcurrent") == 0 ||
+                   strcmp(java_args[i], "-XX:-G1PeriodicGCInvokesConcurrent") == 0) {
+            has_periodic_concurrent = true;
+        } else if (strncmp(java_args[i], "-XX:G1PeriodicGCSystemLoadThreshold=", 36) == 0) {
+            has_periodic_load = true;
+        }
     }
 
     jint option_count = (jint)(6 + java_count);
+    if (!java8 && !embedded && uses_g1) {
+        // JEP 346 (JDK 12+): uncommit idle G1 regions periodically when CPU load is low.
+        if (!has_periodic_gc) {
+            options[option_count++].optionString = "-XX:G1PeriodicGCInterval=30000";
+        }
+        if (!has_periodic_concurrent) {
+            options[option_count++].optionString = "-XX:+G1PeriodicGCInvokesConcurrent";
+        }
+        if (!has_periodic_load) {
+            options[option_count++].optionString = "-XX:G1PeriodicGCSystemLoadThreshold=0.5";
+        }
+    }
     if (embedded) {
         if (asprintf(&user_dir, "-Duser.dir=%s", game_dir) < 0) {
             goto cleanup;

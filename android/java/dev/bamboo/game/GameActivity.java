@@ -104,7 +104,9 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
 
     private static native void nativeSurfacePaused();
 
-    private static native void nativeTrimMemory();
+    private static native void nativeBackgroundState(boolean background);
+
+    private static native void nativeTrimMemory(boolean force);
 
     private static native void nativeBeginStartup();
 
@@ -499,9 +501,12 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         publishDisplayModes();
         super.onResume();
         resumed = true;
-        if (!sessionServiceStarted && getIntent().hasExtra(LAUNCH_REQUEST)) {
-            sessionServiceStarted = true;
-            GameSessionService.start(this);
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) {
+            nativeBackgroundState(false);
+            if (!sessionServiceStarted) {
+                sessionServiceStarted = true;
+                GameSessionService.start(this);
+            }
         }
         hideSystemBars();
         if (external != null) external.resume();
@@ -601,16 +606,20 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     protected void onStop() {
         super.onStop();
         if (!isChangingConfigurations() && getIntent().hasExtra(LAUNCH_REQUEST)) {
-            nativeTrimMemory();
+            nativeBackgroundState(true);
+            nativeTrimMemory(false);
         }
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (getIntent().hasExtra(LAUNCH_REQUEST)
-                && (level == TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW)) {
-            nativeTrimMemory();
+        if (!getIntent().hasExtra(LAUNCH_REQUEST)) return;
+        if (level == TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_BACKGROUND) {
+            nativeBackgroundState(true);
+            nativeTrimMemory(false);
+        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            nativeTrimMemory(true);
         }
     }
 

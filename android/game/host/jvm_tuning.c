@@ -119,6 +119,7 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
         use_g1_defaults ? "-XX:G1ReservePercent=15" : NULL,
         use_g1_defaults ? "-XX:MinHeapFreeRatio=15" : NULL,
         use_g1_defaults ? "-XX:MaxHeapFreeRatio=40" : NULL,
+        "-XX:SoftRefLRUPolicyMSPerMB=50",
         "-XX:CICompilerCount=2", custom_heaps ? NULL : reservation, storage->background_threads,
     };
 

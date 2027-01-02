@@ -82,26 +82,10 @@ index 6b9d816..30ca399 100644
                  handle_main_event(app, main_event);
              }
 diff --git a/src/android/window.rs b/src/android/window.rs
-index 5375e08..e626a49 100644
+index 5375e08..3921376 100644
 --- a/src/android/window.rs
 +++ b/src/android/window.rs
-@@ -344,6 +344,15 @@ pub fn set_first_present_callback(factory: fn() -> FirstPresentCallback) {
-     let _ = FIRST_PRESENT_CALLBACK.set(factory);
- }
- 
-+/// Drop cached GPU atlas textures for the primary Android launcher window.
-+pub fn trim_primary_atlas() {
-+    if let Some(platform) = super::jni::shared_platform() {
-+        if let Some(window) = platform.0.primary_window() {
-+            window.trim_atlas();
-+        }
-+    }
-+}
-+
- struct WindowState {
-     /// The `NativeWindow` handle.  Reference-counted via `ndk::NativeWindow`
-     /// (Clone acquires, Drop releases).  `None` while the surface is
-@@ -614,7 +623,7 @@ impl AndroidWindow {
+@@ -614,7 +614,7 @@ impl AndroidWindow {
              let config = WgpuSurfaceConfig {
                  size: gpui::size(gpui::DevicePixels(width), gpui::DevicePixels(height)),
                  transparent,
@@ -110,7 +94,7 @@ index 5375e08..e626a49 100644
              };
              let instance = state
                  .gpu_context
-@@ -742,6 +751,15 @@ impl AndroidWindow {
+@@ -742,6 +742,15 @@ impl AndroidWindow {
          // seamlessly via init_window().
      }
  
@@ -126,3 +110,19 @@ index 5375e08..e626a49 100644
      /// Called when `APP_CMD_WINDOW_RESIZED` fires.
      pub fn handle_resize(&self) {
          let (new_w, new_h, scale) = {
+@@ -1367,6 +1376,15 @@ impl AndroidWindow {
+     }
+ }
+ 
++/// Drop cached GPU atlas textures for the primary Android launcher window.
++pub fn trim_primary_atlas() {
++    if let Some(platform) = super::jni::shared_platform() {
++        if let Some(window) = platform.0.primary_window() {
++            window.trim_atlas();
++        }
++    }
++}
++
+ impl Drop for AndroidWindow {
+     fn drop(&mut self) {
+         let mut state = self.state.lock();

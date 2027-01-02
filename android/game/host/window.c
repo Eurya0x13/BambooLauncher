@@ -772,11 +772,20 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNI
     bamboo_set_resumed(false);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeTrimMemory(JNIEnv *env,
-                                                                          jclass cls) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBackgroundState(JNIEnv *env,
+                                                                               jclass cls,
+                                                                               jboolean bg) {
     (void)env;
     (void)cls;
-    bamboo_trim_game_memory();
+    bamboo_set_game_background(bg == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeTrimMemory(JNIEnv *env,
+                                                                          jclass cls,
+                                                                          jboolean force) {
+    (void)env;
+    (void)cls;
+    bamboo_trim_game_memory(force == JNI_TRUE);
 }
 
 void bamboo_set_focus(bool focused) {
