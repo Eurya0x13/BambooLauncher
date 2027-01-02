@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -19,9 +20,16 @@
 #define TRIM_COOLDOWN_NS (INT64_C(15) * INT64_C(1000000000))
 #define TRIM_SETTLE_STEPS 7
 #define TRIM_CLEANER_STEPS 4
+#define TRIM_PAGEOUT_DELAY_STEPS 10
 #define TRIM_STEP_MS 50
+#define PAGEOUT_MIN_VMA_BYTES (256u << 10)
+#define PAGEOUT_SLICE_BYTES (4u << 20)
+#define PAGEOUT_MAX_VMAS 512
 #ifndef M_PURGE
 #define M_PURGE (-101)
+#endif
+#ifndef MADV_PAGEOUT
+#define MADV_PAGEOUT 21
 #endif
 
 static pthread_mutex_t active_vm_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -150,6 +158,124 @@ static void purge_guest_glibc(void) {
     dlclose(handle);
 }
 
+typedef struct {
+    uintptr_t start;
+    uintptr_t end;
+} VmaRange;
+
+static bool is_pageout_candidate(const char *perms, const char *name, uintptr_t start,
+                                 uintptr_t end, uintptr_t worker_sp) {
+    if (strcmp(perms, "rw-p") != 0 || end <= start) {
+        return false;
+    }
+
+    if ((end - start) < PAGEOUT_MIN_VMA_BYTES) {
+        return false;
+    }
+
+    if (worker_sp >= start && worker_sp < end) {
+        return false;
+    }
+
+    // Empty path covers HotSpot Java heap and anonymous native mmap arenas.
+    if (name[0] == '\0') {
+        return true;
+    }
+
+    if (strcmp(name, "[heap]") == 0 ||
+        strncmp(name, "[anon:scudo:", 12) == 0 ||
+        strncmp(name, "[anon:libc_malloc", 17) == 0 ||
+        strncmp(name, "[anon:jemalloc", 14) == 0) {
+        return true;
+    }
+
+    return false;
+}
+
+// Losslessly hint cold private anonymous memory (HotSpot heap + native arenas)
+// into Android's ZRAM swap while in background. Never discards or mutates data.
+static uint64_t pageout_background_memory(bool *supported) {
+    *supported = true;
+    if (!atomic_load_explicit(&game_in_background, memory_order_acquire)) {
+        return 0;
+    }
+
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) {
+        return 0;
+    }
+
+    VmaRange *ranges = calloc(PAGEOUT_MAX_VMAS, sizeof(*ranges));
+    if (!ranges) {
+        fclose(maps);
+        return 0;
+    }
+
+    const uintptr_t worker_sp = (uintptr_t)&maps;
+    size_t count = 0;
+    char line[512];
+
+    while (count < PAGEOUT_MAX_VMAS && fgets(line, sizeof(line), maps)) {
+        unsigned long long start = 0;
+        unsigned long long end = 0;
+        char perms[8] = {0};
+        int path_offset = 0;
+
+        if (sscanf(line, "%llx-%llx %7s %*s %*s %*s %n", &start, &end, perms, &path_offset) < 3) {
+            continue;
+        }
+
+        const char *name = "";
+        if (path_offset > 0 && (size_t)path_offset < sizeof(line)) {
+            char *cursor = line + path_offset;
+            while (*cursor == ' ' || *cursor == '\t') {
+                cursor++;
+            }
+
+            size_t len = strlen(cursor);
+            while (len > 0 && (cursor[len - 1] == '\n' || cursor[len - 1] == '\r')) {
+                cursor[--len] = '\0';
+            }
+
+            name = cursor;
+        }
+
+        if (is_pageout_candidate(perms, name, (uintptr_t)start, (uintptr_t)end, worker_sp)) {
+            ranges[count].start = (uintptr_t)start;
+            ranges[count].end = (uintptr_t)end;
+            count++;
+        }
+    }
+
+    fclose(maps);
+
+    uint64_t paged_bytes = 0;
+    for (size_t i = 0; i < count; ++i) {
+        uintptr_t cur = ranges[i].start;
+        while (cur < ranges[i].end) {
+            if (!atomic_load_explicit(&game_in_background, memory_order_acquire)) {
+                free(ranges);
+                return paged_bytes >> 20;
+            }
+
+            const size_t remaining = (size_t)(ranges[i].end - cur);
+            const size_t slice = remaining > PAGEOUT_SLICE_BYTES ? PAGEOUT_SLICE_BYTES : remaining;
+            if (madvise((void *)cur, slice, MADV_PAGEOUT) == 0) {
+                paged_bytes += slice;
+            } else if (errno == EINVAL) {
+                *supported = false;
+                free(ranges);
+                return paged_bytes >> 20;
+            }
+
+            cur += slice;
+        }
+    }
+
+    free(ranges);
+    return paged_bytes >> 20;
+}
+
 static void finish_trim_ref(void) {
     pthread_mutex_lock(&active_vm_lock);
     if (active_vm_trimmers > 0) {
@@ -230,15 +356,24 @@ static void *game_trim_worker(void *arg) {
     mallopt(M_PURGE, 0);
 #endif
 
+    const uint64_t rss_after_gc_kb = process_rss_kb();
+    bool pageout_supported = true;
+    uint64_t paged_mb = 0;
+    if (sleep_while_trim_valid(false, TRIM_PAGEOUT_DELAY_STEPS)) {
+        paged_mb = pageout_background_memory(&pageout_supported);
+    }
+
     const uint64_t rss_after_kb = process_rss_kb();
     const int64_t saved_kb = (int64_t)rss_before_kb - (int64_t)rss_after_kb;
     __android_log_print(
         ANDROID_LOG_INFO, TAG,
-        "BAMBOO_GAME_TRIM completed=%d jemalloc=%d rss_before_mb=%llu rss_after_mb=%llu "
-        "saved_mb=%lld heap_committed_mb=%llu->%llu heap_used_mb=%llu->%llu",
-        completed ? 1 : 0, jemalloc_purged ? 1 : 0,
-        (unsigned long long)(rss_before_kb >> 10), (unsigned long long)(rss_after_kb >> 10),
-        (long long)(saved_kb / 1024),
+        "BAMBOO_GAME_TRIM completed=%d jemalloc=%d pageout=%d paged_mb=%llu "
+        "rss_before_mb=%llu rss_gc_mb=%llu rss_after_mb=%llu saved_mb=%lld "
+        "heap_committed_mb=%llu->%llu heap_used_mb=%llu->%llu",
+        completed ? 1 : 0, jemalloc_purged ? 1 : 0, pageout_supported ? 1 : 0,
+        (unsigned long long)paged_mb,
+        (unsigned long long)(rss_before_kb >> 10), (unsigned long long)(rss_after_gc_kb >> 10),
+        (unsigned long long)(rss_after_kb >> 10), (long long)(saved_kb / 1024),
         (unsigned long long)heap_before_committed, (unsigned long long)heap_after_committed,
         (unsigned long long)heap_before_used, (unsigned long long)heap_after_used);
     return NULL;
