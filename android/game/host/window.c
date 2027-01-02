@@ -772,6 +772,13 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNI
     bamboo_set_resumed(false);
 }
 
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeTrimMemory(JNIEnv *env,
+                                                                          jclass cls) {
+    (void)env;
+    (void)cls;
+    bamboo_trim_game_memory();
+}
+
 void bamboo_set_focus(bool focused) {
     pthread_mutex_lock(&host.lock);
     host.focused = focused;

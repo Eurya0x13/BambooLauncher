@@ -36,6 +36,13 @@
                     "User-initiated Minecraft room hosting and peer port forwarding during gameplay"
                 />
         </service>
+        <service android:name="dev.bamboo.game.GameSessionService" android:process=":game"
+            android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value=
+                    "Keeps an active Minecraft game session alive while the user briefly switches apps"
+                />
+        </service>
         <activity
             android:name=".LauncherActivity"
             android:exported="true"

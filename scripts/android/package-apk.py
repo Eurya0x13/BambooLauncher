@@ -133,9 +133,6 @@ def payload(staging, project, game_assets, baseline, frame_timeline):
             add(staging / name, "assets/tests/glibc/" + name)
         add(game_assets / "lz4-java-1.8.0.jar", "assets/tests/glibc/lz4-java-1.8.0.jar")
 
-    for font in ("GoogleSans-Regular.ttf", "GoogleSans-SemiBold.ttf"):
-        add(project / "ui/assets/fonts/google-sans" / font, "assets/" + font)
-
     return files
 
 

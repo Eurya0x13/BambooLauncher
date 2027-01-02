@@ -165,7 +165,7 @@ apply_mobile_patches() (
         export GIT_INDEX_FILE="$staging/gpui-index"
         git read-tree HEAD
     fi
-    for name in first-present document-tree system-back touch inline-ime host panel-ime; do
+    for name in first-present document-tree system-back touch inline-ime host panel-ime power-memory; do
         patch="$gpui_patches/gpui-mobile-$name.patch"
         if [[ -n "$release_tag" ]]; then
             git apply --cached "$patch"

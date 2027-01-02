@@ -268,22 +268,20 @@ impl AppShell {
         }
 
         view.refresh_wallpaper(window, cx);
-        #[cfg(not(target_os = "android"))]
-        {
-            cx.observe_window_visibility(window, |view, visibility, _, cx| {
-                if !visibility.is_visible() {
-                    view.trim_memory(cx);
-                }
+        let executor = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                executor.timer(std::time::Duration::from_secs(2)).await;
+                bamboo_ui_home::stage::purge_heap();
             })
             .detach();
-            let executor = cx.background_executor().clone();
-            cx.background_executor()
-                .spawn(async move {
-                    executor.timer(std::time::Duration::from_secs(2)).await;
-                    bamboo_ui_home::stage::purge_heap();
-                })
-                .detach();
-        }
+        #[cfg(not(target_os = "android"))]
+        cx.observe_window_visibility(window, |view, visibility, _, cx| {
+            if !visibility.is_visible() {
+                view.trim_memory(cx);
+            }
+        })
+        .detach();
         #[cfg(target_os = "android")]
         {
             view.restore_room(window, cx);
@@ -333,6 +331,8 @@ impl AppShell {
 
     fn trim_memory(&self, cx: &mut Context<Self>) {
         bamboo_ui_assets::ModrinthIcon::clear(cx);
+        #[cfg(target_os = "android")]
+        crate::android::trim_atlas(cx);
         self.home.scene.read(cx).trim_memory(cx);
     }
 }

@@ -5,14 +5,111 @@
 #include <errno.h>
 #include <jni.h>
 #include <limits.h>
+#include <malloc.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TAG "BambooGame"
+#define TRIM_COOLDOWN_NS (INT64_C(15) * INT64_C(1000000000))
+#ifndef M_PURGE
+#define M_PURGE (-101)
+#endif
+
+static pthread_mutex_t active_vm_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t active_vm_cond = PTHREAD_COND_INITIALIZER;
+static JavaVM *active_game_vm;
+static bool active_vm_alive;
+static unsigned active_vm_trimmers;
+static int64_t last_trim_ns;
+
+static int64_t monotonic_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
+    }
+
+    return (int64_t)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
+}
+
+static void *game_trim_worker(void *arg) {
+    JavaVM *vm = (JavaVM *)arg;
+    JNIEnv *env = NULL;
+
+    if (vm && (*vm)->AttachCurrentThreadAsDaemon(vm, &env, NULL) == JNI_OK && env) {
+        jclass system_cls = (*env)->FindClass(env, "java/lang/System");
+        jmethodID gc_method =
+            system_cls ? (*env)->GetStaticMethodID(env, system_cls, "gc", "()V") : NULL;
+        if (gc_method) {
+            (*env)->CallStaticVoidMethod(env, system_cls, gc_method);
+        }
+
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+
+        if (system_cls) {
+            (*env)->DeleteLocalRef(env, system_cls);
+        }
+
+        (*vm)->DetachCurrentThread(vm);
+    }
+
+    pthread_mutex_lock(&active_vm_lock);
+    if (active_vm_trimmers > 0) {
+        active_vm_trimmers--;
+    }
+    if (active_vm_trimmers == 0) {
+        pthread_cond_broadcast(&active_vm_cond);
+    }
+    pthread_mutex_unlock(&active_vm_lock);
+
+#if defined(__ANDROID__)
+    mallopt(M_PURGE, 0);
+#endif
+    __android_log_print(ANDROID_LOG_INFO, TAG, "Background memory trim finished");
+    return NULL;
+}
+
+void bamboo_trim_game_memory(void) {
+    const int64_t now = monotonic_ns();
+    JavaVM *vm = NULL;
+
+    pthread_mutex_lock(&active_vm_lock);
+    if (!active_vm_alive || !active_game_vm || active_vm_trimmers > 0 ||
+        (last_trim_ns > 0 && now > last_trim_ns && (now - last_trim_ns) < TRIM_COOLDOWN_NS)) {
+        pthread_mutex_unlock(&active_vm_lock);
+        return;
+    }
+
+    vm = active_game_vm;
+    active_vm_trimmers++;
+    last_trim_ns = now;
+    pthread_mutex_unlock(&active_vm_lock);
+
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    const int err = pthread_create(&thread, &attr, game_trim_worker, vm);
+    pthread_attr_destroy(&attr);
+
+    if (err != 0) {
+        pthread_mutex_lock(&active_vm_lock);
+        if (active_vm_trimmers > 0) {
+            active_vm_trimmers--;
+        }
+        if (active_vm_trimmers == 0) {
+            pthread_cond_broadcast(&active_vm_cond);
+        }
+        pthread_mutex_unlock(&active_vm_lock);
+    }
+}
 
 #if defined(__aarch64__)
 static const char java8_arch[] = "aarch64";
@@ -269,6 +366,13 @@ static int run_java(const char *home, const char *library_dir, const char *class
 
     __android_log_print(ANDROID_LOG_INFO, TAG, "OpenJDK initialized");
 
+    if (!embedded) {
+        pthread_mutex_lock(&active_vm_lock);
+        active_game_vm = vm;
+        active_vm_alive = true;
+        pthread_mutex_unlock(&active_vm_lock);
+    }
+
 #if BAMBOO_ANDROID_EMBEDDED_SESSION
     if (embedded) {
         retained_vm = vm;
@@ -286,6 +390,16 @@ static int run_java(const char *home, const char *library_dir, const char *class
             (*env)->ExceptionClear(env);
             result = 1;
         }
+    }
+
+    if (!embedded) {
+        pthread_mutex_lock(&active_vm_lock);
+        active_vm_alive = false;
+        while (active_vm_trimmers > 0) {
+            pthread_cond_wait(&active_vm_cond, &active_vm_lock);
+        }
+        active_game_vm = NULL;
+        pthread_mutex_unlock(&active_vm_lock);
     }
 
     if (destroy_vm && (*vm)->DestroyJavaVM(vm) != JNI_OK) {

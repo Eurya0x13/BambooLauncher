@@ -1,0 +1,128 @@
+diff --git a/src/android/frame_source.rs b/src/android/frame_source.rs
+index 6436aaa..7b16502 100644
+--- a/src/android/frame_source.rs
++++ b/src/android/frame_source.rs
+@@ -269,20 +269,24 @@ pub(crate) fn take_frame() -> bool {
+ /// never more than [`IDLE_POLL_CAP`]. `can_draw` is whether the loop would
+ /// take a frame right now; while the window is inactive a due frame stays
+ /// owed but must not keep the loop awake.
+-pub(crate) fn poll_timeout(next_delayed_task: Option<Instant>, can_draw: bool) -> Duration {
++pub(crate) fn poll_timeout(
++    next_delayed_task: Option<Instant>,
++    can_draw: bool,
++) -> Option<Duration> {
+     let now = Instant::now();
+-    let mut timeout = IDLE_POLL_CAP;
++    let mut timeout = can_draw.then_some(IDLE_POLL_CAP);
+     if let Some(due) = next_delayed_task {
+-        timeout = timeout.min(due.saturating_duration_since(now));
++        let wait = due.saturating_duration_since(now);
++        timeout = Some(timeout.map_or(wait, |cap| cap.min(wait)));
+     }
+     if can_draw {
+         if let Some(Some(frame)) = with_pacer(|pacer| pacer.poll_timeout(now)) {
+-            timeout = timeout.min(frame);
++            timeout = Some(timeout.map_or(frame, |cap| cap.min(frame)));
+         }
+     }
+     // The loops hand this to `ALooper_pollOnce` in whole milliseconds; round
+     // up so a sub-millisecond remainder does not become a zero-timeout spin.
+-    Duration::from_millis(timeout.as_micros().div_ceil(1000) as u64)
++    timeout.map(|wait| Duration::from_millis(wait.as_micros().div_ceil(1000) as u64))
+ }
+ 
+ /// Wakes the loop from any thread so it notices work that arrived outside
+diff --git a/src/android/host.rs b/src/android/host.rs
+index 4b9a604..94b87c3 100644
+--- a/src/android/host.rs
++++ b/src/android/host.rs
+@@ -279,11 +279,12 @@ fn render_thread(launch: Launch) {
+         // Sleep on the looper until a command, a dispatcher task or the vsync
+         // callback for a wanted frame arrives; the timeout only covers delayed
+         // dispatcher tasks and the clock fallback without a choreographer.
+-        let timeout = super::frame_source::poll_timeout(platform.next_delayed_due(), can_draw);
++        let timeout_ms = super::frame_source::poll_timeout(platform.next_delayed_due(), can_draw)
++            .map_or(-1, |wait| wait.as_millis().min(i32::MAX as u128) as i32);
+         // SAFETY: called only from the thread that owns this looper.
+         unsafe {
+             ndk_sys::ALooper_pollOnce(
+-                timeout.as_millis().min(i32::MAX as u128) as i32,
++                timeout_ms,
+                 std::ptr::null_mut(),
+                 std::ptr::null_mut(),
+                 std::ptr::null_mut(),
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+index 6b9d816..30ca399 100644
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -878,7 +878,7 @@ pub fn run_event_loop(app: &AndroidApp) {
+         // Log a heartbeat every 5 seconds so we can tell if the loop is alive.
+         let now = std::time::Instant::now();
+         if now.duration_since(last_heartbeat) >= Duration::from_secs(5) {
+-            log::info!(
++            log::trace!(
+                 "run_event_loop: heartbeat — iteration={}, init_done={}, active={}",
+                 iteration,
+                 INIT_WINDOW_DONE.load(Ordering::Relaxed),
+@@ -903,14 +903,14 @@ pub fn run_event_loop(app: &AndroidApp) {
+         // consume the only wake for a whole batch of foreground tasks.
+         let platform = PLATFORM.get();
+         let timeout = if platform.is_some_and(|p| p.has_main_thread_tasks()) {
+-            Duration::ZERO
++            Some(Duration::ZERO)
+         } else {
+             super::frame_source::poll_timeout(
+                 platform.and_then(|p| p.next_delayed_due()),
+                 INIT_WINDOW_DONE.load(Ordering::Relaxed) && app_is_active,
+             )
+         };
+-        app.poll_events(Some(timeout), |event| match event {
++        app.poll_events(timeout, |event| match event {
+             PollEvent::Main(main_event) => {
+                 handle_main_event(app, main_event);
+             }
+diff --git a/src/android/window.rs b/src/android/window.rs
+index 5375e08..e626a49 100644
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -344,6 +344,15 @@ pub fn set_first_present_callback(factory: fn() -> FirstPresentCallback) {
+     let _ = FIRST_PRESENT_CALLBACK.set(factory);
+ }
+ 
++/// Drop cached GPU atlas textures for the primary Android launcher window.
++pub fn trim_primary_atlas() {
++    if let Some(platform) = super::jni::shared_platform() {
++        if let Some(window) = platform.0.primary_window() {
++            window.trim_atlas();
++        }
++    }
++}
++
+ struct WindowState {
+     /// The `NativeWindow` handle.  Reference-counted via `ndk::NativeWindow`
+     /// (Clone acquires, Drop releases).  `None` while the surface is
+@@ -614,7 +623,7 @@ impl AndroidWindow {
+             let config = WgpuSurfaceConfig {
+                 size: gpui::size(gpui::DevicePixels(width), gpui::DevicePixels(height)),
+                 transparent,
+-                preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
++                preferred_present_mode: Some(wgpu::PresentMode::Fifo),
+             };
+             let instance = state
+                 .gpu_context
+@@ -742,6 +751,15 @@ impl AndroidWindow {
+         // seamlessly via init_window().
+     }
+ 
++    /// Drop cached atlas textures so GPU memory returns to the system while hidden.
++    /// The atlas lazily recreates textures on the next visible frame.
++    pub fn trim_atlas(&self) {
++        let state = self.state.lock();
++        if let Some(ref renderer) = state.renderer {
++            renderer.sprite_atlas().clear();
++        }
++    }
++
+     /// Called when `APP_CMD_WINDOW_RESIZED` fires.
+     pub fn handle_resize(&self) {
+         let (new_w, new_h, scale) = {

@@ -26,4 +26,7 @@
     <string name="downloads_pause">全部暂停</string>
     <string name="downloads_resume">全部继续</string>
     <string name="game_world_only">请先进入世界并返回游戏。</string>
+    <string name="game_session_channel">运行中的游戏</string>
+    <string name="game_session_running">Minecraft 正在运行</string>
+    <string name="game_session_return">点击返回游戏</string>
 </resources>

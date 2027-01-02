@@ -165,15 +165,24 @@ static void check_jvm_defaults(void) {
         "-XX:-UsePerfData"};
     size_t count = bamboo_jvm_append_defaults(args, 5, 6, LENGTH(args), &pools, &storage);
 
-    assert(count == 10);
+    assert(count == 12);
     assert(contains(args, count, "-XX:+UseG1GC"));
     assert(contains(args, count, "-XX:ReservedCodeCacheSize=128m"));
     assert(contains(args, count, "-XX:InitiatingHeapOccupancyPercent=35"));
+    assert(contains(args, count, "-XX:MinHeapFreeRatio=15"));
+    assert(contains(args, count, "-XX:MaxHeapFreeRatio=40"));
     assert(!contains(args, count, "-XX:MaxGCPauseMillis=15"));
     assert(!contains(args, count, "-XX:ConcGCThreads=1"));
     assert(!contains(args, count, "-XX:G1ReservePercent=15"));
     assert(!contains(args, count, "-XX:CICompilerCount=2"));
     assert(!contains(args, count, "-Dmax.bg.threads=4"));
+
+    const char *free_ratio[16] = {"-XX:MinHeapFreeRatio=25", "-XX:MaxHeapFreeRatio=60"};
+    count = bamboo_jvm_append_defaults(free_ratio, 2, 2, LENGTH(free_ratio), &pools, &storage);
+    assert(contains(free_ratio, count, "-XX:MinHeapFreeRatio=25"));
+    assert(contains(free_ratio, count, "-XX:MaxHeapFreeRatio=60"));
+    assert(!contains(free_ratio, count, "-XX:MinHeapFreeRatio=15"));
+    assert(!contains(free_ratio, count, "-XX:MaxHeapFreeRatio=40"));
 
     const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC",
         "-XX:+UseSerialGC", "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};

@@ -3,6 +3,7 @@
 game_java_dir="$android_dir/java/dev/bamboo/game"
 game_java_inputs=(
     "$game_java_dir/GameActivity.java"
+    "$game_java_dir/GameSessionService.java"
     "$game_java_dir/GameGyroscope.java"
     "$game_java_dir/GyroLook.java"
     "$game_java_dir/GamePerformanceManager.java"

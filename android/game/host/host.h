@@ -106,6 +106,7 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
                     const char *const *game_args, size_t game_count,
                     bool (*before_main)(JNIEnv *), void (*after_main)(JNIEnv *),
                     bool destroy_vm, int exit_status_fd);
+void bamboo_trim_game_memory(void);
 
 #if BAMBOO_ANDROID_EMBEDDED_SESSION
 bool bamboo_reset_window_session(void);

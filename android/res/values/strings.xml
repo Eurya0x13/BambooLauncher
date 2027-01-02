@@ -36,4 +36,7 @@
     <string name="downloads_pause">Pause all</string>
     <string name="downloads_resume">Resume all</string>
     <string name="game_world_only">Enter a world and return to gameplay first.</string>
+    <string name="game_session_channel">Active game session</string>
+    <string name="game_session_running">Minecraft is running</string>
+    <string name="game_session_return">Tap to return to the game</string>
 </resources>

@@ -142,6 +142,15 @@ pub(crate) fn pending_back() -> async_channel::Receiver<BackInput> {
 
 type MaskedInputProvider = Rc<dyn Fn(FocusId) -> bool>;
 
+struct TrimAtlas(fn());
+impl Global for TrimAtlas {}
+
+pub(crate) fn trim_atlas(cx: &App) {
+    if let Some(trim) = cx.try_global::<TrimAtlas>() {
+        (trim.0)();
+    }
+}
+
 pub struct Host {
     pub system_reduce_motion: bool,
     pub publish_downloads: fn(i32, i32),
@@ -151,6 +160,7 @@ pub struct Host {
     pub native_appearance: fn(StartupAppearance),
     pub navigation: Navigation,
     pub set_masked_input_provider: fn(MaskedInputProvider),
+    pub trim_atlas: fn(),
 }
 
 pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
@@ -167,7 +177,9 @@ pub fn run(platform: Rc<dyn gpui_kit::Platform>, host: Host) {
             native_appearance,
             navigation,
             set_masked_input_provider,
+            trim_atlas,
         } = host;
+        cx.set_global(TrimAtlas(trim_atlas));
         cx.set_global(installer);
         cx.set_global(Shortcuts {
             pin: pin_shortcut,

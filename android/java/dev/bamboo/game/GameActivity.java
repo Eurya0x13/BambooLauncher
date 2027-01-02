@@ -104,6 +104,8 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
 
     private static native void nativeSurfacePaused();
 
+    private static native void nativeTrimMemory();
+
     private static native void nativeBeginStartup();
 
     private static native int nativeGameScene();
@@ -138,6 +140,7 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     private GamePerformanceManager performance;
     private ThermalMonitor thermal;
     private boolean surfaceLive, startupFinished;
+    private boolean sessionServiceStarted;
     private boolean resultSent;
     private StartupPanel fadingPanel;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -165,6 +168,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
             startupFinished = true;
             if (thermal != null) thermal.stop();
             if (performance != null) performance.pause();
+            if (sessionServiceStarted) {
+                sessionServiceStarted = false;
+                GameSessionService.stop(this);
+            }
 
             clearOverlays();
             reportResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
@@ -471,6 +478,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
     @Override
     protected void onDestroy() {
         if (isFinishing()) reportResult(RESULT_CANCELED);
+        if (sessionServiceStarted) {
+            sessionServiceStarted = false;
+            GameSessionService.stop(this);
+        }
         if (thermal != null) thermal.stop();
         if (performance != null) performance.pause();
         if (activeMicrophone == microphone) activeMicrophone = null;
@@ -488,6 +499,10 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         publishDisplayModes();
         super.onResume();
         resumed = true;
+        if (!sessionServiceStarted && getIntent().hasExtra(LAUNCH_REQUEST)) {
+            sessionServiceStarted = true;
+            GameSessionService.start(this);
+        }
         hideSystemBars();
         if (external != null) external.resume();
         if (performance != null) performance.resume(nativeGameScene());
@@ -580,6 +595,23 @@ public final class GameActivity extends GameWindow implements DisplayManager.Dis
         pauseOverlays();
         nativeSurfacePaused();
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations() && getIntent().hasExtra(LAUNCH_REQUEST)) {
+            nativeTrimMemory();
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (getIntent().hasExtra(LAUNCH_REQUEST)
+                && (level == TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW)) {
+            nativeTrimMemory();
+        }
     }
 
     @Override

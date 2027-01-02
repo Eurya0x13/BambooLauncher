@@ -116,6 +116,7 @@ fn android_main(app: AndroidApp) {
                 haptic: haptic_feedback,
             },
             set_masked_input_provider: activity::set_masked_input_provider,
+            trim_atlas: window::trim_primary_atlas,
         },
     );
 }
