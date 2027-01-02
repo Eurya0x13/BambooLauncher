@@ -162,7 +162,7 @@ impl Index {
 }
 
 pub fn inspect_local(archive: &mut ZipArchive<File>) -> Result<(PackPreview, Vec<String>)> {
-    let index = Index::read(archive)?;
+    let mut index = Index::read(archive)?;
     #[cfg(target_os = "android")]
     let notes = crate::minecraft::diagnostics::android_pack::preview(
         index
@@ -176,17 +176,21 @@ pub fn inspect_local(archive: &mut ZipArchive<File>) -> Result<(PackPreview, Vec
     let notes = Vec::new();
     let (game, loader) = index.runtime()?;
 
+    // Use the installer's checks before confirming an import. Recheck on staging
+    // because the user can replace the archive while the dialog is open.
+    let game = game.to_owned();
+    let name = std::mem::take(&mut index.name);
+    let version = std::mem::take(&mut index.version_id);
+    let required_files = index.client_files()?.len();
+    Overrides::read(archive, "overrides", Some("client-overrides"))?;
+
     Ok((
         PackPreview {
-            game: game.to_owned(),
+            game,
             loader,
-            required_files: index
-                .files
-                .iter()
-                .filter(|file| Index::includes(file))
-                .count(),
-            name: index.name,
-            version: index.version_id,
+            required_files,
+            name,
+            version,
         },
         notes,
     ))

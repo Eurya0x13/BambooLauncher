@@ -189,17 +189,21 @@ fn local_pack_summary_reads_both_manifest_formats_and_counts_only_required_files
         "modrinth.index.json",
         zip::write::SimpleFileOptions::default(),
     )?;
-    zip.write_all(
-        concat!(
-            r#"{"name":"Local Modrinth","versionId":"1.0","formatVersion":1,"#,
-            r#""game":"minecraft","dependencies":{"minecraft":"1.20.1","#,
-            r#""fabric-loader":"0.18.4"},"files":[{"path":"mods/local.jar","#,
-            r#""hashes":{"sha1":"","sha512":""},"downloads":[],"#,
-            r#""fileSize":1},{"path":"mods/server.jar","hashes":{"sha1":"","#,
-            r#""sha512":""},"downloads":[],"fileSize":1,"#,
-            r#""env":{"client":"unsupported"}}]}"#,
-        )
-        .as_bytes(),
+    serde_json::to_writer(
+        &mut zip,
+        &serde_json::json!({
+            "name": "Local Modrinth", "versionId": "1.0", "formatVersion": 1,
+            "game": "minecraft", "dependencies": {"minecraft": "1.20.1", "fabric-loader": "0.18.4"},
+            "files": [{
+                "path": "mods/local.jar",
+                "hashes": {"sha1": "a".repeat(40), "sha512": "b".repeat(128)},
+                "downloads": ["https://cdn.modrinth.com/data/file"],
+                "fileSize": 1,
+            }, {
+                "path": "mods/server.jar", "hashes": {"sha1": "", "sha512": ""},
+                "downloads": [], "fileSize": 1, "env": {"client": "unsupported"},
+            }],
+        }),
     )?;
     zip.finish()?;
     let mrpack = LocalPack::open(modrinth.into())?;
