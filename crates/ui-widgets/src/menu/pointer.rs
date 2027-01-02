@@ -61,6 +61,13 @@ impl RenderOnce for PointerMenu {
 
             move |event, window, cx| {
                 cx.stop_propagation();
+                // MochiDropdown maps a secondary click to the context-menu
+                // long press. Touch already emits it when the hold is claimed.
+                #[cfg(target_os = "android")]
+                if !open {
+                    use bamboo_design::android::{Haptic, launcher_feedback};
+                    launcher_feedback(cx, Haptic::LongPress);
+                }
                 show(event.position, None, window, cx);
             }
         });

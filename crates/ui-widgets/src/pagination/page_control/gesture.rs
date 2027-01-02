@@ -9,7 +9,11 @@ use gpui_kit::{
     Point, PointerEvent, PointerKind, ScrollEvent, Stateful, StatefulInteractiveElement as _,
     Styled as _, Task, TouchId, TouchPhase, Window, accesskit::Action, canvas,
 };
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +45,8 @@ enum Effect {
 
 #[derive(Default)]
 struct Pointer {
+    #[cfg(target_os = "android")]
+    ticks: bamboo_design::android::Ticks,
     contact: Cell<Option<Contact>>,
     timer: Cell<Option<Task<()>>>,
     position: Cell<f32>,
@@ -56,6 +62,17 @@ impl Gesture {
             .contact
             .get()
             .is_some_and(|p| matches!(p.phase, Phase::Scrub(_)))
+    }
+}
+
+// MochiPageControl caps the hold at 300 ms even when system long-press is slower.
+fn scrub_delay(system: Duration, touch: bool, launcher: bool) -> Duration {
+    if !touch {
+        MOTION_PAGE_SCRUB_HOLD
+    } else if launcher {
+        system.min(MOTION_PAGE_SCRUB_HOLD)
+    } else {
+        system
     }
 }
 
@@ -114,11 +131,11 @@ impl Pointer {
         }
         let touch = event.kind == PointerKind::Touch;
         let tuning = bamboo_design::design_system::gesture_tuning(window);
-        let delay = if touch {
-            tuning.long_press_duration
-        } else {
-            MOTION_PAGE_SCRUB_HOLD
-        };
+        #[cfg(target_os = "android")]
+        let launcher = bamboo_design::android::launcher(cx);
+        #[cfg(not(target_os = "android"))]
+        let launcher = true;
+        let delay = scrub_delay(tuning.long_press_duration, touch, launcher);
         let deadline = Instant::now() + delay;
         if !self.start(Contact {
             id: event.event.id,
@@ -369,7 +386,7 @@ pub(super) fn bind(
                     let effect = pointer.advance(p, e.position, end, center, scale, zoom);
                     #[cfg(target_os = "android")]
                     if effect.should_tick(p, armed) {
-                        bamboo_design::android::tick_feedback(cx);
+                        pointer.ticks.tick(cx);
                     }
                     match effect {
                         Effect::Yield => return pointer.contact.get().is_some(),

@@ -215,8 +215,8 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
                         version,
                         popup.clone(),
                         move |value, window, cx| {
-                            if session.borrow().can_commit() {
-                                session.borrow_mut().close(true, cx.reduce_motion());
+                            let accepted = session.borrow_mut().confirm(true, cx);
+                            if accepted {
                                 select(value, window, cx);
                                 window.refresh();
                             }
@@ -272,6 +272,8 @@ pub(crate) fn attach_picker<T: Clone + PartialEq + 'static>(
 
 #[derive(Default)]
 struct Session {
+    #[cfg(target_os = "android")]
+    ticks: bamboo_design::android::Ticks,
     morph: Morph,
     custom: bool,
     measured_height: Option<Pixels>,
@@ -404,6 +406,18 @@ impl Session {
     // contact. The bound slide clears its own contact before committing.
     fn can_commit(&self) -> bool {
         self.contact.is_none() && self.closing.is_none()
+    }
+
+    // MenuEngine confirms an enabled leaf once, before dispatching its action.
+    // The version search field can commit without activating a row button.
+    fn confirm(&mut self, value: bool, cx: &App) -> bool {
+        if !self.can_commit() {
+            return false;
+        }
+        self.close(value, cx.reduce_motion());
+        #[cfg(target_os = "android")]
+        bamboo_design::android::launcher_feedback(cx, bamboo_design::android::Haptic::Confirm);
+        true
     }
 
     fn menu_hit(&self, p: Point<Pixels>) -> bool {
@@ -559,6 +573,13 @@ impl RenderOnce for Picker {
             .on_open_change(move |open, window, cx| {
                 let mut s = toggle.borrow_mut();
                 if *open {
+                    // Keyboard and custom-content popovers open via the host.
+                    // A bound press has already played its opening feedback.
+                    #[cfg(target_os = "android")]
+                    if !s.from_button {
+                        use bamboo_design::android::{Haptic, launcher_feedback};
+                        launcher_feedback(cx, Haptic::TapOpen);
+                    }
                     if s.closing.is_none() {
                         s.morph.begin_overlay();
                     }
@@ -787,22 +808,14 @@ impl List {
         self.hit(bounds, at, window.pixel_snap(projected))
     }
 
-    fn advance(
-        &self,
-        state: &mut Session,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        reduced: bool,
-    ) {
+    fn advance(&self, state: &mut Session, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
         let Some(at) = state.pointer else { return };
         let scroll = self.scroll.0.borrow().base_handle.clone();
         if state
             .drag
             .scroll_edge(at, bounds, self.extent(), self.row, &scroll, window)
         {
-            state
-                .drag
-                .track(at, self.row_at(bounds, at, window), Instant::now(), reduced);
+            state.track_row(at, self.row_at(bounds, at, window), cx);
         }
     }
 }
@@ -882,16 +895,13 @@ impl Layout {
 
 impl PanelData {
     fn commit(&self, index: usize, window: &mut Window, cx: &mut App) {
-        if index >= self.count || !self.state.borrow().can_commit() {
+        if index >= self.count {
             return;
         }
         let item = (self.row)(index);
-        if !item.enabled() {
+        if !item.enabled() || !self.state.borrow_mut().confirm(item.is_value(), cx) {
             return;
         }
-        self.state
-            .borrow_mut()
-            .close(item.is_value(), cx.reduce_motion());
         (item.run)(window, cx);
         window.refresh();
     }

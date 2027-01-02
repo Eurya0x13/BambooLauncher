@@ -82,6 +82,15 @@ impl Motion {
         self.suppress_click = true;
     }
 
+    // A thumb crossing already emitted a tick. Only taps and flings settling
+    // beyond the last dragged side need a confirmation on release.
+    #[cfg(any(test, target_os = "android"))]
+    fn drag_side(self) -> Option<bool> {
+        self.contact
+            .and_then(|c| c.base)
+            .map(|_| self.position.position > 0.5)
+    }
+
     pub(super) fn cancel(&mut self) {
         self.contact = None;
         self.suppress_click = true;
@@ -136,6 +145,8 @@ impl Gesture {
         let mut state = self.motion.get();
         #[cfg(target_os = "android")]
         let touch = self.active(true);
+        #[cfg(target_os = "android")]
+        let drag_side = state.drag_side();
         let change = if cancel {
             state.cancel();
             None
@@ -147,12 +158,18 @@ impl Gesture {
             #[cfg(target_os = "android")]
             if touch {
                 use crate::android::{Haptic, feedback};
-                let kind = if next {
-                    Haptic::ToggleOn
+                if crate::android::launcher(cx) {
+                    if drag_side != Some(next) {
+                        feedback(cx, Haptic::Confirm);
+                    }
                 } else {
-                    Haptic::ToggleOff
-                };
-                feedback(cx, kind);
+                    let kind = if next {
+                        Haptic::ToggleOn
+                    } else {
+                        Haptic::ToggleOff
+                    };
+                    feedback(cx, kind);
+                }
             }
             (self.change)(&next, window, cx);
         }
@@ -197,7 +214,17 @@ pub(super) fn gesture_sensor(
                     };
                     let dt = Duration::from_nanos(e.time_ns.saturating_sub(start));
                     let sample = at.checked_add(dt).unwrap_or(at);
+                    #[cfg(target_os = "android")]
+                    let side = state.position.position > 0.5;
                     state.drag(e.position, gesture.scale, rtl, reduce, sample);
+                    #[cfg(target_os = "android")]
+                    if touch
+                        && state.held()
+                        && side != (state.position.position > 0.5)
+                        && crate::android::launcher(cx)
+                    {
+                        state.ticks.tick(cx);
+                    }
                     gesture.motion.set(state);
                 } else {
                     let cancel = e.phase == TouchPhase::Cancelled

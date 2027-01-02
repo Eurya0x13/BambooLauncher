@@ -96,6 +96,11 @@ impl Pose {
         (1. - (self.head() - index as f32).abs()).clamp(0., 1.)
     }
 
+    #[cfg(any(test, target_os = "android"))]
+    fn nearest(self, count: usize) -> usize {
+        (self.head().round() as usize).min(count.saturating_sub(1))
+    }
+
     fn geometry(
         self,
         bounds: Bounds<Pixels>,
@@ -226,6 +231,16 @@ pub(super) fn render(
     if !waiting {
         pose.pressed = contact.and_then(scrub::Contact::pressed);
     }
+    #[cfg(target_os = "android")]
+    if drag.is_some()
+        && contact.is_some_and(|p| p.touch.is_some())
+        && crate::android::launcher(cx)
+        && old
+            .get()
+            .is_some_and(|previous| previous.nearest(layout.0) != pose.nearest(layout.0))
+    {
+        pointer.ticks.tick(cx);
+    }
     old.set(Some(pose));
     if pose.moving(reduce) || pressing || waiting {
         window.request_animation_frame();
@@ -270,6 +285,15 @@ mod tests {
     use super::super::lift::Feedback;
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn detents_do_not_extend_beyond_the_first_or_last_segment() {
+        let now = Instant::now();
+        let pose = |i| Pose::advance(None, i, None, now, false);
+        assert_eq!(pose(0).nearest(3), 0);
+        assert_eq!(pose(1).nearest(3), 1);
+        assert_eq!(pose(3).nearest(3), 2);
+    }
 
     #[test]
     fn unequal_labels_use_the_same_bounds_for_dragging_and_painting() {

@@ -8,6 +8,8 @@ use crate::design_system::motion::response::Spring;
 
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
+    #[cfg(target_os = "android")]
+    pub(super) ticks: crate::android::Detents,
     pub(super) position: FollowSpring,
     pub(super) press: FollowSpring,
     pub(super) jelly: FollowSpring,
@@ -29,6 +31,8 @@ impl Motion {
     pub(super) fn new(checked: bool) -> Self {
         let value = f32::from(checked);
         Self {
+            #[cfg(target_os = "android")]
+            ticks: Default::default(),
             position: FollowSpring::rest(value),
             press: FollowSpring::rest(0.),
             jelly: FollowSpring::rest(0.),

@@ -41,6 +41,8 @@ pub(super) struct Wheel {
 }
 
 struct Roller {
+    #[cfg(target_os = "android")]
+    ticks: bamboo_design::android::Ticks,
     focus: FocusHandle,
     drag: Option<Drag>,
     source: Source,
@@ -112,6 +114,8 @@ impl Roller {
             active.unwrap_or(0)
         };
         let mut this = Self {
+            #[cfg(target_os = "android")]
+            ticks: Default::default(),
             years: Years::new(&source.directory, &indices, &source.query),
             focus,
             drag: None,
@@ -291,7 +295,7 @@ impl Roller {
                 self.motion.drag_by(delta, Instant::now());
                 #[cfg(target_os = "android")]
                 if self.motion.tick() {
-                    bamboo_design::android::tick_feedback(cx);
+                    self.ticks.tick(cx);
                 }
             }
             TouchPhase::Ended => {
@@ -340,7 +344,7 @@ impl Render for Roller {
             }
             #[cfg(target_os = "android")]
             if self.motion.tick() {
-                bamboo_design::android::tick_feedback(cx);
+                self.ticks.tick(cx);
             }
             if self.motion.moving() {
                 window.request_animation_frame();

@@ -25,7 +25,7 @@ pub(super) struct Contact {
     start: Point<Pixels>,
     index: usize,
     count: usize,
-    touch: Option<TouchThresholds>,
+    pub(super) touch: Option<TouchThresholds>,
     rtl: bool,
     origin: f32,
     slot_delta: Option<f32>,
@@ -167,6 +167,8 @@ impl Contact {
 /// frames, not repeated renders of the same frame.
 #[derive(Default)]
 pub(super) struct Pointer {
+    #[cfg(target_os = "android")]
+    pub(super) ticks: crate::android::Ticks,
     pub(super) contact: Cell<Option<Contact>>,
     feedback: Cell<Feedback>,
     pending: Cell<Option<Landing>>,
@@ -357,8 +359,10 @@ impl Scrub {
                     if let Some(target) = contact.finish(pitch, self.rtl, cancelled) {
                         pointer.released(contact, target);
                         #[cfg(target_os = "android")]
-                        if contact.touch.is_some() {
-                            crate::android::feedback(cx, crate::android::Haptic::SegmentTick);
+                        if contact.touch.is_some()
+                            && (!contact.on_thumb || !crate::android::launcher(cx))
+                        {
+                            pointer.ticks.segment(cx);
                         }
                         (self.select)(&target, window, cx);
                     }

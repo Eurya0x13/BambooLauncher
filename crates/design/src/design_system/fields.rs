@@ -371,6 +371,26 @@ impl FieldFrame {
     }
 }
 
+// Mochi TextFieldParts.kt: initial composition and redraws are silent.
+// Reject still fires for a new validation failure with reduced motion.
+#[derive(Clone, Copy, Default)]
+struct Validation {
+    previous: Option<bool>,
+    started: Option<Instant>,
+}
+
+impl Validation {
+    fn update(&mut self, error: bool, reduced: bool, now: Instant) -> bool {
+        let reject = self.previous.replace(error) == Some(false) && error;
+        if !error || reduced {
+            self.started = None;
+        } else if reject {
+            self.started = Some(now);
+        }
+        reject
+    }
+}
+
 impl RenderOnce for FieldFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = palette(cx);
@@ -392,25 +412,25 @@ impl RenderOnce for FieldFrame {
             cx,
         );
         let shake_state = window.use_keyed_state((base_id.clone(), "field-shake"), cx, |_, _| {
-            Cell::new((false, None::<Instant>))
+            Cell::new(Validation::default())
         });
-        let (was_error, mut started) = shake_state.read(cx).get();
-        if self.error && !was_error && !cx.reduce_motion() {
-            started = Some(Instant::now());
-        } else if !self.error {
-            started = None;
+        let mut validation = shake_state.read(cx).get();
+        let now = Instant::now();
+        if validation.update(self.error, cx.reduce_motion(), now) && window.is_window_active() {
+            #[cfg(target_os = "android")]
+            crate::android::launcher_feedback(cx, crate::android::Haptic::Reject);
         }
         let mut shift = 0.;
-        if let Some(at) = started {
-            let t = at.elapsed().as_secs_f32() / 0.26;
-            if t < 1. && !cx.reduce_motion() {
+        if let Some(at) = validation.started {
+            let t = now.saturating_duration_since(at).as_secs_f32() / 0.26;
+            if t < 1. {
                 window.request_animation_frame();
                 shift = (t * 2.5 * TAU).sin() * (1. - t) * 4.;
             } else {
-                started = None;
+                validation.started = None;
             }
         }
-        shake_state.read(cx).set((self.error, started));
+        shake_state.read(cx).set(validation);
 
         let rest_fill = colors.field_surface(self.background);
         let tint = hover_t * (1. - focus_t);
@@ -490,6 +510,23 @@ fn field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validation_rejects_only_new_failures_even_with_reduced_motion() {
+        let now = Instant::now();
+        let mut state = Validation::default();
+        assert!(!state.update(true, false, now));
+        assert!(state.started.is_none());
+        assert!(!state.update(false, false, now));
+        assert!(state.update(true, false, now));
+        assert_eq!(state.started, Some(now));
+        assert!(!state.update(true, true, now));
+        assert!(state.started.is_none());
+        assert!(!state.update(false, true, now));
+        assert!(state.update(true, true, now));
+        assert!(!state.update(true, false, now));
+        assert!(state.started.is_none());
+    }
 
     #[test]
     fn replacing_choices_tracks_values_and_keeps_unselected_distinct_from_none() {

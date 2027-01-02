@@ -36,6 +36,10 @@ struct Contact {
 
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
+    #[cfg(target_os = "android")]
+    pub(super) ticks: crate::android::Detents,
+    #[cfg(target_os = "android")]
+    pub(super) ends: super::gesture::EndStops,
     pub width: f32,
     scale: f32,
     rtl: bool,
@@ -69,6 +73,10 @@ fn rubber_band(raw: f32, width: f32) -> f32 {
 impl Motion {
     pub fn new(position: f32, now: Instant) -> Self {
         Self {
+            #[cfg(target_os = "android")]
+            ticks: Default::default(),
+            #[cfg(target_os = "android")]
+            ends: Default::default(),
             width: 1.,
             scale: 1.,
             rtl: false,
@@ -128,6 +136,10 @@ impl Motion {
     ) {
         let now = Instant::now();
         self.last = now;
+        #[cfg(target_os = "android")]
+        {
+            self.ends = Default::default();
+        }
         self.contact = Some(Contact {
             start,
             touch,

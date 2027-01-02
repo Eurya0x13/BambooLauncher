@@ -419,7 +419,15 @@ fn pointer(hold: Rc<Cell<Hold>>, focus: FocusHandle, confirm: Confirm) -> impl I
                     {
                         #[cfg(target_os = "android")]
                         if touch {
-                            crate::android::feedback(cx, crate::android::Haptic::GestureThreshold);
+                            use crate::android::{Haptic, feedback, launcher};
+                            feedback(
+                                cx,
+                                if launcher(cx) {
+                                    Haptic::Confirm
+                                } else {
+                                    Haptic::GestureThreshold
+                                },
+                            );
                         }
                         confirm(window, cx);
                     }

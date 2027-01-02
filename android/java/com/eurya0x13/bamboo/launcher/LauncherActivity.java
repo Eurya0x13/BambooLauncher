@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.AtomicFile;
 import android.util.Log;
@@ -154,13 +155,100 @@ public final class LauncherActivity extends BambooGpuiActivity {
         Log.i("BambooLauncher", "Android default network validated=" + validated);
     }
 
+    // Keep continuous detents snappy while letting discrete actions preempt immediately.
+    private static final int TICK_COOLDOWN_MS = 20;
+    private static final int ACTION_DEDUP_MS = 12;
+    private static final int ACTION_PROTECT_MS = 28;
+    private static final int REJECT_PROTECT_MS = 48;
+    private RichHaptics richHaptics;
+    private boolean compositionFailed;
+    private long tickBlockedUntil;
+    private long actionBlockedUntil;
+
+    private void clearHaptics() {
+        tickBlockedUntil = 0;
+        actionBlockedUntil = 0;
+    }
+
+    private static boolean isTickSemantic(int semantic) {
+        return semantic == 0 || semantic == 1 || semantic == 9;
+    }
+
+    private static boolean isRejectSemantic(int semantic) {
+        return semantic == 6 || semantic == 12;
+    }
+
+    @Override
+    protected void playHaptic(int semantic) {
+        int kind = hapticKind(semantic);
+        if (kind < 0) {
+            return;
+        }
+
+        View view = getWindow().getDecorView();
+        long now = SystemClock.uptimeMillis();
+        boolean tick = isTickSemantic(semantic);
+        boolean reject = isRejectSemantic(semantic);
+
+        if (tick) {
+            if (now < tickBlockedUntil) {
+                return;
+            }
+        } else if (!reject && now < actionBlockedUntil) {
+            return;
+        }
+
+        boolean played = false;
+        if (!compositionFailed) {
+            try {
+                if (richHaptics == null) {
+                    RichHaptics haptics = new RichHaptics(this);
+                    if (resumed) {
+                        haptics.startObserving(this);
+                    }
+                    richHaptics = haptics;
+                }
+                int status = richHaptics.play(view, semantic);
+                if (status == 0) {
+                    return;
+                }
+                played = status > 0;
+            } catch (RuntimeException unsupported) {
+                compositionFailed = true;
+                Log.w("BambooLauncher", "Using platform haptics", unsupported);
+            }
+        }
+
+        if (!played) {
+            played = view.performHapticFeedback(kind);
+        }
+
+        if (!played) {
+            return;
+        }
+
+        long done = SystemClock.uptimeMillis();
+        if (tick) {
+            tickBlockedUntil = done + TICK_COOLDOWN_MS;
+        } else {
+            actionBlockedUntil = done + ACTION_DEDUP_MS;
+            tickBlockedUntil = done + (reject ? REJECT_PROTECT_MS : ACTION_PROTECT_MS);
+        }
+    }
+
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused) invalidateBack.run();
+        if (!focused) {
+            clearHaptics();
+            invalidateBack.run();
+        }
         updateIslandMotion();
 
         if (focused) {
+            if (richHaptics != null) {
+                richHaptics.refreshSystemEnabled(this);
+            }
             configureSystemBars();
         }
     }
@@ -337,6 +425,9 @@ public final class LauncherActivity extends BambooGpuiActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (richHaptics != null) {
+            richHaptics.startObserving(this);
+        }
         lanCamera.resume();
         updateIslandMotion();
         recoverGameResult();
@@ -772,6 +863,10 @@ public final class LauncherActivity extends BambooGpuiActivity {
 
     @Override
     protected void onPause() {
+        clearHaptics();
+        if (richHaptics != null) {
+            richHaptics.stopObserving(this);
+        }
         lanCamera.pause();
         invalidateBack.run();
         resumed = false;

@@ -44,7 +44,21 @@ impl Session {
         true
     }
 
-    fn handle_slide(&mut self, event: MenuEvent, window: &Window, reduced: bool) -> bool {
+    fn tick(&self, _cx: &App) {
+        #[cfg(target_os = "android")]
+        if bamboo_design::android::launcher(_cx) {
+            self.ticks.tick(_cx);
+        }
+    }
+
+    pub(super) fn track_row(&mut self, at: Point<Pixels>, row: Option<usize>, cx: &App) {
+        if self.drag.track(at, row, Instant::now(), cx.reduce_motion()) {
+            self.tick(cx);
+        }
+    }
+
+    fn handle_slide(&mut self, event: MenuEvent, window: &Window, cx: &App) -> bool {
+        let reduced = cx.reduce_motion();
         if !self.update_slide(event, reduced) {
             return false;
         }
@@ -52,8 +66,7 @@ impl Session {
             && let Some(list) = &self.current_list
         {
             let row = list.row_at(self.drag_bounds, event.position, window);
-            self.drag
-                .track(event.position, row, Instant::now(), reduced);
+            self.track_row(event.position, row, cx);
         }
         true
     }
@@ -89,11 +102,7 @@ impl Session {
 
 impl PointerSession {
     pub(in crate::menu) fn slide(&self, event: MenuEvent, window: &mut Window, cx: &mut App) {
-        if self
-            .0
-            .borrow_mut()
-            .handle_slide(event, window, cx.reduce_motion())
-        {
+        if self.0.borrow_mut().handle_slide(event, window, cx) {
             window.refresh();
         }
     }
@@ -106,9 +115,14 @@ pub(super) fn observe(state: Shared, open: bool, up: bool, hit: &Hitbox, window:
         let accepted = if event.phase == PressSlide::Open {
             session.start_slide(event, open, cx.reduce_motion())
         } else {
-            session.handle_slide(event, window, cx.reduce_motion())
+            session.handle_slide(event, window, cx)
         };
         if accepted {
+            #[cfg(target_os = "android")]
+            if !open && event.phase == PressSlide::Open {
+                use bamboo_design::android::{Haptic, launcher_feedback};
+                launcher_feedback(cx, Haptic::TapOpen);
+            }
             window.refresh();
         }
         accepted
@@ -138,7 +152,7 @@ impl PanelData {
             {
                 let row = list.row_at(bounds, at, window);
                 if !s.drag.dragging() || s.drag.pressed_row() != row {
-                    s.drag.track(at, row, Instant::now(), cx.reduce_motion());
+                    s.track_row(at, row, cx);
                     window.request_animation_frame();
                 }
                 if contact.phase == PressSlide::Release {
@@ -166,11 +180,38 @@ impl PanelData {
                         panel.end(window, cx);
                     });
                 } else {
-                    list.advance(&mut s, bounds, window, cx.reduce_motion());
+                    list.advance(&mut s, bounds, window, cx);
                 }
             } else {
-                list.advance(&mut s, bounds, window, cx.reduce_motion());
+                list.advance(&mut s, bounds, window, cx);
             }
+        }
+        // A scrollable touch list leaves the entire gesture to native scrolling.
+        // Observe only the initial hit, without claiming a click or arming a slide.
+        #[cfg(target_os = "android")]
+        if scrollable {
+            use gpui_kit::{PointerKind, PointerPass, TouchPhase};
+            let state = self.state.clone();
+            window.on_pointer(&hit, move |event, pass, window, cx| {
+                if pass != PointerPass::Main
+                    || event.kind != PointerKind::Touch
+                    || event.phase != TouchPhase::Started
+                    || event.down_consumed()
+                    || event.has_expanded_target()
+                    || !window.is_window_active()
+                    || window.has_active_prompt()
+                    || window.active_touch_count() > 1
+                {
+                    return;
+                }
+                let s = state.borrow();
+                if s.can_commit()
+                    && let Some(list) = &s.current_list
+                    && list.row_at(s.drag_bounds, event.position, window).is_some()
+                {
+                    s.tick(cx);
+                }
+            });
         }
         hold_and_menu(
             &hit,
@@ -192,7 +233,9 @@ impl PanelData {
                     }
                     s.begin(at, false);
                     s.contact = Some(Contact::new(event.id));
-                    s.drag.press_row(list.row_at(bounds, at, window));
+                    if s.drag.press_row(list.row_at(bounds, at, window)) {
+                        s.tick(cx);
+                    }
                 } else if !s.contact.is_some_and(|c| c.id == event.id) {
                     return false;
                 } else {
@@ -208,13 +251,13 @@ impl PanelData {
                         PressSlide::Track => {
                             let row = list.row_at(bounds, at, window);
                             s.pointer = Some(at);
-                            s.drag.track(at, row, Instant::now(), cx.reduce_motion());
+                            s.track_row(at, row, cx);
                         }
                         PressSlide::Tap | PressSlide::Release => {
                             let row = list.row_at(bounds, at, window);
                             let tap = event.phase == PressSlide::Tap && s.drag.pressed_row() == row;
                             if event.phase == PressSlide::Release {
-                                s.drag.retarget(row);
+                                s.track_row(at, row, cx);
                             }
                             drop(s);
                             self.end(window, cx);

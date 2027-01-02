@@ -121,6 +121,10 @@ pub(super) fn render(toggle: Toggle, window: &mut Window, cx: &mut App) -> impl 
             if window.is_window_active()
                 && (matches!(event, ClickEvent::Keyboard(_)) || !shared.get().suppress_click)
             {
+                #[cfg(target_os = "android")]
+                if matches!(event, ClickEvent::Keyboard(_)) && next != checked {
+                    crate::android::launcher_feedback(cx, crate::android::Haptic::Confirm);
+                }
                 change(&next, window, cx);
             }
         })

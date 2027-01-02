@@ -74,6 +74,8 @@ type Select = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 
 #[derive(Default)]
 struct Pointer {
+    #[cfg(target_os = "android")]
+    ticks: crate::android::Ticks,
     contact: Cell<Option<Contact>>,
     hold: Cell<Option<Task<()>>>,
     clear: Cell<Option<Select>>,
@@ -83,9 +85,16 @@ struct Pointer {
 
 impl Pointer {
     #[cfg(any(test, target_os = "android"))]
-    fn tick(&self, touch: bool, index: Option<usize>, tap: bool) -> bool {
+    fn tick(&self, touch: bool, index: Option<usize>, deselect: bool) -> bool {
         let previous = self.last_index.replace(index);
-        touch && previous != index && (index.is_some() || tap)
+        touch && previous != index && (index.is_some() || deselect)
+    }
+
+    // ChartSelection.kt: a successful hold acknowledges even a retained selection.
+    #[cfg(any(test, target_os = "android"))]
+    fn hold_tick(&self, touch: bool, index: Option<usize>) -> bool {
+        self.last_index.set(index);
+        touch && index.is_some()
     }
 
     fn take(&self) -> Option<Contact> {
@@ -145,7 +154,6 @@ pub(super) fn interact(
             (pointer.read(cx).0.clone(), area)
         },
         move |bounds, (pointer, area), window, _| {
-            let tuning = crate::design_system::gesture_tuning(window);
             let hit = Rc::new(hit);
             let select: Select = Rc::new(select);
             axis_drag_with_hold(
@@ -170,11 +178,7 @@ pub(super) fn interact(
                         let pending = Rc::downgrade(&pointer);
                         let select = select.clone();
                         let hit = hit.clone();
-                        let delay = if touch {
-                            tuning.long_press_duration
-                        } else {
-                            MOTION_CHART_HOLD
-                        };
+                        let delay = MOTION_CHART_HOLD;
                         let hold = window.spawn(cx, async move |cx| {
                             cx.background_executor().timer(delay).await;
                             let Some(pending) = pending.upgrade() else {
@@ -196,8 +200,8 @@ pub(super) fn interact(
                                 pending.contact.set(Some(p));
                                 let index = hit(p.last, bounds);
                                 #[cfg(target_os = "android")]
-                                if pending.tick(touch, index, false) {
-                                    crate::android::tick_feedback(cx);
+                                if pending.hold_tick(touch, index) {
+                                    pending.ticks.tick(cx);
                                 }
                                 select(index, window, cx);
                             });
@@ -216,16 +220,23 @@ pub(super) fn interact(
                     press.advance(at, claim.slop());
                     if event.phase == TouchPhase::Ended {
                         pointer.take();
-                        if let Some(index) = press.finish(
-                            behavior.keep_selection,
-                            false,
-                            selected,
-                            hit(at, pointer_event.bounds()),
-                        ) {
+                        // A lift is not a new data point. Keep the last drag sample.
+                        if touch && press.phase == Phase::Selecting && behavior.keep_selection {
+                            pointer_event.consume_down();
+                            return true;
+                        }
+                        let row = hit(at, pointer_event.bounds());
+                        if let Some(index) =
+                            press.finish(behavior.keep_selection, false, selected, row)
+                        {
                             pointer_event.consume_down();
                             #[cfg(target_os = "android")]
-                            if pointer.tick(touch, index, press.phase == Phase::Pending) {
-                                crate::android::tick_feedback(cx);
+                            if pointer.tick(
+                                touch,
+                                index,
+                                press.phase == Phase::Pending && row.is_some(),
+                            ) {
+                                pointer.ticks.tick(cx);
                             }
                             select(index, window, cx);
                         }
@@ -237,7 +248,7 @@ pub(super) fn interact(
                         let index = hit(at, pointer_event.bounds());
                         #[cfg(target_os = "android")]
                         if pointer.tick(touch, index, false) {
-                            crate::android::tick_feedback(cx);
+                            pointer.ticks.tick(cx);
                         }
                         select(index, window, cx);
                     }
@@ -266,6 +277,17 @@ mod tests {
         assert!(!p.tick(false, Some(2), true));
         assert!(p.tick(true, None, true));
         assert!(!p.tick(true, None, true));
+    }
+
+    #[test]
+    fn a_hold_on_a_retained_point_ticks_once_but_empty_space_is_silent() {
+        let p = Pointer::default();
+        p.last_index.set(Some(2));
+        assert!(p.hold_tick(true, Some(2)));
+        assert!(!p.tick(true, Some(2), false));
+        assert!(!p.tick(true, None, false));
+        assert!(!p.hold_tick(true, None));
+        assert!(!p.hold_tick(false, Some(1)));
     }
 
     #[test]

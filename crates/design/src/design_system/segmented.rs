@@ -274,6 +274,10 @@ impl RenderOnce for Segments {
                         return;
                     }
                     if !active {
+                        #[cfg(target_os = "android")]
+                        if crate::android::launcher(cx) {
+                            pointer.ticks.tick(cx);
+                        }
                         on_select(&index, window, cx);
                     }
                 })
@@ -298,6 +302,10 @@ impl RenderOnce for Segments {
                     input.interrupt();
                     focus[next].focus(window, cx);
                     if next != selected {
+                        #[cfg(target_os = "android")]
+                        if crate::android::launcher(cx) {
+                            input.ticks.tick(cx);
+                        }
                         change(&next, window, cx);
                     }
                 }

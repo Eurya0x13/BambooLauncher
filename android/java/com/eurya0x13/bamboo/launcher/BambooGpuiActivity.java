@@ -92,7 +92,8 @@ public abstract class BambooGpuiActivity extends GpuiInputActivity {
 
     // Values match bamboo_design::android::Haptic. Use performHapticFeedback
     // without override flags so both system and view preferences are respected.
-    private static int hapticKind(int semantic) {
+    protected final int hapticKind(int semantic) {
+        boolean launcher = this instanceof LauncherActivity;
         switch (semantic) {
             case 0:
                 return HapticFeedbackConstants.CLOCK_TICK;
@@ -100,35 +101,53 @@ public abstract class BambooGpuiActivity extends GpuiInputActivity {
                 return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.SEGMENT_TICK
                         : HapticFeedbackConstants.CLOCK_TICK;
             case 2:
-                return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_ON
-                        : HapticFeedbackConstants.CLOCK_TICK;
+                if (Build.VERSION.SDK_INT >= 34) return HapticFeedbackConstants.TOGGLE_ON;
+                return launcher ? hapticKind(5) : HapticFeedbackConstants.CLOCK_TICK;
             case 3:
                 return Build.VERSION.SDK_INT >= 34 ? HapticFeedbackConstants.TOGGLE_OFF
                         : HapticFeedbackConstants.CLOCK_TICK;
             case 4:
                 return HapticFeedbackConstants.LONG_PRESS;
             case 5:
-                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
+                if (Build.VERSION.SDK_INT >= 30) return HapticFeedbackConstants.CONFIRM;
+                return launcher ? HapticFeedbackConstants.CONTEXT_CLICK
                         : HapticFeedbackConstants.CLOCK_TICK;
             case 6:
-                return Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT
+                if (Build.VERSION.SDK_INT >= 30) return HapticFeedbackConstants.REJECT;
+                return launcher ? HapticFeedbackConstants.LONG_PRESS
                         : HapticFeedbackConstants.CLOCK_TICK;
             case 7:
-                return Build.VERSION.SDK_INT >= 34
-                        ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
-                        : HapticFeedbackConstants.CLOCK_TICK;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    return HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE;
+                }
+                return launcher ? hapticKind(5) : HapticFeedbackConstants.CLOCK_TICK;
+            case 8: // Rich menu open
+                return hapticKind(5);
+            case 9: // Rich detent
+                return HapticFeedbackConstants.CONTEXT_CLICK;
+            case 10: // Strong single pulse, without starting a long-press gesture.
+                return HapticFeedbackConstants.LONG_PRESS;
+            case 11:
+                return hapticKind(4);
+            case 12:
+                return hapticKind(6);
+            case 13:
+                return hapticKind(7);
             default:
                 return -1;
         }
     }
 
     public void bambooHapticFeedback(int semantic) {
-        int kind = hapticKind(semantic);
-        if (kind < 0) return;
+        if (hapticKind(semantic) < 0) return;
         runOnUiThread(() -> {
             if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
-                getWindow().getDecorView().performHapticFeedback(kind);
+                playHaptic(semantic);
             }
         });
+    }
+
+    protected void playHaptic(int semantic) {
+        getWindow().getDecorView().performHapticFeedback(hapticKind(semantic));
     }
 }

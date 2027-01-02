@@ -402,6 +402,7 @@ java_inputs=(
     "$java_sources/$room_package/IslandMotion.java"
     "$java_sources/$room_package/LanCamera.java"
     "$java_sources/$room_package/BambooGpuiActivity.java"
+    "$java_sources/$room_package/RichHaptics.java"
     "$game_java_dir/LayoutEditorActivity.java"
     "$game_java_dir/GameWindow.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"

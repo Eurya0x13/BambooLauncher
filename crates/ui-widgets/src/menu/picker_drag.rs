@@ -129,8 +129,12 @@ impl Drag {
 
     // Press feedback starts immediately. Only passing slop transfers activation
     // from the row button to the panel's slide gesture.
-    pub(super) fn press_row(&mut self, hit: Option<usize>) {
+    pub(super) fn press_row(&mut self, hit: Option<usize>) -> bool {
+        if !self.active || self.hit == hit {
+            return false;
+        }
         self.hit = hit;
+        hit.is_some()
     }
 
     // PressSlide already applied slop. Time the trajectory change at the
@@ -141,14 +145,16 @@ impl Drag {
         hit: Option<usize>,
         now: Instant,
         reduced: bool,
-    ) {
+    ) -> bool {
         if !self.active {
-            return;
+            return false;
         }
-        if self.retarget(hit) {
+        let changed = self.retarget(hit);
+        if changed {
             self.highlight(now, reduced);
         }
         self.follow(now, Some(point), reduced);
+        changed && hit.is_some()
     }
 
     /// An item or a divider can pass under a stationary finger at the list edge.
@@ -330,6 +336,25 @@ impl Band {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn tick_only_on_entry_into_an_enabled_row_including_the_initial_press() {
+        let mut drag = Drag::default();
+        let now = Instant::now();
+        let at = gpui_kit::point(px(18.), px(24.));
+        drag.begin();
+        assert!(!drag.press_row(None));
+        assert!(drag.press_row(Some(0)));
+        assert!(!drag.dragging());
+        assert!(!drag.track(at, Some(0), now, false));
+        assert!(!drag.track(at, None, now, false));
+        assert!(drag.track(at, Some(0), now, false));
+        assert!(drag.track(at, Some(1), now, true));
+        assert!(!drag.track(at, Some(1), now, true));
+        drag.cancel();
+        assert!(!drag.track(at, Some(2), now, true));
+        assert_eq!(drag.release(), None);
+    }
 
     #[test]
     fn stationary_press_has_separate_opacity_and_scale_without_stealing_clicks() {

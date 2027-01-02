@@ -40,6 +40,23 @@ fn only_claimed_touch_taps_need_manual_activation() {
 }
 
 #[test]
+fn launcher_release_distinguishes_tap_crossing_and_fling() {
+    let mut tap = Motion::new(false);
+    tap.begin(pointer(0., 0.), true, Instant::now());
+    assert_eq!(tap.drag_side(), None);
+    assert_eq!(tap.release(false), Some(true));
+    for rtl in [false, true] {
+        let (mut crossed, _) = desktop_drag(&[(120, 31.)], rtl);
+        assert_eq!(crossed.drag_side(), Some(true));
+        assert_eq!(crossed.release(false), Some(true));
+
+        let (mut fling, _) = desktop_drag(&[(9, 6.), (18, 12.)], rtl);
+        assert_eq!(fling.drag_side(), Some(false));
+        assert_eq!(fling.release(false), Some(true));
+    }
+}
+
+#[test]
 fn diagonal_thumb_drag_does_not_reverse_or_turn_into_a_tap() {
     let start = Instant::now();
     let mut state = Motion::new(false);

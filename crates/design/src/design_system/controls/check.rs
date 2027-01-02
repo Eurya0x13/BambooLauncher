@@ -6,8 +6,19 @@ use crate::design_system::MotionPreset;
 use crate::design_system::{cubic_bezier as easing, motion::response::Spring};
 
 #[cfg(any(test, target_os = "android"))]
-pub(super) fn confirm(event: &gpui_kit::ClickEvent, current: Option<bool>, next: bool) -> bool {
-    matches!(event, gpui_kit::ClickEvent::Touch(tap) if !tap.long_press) && current != Some(next)
+pub(super) fn confirm(
+    event: &gpui_kit::ClickEvent,
+    current: Option<bool>,
+    next: bool,
+    launcher: bool,
+) -> bool {
+    use gpui_kit::ClickEvent;
+    current != Some(next)
+        && match event {
+            ClickEvent::Touch(tap) => !tap.long_press,
+            ClickEvent::Keyboard(_) => launcher,
+            ClickEvent::Mouse(_) => false,
+        }
 }
 
 #[derive(Clone, Copy)]
@@ -257,7 +268,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn confirm_only_a_touch_tap_changing_the_checkbox_state() {
+    fn confirm_a_changed_checkbox_on_tap_or_launcher_keyboard_activation() {
         let tap = |long_press| {
             gpui_kit::ClickEvent::Touch(gpui_kit::TouchClickEvent {
                 position: Default::default(),
@@ -265,11 +276,16 @@ mod tests {
                 long_press,
             })
         };
-        assert!(confirm(&tap(false), Some(false), true));
-        assert!(confirm(&tap(false), Some(true), false));
-        assert!(confirm(&tap(false), None, false));
-        assert!(!confirm(&tap(false), Some(true), true));
-        assert!(!confirm(&tap(true), Some(false), true));
+        for launcher in [false, true] {
+            assert!(confirm(&tap(false), Some(false), true, launcher));
+            assert!(confirm(&tap(false), Some(true), false, launcher));
+            assert!(confirm(&tap(false), None, false, launcher));
+            assert!(!confirm(&tap(false), Some(true), true, launcher));
+            assert!(!confirm(&tap(true), Some(false), true, launcher));
+            let key = gpui_kit::ClickEvent::Keyboard(Default::default());
+            assert_eq!(confirm(&key, Some(false), true, launcher), launcher);
+            assert!(!confirm(&key, Some(true), true, launcher));
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ to Rust and GPUI. Upstream Kotlin sources live under
 
 | Upstream reference | Changes in BambooLauncher |
 | --- | --- |
+| MochiHaptics, MochiHaptics.android | Launcher profiles, per-control tick intervals, gesture feedback and Android View mappings. Game controls keep their own settings. |
 | MochiMotionTokens, MochiSpringState, MochiAnimateHeight | Shared response and damping presets, interrupted velocity and separate normalized and pixel thresholds |
 | ButtonCore, MochiPressRhythm | A stationary press sleeps until the next input. Focused Enter and Space presses use the same surface as pointer presses, with GPUI handling activation |
 | MochiSuggestionField | Local filtering, keyboard highlight, IME handling and a bounded scrolling list for saved servers |

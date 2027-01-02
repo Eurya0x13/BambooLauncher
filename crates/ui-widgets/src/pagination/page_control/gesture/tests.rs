@@ -2,6 +2,16 @@ use super::*;
 use crate::design_system::tokens::{METRIC_PAGE_PITCH, PAGE_SCRUB_SCALE};
 use gpui_kit::{point, px};
 
+#[test]
+fn launcher_caps_page_scrub_without_delaying_short_system_holds() {
+    let short = MOTION_PAGE_SCRUB_HOLD / 2;
+    let long = MOTION_PAGE_SCRUB_HOLD * 2;
+    assert_eq!(scrub_delay(short, true, true), short);
+    assert_eq!(scrub_delay(long, true, true), MOTION_PAGE_SCRUB_HOLD);
+    assert_eq!(scrub_delay(long, true, false), long);
+    assert_eq!(scrub_delay(long, false, true), MOTION_PAGE_SCRUB_HOLD);
+}
+
 fn press(x: f32, touch: bool, deadline: Instant) -> Contact {
     Contact {
         id: TouchId(1),
@@ -57,7 +67,10 @@ fn only_touch_page_changes_tick_and_a_hold_takes_priority_on_the_same_move() {
         assert_eq!(first, Effect::Select(2, true));
         assert!(!first.should_tick(tap, armed));
         assert!(!input(&pointer, 50., 0., false).should_tick(tap, false));
-        assert_eq!(input(&pointer, -50., 0., false).should_tick(tap, false), touch);
+        assert_eq!(
+            input(&pointer, -50., 0., false).should_tick(tap, false),
+            touch
+        );
         assert!(!input(&pointer, -50., 0., true).should_tick(tap, false));
     }
 }

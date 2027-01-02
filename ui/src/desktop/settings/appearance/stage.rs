@@ -57,6 +57,44 @@ impl AppShell {
             );
         #[cfg(not(target_os = "android"))]
         let display = self.after_launch_stage_rows(display, inner, _window, cx);
+        #[cfg(target_os = "android")]
+        let display = {
+            use bamboo_design::android::{HapticProfile, set_profile};
+            let current = self.appearance.saved.haptics;
+            let title = tr!("触觉反馈");
+            let labels = [
+                (HapticProfile::IosLike, "轻柔"),
+                (HapticProfile::Rich, "丰富"),
+                (HapticProfile::Off, "关闭振动"),
+            ];
+            let options = Select::picker(
+                SettingRow::content_width(inner, Some(IconName::Hand)),
+                "launcher-haptics",
+                title,
+                match current {
+                    HapticProfile::IosLike => tr!("轻柔"),
+                    HapticProfile::Rich => tr!("丰富"),
+                    HapticProfile::Off => tr!("关闭振动"),
+                }
+                .into(),
+                labels.map(|(value, key)| super::Choice::localized(value, key)),
+                current,
+                cx.listener(|view, value, _, cx| {
+                    if view.appearance.saved.haptics != *value {
+                        view.appearance.saved.haptics = *value;
+                        set_profile(cx, *value);
+                        view.save_appearance(cx);
+                    }
+                }),
+            );
+            let body = SettingRow::control(
+                title,
+                tr!("丰富模式增强滑动和确认反馈，打开菜单时也会振动。游戏内振动单独设置。"),
+                options,
+                cx,
+            );
+            display.child(self.setting_row(title, body).icon(IconName::Hand))
+        };
         let display = display.child(
             self.setting_row(
                 tr!("紧凑模式"),
@@ -145,7 +183,12 @@ impl AppShell {
                         c,
                     )
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        if !selected {
+                        // MochiSeedSwatch ticks on activation, even for the current seed.
+                        #[cfg(target_os = "android")]
+                        if window.last_input_was_touch() && bamboo_design::android::launcher(cx) {
+                            view.appearance.swatch_ticks[index].tick(cx);
+                        }
+                        if super::page::accent_changed(view.appearance.saved.accent, seed) {
                             view.appearance.saved.accent = (index != 0).then_some(seed);
                             view.apply_theme(window, cx);
                             view.save_appearance(cx);
@@ -167,7 +210,13 @@ impl AppShell {
             c,
         )
         .track_focus(&self.appearance.color_trigger)
-        .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
+        .on_click(cx.listener(|view, _, window, cx| {
+            #[cfg(target_os = "android")]
+            if window.last_input_was_touch() && bamboo_design::android::launcher(cx) {
+                view.appearance.custom_ticks.tick(cx);
+            }
+            view.open_accent_dialog(window, cx);
+        }));
 
         let heading = cards::heading(tr!("界面主题"), cx);
         let swatches = self.accent_swatches(cx);
@@ -605,7 +654,19 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::super::page::parse_accent;
+    use super::super::page::{accent_changed, parse_accent};
+    use super::PALETTES;
+
+    #[test]
+    fn reapplying_the_effective_accent_does_not_commit_a_change() {
+        let default = PALETTES[0].0;
+        let other = PALETTES[1].0;
+        assert!(!accent_changed(None, default));
+        assert!(!accent_changed(Some(default), default));
+        assert!(!accent_changed(Some(other), other));
+        assert!(accent_changed(None, other));
+        assert!(accent_changed(Some(other), default));
+    }
 
     #[test]
     fn preview_and_apply_require_complete_rgb() {

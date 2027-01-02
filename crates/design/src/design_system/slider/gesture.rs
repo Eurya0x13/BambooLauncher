@@ -34,6 +34,41 @@ fn tick(touch: bool, action: Action, step: f32) -> bool {
         && matches!(action, Action::Change(_) | Action::Release(Some(_)))
 }
 
+// M3Slider.kt SliderTicks. Continuous tracks signal each end once, and only
+// rearm after the thumb leaves its 0.1% dead zone. A new press starts fresh.
+#[cfg(any(test, target_os = "android"))]
+#[derive(Clone, Copy, Default)]
+pub(super) struct EndStops {
+    low: bool,
+    high: bool,
+}
+
+#[cfg(any(test, target_os = "android"))]
+impl EndStops {
+    pub(super) fn reached(&mut self, action: Action, changed: bool) -> bool {
+        let progress = match action {
+            Action::Change(p) => p,
+            Action::Release(Some(p)) if changed => p,
+            _ => return false,
+        };
+        if progress > 0.001 {
+            self.low = false;
+        }
+        if progress < 0.999 {
+            self.high = false;
+        }
+        if progress <= 0. && !self.low {
+            self.low = true;
+            return true;
+        }
+        if progress >= 1. && !self.high {
+            self.high = true;
+            return true;
+        }
+        false
+    }
+}
+
 struct Gesture {
     state: Entity<SliderState>,
     motion: Rc<Cell<Motion>>,
@@ -88,11 +123,20 @@ impl Gesture {
                 SliderValue::Single(_) => SliderValue::Single(next),
                 SliderValue::Range(start, _) => SliderValue::Range(start, next.max(start)),
             };
-            if old != value {
-                #[cfg(target_os = "android")]
-                if tick(touch, action, state.step_value()) {
-                    crate::android::feedback(cx, crate::android::Haptic::SegmentTick);
+            #[cfg(target_os = "android")]
+            if touch {
+                let mut frame = self.motion.get();
+                let step = state.step_value();
+                let changed = old != value;
+                let endpoint = !(step.is_finite() && step > 0.)
+                    && crate::android::launcher(cx)
+                    && frame.ends.reached(action, changed);
+                if endpoint || (changed && tick(touch, action, step)) {
+                    frame.ticks.segment(cx);
                 }
+                self.motion.set(frame);
+            }
+            if old != value {
                 state.set_value(value, window, cx);
                 cx.emit(SliderEvent::Change(value));
             }
@@ -189,6 +233,23 @@ mod tests {
             assert_eq!(motion.end(false), Action::Release(None));
             assert_eq!(motion.end(false), Action::Idle);
         }
+    }
+
+    #[test]
+    fn continuous_end_stops_rearm_after_leaving_and_ignore_rollback() {
+        let mut ends = EndStops::default();
+        assert!(ends.reached(Action::Change(0.), false));
+        assert!(!ends.reached(Action::Change(0.0005), true));
+        assert!(!ends.reached(Action::Change(0.), true));
+        assert!(!ends.reached(Action::Change(0.002), true));
+        assert!(ends.reached(Action::Change(0.), true));
+        assert!(ends.reached(Action::Change(1.), true));
+        assert!(!ends.reached(Action::Change(0.9995), true));
+        assert!(!ends.reached(Action::Change(1.), true));
+        assert!(!ends.reached(Action::Cancel(0.), true));
+        assert!(!ends.reached(Action::Release(None), true));
+        assert!(!ends.reached(Action::Release(Some(0.)), false));
+        assert!(ends.reached(Action::Release(Some(0.)), true));
     }
 
     #[test]

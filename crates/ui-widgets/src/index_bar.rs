@@ -85,6 +85,8 @@ struct Contact {
 }
 
 struct State {
+    #[cfg(target_os = "android")]
+    ticks: bamboo_design::android::Ticks,
     contact: Cell<Option<Contact>>,
     last: Cell<Option<Contact>>,
     focus: RefCell<Option<WeakFocusHandle>>,
@@ -170,6 +172,8 @@ impl IndexBar {
                 contact: Cell::new(None),
                 last: Cell::new(None),
                 focus: RefCell::new(None),
+                #[cfg(target_os = "android")]
+                ticks: Default::default(),
                 bubble: Cell::new(MotionSpring::rest(0.)),
             }),
         }
@@ -285,7 +289,7 @@ impl IndexBar {
                                         #[cfg(target_os = "android")]
                                         if _changed && pointer.kind == gpui_kit::PointerKind::Touch
                                         {
-                                            bamboo_design::android::tick_feedback(cx);
+                                            state.ticks.tick(cx);
                                         }
                                     }
                                     TouchPhase::Ended => {

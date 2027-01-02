@@ -18,6 +18,18 @@ use crate::design_system::{Appearance, Choice};
 use crate::design_system::{SelectFieldState, new_select};
 use crate::desktop::{app_shell::AppShell, store};
 
+#[cfg(target_os = "android")]
+use bamboo_design::android::HapticProfile;
+
+#[cfg(target_os = "android")]
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HapticProfile", rename_all = "snake_case")]
+enum ProfilePreference {
+    IosLike,
+    Rich,
+    Off,
+}
+
 mod page;
 mod stage;
 
@@ -76,6 +88,9 @@ struct Preferences {
     /// Whether the sidebar shows labels. `None` follows the window width.
     sidebar: Option<bool>,
     reduce_motion: Option<bool>,
+    #[cfg(target_os = "android")]
+    #[serde(with = "ProfilePreference")]
+    haptics: HapticProfile,
     #[cfg(not(target_os = "android"))]
     after_launch: LaunchAction,
     #[cfg(not(target_os = "android"))]
@@ -95,6 +110,8 @@ impl Default for Preferences {
             compact: false,
             sidebar: None,
             reduce_motion: None,
+            #[cfg(target_os = "android")]
+            haptics: HapticProfile::default(),
             #[cfg(not(target_os = "android"))]
             after_launch: LaunchAction::Keep,
             #[cfg(not(target_os = "android"))]
@@ -239,6 +256,10 @@ pub(crate) struct AppearanceSettings {
     pick_in_progress: bool,
     color_dialog: Option<ColorDialog>,
     color_trigger: FocusHandle,
+    #[cfg(target_os = "android")]
+    swatch_ticks: [bamboo_design::android::Ticks; PALETTES.len()],
+    #[cfg(target_os = "android")]
+    custom_ticks: bamboo_design::android::Ticks,
 }
 
 impl AppearanceSettings {
@@ -251,6 +272,8 @@ impl AppearanceSettings {
             ),
         };
         saved.apply_motion(cx);
+        #[cfg(target_os = "android")]
+        bamboo_design::android::set_profile(cx, saved.haptics);
         #[cfg(not(target_os = "android"))]
         let (after_launch, launch_choices) = {
             let choices: Vec<_> = [
@@ -344,6 +367,10 @@ impl AppearanceSettings {
                 pick_in_progress: false,
                 color_dialog: None,
                 color_trigger: cx.focus_handle(),
+                #[cfg(target_os = "android")]
+                swatch_ticks: Default::default(),
+                #[cfg(target_os = "android")]
+                custom_ticks: Default::default(),
             },
             error,
         )

@@ -361,7 +361,12 @@ impl RenderOnce for CheckBox {
                 #[cfg(target_os = "android")]
                 if !disabled
                     && window.is_window_active()
-                    && check::confirm(&_event, (!mixed).then_some(self.checked), next)
+                    && check::confirm(
+                        &_event,
+                        (!mixed).then_some(self.checked),
+                        next,
+                        crate::android::launcher(cx),
+                    )
                 {
                     crate::android::feedback(cx, crate::android::Haptic::Confirm);
                 }

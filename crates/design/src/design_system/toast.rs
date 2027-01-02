@@ -73,6 +73,8 @@ impl Queue {
 
 #[derive(Default)]
 pub struct ToastHost {
+    #[cfg(target_os = "android")]
+    ticks: crate::android::Ticks,
     queue: Queue,
     motion: Motion,
     remaining: Duration,
@@ -107,6 +109,10 @@ impl ToastHost {
         self.timer = None;
         self.remaining = MOTION_TOAST_VISIBLE;
         self.motion.replace();
+        #[cfg(target_os = "android")]
+        if crate::android::launcher(cx) {
+            self.ticks.tick(cx);
+        }
         cx.notify();
     }
 

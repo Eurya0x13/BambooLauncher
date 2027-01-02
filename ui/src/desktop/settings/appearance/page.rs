@@ -146,11 +146,23 @@ impl AppShell {
             return;
         };
 
+        if !accent_changed(self.appearance.saved.accent, seed) {
+            self.close_accent_dialog(window, cx);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if window.last_input_was_touch() && bamboo_design::android::launcher(cx) {
+            self.appearance.custom_ticks.tick(cx);
+        }
         self.appearance.saved.accent = (seed != PALETTES[0].0).then_some(seed);
         self.apply_theme(window, cx);
         self.close_accent_dialog(window, cx);
         self.save_appearance(cx);
     }
+}
+
+pub(super) fn accent_changed(previous: Option<u32>, seed: u32) -> bool {
+    previous.unwrap_or(PALETTES[0].0) != seed
 }
 
 pub(super) fn parse_accent(value: &str) -> Option<u32> {
