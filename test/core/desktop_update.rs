@@ -192,3 +192,56 @@ fn a_verified_download_is_reused_and_cancel_does_not_discard_it() -> Result<()> 
 
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run scripts/core/test-linux-update.sh with a verified release archive"]
+fn linux_release_window_and_rollback() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = PathBuf::from(std::env::var("BAMBOO_UPDATE_FIXTURE")?);
+    let target = root.join("bamboo-launcher");
+    let archive = root.join("release.tar.gz");
+    let package = Package {
+        version: std::env::var("BAMBOO_RELEASE_VERSION")?,
+        platform: LINUX,
+        size: fs::metadata(&archive)?.len(),
+        sha256: std::env::var("BAMBOO_RELEASE_SHA256")?,
+    };
+    let data = bamboo_platform::data_dir()?.join("instances/instance-update/instance.json");
+    ensure!(data.starts_with(&root));
+    let before = fs::read(&data)?;
+    let rollback = std::env::var_os("DISPLAY").is_none();
+    if rollback {
+        // Seed a real executable, then exercise rollback without a display server.
+        package.extract(&archive, &target)?;
+    }
+    let original = fs::metadata(&target)?;
+    let result = install::apply(&package, &archive, &target);
+    let installed = fs::metadata(&target)?;
+    if rollback {
+        let error = result.unwrap_err();
+        ensure!(
+            error
+                .chain()
+                .any(|cause| cause.is::<std::sync::mpsc::RecvTimeoutError>()),
+            "Expected the window handshake to fail: {error:#}"
+        );
+        eprintln!("Rollback: {error:#}");
+        assert_eq!(original.ino(), installed.ino());
+        assert_eq!(original.dev(), installed.dev());
+    } else {
+        result?;
+        assert_ne!(original.ino(), installed.ino());
+    }
+    assert_eq!(fs::read(data)?, before);
+    for entry in fs::read_dir(&root)? {
+        assert!(
+            !entry?
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".bamboo-update-")
+        );
+    }
+    Ok(())
+}
