@@ -16,6 +16,7 @@ pub enum MotionPreset {
     Control,
     ControlPx,
     PressDown,
+    PressRelease,
     Bounce,
 }
 
@@ -28,6 +29,7 @@ impl MotionPreset {
             Self::Control | Self::ControlPx => SPRING_CONTROL,
             Self::Settle | Self::SettlePx => SPRING_SETTLE,
             Self::PressDown => SPRING_PRESS_DOWN,
+            Self::PressRelease => SPRING_PRESS_RELEASE,
             Self::Bounce => SPRING_BOUNCE,
         }
     }

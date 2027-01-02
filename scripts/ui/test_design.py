@@ -84,6 +84,7 @@ class ContractTests(unittest.TestCase):
             ("motion.page_scrub_hold_ms", 0),
             ("motion.haptic_tick_gap_ms", 0),
             ("motion.spring.press_down", [0.22, -0.62]),
+            ("motion.spring.press_release", [0.38, -0.62]),
             ("components.linear_track.sweep_fraction", 1.0),
             ("components.linear_track.sweep_fraction", 0.0),
             ("motion.progress_sweep_ms", 0),

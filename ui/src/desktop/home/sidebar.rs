@@ -70,6 +70,7 @@ struct Row {
 
 /// What a row shows before its label.
 enum Lead {
+    Page(IconName),
     Glyph(IconName),
     /// The glyph of a running task keeps the color of its state.
     Status(IconName, Hsla, usize),
@@ -176,6 +177,7 @@ impl AppShell {
             detail,
             bounds: [row.top, row.height],
             selected: active,
+            rail_page: matches!(lead, Lead::Page(_)),
             icon_size,
         }
         .button(
@@ -194,7 +196,7 @@ impl AppShell {
                         .into_any_element()
                 };
                 match lead {
-                    Lead::Glyph(name) => glyph(name, ink),
+                    Lead::Page(name) | Lead::Glyph(name) => glyph(name, ink),
                     Lead::Status(name, color, _) => glyph(name, color),
                     Lead::Art(art) => art,
                     Lead::Island(island) => div()
@@ -220,12 +222,21 @@ impl AppShell {
         let width = bar.presence.width(scale) * scale;
         let summary = self.task_summary();
         let tools = 2 + usize::from(summary.is_some()) + usize::from(!bar.touch);
-        let layout = SidebarLayout::new(full, bar.touch, scale, height, 4 + tools);
+        let line = f32::from(STROKE_DIVIDER) * scale;
+        let divider = 2. * logical::SPACE_S2 * scale + line;
+        let available = (height - divider).max(0.);
+        let layout = SidebarLayout::new(full, bar.touch, scale, available, 4 + tools);
         let pad = layout.inset;
         let gap = layout.gap;
         let slot = layout.row;
         let start = layout.margin + layout.header;
-        let end = layout.height - layout.margin;
+        let end = tools as f32 * (slot + gap);
+        let tools_top = layout.height - layout.margin - end;
+        let footer = end + layout.margin;
+        let upper = (available - footer).max(slot.min(available));
+        let lower = available - upper;
+        // Fractional UI scales can leave a subpixel remainder on an exact fit.
+        let scrollable = tools_top - upper > 0.01;
         let place = |index: usize| Row {
             top: start + index as f32 * (slot + gap),
             height: slot,
@@ -237,7 +248,7 @@ impl AppShell {
 
         // Instances take only the room between the pages and the tools.
         let nav_end = start + 4. * (slot + gap);
-        let tools_top = end - tools as f32 * (slot + gap);
+
         let caption = if full {
             logical::METRIC_SIDEBAR_CAPTION
         } else {
@@ -287,15 +298,25 @@ impl AppShell {
             (Route::Resources, "nav-resources", IconName::Search),
             (Route::Multiplayer, "nav-multiplayer", IconName::Server),
         ];
-        let goal = match (opened, current) {
-            (Some(index), _) => Some(instance_row(index)),
-            (None, Route::Settings) => Some(from_end(1)),
-            (None, Route::Accounts) => Some(from_end(0)),
-            (None, route) => pages.iter().position(|item| item.0 == route).map(place),
+        let selected = pages.iter().position(|item| item.0 == current);
+        let select = cx.listener(move |view, index: &usize, window, cx| {
+            view.select_page(pages[*index].0, window, cx);
+        });
+        let (finger, sensor) =
+            layout.rail_input(pages.len(), selected, scrollable, window, cx, select);
+        let goal = if let Some(position) = finger {
+            Some(Row {
+                top: start + position * (slot + gap),
+                height: slot,
+            })
+        } else {
+            opened.map(instance_row).or_else(|| selected.map(place))
         };
-        let marker = self.home.nav.frame(
+        let marker = self.home.nav.rail_frame(
             goal.map(|row| layout.face([row.top, row.height])),
-            Curve::Control,
+            finger.is_some(),
+            layout,
+            pages.len(),
             window,
             cx,
         );
@@ -317,18 +338,14 @@ impl AppShell {
                 label: route.title().into(),
                 rail_label: (route == Route::Multiplayer).then(|| tr!("联机")),
                 detail: None,
-                lead: Lead::Glyph(glyph),
+                lead: Lead::Page(glyph),
                 row: place(index),
                 active,
             };
             let button = self
                 .sidebar_entry(entry, &marker, layout, window, cx)
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    if route == Route::Resources {
-                        view.open_resources(window, cx);
-                    } else {
-                        view.navigate(route, window, cx);
-                    }
+                    view.select_page(route, window, cx);
                 }));
             children.push(hold(place(index), button.into_any_element()));
         }
@@ -376,6 +393,47 @@ impl AppShell {
             children.push(hold(instance_row(index), button.into_any_element()));
         }
 
+        if !bar.touch {
+            children.push(self.sidebar_head(bar, layout, window, cx));
+        }
+        let backing = |marker: MarkerFrame| {
+            div()
+                .absolute()
+                .left(px(pad))
+                .w(px(width - pad * 2.))
+                .top_0()
+                .h_full()
+                .child(marker.sidebar_bar(colors.surface_selected))
+        };
+        let navigation = div()
+            .id("sidebar-pages")
+            .h(px(upper))
+            .flex_none()
+            .overflow_hidden()
+            .when(scrollable, |bar| bar.overflow_y_scroll())
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .h(px(tools_top))
+                    .child(backing(marker))
+                    .children(children)
+                    .child(sensor),
+            );
+
+        let goal = match current {
+            Route::Settings => Some(from_end(1)),
+            Route::Accounts => Some(from_end(0)),
+            _ => None,
+        };
+        let marker = self.home.tools.frame(
+            goal.map(|row| layout.face([row.top, row.height])),
+            Curve::Control,
+            window,
+            cx,
+        );
+        let mut children = Vec::new();
         // Tools stack upwards from the account.
         let account = self.sidebar_account(from_end(0), &marker, layout, window, cx);
         children.push(hold(from_end(0), account));
@@ -424,18 +482,22 @@ impl AppShell {
                 self.sidebar_task(row, summary, &marker, layout, window, cx),
             ));
         }
-        if !bar.touch {
-            children.push(self.sidebar_head(bar, layout, window, cx));
-        }
 
-        let backing = div()
-            .absolute()
-            .left(px(pad))
-            .w(px(width - pad * 2.))
-            .top_0()
-            .h_full()
-            .child(marker.sidebar_bar(colors.surface_selected));
-
+        let actions = div()
+            .id("sidebar-tools")
+            .flex_none()
+            .h(px(lower))
+            .overflow_hidden()
+            .when(footer - lower > 0.01, |bar| bar.overflow_y_scroll())
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .h(px(footer))
+                    .child(backing(marker))
+                    .children(children),
+            );
         div()
             .absolute()
             .left_0()
@@ -447,18 +509,45 @@ impl AppShell {
             .role(Role::Navigation)
             .aria_label(tr!("主导航"))
             .occlude()
-            .when(layout.height > height, |bar| bar.overflow_y_scroll())
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .relative()
                     .flex_none()
                     .left(px(bar.width - width))
                     .w(px(width))
-                    .h(px(layout.height))
+                    .h_full()
                     .opacity((bar.width / width).clamp(0., 1.))
-                    .child(backing)
-                    .children(children),
+                    .child(navigation)
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(divider))
+                            .child(
+                                div()
+                                    .w(px(if full {
+                                        width - 2. * pad
+                                    } else {
+                                        logical::SPACE_S8 * scale
+                                    }))
+                                    .h(px(line))
+                                    .bg(colors.divider()),
+                            ),
+                    )
+                    .child(actions),
             )
+    }
+
+    fn select_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if route == Route::Resources {
+            self.open_resources(window, cx);
+        } else {
+            self.navigate(route, window, cx);
+        }
     }
 
     fn sidebar_head(

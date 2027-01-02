@@ -1,5 +1,6 @@
 mod bar;
 pub(super) mod follow;
+mod rail;
 mod sidebar;
 mod tabs;
 pub use sidebar::{SidebarLayout, SidebarRow};
@@ -26,6 +27,7 @@ pub struct MarkerFrame {
     pub curve: Curve,
     stretch: f32,
     droplet: f32,
+    lift: f32,
 }
 
 impl MarkerFrame {
@@ -37,6 +39,7 @@ impl MarkerFrame {
         bounds: [f32; 2],
         inset: f32,
         active: bool,
+        rail_page: bool,
         c: Palette,
         content: impl FnOnce(ButtonMotion, Hsla) -> Div + 'static,
     ) -> Button {
@@ -44,6 +47,7 @@ impl MarkerFrame {
         let cover = self.coverage(bounds[0], bounds[1]);
         let duration = super::ICON_HOVER_MS;
         Button::animated(id, label, duration, move |f| {
+            let f = sidebar_motion(f, rail_page);
             let [hover, press] = sidebar_feedback(f, active, cover);
             let (overlay, muted) = sidebar_contact(&c, press);
             let rest = muted.blend(c.text.opacity(f.tint));
@@ -152,6 +156,7 @@ impl NavigationMarker {
             curve: Curve::Control,
             stretch: 0.,
             droplet: 0.,
+            lift: 1.,
         }
     }
 
@@ -181,6 +186,7 @@ impl NavigationMarker {
             curve,
             stretch: ink.stretch(),
             droplet: ink.droplet(),
+            lift: 1.,
         }
     }
 
@@ -224,6 +230,21 @@ fn tab_intensity(contact: PressContact) -> f32 {
 
 // MochiSidebar keeps a separate press layer even on a selected row. On touch
 // there is no hover tint to keep muted labels readable through that layer.
+// Mochi RailDestination has no separate press indication inside the lifted marker.
+// Keep hover and focus independent of the pointer's press and release spring.
+fn sidebar_motion(mut motion: ButtonMotion, rail_page: bool) -> ButtonMotion {
+    if rail_page {
+        motion.contact = None;
+        motion.icon_depth = 0.;
+        // Touch generates a synthetic hover on down. Keep only real mouse hover.
+        if motion.touch {
+            motion.icon_hover = 0.;
+            motion.tint = 0.;
+        }
+    }
+    motion
+}
+
 fn sidebar_contact(c: &Palette, press: f32) -> (Hsla, Hsla) {
     let alpha = if c.canvas.l < 0.5 { 0.10 } else { 0.06 };
     let muted = c.text_muted.blend(c.text.opacity(press));
@@ -266,6 +287,33 @@ mod tests {
                 }
                 assert!(contrast(c.on_selected, c.surface_selected.blend(overlay)) >= 4.5);
             }
+        }
+    }
+
+    #[test]
+    fn rail_press_only_lifts_the_marker_while_tools_keep_their_feedback() {
+        for touch in [false, true] {
+            let motion = ButtonMotion {
+                touch,
+                hover: 1.,
+                icon_depth: 1.,
+                icon_hover: 1.,
+                contact: Some(PressContact {
+                    elapsed: MOTION_FADE_IN,
+                    release: None,
+                    reduced: false,
+                    from: 0.,
+                }),
+                ..ButtonMotion::default()
+            };
+            let page = sidebar_motion(motion, true);
+            assert_eq!(page.icon_scale(), 1.);
+            assert_eq!(page.icon_hover, f32::from(!touch));
+            assert_eq!(sidebar_feedback(page, true, 1.), [0., 0.]);
+            assert_eq!(sidebar_feedback(page, false, 0.), [f32::from(!touch), 0.]);
+            let tool = sidebar_motion(motion, false);
+            assert_eq!(tool.icon_scale(), motion.icon_scale());
+            assert_eq!(sidebar_feedback(tool, true, 1.), [0., 1.]);
         }
     }
 
@@ -378,6 +426,7 @@ mod tests {
                 curve: Curve::Control,
                 stretch: 0.,
                 droplet: 0.,
+                lift: 1.,
             };
             let [x, w] = frame.tab_line(&slots, 3.).unwrap();
             let center = x + w * 0.5;
@@ -408,6 +457,7 @@ mod tests {
             curve: Curve::Pill,
             stretch: 0.,
             droplet: 0.,
+            lift: 1.,
         };
         let slots = [[0., 60.], [60., 100.]];
         let [left, width] = frame.tab_line(&slots, 3.).unwrap();
@@ -431,6 +481,7 @@ mod tests {
                     curve: Curve::Pill,
                     stretch: 0.,
                     droplet: 0.,
+                    lift: 1.,
                 };
                 let [x, line] = frame.tab_line(&slots, 3.).unwrap();
                 assert!(x >= start && x + line <= start + width);
@@ -449,6 +500,7 @@ mod tests {
             curve: Curve::PanelInset(gpui_kit::px(4.)),
             stretch: 0.,
             droplet: 0.,
+            lift: 1.,
         };
 
         assert!((frame.coverage(4., 120.) - 1. / 3.).abs() < 1e-6);

@@ -45,6 +45,7 @@ pub(super) struct Home {
     pub(super) composer: Option<Composer>,
     full: bool,
     nav: crate::design_system::NavigationMarker,
+    tools: crate::design_system::NavigationMarker,
     /// The animated width of the sidebar in layout units.
     sidebar: Option<Spring>,
     lens: Option<viewer::Highlight>,
@@ -100,6 +101,7 @@ impl Home {
             composer: None,
             full: false,
             nav: Default::default(),
+            tools: Default::default(),
             sidebar: None,
             lens: None,
             scroll: gpui_kit::ScrollHandle::new(),

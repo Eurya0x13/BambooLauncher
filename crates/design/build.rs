@@ -411,6 +411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pop",
         "control",
         "press_down",
+        "press_release",
         "settle",
         "bounce",
     ] {

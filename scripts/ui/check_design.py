@@ -210,7 +210,9 @@ def check_geometry(spec):
         "page_scrub_hold_ms", "haptic_tick_gap_ms",
     )):
         raise ValueError("animation durations must be positive")
-    for preset in ("page", "present", "pop", "control", "press_down", "settle", "bounce"):
+    for preset in (
+        "page", "present", "pop", "control", "press_down", "press_release", "settle", "bounce"
+    ):
         pair = motion.get("spring", {}).get(preset)
         if not (
             isinstance(pair, list) and len(pair) == 2

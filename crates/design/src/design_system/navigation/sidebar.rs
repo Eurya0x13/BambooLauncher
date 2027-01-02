@@ -19,8 +19,8 @@ pub struct SidebarLayout {
     pub header: f32,
     pub toggle: f32,
     full: bool,
-    scale: f32,
-    width: f32,
+    pub(super) scale: f32,
+    pub(super) width: f32,
 }
 
 impl SidebarLayout {
@@ -102,6 +102,8 @@ pub struct SidebarRow {
     pub detail: Option<AnyElement>,
     pub bounds: [f32; 2],
     pub selected: bool,
+    /// The moving indicator owns press feedback for drag-selectable pages.
+    pub rail_page: bool,
     pub icon_size: f32,
 }
 
@@ -137,6 +139,7 @@ impl SidebarRow {
                 [top, height],
                 inset,
                 self.selected,
+                self.rail_page,
                 colors,
                 move |mut motion, muted| {
                     if reduced {

@@ -114,8 +114,9 @@ impl MarkerFrame {
             return;
         }
 
-        let half = step * (1. + self.stretch) * 0.5;
-        let across = f32::from(cross) * 0.5 / (1. + self.stretch * 0.6);
+        let half = step * (1. + self.stretch) * self.lift * 0.5;
+        let lift = 1. + (self.lift - 1.) * 0.35;
+        let across = f32::from(cross) * 0.5 * lift / (1. + self.stretch * 0.6);
         let center = self.left + step * 0.5;
         let at = |x: f32, y: f32| point(rect.center().x + px(y), rect.top() + px(x));
         let body = size(px(across * 2.), px(half * 2.));

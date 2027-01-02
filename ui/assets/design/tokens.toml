@@ -259,6 +259,7 @@ present = [0.42, 0.86]
 pop = [0.36, 0.78]
 control = [0.34, 0.86]
 press_down = [0.22, 0.62]
+press_release = [0.38, 0.62]
 settle = [0.28, 1.0]
 bounce = [0.34, 0.55]
 
