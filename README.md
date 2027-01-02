@@ -22,7 +22,7 @@
 ## 下载与安装
 
 **Windows 和 Linux · x86_64**<br>
-[从源码运行桌面版](#从源码构建)。预编译包发布后可在 [GitHub Releases][releases] 下载。
+在 [GitHub Releases][releases] 下载对应系统的压缩包，也可以[从源码运行桌面版](#从源码构建)。
 
 <details>
 <summary>桌面发布包的文件名和安装方法</summary>
@@ -34,11 +34,11 @@
 
 </details>
 
-**Android 10+ · ARM64 · 验证版**<br>
-登录 GitHub，在[主分支构建列表][builds]中打开一次成功的构建。从 **Artifacts** 下载 `bamboo-android-arm64-validation`，解压后安装 APK。[手机上的存档与触控](#android)
+**Android 10+ · ARM64**<br>
+在 [GitHub Releases][releases] 下载文件名以 `android-arm64.apk` 结尾的正式包。安装后可在「设置 → 关于」检查更新。[手机上的存档与触控](#android)
 
 > [!IMPORTANT]
-> GitHub Actions 每次构建验证包都会生成新的签名密钥，正式包另行签名。签名不同的 APK 无法覆盖安装。
+> [GitHub Actions][builds] 的验证包与正式包签名不同，无法相互覆盖安装。
 >
 > **卸载会清除应用专属数据。** 换包前请导出实例，把存档、触控布局和设置另存到应用目录外。导出 `.mrpack` 时，「包含存档」和「包含本地内容」默认关闭。
 

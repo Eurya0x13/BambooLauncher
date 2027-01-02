@@ -22,7 +22,7 @@ Pick a spruce island for vanilla survival and a cherry blossom island for your f
 ## Download and install
 
 **Windows and Linux · x86_64**<br>
-[Run the desktop launcher from source](#build-from-source). Check [GitHub Releases][releases] for packaged builds as they ship.
+Download the archive for your system from [GitHub Releases][releases] or [run the desktop launcher from source](#build-from-source).
 
 <details>
 <summary>Desktop package names and installation</summary>
@@ -34,11 +34,11 @@ Check for updates in **Settings → About**.
 
 </details>
 
-**Android 10+ · ARM64 · Validation build**<br>
-Sign in to GitHub and open a successful [build on main][builds]. Under **Artifacts**, download `bamboo-android-arm64-validation`, unzip it and install the APK. [Worlds and touch controls on Android](#android)
+**Android 10+ · ARM64**<br>
+Download the file ending in `android-arm64.apk` from [GitHub Releases][releases]. After installation, check for updates in **Settings → About**. [Worlds and touch controls on Android](#android)
 
 > [!IMPORTANT]
-> Each GitHub Actions run signs the validation APK with a new key. Release builds use a separate key. Android blocks in-place updates across signatures.
+> Validation APKs from [GitHub Actions][builds] and release APKs use different signing keys. Android blocks in-place updates between them.
 >
 > **Uninstalling erases app-specific data.** Before switching builds, export your instances and back up worlds, touch layouts and settings outside the app directory. The `.mrpack` options **Include worlds** and **Include local content** are off by default.
 
