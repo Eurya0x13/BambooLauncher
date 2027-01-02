@@ -41,6 +41,17 @@ jobs:
       - uses: ./.github/actions/prepare-vendor
       - name: Build Windows launcher
         run: cargo build-platform desktop --profile fast --locked -j 2
+      - name: Test Windows Open With registration in a disposable registry key
+        shell: powershell
+        run: ./test/ui/desktop/mrpack.ps1
+      - name: Test local pack import preflight
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --profile fast --locked -p bamboo-migration --lib \
+            incoming::tests -- --color never | tee target/incoming.log
+          grep -F 'mrpack_open_and_drop_validate_required_files_before_confirmation ... ok' \
+            target/incoming.log
       - name: Test D3D11 atlas on WARP
         shell: bash
         run: |

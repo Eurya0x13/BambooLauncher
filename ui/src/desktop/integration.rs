@@ -208,28 +208,7 @@ fn register(_data: &Path, exe: &Path, enable: bool) -> Result<()> {
 
     // Register a per-user Open With candidate. Never set the default value of
     // the .mrpack key or alter Explorer's UserChoice.
-    let script = r#"
-$ErrorActionPreference = 'Stop'
-$classes = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes')
-$prog = 'BambooLauncher.ModrinthPack'
-$list = '.mrpack\OpenWithProgids'
-$existing = $classes.OpenSubKey($prog)
-if ($existing -and $existing.GetValue('BambooManaged') -ne '1') {
-    throw 'Existing ProgID is not owned by Bamboo'
-}
-if ($existing) { $existing.Close() }
-if ($env:BAMBOO_ASSOCIATE -eq '1') {
-    $app = $classes.CreateSubKey($prog)
-    $app.SetValue('BambooManaged','1')
-    $app.SetValue('','Bamboo Launcher')
-    $app.CreateSubKey('shell\open\command').SetValue('',('"' + $env:BAMBOO_EXE + '" --open "%1"'))
-    $classes.CreateSubKey($list).SetValue($prog,'')
-} else {
-    $options = $classes.OpenSubKey($list,$true)
-    if ($options) { $options.DeleteValue($prog,$false) }
-    $classes.DeleteSubKeyTree($prog,$false)
-}
-"#;
+    let script = include_str!("mrpack.ps1");
     let result = Command::new("powershell.exe")
         .creation_flags(0x08000000)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
