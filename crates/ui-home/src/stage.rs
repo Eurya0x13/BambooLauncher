@@ -238,6 +238,10 @@ impl ParkedScene {
     }
 }
 
+pub fn purge_heap() {
+    worker::purge_heap();
+}
+
 impl Stage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release_in(window, |stage, window, cx| {

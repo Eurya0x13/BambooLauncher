@@ -15,7 +15,7 @@ gpui-kit = { workspace = true }
 image = { workspace = true }
 log = { workspace = true }
 pollster = { workspace = true }
-resvg = { version = "0.46", default-features = false }
+resvg = { version = "0.49", default-features = false }
 wgpu = { workspace = true, features = ["std", "vulkan", "metal", "wgsl"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))'.dependencies]

@@ -269,12 +269,21 @@ impl AppShell {
 
         view.refresh_wallpaper(window, cx);
         #[cfg(not(target_os = "android"))]
-        cx.observe_window_visibility(window, |view, visibility, _, cx| {
-            if !visibility.is_visible() {
-                view.trim_memory(cx);
-            }
-        })
-        .detach();
+        {
+            cx.observe_window_visibility(window, |view, visibility, _, cx| {
+                if !visibility.is_visible() {
+                    view.trim_memory(cx);
+                }
+            })
+            .detach();
+            let executor = cx.background_executor().clone();
+            cx.background_executor()
+                .spawn(async move {
+                    executor.timer(std::time::Duration::from_secs(2)).await;
+                    bamboo_ui_home::stage::purge_heap();
+                })
+                .detach();
+        }
         #[cfg(target_os = "android")]
         {
             view.restore_room(window, cx);
