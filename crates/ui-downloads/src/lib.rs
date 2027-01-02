@@ -7,7 +7,7 @@ mod kind;
 mod page;
 
 pub use kind::DownloadKind;
-pub use page::task_progress;
+pub use page::{install_progress, task_progress};
 
 use bamboo_design::design_system::StatusTone;
 #[cfg(test)]

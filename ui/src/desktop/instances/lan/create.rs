@@ -9,17 +9,12 @@ pub(super) struct Install {
 }
 
 impl Install {
-    pub(super) fn render(&self, body: Div, cx: &App) -> Div {
-        let state = self.job.progress();
-        body.child(loading_indicator("lan-install", state.stage.label(), cx))
-            .children(state.fraction().map(|fraction| {
-                progress(
-                    "lan-install-progress",
-                    tr!("安装进度"),
-                    fraction.min(1.),
-                    cx,
-                )
-            }))
+    pub(super) fn render(&self, body: Div, window: &mut Window, cx: &mut App) -> Div {
+        body.child(bamboo_ui_downloads::install_progress(
+            &self.job.progress(),
+            window,
+            cx,
+        ))
     }
 }
 

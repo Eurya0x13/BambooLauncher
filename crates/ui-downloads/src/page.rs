@@ -505,6 +505,47 @@ fn identity(job: &Download, description: String, island: Div, layout: Layout, cx
         .child(information.flex_none())
 }
 
+/// The LAN installer owns a running job, not a persistent download queue entry.
+pub fn install_progress(state: &Progress, window: &mut Window, cx: &mut App) -> Div {
+    let label = state.stage.label();
+    let reading = Reading::from_progress(state);
+    let totals = install_totals(state);
+    let bar = progress::meter(
+        "lan-install-progress".into(),
+        label,
+        reading,
+        true,
+        window,
+        cx,
+    );
+    column()
+        .w_full()
+        .gap(ui_length(SPACE_S2))
+        .child(TEXT_ACTION.label(div(), label))
+        .child(bar)
+        .when(!totals.is_empty(), |body| {
+            body.child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_x(ui_length(SPACE_S3))
+                    .text_color(palette(cx).text_muted)
+                    .children(
+                        totals
+                            .into_iter()
+                            .map(|text| TEXT_CAPTION.label(div(), text)),
+                    ),
+            )
+        })
+}
+
+fn install_totals(state: &Progress) -> Vec<String> {
+    if Reading::from_progress(state).is_none() {
+        return Vec::new();
+    }
+    transfer_totals(state)
+}
+
 /// Byte totals and rates are stage-local. Never extrapolate a whole installation from one file.
 fn transfer_totals(progress: &Progress) -> Vec<String> {
     let mut labels = Vec::new();
@@ -619,6 +660,23 @@ mod tests {
         assert_eq!(remaining_seconds(&p, rate), Some(1));
         p.bytes = p.total_bytes;
         assert_eq!(remaining_seconds(&p, rate), None);
+    }
+
+    #[test]
+    fn lan_install_readout_tracks_the_meter_and_hides_stale_totals() {
+        let mut p = Progress {
+            stage: Stage::Client,
+            bytes: 1048576,
+            ..Progress::default()
+        };
+        assert!(install_totals(&p).is_empty());
+        p.total_files = 4;
+        p.files = 1;
+        assert!(install_totals(&p).last().unwrap().contains("1/4"));
+        p.total_bytes = 2097152;
+        assert_eq!(install_totals(&p)[0], "1.0 / 2.0 MiB");
+        p.stage = Stage::Save;
+        assert!(install_totals(&p).is_empty());
     }
 
     #[test]

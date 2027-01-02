@@ -2,7 +2,7 @@ use super::storage::size;
 use super::*;
 use crate::desktop::widgets::dialog_item;
 use crate::{
-    design_system::{loading_indicator, progress, text_field_on},
+    design_system::text_field_on,
     minecraft::lan::{self, Profile, Progress, Scope},
 };
 use bamboo_ui_widgets::{
@@ -27,6 +27,10 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn transferring(&self) -> bool {
+        matches!(self.phase, Phase::Installing(_) | Phase::Busy(..))
+    }
+
     pub(super) fn pairing_image(&self) -> Option<Arc<Image>> {
         match &self.phase {
             Phase::Sharing(_, image) => Some(image.clone()),
@@ -366,7 +370,8 @@ impl AppShell {
         &self,
         instance: Option<&Instance>,
         compact: bool,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> ToolPanel {
         let id = instance.map(|item| item.id);
         let busy = id.is_some_and(|id| self.instance_busy(id));
@@ -644,30 +649,26 @@ impl AppShell {
                 body
             }
             Phase::Busy(text, total) => {
-                body = body.child(loading_indicator("lan-wait", *text, cx));
-                if *total > 0 {
-                    let received = panel.activity.bytes();
-                    let label = format!("{} / {}", size(received), size(*total));
-                    let transfer = Section::on(palette(cx).inset_surface())
-                        .child(SettingRow::control(
-                            tr!("已接收"),
-                            "",
-                            SettingRow::value(label, cx),
-                            cx,
-                        ))
-                        .build();
-                    body = body.child(transfer).child(progress(
-                        "lan-progress",
-                        tr!("传输进度"),
-                        (received as f32 / *total as f32).min(1.),
-                        cx,
-                    ));
-                }
-                body
+                let received = panel.activity.bytes();
+                let fraction = (*total > 0).then(|| received as f32 / *total as f32);
+                let meter = bamboo_ui_downloads::task_progress(
+                    "lan-progress",
+                    *text,
+                    fraction,
+                    true,
+                    window,
+                    cx,
+                );
+                body.child(TEXT_ACTION.label(div(), *text))
+                    .child(meter)
+                    .when(*total > 0, |body| {
+                        let label = format!("{} / {}", size(received), size(*total));
+                        body.child(TEXT_CAPTION.apply(muted(label, cx)))
+                    })
             }
             Phase::Error(e) => body.child(status(e.clone(), StatusTone::Danger, cx)),
             Phase::Done(message) => body.child(status(message.clone(), StatusTone::Success, cx)),
-            Phase::Installing(install) => install.render(body, cx),
+            Phase::Installing(install) => install.render(body, window, cx),
             Phase::New(new, page) => {
                 let body = create::summary(body, new.profile(), cx);
                 let (review, confirm) = self.lan_review(body, None, busy, new.review(), *page, cx);

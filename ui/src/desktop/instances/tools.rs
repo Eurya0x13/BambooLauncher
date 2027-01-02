@@ -291,7 +291,7 @@ impl AppShell {
 
     pub(in crate::desktop) fn tool_dialog(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         let tool = self.detail.tool?;
@@ -307,7 +307,7 @@ impl AppShell {
             footer,
             loading,
         } = match self.route {
-            Route::Instances if tool == Tool::Transfer => self.lan_panel(None, compact, cx),
+            Route::Instances if tool == Tool::Transfer => self.lan_panel(None, compact, window, cx),
             Route::Detail(id) if self.detail.tab == DetailTab::Tools => {
                 let instance = self.library.instance(id)?;
                 match tool {
@@ -324,7 +324,7 @@ impl AppShell {
                         trailing = trailing.child(self.storage_refresh(id, cx));
                         self.storage_panel(id, cx)
                     }
-                    Tool::Transfer => self.lan_panel(Some(instance), compact, cx),
+                    Tool::Transfer => self.lan_panel(Some(instance), compact, window, cx),
                     Tool::Organize => self.organization_panel(id, cx),
                     #[cfg(any(target_os = "linux", windows))]
                     Tool::Shortcut => self.shortcut_panel(id, cx),
@@ -423,18 +423,23 @@ impl AppShell {
         let body = loading.map_or(FormBody::Content(body), FormBody::Loading);
         let owner = cx.weak_entity();
 
+        let transferring = tool == Tool::Transfer
+            && self
+                .detail
+                .lan
+                .as_ref()
+                .is_some_and(lan::Panel::transferring);
+        if !transferring {
+            trailing = trailing.child(
+                Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_tool(window, cx))),
+            );
+        }
         Some(
             dialog
                 .leading(Some(SettingRow::icon_tile(glyph, palette(cx))))
-                .trailing(
-                    trailing.child(
-                        Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.close_tool(window, cx)),
-                            ),
-                    ),
-                )
+                .trailing(trailing)
                 .render(
                     body,
                     move |window, cx| {

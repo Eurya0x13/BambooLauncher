@@ -164,7 +164,7 @@ pub(super) fn download_progress(
 
 /// Keep the task controls outside the transition. Only change layers when a total
 /// appears or disappears, so a retiring bar retains its exact last reading.
-fn meter(
+pub(super) fn meter(
     id: ElementId,
     label: &'static str,
     reading: Option<Reading>,
