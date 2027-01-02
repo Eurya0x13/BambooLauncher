@@ -1,11 +1,12 @@
 # Bamboo offline skins
 
-Only offline launches with a custom skin or cape load this agent. The launcher validates
+Offline launches load this agent, including accounts without a custom skin. The launcher validates
 each PNG and seeds the legacy and modern caches under `assets/skins`. The agent
 selects the local texture by UUID. It does not start a server or modify authlib
 on disk. Modern textures remain unsigned. Other users keep the normal lookup.
 
-A cape-only selection uses the same default skin as the launcher preview. The optional
+Without a custom skin, the launcher supplies the same Steve or Alex texture and arm model
+as the account preview, even if the game has more default characters. The optional
 `bamboo.cape.url` property adds a CAPE entry for legacy clients or a cape texture
 for modern clients. Omit it to check the skin-only path.
 

@@ -175,3 +175,40 @@ fn wardrobe_cache_is_private_scoped_and_recoverable() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn offline_launch_matches_preview_for_defaults_and_custom_pixels() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let assets = root.path().join("assets");
+    for (name, model, custom) in [
+        ("TestSkin77", Model::Classic, false),
+        ("TestSkin17", Model::Slim, false),
+        ("TestSkin77", Model::Slim, true),
+    ] {
+        let mut profile = super::super::OfflineProfile::new(name)?;
+        let expected = if custom {
+            let skin = Skin::new(&png(64, 64), model)?;
+            profile.skin = Some(skin.clone());
+            skin
+        } else {
+            Skin::builtin(model)?
+        };
+        let id = profile.uuid;
+        let agent = profile_agent(profile, root.path(), &assets)?;
+        let path = url::Url::parse(
+            agent.properties[0]
+                .strip_prefix("-Dbamboo.skin.url=")
+                .unwrap(),
+        )?
+        .to_file_path()
+        .unwrap();
+        assert_eq!(fs::read(path)?, expected.pixels()?);
+        assert_eq!(agent.properties[1], format!("-Dbamboo.skin.uuid={id}"));
+        assert_eq!(
+            agent.properties[2],
+            format!("-Dbamboo.skin.model={}", model.value())
+        );
+        assert_eq!(agent.properties.len(), 3);
+    }
+    Ok(())
+}

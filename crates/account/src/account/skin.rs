@@ -120,17 +120,25 @@ pub fn offline_profile(uuid: Uuid) -> Result<super::OfflineProfile> {
 }
 
 pub fn offline_agent(uuid: Uuid, dir: &Path, assets: &Path) -> Result<Option<agent::Agent>> {
-    let profile = offline_profile(uuid)?;
+    profile_agent(offline_profile(uuid)?, dir, assets).map(Some)
+}
+
+fn profile_agent(
+    profile: super::OfflineProfile,
+    dir: &Path,
+    assets: &Path,
+) -> Result<agent::Agent> {
+    let uuid = profile.uuid;
 
     // A missing library file must not prevent an offline launch.
     let cape = profile.cape.and_then(|id| capes::pixels(id).ok());
     let skin = match profile.skin {
         Some(skin) => skin,
-        None if cape.is_some() => super::head::default_skin(uuid)?,
-        None => return Ok(None),
+        // Modern clients choose from more defaults than the launcher preview.
+        None => super::head::default_skin(uuid)?,
     };
 
-    local_agent(uuid, dir, assets, &skin, cape.as_deref()).map(Some)
+    local_agent(uuid, dir, assets, &skin, cape.as_deref())
 }
 
 fn seed_texture(assets: &Path, png: &[u8]) -> Result<url::Url> {
